@@ -16,7 +16,7 @@ namespace StormSwitchBox
                 if (v != null) return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
             }
             catch { }
-            return "8.2.9";
+            return "8.2.10";
         }
         public static Window? MainWindow { get; private set; }
         public static IntPtr MainWindowHandle { get; set; }
@@ -231,15 +231,7 @@ namespace StormSwitchBox
 
         protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
         {
-            JobObjectManager.InitializeJobForCurrentProcess();
-            AppDomain.CurrentDomain.ProcessExit += (s, e) =>
-            {
-                try { Settings?.Save(); } catch { }
-                JobObjectManager.KillAllToolProcesses();
-                TempCleanupService.PurgeActiveTempDirectories();
-            };
-
-            // Single Instance Check
+            // Single Instance Check (do NOT touch settings, JobObject or temp dirs before confirming primary instance)
             bool isFirstInstance = false;
             try
             {
@@ -275,6 +267,17 @@ namespace StormSwitchBox
                 Environment.Exit(0);
                 return;
             }
+
+            JobObjectManager.InitializeJobForCurrentProcess();
+            AppDomain.CurrentDomain.ProcessExit += (s, e) =>
+            {
+                if (Settings?.IsLoaded == true)
+                {
+                    try { Settings.Save(); } catch { }
+                }
+                JobObjectManager.KillAllToolProcesses();
+                TempCleanupService.PurgeActiveTempDirectories();
+            };
 
             Services.TempCleanupService.PurgeStaleTempDirectories();
 

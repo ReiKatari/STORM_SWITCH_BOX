@@ -30,11 +30,15 @@ namespace StormSwitchBox.Services
         }
 
         private static readonly string SettingsPath = GetSettingsFilePath();
+        private static readonly string SettingsBackupPath = SettingsPath + ".good.bak";
         private static readonly string LegacySettingsPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "ssb.settings");
         private static readonly object _saveLock = new object();
         private static readonly JsonSerializerOptions _saveJsonOptions = new JsonSerializerOptions { WriteIndented = true };
         private static SettingsService? _instance;
         private static AppSettings _sharedCurrent = CreateDefaultSettings();
+        private static volatile bool _isLoaded = false;
+
+        public bool IsLoaded => _isLoaded;
 
         public static SettingsService Instance => _instance ?? CreateCanonicalInstance();
 
@@ -108,85 +112,125 @@ namespace StormSwitchBox.Services
             }
         }
 
+        private static async Task<AppSettings?> TryReadSettingsFileAsync(string path)
+        {
+            if (!File.Exists(path)) return null;
+            var json = await File.ReadAllTextAsync(path).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            return JsonSerializer.Deserialize<AppSettings>(json);
+        }
+
         public async Task LoadAsync()
         {
-            if (File.Exists(SettingsPath))
+            AppSettings? loaded = null;
+            bool recoveredFromBackup = false;
+
+            if (File.Exists(SettingsPath) || File.Exists(SettingsBackupPath))
             {
-                try
-                {
-                    var json = await File.ReadAllTextAsync(SettingsPath).ConfigureAwait(false);
-                    var settings = JsonSerializer.Deserialize<AppSettings>(json);
-                    if (settings != null)
-                    {
-                        bool isDirty = false;
-                        if (settings.AppVersion != App.AppVersionString)
-                        {
-                            settings.AppVersion = App.AppVersionString;
-                            isDirty = true;
-                        }
-
-                        // Расшифровываем DPAPI-секреты и помечаем старые открытые строки для перезаписи в зашифрованном виде
-                        settings.RuTrackerCookie = UnprotectSecret(settings.RuTrackerCookie, out bool cookiePlain);
-                        settings.RuTrackerCfClearance = UnprotectSecret(settings.RuTrackerCfClearance, out bool cfPlain);
-                        if (cookiePlain || cfPlain)
-                        {
-                            isDirty = true;
-                        }
-
-                        if (settings.EmulatorDirectories == null)
-                        {
-                            settings.EmulatorDirectories = new List<string>();
-                            isDirty = true;
-                        }
-                        if (string.IsNullOrWhiteSpace(settings.Language) ||
-                            settings.Language.Equals("system", StringComparison.OrdinalIgnoreCase) ||
-                            settings.Language.Equals("auto", StringComparison.OrdinalIgnoreCase))
-                        {
-                            settings.Language = AppSettings.GetDefaultOsLanguage();
-                            isDirty = true;
-                        }
-                        else
-                        {
-                            var normalized = AppSettings.NormalizeLanguageCode(settings.Language);
-                            if (normalized != settings.Language)
-                            {
-                                settings.Language = normalized;
-                                isDirty = true;
-                            }
-                        }
-
-                        // Миграция / защита уровня сжатия Switch 2: по умолчанию 18
-                        if (!settings.Switch2CompressionLevelInitialized || settings.Switch2CompressionLevel <= 1)
-                        {
-                            settings.Switch2CompressionLevel = 18;
-                            settings.Switch2CompressionLevelInitialized = true;
-                            isDirty = true;
-                        }
-
-                        // Миграция формата по умолчанию для Switch 1 и Switch 2 на NSZ
-                        if (!settings.SwitchDefaultNszInitialized)
-                        {
-                            settings.SelectedFormatIndex = 1; // NSZ
-                            settings.Switch2DefaultFormat = "NSZ";
-                            settings.Switch2SelectedFormatIndex = 0; // NSZ
-                            settings.WatchFolderFormatSwitch = 1; // NSZ
-                            settings.SwitchDefaultNszInitialized = true;
-                            isDirty = true;
-                        }
-                        
-                        Current = settings;
-                        if (isDirty) await SaveAsync().ConfigureAwait(false);
-                    }
-                }
-                catch (Exception ex)
+                if (File.Exists(SettingsPath))
                 {
                     try
                     {
-                        File.Copy(SettingsPath, SettingsPath + ".bak", overwrite: true);
+                        loaded = await TryReadSettingsFileAsync(SettingsPath).ConfigureAwait(false);
                     }
-                    catch { }
-                    App.Logger?.Log($"[SettingsService] Ошибка чтения файла настроек (создана резервная копия .bak): {ex.Message}", LogLevel.Warning);
+                    catch (Exception ex)
+                    {
+                        App.Logger?.Log($"[SettingsService] Ошибка чтения файла настроек: {ex.Message}", LogLevel.Warning);
+                    }
+
+                    if (loaded == null)
+                    {
+                        try
+                        {
+                            File.Copy(SettingsPath, SettingsPath + ".corrupt.bak", overwrite: true);
+                        }
+                        catch { }
+                    }
                 }
+
+                if (loaded == null && File.Exists(SettingsBackupPath))
+                {
+                    try
+                    {
+                        loaded = await TryReadSettingsFileAsync(SettingsBackupPath).ConfigureAwait(false);
+                        if (loaded != null)
+                        {
+                            recoveredFromBackup = true;
+                            App.Logger?.Log("[SettingsService] Настройки восстановлены из резервной копии .good.bak", LogLevel.Warning);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        App.Logger?.Log($"[SettingsService] Ошибка чтения резервной копии .good.bak: {ex.Message}", LogLevel.Warning);
+                    }
+                }
+
+                if (loaded != null)
+                {
+                    bool isDirty = recoveredFromBackup;
+                    if (loaded.AppVersion != App.AppVersionString)
+                    {
+                        loaded.AppVersion = App.AppVersionString;
+                        isDirty = true;
+                    }
+
+                    // Расшифровываем DPAPI-секреты и помечаем старые открытые строки для перезаписи в зашифрованном виде
+                    loaded.RuTrackerCookie = UnprotectSecret(loaded.RuTrackerCookie, out bool cookiePlain);
+                    loaded.RuTrackerCfClearance = UnprotectSecret(loaded.RuTrackerCfClearance, out bool cfPlain);
+                    if (cookiePlain || cfPlain)
+                    {
+                        isDirty = true;
+                    }
+
+                    if (loaded.EmulatorDirectories == null)
+                    {
+                        loaded.EmulatorDirectories = new List<string>();
+                        isDirty = true;
+                    }
+                    if (string.IsNullOrWhiteSpace(loaded.Language) ||
+                        loaded.Language.Equals("system", StringComparison.OrdinalIgnoreCase) ||
+                        loaded.Language.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                    {
+                        loaded.Language = AppSettings.GetDefaultOsLanguage();
+                        isDirty = true;
+                    }
+                    else
+                    {
+                        var normalized = AppSettings.NormalizeLanguageCode(loaded.Language);
+                        if (normalized != loaded.Language)
+                        {
+                            loaded.Language = normalized;
+                            isDirty = true;
+                        }
+                    }
+
+                    // Миграция / защита уровня сжатия Switch 2: по умолчанию 18
+                    if (!loaded.Switch2CompressionLevelInitialized || loaded.Switch2CompressionLevel <= 1)
+                    {
+                        loaded.Switch2CompressionLevel = 18;
+                        loaded.Switch2CompressionLevelInitialized = true;
+                        isDirty = true;
+                    }
+
+                    // Миграция формата по умолчанию для Switch 1 и Switch 2 на NSZ
+                    if (!loaded.SwitchDefaultNszInitialized)
+                    {
+                        loaded.SelectedFormatIndex = 1; // NSZ
+                        loaded.Switch2DefaultFormat = "NSZ";
+                        loaded.Switch2SelectedFormatIndex = 0; // NSZ
+                        loaded.WatchFolderFormatSwitch = 1; // NSZ
+                        loaded.SwitchDefaultNszInitialized = true;
+                        isDirty = true;
+                    }
+
+                    Current = loaded;
+                    _isLoaded = true;
+                    if (isDirty) await SaveAsync().ConfigureAwait(false);
+                    return;
+                }
+
+                _isLoaded = true;
+                return;
             }
             else if (File.Exists(LegacySettingsPath))
             {
@@ -198,6 +242,8 @@ namespace StormSwitchBox.Services
                 {
                     Current.Language = AppSettings.GetDefaultOsLanguage();
                 }
+                _isLoaded = true;
+                return;
             }
             else
             {
@@ -207,6 +253,7 @@ namespace StormSwitchBox.Services
                 {
                     Current.Language = AppSettings.GetDefaultOsLanguage();
                 }
+                _isLoaded = true;
             }
         }
 
@@ -214,6 +261,11 @@ namespace StormSwitchBox.Services
         {
             lock (_saveLock)
             {
+                if (!_isLoaded && File.Exists(SettingsPath))
+                {
+                    return;
+                }
+
                 try
                 {
                     var node = JsonSerializer.SerializeToNode(Current, _saveJsonOptions) as JsonObject;
@@ -230,6 +282,7 @@ namespace StormSwitchBox.Services
                     }
 
                     SafeFileOperations.WriteAllTextAtomic(SettingsPath, json, flushToDisk: true);
+                    try { SafeFileOperations.WriteAllTextAtomic(SettingsBackupPath, json, flushToDisk: false); } catch { }
                 }
                 catch { }
             }

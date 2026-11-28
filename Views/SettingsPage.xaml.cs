@@ -236,6 +236,7 @@ namespace StormSwitchBox.Views
 
         private async void BuildStrategyCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 if (BuildStrategyCombo.SelectedItem is ComboBoxItem item && int.TryParse(item.Tag?.ToString(), out int mode))
@@ -252,6 +253,7 @@ namespace StormSwitchBox.Views
 
         private async void RsvCapCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 if (RsvCapCombo.SelectedItem is ComboBoxItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int val))
@@ -270,6 +272,7 @@ namespace StormSwitchBox.Views
 
         private async void WatchFolderActionComboSwitch_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 if (WatchFolderActionComboSwitch.SelectedItem is ComboBoxItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int val))
@@ -287,6 +290,7 @@ namespace StormSwitchBox.Views
 
         private async void WatchFolderFormatComboSwitch_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 if (WatchFolderFormatComboSwitch.SelectedItem is ComboBoxItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int val))
@@ -304,6 +308,7 @@ namespace StormSwitchBox.Views
 
         private async void WatchFolderSwitchToggle_Toggled(object sender, RoutedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 await App.Settings.SaveAsync();
@@ -551,6 +556,7 @@ namespace StormSwitchBox.Views
 
         private async void WatchFolderActionCombo3ds_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 if (WatchFolderActionCombo3ds.SelectedItem is ComboBoxItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int val))
@@ -568,6 +574,7 @@ namespace StormSwitchBox.Views
 
         private async void WatchFolderFormatCombo3ds_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 if (WatchFolderFormatCombo3ds.SelectedItem is ComboBoxItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int val))
@@ -585,6 +592,7 @@ namespace StormSwitchBox.Views
 
         private async void WatchFolder3dsToggle_Toggled(object sender, RoutedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 await App.Settings.SaveAsync();
@@ -777,6 +785,7 @@ namespace StormSwitchBox.Views
 
         private async void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 if (ThemeCombo.SelectedItem is ComboBoxItem item && item.Tag is string tagStr)
@@ -794,6 +803,7 @@ namespace StormSwitchBox.Views
 
         private async void AccentColorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 if (AccentColorCombo.SelectedItem is ComboBoxItem item && item.Tag is string tagStr)
@@ -1123,6 +1133,7 @@ namespace StormSwitchBox.Views
         private void SelectTab(int index)
         {
             App.Settings.Current.SelectedSettingsTab = index;
+            SettingsScrollViewer?.ChangeView(null, 0, null, true);
 
             GeneralSettingsPanel.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
             SwitchSettingsPanel.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -1173,6 +1184,7 @@ namespace StormSwitchBox.Views
 
         private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             if (LanguageCombo.SelectedItem is ComboBoxItem item && item.Tag is string langCode)
             {
                 if (App.Settings.Current.Language != langCode)
@@ -1435,6 +1447,7 @@ namespace StormSwitchBox.Views
 
         private async void Format3dsCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 if (Format3dsCombo?.SelectedItem is ComboBoxItem item && item.Tag is string tagStr)
@@ -1459,6 +1472,7 @@ namespace StormSwitchBox.Views
 
         private async void Toggle3ds_Changed(object sender, RoutedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 await App.Settings.SaveAsync();
@@ -2295,6 +2309,7 @@ namespace StormSwitchBox.Views
 
         private async void CompressionCombo_Changed(object sender, SelectionChangedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 if (sender is ComboBox cb && cb.SelectedItem is ComboBoxItem item)
@@ -2401,6 +2416,7 @@ namespace StormSwitchBox.Views
 
         private async void Setting_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 await App.Settings.SaveAsync();
@@ -2415,6 +2431,7 @@ namespace StormSwitchBox.Views
 
         private async void Toggle_Changed(object sender, RoutedEventArgs e)
         {
+            if (!_isSettingsPageLoaded) return;
             try
             {
                 await App.Settings.SaveAsync();

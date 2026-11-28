@@ -4,42 +4,49 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Background="Transparent">
 
-    <ScrollViewer Padding="24">
-        <StackPanel Spacing="24" HorizontalAlignment="Stretch" MaxWidth="1000">
-            
-            <TextBlock x:Name="PageTitleText" Text="Параметры" Style="{StaticResource TitleTextBlockStyle}" FontWeight="SemiBold" />
+    <Grid RowDefinitions="Auto,*">
+        <Border Grid.Row="0" Padding="24,20,24,16"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1">
+            <StackPanel Spacing="14" MaxWidth="1000" HorizontalAlignment="Stretch">
+                <TextBlock x:Name="PageTitleText" Text="Параметры" Style="{StaticResource TitleTextBlockStyle}" FontWeight="SemiBold" />
 
             <!-- ПЕРЕКЛЮЧАТЕЛЬ РАЗДЕЛОВ ПАРАМЕТРОВ (Общие / Switch / 3DS) -->
-            <StackPanel Orientation="Horizontal" Spacing="10">
-                <Button x:Name="GeneralTabButton" Click="GeneralTabButton_Click" Padding="18,10" CornerRadius="8"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource SystemAccentColor}" BorderThickness="2">
-                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <FontIcon x:Name="GeneralTabIcon" Glyph="&#xE713;" Foreground="{ThemeResource SystemAccentColor}" FontSize="16"/>
-                        <TextBlock x:Name="GeneralTabText" Text="Общие" FontWeight="Bold" FontSize="14"/>
-                    </StackPanel>
-                </Button>
-                <Button x:Name="SwitchTabButton" Click="SwitchTabButton_Click" Padding="18,10" CornerRadius="8"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <FontIcon x:Name="SwitchTabIcon" Glyph="&#xE7FC;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="16"/>
-                        <TextBlock x:Name="SwitchTabText" Text="Nintendo Switch" FontWeight="Bold" FontSize="14"/>
-                    </StackPanel>
-                </Button>
-                <Button x:Name="Switch2TabButton" Click="Switch2TabButton_Click" Padding="18,10" CornerRadius="8"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <FontIcon x:Name="Switch2TabIcon" Glyph="&#xE7FC;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="16"/>
-                        <TextBlock x:Name="Switch2TabText" Text="Nintendo Switch 2" FontWeight="Bold" FontSize="14"/>
-                    </StackPanel>
-                </Button>
-                <Button x:Name="ThreeDsTabButton" Click="ThreeDsTabButton_Click" Padding="18,10" CornerRadius="8"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <FontIcon x:Name="ThreeDsTabIcon" Glyph="&#xE7FC;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="16"/>
-                        <TextBlock x:Name="ThreeDsTabText" Text="Nintendo 3DS" FontWeight="Bold" FontSize="14"/>
-                    </StackPanel>
-                </Button>
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Button x:Name="GeneralTabButton" Click="GeneralTabButton_Click" Padding="18,10" CornerRadius="8"
+                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource SystemAccentColor}" BorderThickness="2">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <FontIcon x:Name="GeneralTabIcon" Glyph="&#xE713;" Foreground="{ThemeResource SystemAccentColor}" FontSize="16"/>
+                                        <TextBlock x:Name="GeneralTabText" Text="Общие" FontWeight="Bold" FontSize="14"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="SwitchTabButton" Click="SwitchTabButton_Click" Padding="18,10" CornerRadius="8"
+                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <FontIcon x:Name="SwitchTabIcon" Glyph="&#xE7FC;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="16"/>
+                                        <TextBlock x:Name="SwitchTabText" Text="Nintendo Switch" FontWeight="Bold" FontSize="14"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="Switch2TabButton" Click="Switch2TabButton_Click" Padding="18,10" CornerRadius="8"
+                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <FontIcon x:Name="Switch2TabIcon" Glyph="&#xE7FC;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="16"/>
+                                        <TextBlock x:Name="Switch2TabText" Text="Nintendo Switch 2" FontWeight="Bold" FontSize="14"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ThreeDsTabButton" Click="ThreeDsTabButton_Click" Padding="18,10" CornerRadius="8"
+                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <FontIcon x:Name="ThreeDsTabIcon" Glyph="&#xE7FC;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="16"/>
+                                        <TextBlock x:Name="ThreeDsTabText" Text="Nintendo 3DS" FontWeight="Bold" FontSize="14"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
             </StackPanel>
+        </Border>
+
+        <ScrollViewer x:Name="SettingsScrollViewer" Grid.Row="1" Padding="24,20,24,24">
+            <StackPanel Spacing="24" HorizontalAlignment="Stretch" MaxWidth="1000">
 
             <!-- ========================================== -->
             <!-- 1. ВКЛАДКА: ОБЩИЕ НАСТРОЙКИ                -->
@@ -53,12 +60,12 @@
                         <TextBlock x:Name="LangHeaderTxt" Text="Язык интерфейса" FontWeight="SemiBold" FontSize="15" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
                     </StackPanel>
                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
-                        <Grid>
-                            <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                <TextBlock x:Name="LangTitleTxt" Text="Язык интерфейса" FontWeight="Medium"/>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock x:Name="LangTitleTxt" Text="Язык интерфейса" FontWeight="Medium" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="LangDescTxt" Text="Выберите основной язык приложения (применяется мгновенно)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <ComboBox x:Name="LanguageCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="LanguageCombo_SelectionChanged" VerticalAlignment="Center">
+                            <ComboBox Grid.Column="1" x:Name="LanguageCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="LanguageCombo_SelectionChanged" VerticalAlignment="Center">
                                 <ComboBoxItem Content="Русский" Tag="ru"/>
                                 <ComboBoxItem Content="English" Tag="en"/>
                                 <ComboBoxItem Content="Deutsch" Tag="de"/>
@@ -85,12 +92,12 @@
                         <StackPanel Spacing="16">
 
                             <!-- Visual Theme -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="ThemeTitleTxt" Text="Тема оформления интерфейса" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ThemeTitleTxt" Text="Тема оформления интерфейса" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="ThemeDescTxt" Text="Выбор общей стилистической темы оформления приложения" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ComboBox x:Name="ThemeCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="ThemeCombo_SelectionChanged" VerticalAlignment="Center">
+                                <ComboBox Grid.Column="1" x:Name="ThemeCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="ThemeCombo_SelectionChanged" VerticalAlignment="Center">
                                     <ComboBoxItem Content="🌌 STORM MIDNIGHT" Tag="STORM MIDNIGHT"/>
                                     <ComboBoxItem Content="🔷 STORM DARK" Tag="STORM DARK"/>
                                     <ComboBoxItem Content="🖤 STORM NIGHT" Tag="STORM NIGHT"/>
@@ -105,12 +112,12 @@
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Accent Color theme -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="AccentTitleTxt" Text="Цветовой акцент интерфейса" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="AccentTitleTxt" Text="Цветовой акцент интерфейса" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="AccentDescTxt" Text="Выбор главного акцентного цвета элементов приложения" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ComboBox x:Name="AccentColorCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="AccentColorCombo_SelectionChanged" VerticalAlignment="Center">
+                                <ComboBox Grid.Column="1" x:Name="AccentColorCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="AccentColorCombo_SelectionChanged" VerticalAlignment="Center">
                                     <ComboBoxItem Content="Системный (Default)" Tag="Default"/>
                                     <ComboBoxItem Content="Электрический Синий" Tag="#0078D4"/>
                                     <ComboBoxItem Content="Изумрудный Зеленый" Tag="#107C41"/>
@@ -123,12 +130,12 @@
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Sound notifications -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="SoundTitleTxt" Text="Звуковые уведомления" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="SoundTitleTxt" Text="Звуковые уведомления" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="SoundDescTxt" Text="Воспроизводить звуковой сигнал по окончании выполнения очереди задач" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="SoundToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.EnableSoundNotifications, Mode=TwoWay}" Toggled="Toggle_Changed"/>
+                                <ToggleSwitch Grid.Column="1" x:Name="SoundToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.EnableSoundNotifications, Mode=TwoWay}" Toggled="Toggle_Changed"/>
                             </Grid>
 
                         </StackPanel>
@@ -144,24 +151,24 @@
                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
                         <StackPanel Spacing="16">
                             <!-- Комплексные имена -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="ComplexTitleTxt" Text="Комплексное выходное имя файла по папкам" FontWeight="Medium" VerticalAlignment="Center"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ComplexTitleTxt" Text="Комплексное выходное имя файла по папкам" FontWeight="Medium" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="ComplexDescTxt" Text="Создает удобные вложенные папки формата [Название Игры]/[Формат] с TitleID и версией в названии" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="ComplexFoldersToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.ComplexFolders, Mode=TwoWay}" Toggled="Toggle_Changed"
+                                <ToggleSwitch Grid.Column="1" x:Name="ComplexFoldersToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.ComplexFolders, Mode=TwoWay}" Toggled="Toggle_Changed"
                                               ToolTipService.ToolTip="Автоматически раскладывает готовые файлы по папкам и добавляет [TitleID] [vVersion] в имя файла."/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Удалять исходники после успеха -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="DeleteSrcTitleTxt" Text="Удалять исходные файлы после успешной обработки" FontWeight="Medium" VerticalAlignment="Center"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DeleteSrcTitleTxt" Text="Удалять исходные файлы после успешной обработки" FontWeight="Medium" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="DeleteSrcDescTxt" Text="Автоматически удаляет оригинальный входной файл после успешной конвертации или сборки" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="DeleteSourceToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.DeleteSourceOnSuccess, Mode=TwoWay}" Toggled="Toggle_Changed"
+                                <ToggleSwitch Grid.Column="1" x:Name="DeleteSourceToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.DeleteSourceOnSuccess, Mode=TwoWay}" Toggled="Toggle_Changed"
                                               ToolTipService.ToolTip="Экономит место на диске, удаляя исходники только после 100% безошибочного завершения."/>
                             </Grid>
 
@@ -176,7 +183,7 @@
                                               Click="AutoDownloadCoversCheckBox_Click"
                                               FontWeight="Medium"/>
                                     <TextBlock x:Name="AutoDownloadCoversDescTxt"
-                                               Text="По умолчанию отключено для экономии места на диске (полный кэш обложек 19 консолей может занимать до 12–14 ГБ в AppData\Local\StormSwitchBox\covers)."
+                                               Text="По умолчанию отключено для экономии места на диске (полный кэш обложек 19 консолей может занимать до 12-14 ГБ в AppData\Local\StormSwitchBox\covers)."
                                                FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="CoversCacheSizeTxt"
                                                Text="Размер локального кэша обложек: проверка..."
@@ -201,7 +208,7 @@
                         <StackPanel Spacing="14">
                             <StackPanel Spacing="2">
                                 <TextBlock x:Name="EmulatorPathTitleTxt" Text="Путь к папке эмулятора" FontWeight="Medium"/>
-                                <TextBlock x:Name="EmulatorPathDescTxt" Text="Укажите одну или несколько папок эмуляторов (STORM SWITCH, Yuzu, Ryujinx, Suyu и др.) для автоматической синхронизации данных Homebrew (SDMC). Поддерживается Drag and Drop, выбор через диалог и ввод нескольких путей. Если указаны — программа использует только их, игнорируя остальные диски." FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="EmulatorPathDescTxt" Text="Укажите одну или несколько папок эмуляторов (STORM SWITCH, Yuzu, Ryujinx, Suyu и др.) для автоматической синхронизации данных Homebrew (SDMC). Поддерживается Drag and Drop, выбор через диалог и ввод нескольких путей. Если указаны - программа использует только их, игнорируя остальные диски." FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
 
                             <!-- Drag & Drop DropZone for Emulator Folders -->
@@ -267,12 +274,12 @@
                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
                         <StackPanel Spacing="16">
                             <!-- Уровень сжатия -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="CompTitleTxt" Text="Уровень сжатия Zstandard (NSZ / XCZ)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="CompTitleTxt" Text="Уровень сжатия Zstandard (NSZ / XCZ)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="CompDescTxt" Text="Выбор уровня сжатия алгоритма Zstd (от Быстрого 3 до Ультра 22)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ComboBox x:Name="CompressionCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="CompressionCombo_Changed" VerticalAlignment="Center">
+                                <ComboBox Grid.Column="1" x:Name="CompressionCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="CompressionCombo_Changed" VerticalAlignment="Center">
                                     <ComboBoxItem Content="Быстрое (уровень 3)" Tag="3"/>
                                     <ComboBoxItem Content="Баланс (уровень 10)" Tag="10"/>
                                     <ComboBoxItem Content="Стандарт (уровень 18)" Tag="18"/>
@@ -283,34 +290,34 @@
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Одновременные задачи -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="TasksTitleTxt" Text="Максимум одновременных задач" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="TasksTitleTxt" Text="Максимум одновременных задач" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="TasksDescTxt" Text="Количество задач, выполняемых одновременно в фоновой очереди (от 1 до 8)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <NumberBox HorizontalAlignment="Right" Width="220" Value="{x:Bind Settings.ConcurrentTasks, Mode=TwoWay}" Minimum="1" Maximum="8" SpinButtonPlacementMode="Inline" ValueChanged="Setting_ValueChanged" VerticalAlignment="Center"/>
+                                <NumberBox Grid.Column="1" HorizontalAlignment="Right" Width="220" Value="{x:Bind Settings.ConcurrentTasks, Mode=TwoWay}" Minimum="1" Maximum="8" SpinButtonPlacementMode="Inline" ValueChanged="Setting_ValueChanged" VerticalAlignment="Center"/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Многопоточность -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="ThreadsTitleTxt" Text="Многопоточность (Используемые ядра)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ThreadsTitleTxt" Text="Многопоточность (Используемые ядра)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="ThreadsDescTxt" Text="Максимальное количество ядер ЦП, выделяемых для ZstdSharp-сжатия" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <NumberBox HorizontalAlignment="Right" Width="220" Value="{x:Bind Settings.UsedCores, Mode=TwoWay}" Minimum="1" Maximum="{x:Bind MaxCores, Mode=OneTime}" SpinButtonPlacementMode="Inline" ValueChanged="Setting_ValueChanged" VerticalAlignment="Center"/>
+                                <NumberBox Grid.Column="1" HorizontalAlignment="Right" Width="220" Value="{x:Bind Settings.UsedCores, Mode=TwoWay}" Minimum="1" Maximum="{x:Bind MaxCores, Mode=OneTime}" SpinButtonPlacementMode="Inline" ValueChanged="Setting_ValueChanged" VerticalAlignment="Center"/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Лимит скорости скачивания RuTracker -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="RtSpeedLimitTitleTxt" Text="Лимит скорости скачивания RuTracker" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="RtSpeedLimitTitleTxt" Text="Лимит скорости скачивания RuTracker" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="RtSpeedLimitDescTxt" Text="Режим Авто оставляет резерв канала (по умолчанию 2 МБ/с) для стабильной работы браузера и системы" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <ComboBox x:Name="RtSpeedLimitModeCombo" Width="220" SelectionChanged="RtSpeedLimitModeCombo_Changed" VerticalAlignment="Center">
                                         <ComboBoxItem Content="Авто (макс - 2 МБ/с)" Tag="AutoHeadroom"/>
                                         <ComboBoxItem Content="Пользовательский (МБ/с)" Tag="Custom"/>
@@ -445,12 +452,12 @@
                         <StackPanel Spacing="16">
 
                             <!-- KeyGen downgrade -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="KeyGenTitleTxt" Text="Понижение версии ключей (KeyGen)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="KeyGenTitleTxt" Text="Понижение версии ключей (KeyGen)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="KeyGenDescTxt" Text="Маскирует требования к прошивке (0-30), позволяя запускать новые игры на старых FW" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <NumberBox HorizontalAlignment="Right" Width="220" Value="{x:Bind Settings.KeyGeneration, Mode=TwoWay}" Minimum="0" Maximum="30" SpinButtonPlacementMode="Inline" ValueChanged="Setting_ValueChanged" VerticalAlignment="Center"/>
+                                <NumberBox Grid.Column="1" HorizontalAlignment="Right" Width="220" Value="{x:Bind Settings.KeyGeneration, Mode=TwoWay}" Minimum="0" Maximum="30" SpinButtonPlacementMode="Inline" ValueChanged="Setting_ValueChanged" VerticalAlignment="Center"/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
@@ -470,12 +477,12 @@
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- RSV Cap Downgrade -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="RsvTitleTxt" Text="Понижение системных требований (RSV Cap Downgrade)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="RsvTitleTxt" Text="Понижение системных требований (RSV Cap Downgrade)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="RsvDescTxt" Text="Ограничивает проверку версии системного ПО консоли в метаданных CNMT" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ComboBox x:Name="RsvCapCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="RsvCapCombo_SelectionChanged" VerticalAlignment="Center">
+                                <ComboBox Grid.Column="1" x:Name="RsvCapCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="RsvCapCombo_SelectionChanged" VerticalAlignment="Center">
                                     <ComboBoxItem Content="FW 23.0 (1509949440)" Tag="1509949440"/>
                                     <ComboBoxItem Content="FW 22.0 (1442840576)" Tag="1442840576"/>
                                     <ComboBoxItem Content="FW 21.0 (1375731712)" Tag="1375731712"/>
@@ -493,82 +500,82 @@
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Remove Titlerights -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="TitlerightsTitleTxt" Text="Удалить Titlerights (Ticketless NSP)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="TitlerightsTitleTxt" Text="Удалить Titlerights (Ticketless NSP)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="TitlerightsDescTxt" Text="Конвертирует ticket-зависимые NSP в стандартный крипто-формат без тикетов (--C_clean_ND)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="RemoveTitlerightsToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.RemoveTitlerights, Mode=TwoWay}" Toggled="Toggle_Changed" 
+                                <ToggleSwitch Grid.Column="1" x:Name="RemoveTitlerightsToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.RemoveTitlerights, Mode=TwoWay}" Toggled="Toggle_Changed" 
                                               ToolTipService.ToolTip="Игры установятся на любом CFW без привязки к тикетам. Работает через NSC_Builder (--C_clean_ND)."/>
                             </Grid>
 
                             <!-- Split FAT32 -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="Fat32TitleTxt" Text="Разделять файлы для FAT32 (> 4 GB)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="Fat32TitleTxt" Text="Разделять файлы для FAT32 (> 4 GB)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="Fat32DescTxt" Text="Автоматически разбивает готовые файлы > 4 ГБ на чанки (.xc0/.xc1 или .00/.01) для FAT32 SD-карт" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="SplitFat32Toggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.SplitFat32, Mode=TwoWay}" Toggled="Toggle_Changed" 
+                                <ToggleSwitch Grid.Column="1" x:Name="SplitFat32Toggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.SplitFat32, Mode=TwoWay}" Toggled="Toggle_Changed" 
                                               ToolTipService.ToolTip="Разбивает выходные файлы >4GB на части для совместимости со старыми FAT32 флешками."/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Удаление мусорных Delta NCA (Delta Cleaner) -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="DeltaTitleTxt" Text="Удалять Delta NCA из обновлений" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DeltaTitleTxt" Text="Удалять Delta NCA из обновлений" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="DeltaDescTxt" Text="Удаляет избыточные дельта-патчи из Update-файлов для экономии до 30% места (-ND true)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="RemoveDeltaNcaToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.RemoveDeltaNca, Mode=TwoWay}" Toggled="Toggle_Changed" 
+                                <ToggleSwitch Grid.Column="1" x:Name="RemoveDeltaNcaToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.RemoveDeltaNca, Mode=TwoWay}" Toggled="Toggle_Changed" 
                                               ToolTipService.ToolTip="Удаляет мусорные Delta NCA из файлов обновлений, кардинально снижая вес без потери данных."/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Оптимизация ассетов модов (Oxipng и очистка мусора) -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="ModOptimizerTitleTxt" Text="Оптимизация ассетов модов (Oxipng и очистка мусора)" FontWeight="Medium"/>
-                                    <TextBlock x:Name="ModOptimizerDescTxt" Text="Удаляет временные и системные файлы (.bak, .tmp, Thumbs.db, .DS_Store) и сжимает PNG без потерь через Oxipng (экономия 20–40% веса)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ModOptimizerTitleTxt" Text="Оптимизация ассетов модов (Oxipng и очистка мусора)" FontWeight="Medium" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="ModOptimizerDescTxt" Text="Удаляет временные и системные файлы (.bak, .tmp, Thumbs.db, .DS_Store) и сжимает PNG без потерь через Oxipng (экономия 20-40% веса)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="OptimizeModAssetsToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.OptimizeModAssets, Mode=TwoWay}" Toggled="Toggle_Changed" 
+                                <ToggleSwitch Grid.Column="1" x:Name="OptimizeModAssetsToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.OptimizeModAssets, Mode=TwoWay}" Toggled="Toggle_Changed" 
                                               ToolTipService.ToolTip="Автоматическая очистка мусора из модов и сжатие текстур PNG без потери качества."/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Block NSZ Compression -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="SolidCompressTitleTxt" Text="Сжатие через внешний движок nsz.exe (--block, 1 МБ)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="SolidCompressTitleTxt" Text="Сжатие через внешний движок nsz.exe (--block, 1 МБ)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="SolidCompressDescTxt" Text="Использовать официальный компрессор nsz.exe с независимыми блоками по 1 МБ (NCZBLOCK) вместо встроенного движка" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="SolidCompressToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.SolidCompression, Mode=TwoWay}" Toggled="Toggle_Changed" 
+                                <ToggleSwitch Grid.Column="1" x:Name="SolidCompressToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.SolidCompression, Mode=TwoWay}" Toggled="Toggle_Changed" 
                                               ToolTipService.ToolTip="Оба компрессора (встроенный и внешний) всегда сжимают методом Block с блоками 1 МБ для прямого запуска в эмуляторах без распаковки на диск."/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Auto-Inject 60 FPS Patches -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="Patches60FpsTitleTxt" Text="Авто-инъекция патчей 60 FPS и твиков графики" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="Patches60FpsTitleTxt" Text="Авто-инъекция патчей 60 FPS и твиков графики" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="Patches60FpsDescTxt" Text="Автоматически внедряет актуальные IPS патчи 60 кадров/сек и исправления графики при пересборке" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="Patches60FpsToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.AutoInject60FpsPatches, Mode=TwoWay}" Toggled="Toggle_Changed" 
+                                <ToggleSwitch Grid.Column="1" x:Name="Patches60FpsToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.AutoInject60FpsPatches, Mode=TwoWay}" Toggled="Toggle_Changed" 
                                               ToolTipService.ToolTip="Вшивает проверенные сообществом твики графики и 60 FPS прямо в модуль ExeFS main."/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- DLC Completeness Check -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock x:Name="DlcCheckerTitleTxt" Text="Инспектор полноты дополнений (DLC Completeness)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DlcCheckerTitleTxt" Text="Инспектор полноты дополнений (DLC Completeness)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="DlcCheckerDescTxt" Text="Сверяет состав дополнений с глобальной базой TitleDB и сообщает о недостающих DLC в логе задачи" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch x:Name="DlcCheckerToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.EnableDlcCompletenessCheck, Mode=TwoWay}" Toggled="Toggle_Changed" 
+                                <ToggleSwitch Grid.Column="1" x:Name="DlcCheckerToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.EnableDlcCompletenessCheck, Mode=TwoWay}" Toggled="Toggle_Changed" 
                                               ToolTipService.ToolTip="Анализирует собранные дополнения и выводит список недостающих DLC из базы TitleDB."/>
                             </Grid>
 
@@ -576,12 +583,12 @@
 
                             <!-- Language Trimming -->
                             <StackPanel Spacing="12">
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock x:Name="LangTrimTitleTxt" Text="Удалять неиспользуемые языки из RomFS" FontWeight="Medium"/>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="LangTrimTitleTxt" Text="Удалять неиспользуемые языки из RomFS" FontWeight="Medium" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="LangTrimDescTxt" Text="Работает при конвертации NSP/NSZ → XCI/XCZ и при HardPatch (пересборка Base+Update)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="TrimXciToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.TrimXci, Mode=TwoWay}" Toggled="Toggle_Changed" ToolTipService.ToolTip="Удаляет неиспользуемые языковые данные из RomFS при конвертации или пересборке. Уменьшает размер файла."/>
+                                    <ToggleSwitch Grid.Column="1" x:Name="TrimXciToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.TrimXci, Mode=TwoWay}" Toggled="Toggle_Changed" ToolTipService.ToolTip="Удаляет неиспользуемые языковые данные из RomFS при конвертации или пересборке. Уменьшает размер файла."/>
                                 </Grid>
                                 
                                 <!-- Выбор языков -->
@@ -604,12 +611,12 @@
 
                             <!-- Автоматическая «Умная» папка (Switch Watch Folder) -->
                             <StackPanel Spacing="12">
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock x:Name="SwitchWatchTitleTxt" Text="«Умная» папка Nintendo Switch" FontWeight="Medium"/>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="SwitchWatchTitleTxt" Text="«Умная» папка Nintendo Switch" FontWeight="Medium" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="SwitchWatchDescTxt" Text="Автоматически обнаруживает файлы Switch (.nsp, .nsz, .xci, .xcz, архивы .zip, .rar, .7z) и отправляет в задачи" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="WatchFolderSwitchToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.EnableWatchFolderSwitch, Mode=TwoWay}" Toggled="WatchFolderSwitchToggle_Toggled" VerticalAlignment="Center"/>
+                                    <ToggleSwitch Grid.Column="1" x:Name="WatchFolderSwitchToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.EnableWatchFolderSwitch, Mode=TwoWay}" Toggled="WatchFolderSwitchToggle_Toggled" VerticalAlignment="Center"/>
                                 </Grid>
 
                                 <StackPanel Visibility="{x:Bind WatchFolderSwitchToggle.IsOn, Mode=OneWay}" Spacing="12" Margin="0,4,0,0">
@@ -695,7 +702,7 @@
                                 </Grid.RowDefinitions>
                                 <StackPanel Grid.Row="0" Margin="0,0,0,8" Spacing="2">
                                     <TextBlock x:Name="SdmcArchiveFolderTitleTxt" Text="Каталог для архивов SDMC" FontWeight="Medium" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="SdmcArchiveFolderDescTxt" Text="Папка для упаковки готовых SDMC-пакетов в автономные ZIP-архивы (.zip) для реальной консоли Switch. Если путь не указан — архивы не создаются, а выходная папка с играми остается идеально чистой" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="SdmcArchiveFolderDescTxt" Text="Папка для упаковки готовых SDMC-пакетов в автономные ZIP-архивы (.zip) для реальной консоли Switch. Если путь не указан - архивы не создаются, а выходная папка с играми остается идеально чистой" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <Grid Grid.Row="1" AllowDrop="True" DragOver="SdmcArchiveFolderBox_DragOver" Drop="SdmcArchiveFolderBox_Drop">
                                     <Grid.ColumnDefinitions>
@@ -787,14 +794,14 @@
                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
                         <StackPanel Spacing="16">
                             <!-- Формат контейнера по умолчанию -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Формат выходного контейнера Switch 2 по умолчанию" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Формат выходного контейнера Switch 2 по умолчанию" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Целевой контейнер сборки: NSZ (блочный NCZBLOCK, рекомендуется), чистый NSP, картридж XCI или XCZ" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ComboBox x:Name="Switch2DefaultFormatCombo" HorizontalAlignment="Right" Width="280" SelectionChanged="Switch2DefaultFormatCombo_SelectionChanged" VerticalAlignment="Center">
+                                <ComboBox Grid.Column="1" x:Name="Switch2DefaultFormatCombo" HorizontalAlignment="Right" Width="280" SelectionChanged="Switch2DefaultFormatCombo_SelectionChanged" VerticalAlignment="Center">
                                     <ComboBoxItem Content="NSZ (Блочный NCZBLOCK, рекомендуется)" Tag="NSZ"/>
-                                    <ComboBoxItem Content="NUP — Монолитный контейнер Switch 2 (NUP v1.0, Zstandard + Дедупликация)" Tag="NUP"/>
+                                    <ComboBoxItem Content="NUP - Монолитный контейнер Switch 2 (NUP v1.0, Zstandard + Дедупликация)" Tag="NUP"/>
                                     <ComboBoxItem Content="NSP (Чистый контейнер PFS0)" Tag="NSP"/>
                                     <ComboBoxItem Content="XCI (Картридж Switch 2)" Tag="XCI"/>
                                     <ComboBoxItem Content="XCZ (Сжатый картридж)" Tag="XCZ"/>
@@ -804,23 +811,23 @@
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Блочное сжатие Zstandard -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Блочное сжатие Zstandard для Switch 2 (NSZ / XCZ)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Блочное сжатие Zstandard для Switch 2 (NSZ / XCZ)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Сжимать результирующие дампы Switch 2 по спецификации NCZBLOCK v2 с произвольным доступом блоков" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2BlockCompression, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
+                                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2BlockCompression, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Уровень сжатия Zstandard (1-22) -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Уровень сжатия Zstandard (1–22)" FontWeight="Medium"/>
-                                    <TextBlock Text="Степень сжатия Zstd (по умолчанию: 18). Уровни 19–22 обеспечивают сверхплотную упаковку при повышенной нагрузке" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Уровень сжатия Zstandard (1-22)" FontWeight="Medium" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Степень сжатия Zstd (по умолчанию: 18). Уровни 19-22 обеспечивают сверхплотную упаковку при повышенной нагрузке" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="12">
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="12">
                                     <Slider x:Name="Switch2CompressionSlider" Width="200" Minimum="1" Maximum="22" StepFrequency="1"
                                             Value="18" ValueChanged="Switch2CompressionSlider_ValueChanged" VerticalAlignment="Center"/>
                                     <TextBlock x:Name="Switch2CompressionValTxt" Text="18" Width="36" TextAlignment="Center" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
@@ -830,12 +837,12 @@
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Размер блока NCZBLOCK -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Размер блока NCZBLOCK" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Размер блока NCZBLOCK" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Размер блока сжатия при упаковке NCZ. 1 МБ обеспечивает идеальный баланс скорости распаковки и сжатия" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ComboBox x:Name="Switch2BlockSizeCombo" HorizontalAlignment="Right" Width="220" SelectedIndex="{x:Bind Settings.Switch2BlockSizeIndex, Mode=TwoWay}" SelectionChanged="Switch2BlockSizeCombo_SelectionChanged" VerticalAlignment="Center">
+                                <ComboBox Grid.Column="1" x:Name="Switch2BlockSizeCombo" HorizontalAlignment="Right" Width="220" SelectedIndex="{x:Bind Settings.Switch2BlockSizeIndex, Mode=TwoWay}" SelectionChanged="Switch2BlockSizeCombo_SelectionChanged" VerticalAlignment="Center">
                                     <ComboBoxItem Content="256 КБ"/>
                                     <ComboBoxItem Content="512 КБ"/>
                                     <ComboBoxItem Content="1 МБ (Рекомендуется)"/>
@@ -847,12 +854,12 @@
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Потоки процессора при сборке и сжатии -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Потоки процессора при сборке и сжатии" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Потоки процессора при сборке и сжатии" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Количество параллельных потоков ЦП для многопоточного сжатия Zstandard без зависаний системы" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ComboBox x:Name="Switch2ThreadsCombo" HorizontalAlignment="Right" Width="220" SelectedIndex="{x:Bind Settings.Switch2ThreadsIndex, Mode=TwoWay}" SelectionChanged="Switch2ThreadsCombo_SelectionChanged" VerticalAlignment="Center">
+                                <ComboBox Grid.Column="1" x:Name="Switch2ThreadsCombo" HorizontalAlignment="Right" Width="220" SelectedIndex="{x:Bind Settings.Switch2ThreadsIndex, Mode=TwoWay}" SelectionChanged="Switch2ThreadsCombo_SelectionChanged" VerticalAlignment="Center">
                                     <ComboBoxItem Content="Авто (Оптимально)"/>
                                     <ComboBoxItem Content="2 потока (Пониженная нагрузка)"/>
                                     <ComboBoxItem Content="4 потока (Рекомендуется)"/>
@@ -873,57 +880,57 @@
                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
                         <StackPanel Spacing="16">
                             <!-- SmartShrink для Switch 2 -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="SmartShrink для Switch 2 (удаление 0xFF/0x00 паддингов и выравнивание секторов)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="SmartShrink для Switch 2 (удаление 0xFF/0x00 паддингов и выравнивание секторов)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Автоматическое удаление пустых областей 0xFF/0x00 и нормализация смещений секторов PFS0 для экономии места" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2SmartShrink, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
+                                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2SmartShrink, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Авто-сшивка Мульти-контента -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Авто-сшивка Мульти-контента (База + Обновления + DLC в единый монолитный файл)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Авто-сшивка Мульти-контента (База + Обновления + DLC в единый монолитный файл)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Автоматически объединять базовую игру, обновления и все DLC в единый монолитный файл формата 1G+1U+ND" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2AutoStitchMultiContent, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
+                                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2AutoStitchMultiContent, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Режим прямого вшивания обновлений в RomFS (Hard-Patch) -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Режим прямого вшивания обновлений в RomFS (Hard-Patch + 4 КБ Patch CNMT)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Режим прямого вшивания обновлений в RomFS (Hard-Patch + 4 КБ Patch CNMT)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Распаковывает дельту обновления и запекает чистый RomFS в единый монолитный контейнер для гарантированной совместимости" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2HardPatchRomFs, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
+                                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2HardPatchRomFs, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Распаковка и перепаковка потоковых архивов (.zs / Zstandard RomFS) -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Распаковка и перепаковка потоковых архивов (.zs / Zstandard RomFS)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Распаковка и перепаковка потоковых архивов (.zs / Zstandard RomFS)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Автоматическая распаковка и обратная перепаковка сжатых архивов .zs внутри RomFS при сшивке и внедрении локализаций" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2ZstdRomFsHandling, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
+                                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2ZstdRomFsHandling, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Авто-вшивание модов, русификаторов и читов -->
                             <StackPanel Spacing="10">
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock Text="Авто-вшивание модов, русификаторов и читов (base/romfs, exefs)" FontWeight="Medium"/>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Авто-вшивание модов, русификаторов и читов (base/romfs, exefs)" FontWeight="Medium" TextWrapping="Wrap"/>
                                         <TextBlock Text="Автоматическая интеграция модификаций, переводов и графических патчей из указанной папки при сборке контейнера" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
-                                    <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2AutoInjectMods, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
+                                    <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2AutoInjectMods, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
                                 </Grid>
                                 <Grid AllowDrop="True" DragOver="Switch2ModsFolder_DragOver" Drop="Switch2ModsFolder_Drop">
                                     <Grid.ColumnDefinitions>
@@ -942,12 +949,12 @@
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Авто-разблокировка дополнений (DLC Unlocker) -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Авто-разблокировка дополнений (Switch 2 DLC Unlocker)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Авто-разблокировка дополнений (Switch 2 DLC Unlocker)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Генерация универсальных билетов и снятие консольных ограничений для мгновенного доступа ко всем установленным DLC" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2DlcUnlocker, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
+                                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2DlcUnlocker, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -996,45 +1003,45 @@
                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
                         <StackPanel Spacing="16">
                             <!-- Очистка персональных билетов и подписей аккаунта -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Очистка персональных билетов и подписей аккаунта (Strip Personalized Tickets)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Очистка персональных билетов и подписей аккаунта (Strip Personalized Tickets)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Удаление персональных сертификатов консоли, аккаунтных подписей и привязок билетов (чистый Ticketless контейнер)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2StripPersonalizedTickets, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
+                                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2StripPersonalizedTickets, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Патч минимальной требуемой версии прошивки -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Патч минимальной требуемой версии прошивки (MasterKey / Min OS Version)" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Патч минимальной требуемой версии прошивки (MasterKey / Min OS Version)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Коррекция полей RequiredSystemVersion в метаданных CNMT для предотвращения ложных ошибок устаревшей прошивки" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2PatchMinRequiredOs, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
+                                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2PatchMinRequiredOs, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Автоматическая проверка целостности после сборки -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Автоматическая проверка целостности (SHA-256 / NSO0 / NPDM / PFS0) после сборки" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Автоматическая проверка целостности (SHA-256 / NSO0 / NPDM / PFS0) после сборки" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Комплексная верификация хэшей всех блоков NCA, заголовков NPDM и структуры PFS0 сразу по завершении компиляции" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2VerifyIntegrityAfterBuild, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
+                                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2VerifyIntegrityAfterBuild, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
                             </Grid>
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
                             <!-- Удалять исходные архивы и временные дампы после сборки -->
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="Удалять исходные архивы (.zip / .7z) и временные дампы после успешной сборки" FontWeight="Medium"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Удалять исходные архивы (.zip / .7z) и временные дампы после успешной сборки" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Автоматическое освобождение дискового пространства: удаление входных архивов и дампов строго при 100% успехе" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
-                                <ToggleSwitch HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2DeleteSourceOnSuccess, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
+                                <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2DeleteSourceOnSuccess, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -1145,12 +1152,12 @@
                         <StackPanel Spacing="16">
                             <!-- Выходной формат 3DS по умолчанию -->
                             <StackPanel Spacing="10">
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock x:Name="ThreeDsFormatTitleTxt" Text="Выходной формат 3DS по умолчанию" FontWeight="Medium"/>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="ThreeDsFormatTitleTxt" Text="Выходной формат 3DS по умолчанию" FontWeight="Medium" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="ThreeDsFormatDescTxt" Text="Рекомендуется: .bcci / .bcxi (бандлы STORM 3DS и Azahar «Игра + Update + DLC + Мод» без установки в sdmc), а также .zcci/.zcxi/.zcia/.z3dsx и .cci/.3ds/.cxi/.cia/.3dsx" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
-                                    <ComboBox x:Name="Format3dsCombo" HorizontalAlignment="Right" Width="360" SelectionChanged="Format3dsCombo_SelectionChanged" VerticalAlignment="Center">
+                                    <ComboBox Grid.Column="1" x:Name="Format3dsCombo" HorizontalAlignment="Right" Width="340" SelectionChanged="Format3dsCombo_SelectionChanged" VerticalAlignment="Center">
                                         <ComboBoxItem Content="BCCI ★ (Бандл картридж + Update + DLC без установки)" Tag="BCCI"/>
                                         <ComboBoxItem Content="BCXI ★ (Сверхкомпактный бандл NCCH + Update + DLC)" Tag="BCXI"/>
                                         <ComboBoxItem Content="BCIA (Бандл-инсталлятор CIA/ZCIA пачкой в sdmc)" Tag="BCIA"/>
@@ -1178,12 +1185,12 @@
 
                             <!-- Автоматическая «Умная» папка (3DS Watch Folder) -->
                             <StackPanel Spacing="12">
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <TextBlock x:Name="ThreeDsWatchTitleTxt" Text="«Умная» папка Nintendo 3DS" FontWeight="Medium"/>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="ThreeDsWatchTitleTxt" Text="«Умная» папка Nintendo 3DS" FontWeight="Medium" TextWrapping="Wrap"/>
                                         <TextBlock x:Name="ThreeDsWatchDescTxt" Text="Автоматически обнаруживает все 17+1 форматов 3DS (.bcci, .bcxi, .bcia, .zcci/.zcxi/.zcia/.z3dsx/.z3ds, .3ds/.cci/.cxi/.cia/.cfa/.app/.3dsx/.elf/.axf/.artic, архивы .zip, .rar, .7z) и отправляет в задачи" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="WatchFolder3dsToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.EnableWatchFolder3ds, Mode=TwoWay}" Toggled="WatchFolder3dsToggle_Toggled" VerticalAlignment="Center"/>
+                                    <ToggleSwitch Grid.Column="1" x:Name="WatchFolder3dsToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.EnableWatchFolder3ds, Mode=TwoWay}" Toggled="WatchFolder3dsToggle_Toggled" VerticalAlignment="Center"/>
                                 </Grid>
 
                                 <StackPanel Visibility="{x:Bind WatchFolder3dsToggle.IsOn, Mode=OneWay}" Spacing="12" Margin="0,4,0,0">
@@ -1274,5 +1281,6 @@
 
         </StackPanel>
     </ScrollViewer>
+    </Grid>
 </Page>
 

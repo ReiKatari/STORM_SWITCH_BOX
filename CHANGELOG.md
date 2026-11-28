@@ -1,3 +1,41 @@
+## **8.2.10** (29.11.2026)
+
+> 💡 **Релиз 8.2.10** - *Исправление верстки страницы параметров (включая Nintendo 3DS), закрепление вкладок сверху и усиление защиты сохранения настроек*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.10)
+
+- 🌟 **[Параметры и вкладка Nintendo 3DS (`Views/SettingsPage.xaml`, `Views/SettingsPage.xaml.cs`)]**:
+  - Все 38 строк параметров на вкладках «Общие», «Nintendo Switch», «Nintendo Switch 2» и «Nintendo 3DS» переведены на строгую двухколоночную сетку (`ColumnDefinitions="*,Auto" ColumnSpacing="16"`), перенос текста (`TextWrapping="Wrap"`) и компактную ширину `Format3dsCombo` (`340px`). Полностью устранено наложение описаний на выпадающие списки и переключатели.
+  - Верхний заголовок «Параметры» и панель переключения 4 вкладок (`Общие`, `Nintendo Switch`, `Nintendo Switch 2`, `Nintendo 3DS`) закреплены сверху над `SettingsScrollViewer` (`Grid RowDefinitions="Auto,*"`) со сбросом прокрутки вверх при смене вкладки.
+- 🌟 **[Защита настроек от сброса и потери (`Services/SettingsService.cs`, `App.xaml.cs`, `Views/SettingsPage.xaml.cs`)]**:
+  - `ProcessExit` теперь регистрируется только для основного экземпляра (после успешного захвата Mutex) и вызывает `Save()` только при `Settings.IsLoaded == true` - повторный запуск приложения больше не может перезаписать `ssb_native.settings.json` значениями по умолчанию и не трогает процессы первого окна.
+  - В `SettingsService` добавлены флаг `_isLoaded` (`IsLoaded`) для блокировки сохранения до завершения чтения файла настроек, а также резервная копия `ssb_native.settings.json.good.bak` и авто-восстановление при повреждении основного файла.
+  - Во все 16 обработчиков изменения значений на `SettingsPage` добавлена защита `if (!_isSettingsPageLoaded) return;`.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Views/SettingsPage.xaml]**: Закреплена шапка с заголовком и 4 вкладками сверху; все 38 одноколоночных `<Grid>`-строк переведены на `ColumnDefinitions="*,Auto" ColumnSpacing="16"`; ширина `Format3dsCombo` скорректирована до `340`.
+- 🔹 **[Views/SettingsPage.xaml.cs]**: Добавлен `if (!_isSettingsPageLoaded) return;` во все 16 незащищенных обработчиков и сброс прокрутки `SettingsScrollViewer` при переключении вкладок.
+- 🔹 **[Services/SettingsService.cs]**: Добавлены `_isLoaded` / `IsLoaded`, резервное копирование `.good.bak` и откат с сохранением `.corrupt.bak` при повреждении JSON.
+- 🔹 **[App.xaml.cs]**: Регистрация `JobObjectManager` и `ProcessExit` перенесена строго после проверки `_singleInstanceMutex` с условием `Settings?.IsLoaded == true`.
+- 🔹 **[Релиз 8.2.10]**: Синхронизированы версии Windows (`8.2.10`) и Android (`versionCode = 8210`, `versionName = "8.2.10"`), без Legacy APK.
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Fixed overlapping controls across all 4 Settings tabs (including Nintendo 3DS `Format3dsCombo` and `WatchFolder3dsToggle`) by migrating 38 rows to `ColumnDefinitions="*,Auto" ColumnSpacing="16"`, pinned the top category tabs header above `SettingsScrollViewer`, hardened `SettingsService` and `App.xaml.cs` against settings reset on second-instance exit or crash (`.good.bak` backup + `IsLoaded` guards + `_isSettingsPageLoaded` checks), and bumped version to `8.2.10` (`versionCode = 8210`).
+
+</details>
+
+---
+
 ## **8.2.9** (29.11.2026)
 
 > 💡 **Релиз 8.2.9** - *Экстренное исправление вылета при запуске WinUI 3 (`COMException 0x8001010E RPC_E_WRONG_THREAD` в `RuTrackerModDownloaderDialog..cctor`)*
