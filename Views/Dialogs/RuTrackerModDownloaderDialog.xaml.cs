@@ -59,20 +59,20 @@ namespace StormSwitchBox.Views.Dialogs
         private bool _isQueuePanelExpanded = true;
         private int _lastObservedQueueCount;
 
-        private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush BrushStageActive =
-            new(Windows.UI.Color.FromArgb(255, 2, 132, 199));
-        private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush BrushStageQueue =
-            new(Windows.UI.Color.FromArgb(255, 100, 116, 139));
-        private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush BrushStageDone =
-            new(Windows.UI.Color.FromArgb(255, 34, 197, 94));
-        private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush BrushModeActiveBg =
-            new(Windows.UI.Color.FromArgb(255, 109, 40, 217));
-        private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush BrushModeInactiveBg =
-            new(Windows.UI.Color.FromArgb(0, 0, 0, 0));
-        private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush BrushModeActiveFg =
-            new(Windows.UI.Color.FromArgb(255, 248, 250, 252));
-        private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush BrushModeInactiveFg =
-            new(Windows.UI.Color.FromArgb(255, 203, 213, 225));
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush? _brushStageActive;
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush BrushStageActive => _brushStageActive ??= new(Windows.UI.Color.FromArgb(255, 2, 132, 199));
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush? _brushStageQueue;
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush BrushStageQueue => _brushStageQueue ??= new(Windows.UI.Color.FromArgb(255, 100, 116, 139));
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush? _brushStageDone;
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush BrushStageDone => _brushStageDone ??= new(Windows.UI.Color.FromArgb(255, 34, 197, 94));
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush? _brushModeActiveBg;
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush BrushModeActiveBg => _brushModeActiveBg ??= new(Windows.UI.Color.FromArgb(255, 109, 40, 217));
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush? _brushModeInactiveBg;
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush BrushModeInactiveBg => _brushModeInactiveBg ??= new(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush? _brushModeActiveFg;
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush BrushModeActiveFg => _brushModeActiveFg ??= new(Windows.UI.Color.FromArgb(255, 248, 250, 252));
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush? _brushModeInactiveFg;
+        private static Microsoft.UI.Xaml.Media.SolidColorBrush BrushModeInactiveFg => _brushModeInactiveFg ??= new(Windows.UI.Color.FromArgb(255, 203, 213, 225));
 
         private string? _localTorrentPath;
         private string _currentTopicTitle = string.Empty;

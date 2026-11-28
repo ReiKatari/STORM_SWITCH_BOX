@@ -575,29 +575,33 @@ namespace StormSwitchBox.Services
 
         private void OnTimerCallback(object? state)
         {
-            bool anyWork;
-            lock (_syncLock)
+            try
             {
-                anyWork = _backingItems.Any(i =>
-                    i.IsActive ||
-                    !i.IsPipelineStarted && !i.IsPausedByUser && i.EffectiveStage is not ("ГОТОВО" or "ОТМЕНЕНО" or "ОШИБКА") ||
-                    i.ExecutionTask is { IsCompleted: true } && i.EffectiveStage is not ("ГОТОВО" or "ОТМЕНЕНО" or "ОШИБКА" or "ПАУЗА") ||
-                    i.StageBadge != i.RawStageBadge);
-            }
-            if (!anyWork && RuTrackerModDownloaderDialog.ActiveInstance == null && RuTrackerSeedingService.Instance.GetSummarySnapshot().ActiveSeedingCount == 0)
-            {
-                if (_lastTimerWasIdle) return;
-                _lastTimerWasIdle = true;
-            }
-            else
-            {
-                _lastTimerWasIdle = false;
-            }
+                bool anyWork;
+                lock (_syncLock)
+                {
+                    anyWork = _backingItems.Any(i =>
+                        i.IsActive ||
+                        !i.IsPipelineStarted && !i.IsPausedByUser && i.EffectiveStage is not ("ГОТОВО" or "ОТМЕНЕНО" or "ОШИБКА") ||
+                        i.ExecutionTask is { IsCompleted: true } && i.EffectiveStage is not ("ГОТОВО" or "ОТМЕНЕНО" or "ОШИБКА" or "ПАУЗА") ||
+                        i.StageBadge != i.RawStageBadge);
+                }
+                if (!anyWork && RuTrackerModDownloaderDialog.ActiveInstance == null && RuTrackerSeedingService.Instance.GetSummarySnapshot().ActiveSeedingCount == 0)
+                {
+                    if (_lastTimerWasIdle) return;
+                    _lastTimerWasIdle = true;
+                }
+                else
+                {
+                    _lastTimerWasIdle = false;
+                }
 
-            RunOnUiSyncOrAsync(() =>
-            {
-                OnUiTimerTick();
-            });
+                RunOnUiSyncOrAsync(() =>
+                {
+                    OnUiTimerTick();
+                });
+            }
+            catch { }
         }
 
                 private void OnUiTimerTick()

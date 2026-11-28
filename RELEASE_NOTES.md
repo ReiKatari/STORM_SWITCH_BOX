@@ -1,23 +1,20 @@
 ## Русский
 
-> 💡 **Релиз 8.2.8** - *Исправление распознавания папок `base` + `update` для Nintendo Switch 2 (NS2) и корректного вывода формата `.nup` вместо `.nsp` на Windows и Android*
+> 💡 **Релиз 8.2.9** - *Исправление краша при запуске (`COMException 0x8001010E` в `RuTrackerModDownloaderDialog`)*
 
 ---
 
 ### 🚀 Ключевые изменения и улучшения
-- 🌟 **[Распознавание `base` + `update` для Switch 2 (`Switch2DumpCompilerService.cs`, `NupContainerService.cs`, `TasksViewModel.cs`, `StormNczEngine.kt`)]**: Добавлен резолвер компонентов `ResolveDumpComponents(...)`, исключено ложное определение подпапки `update` как отдельного корня дампа, объединена группировка `base`/`update`/`dlc` и исправлена маршрутизация нескольких файлов в ветке «Конвертация».
-- 🌟 **[Корректная сборка в `.nup` вместо `.nsp` (`MultiContentService.cs`, `Switch2DumpCompilerService.cs`, `TasksViewModel.cs`, `StormNczEngine.kt`)]**: При выборе целевого формата `NUP` во всех режимах («Конвертация», «Упаковка», «Мульти-контент», дамп Switch 2 и `targetFormatMode == 7` на Android) теперь формируется именно файл `.nup` без оставления `.nsp`.
+- 🌟 **[Исправление вылета при старте (`RuTrackerModDownloaderDialog.xaml.cs`, `RuTrackerDownloadQueueService.cs`)]**: Статические поля `SolidColorBrush` переведены на ленивую инициализацию в UI-потоке вместо конструктора типа (`..cctor`), который вызывался из фонового таймера `OnTimerCallback` при проверке `ActiveInstance` и завершал процесс с `0x8001010E (RPC_E_WRONG_THREAD)`. Добавлена защита `try/catch` в `OnTimerCallback`.
+- 🌟 **[Сохранены все исправления 8.2.8]**: Полное распознавание `base` + `update`/`updates`/`patch` для Switch 2 (`NS2`) и корректный вывод в `.nup` вместо `.nsp`.
 
 <details>
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[Services/Switch2DumpCompilerService.cs]**: `ResolveDumpComponents(...)`, защита от выбора `update/` как корня дампа, ранняя сборка `NUP` до `.nsp` и сохранение `.nup` при `NUP -> NUP`.
-- 🔹 **[Services/NupContainerService.cs]**: `PackSwitchDumpToNupAsync` с поддержкой `base`/`basedata`, `update`/`updates`/`patch` и `dlc`/`dlcdata`, обновление метрик в `ConvertContainerToNupAsync`.
-- 🔹 **[Services/MultiContentService.cs]**: Поддержка `isTargetNup` (`ConvertIntermediateToNupAsync`) на всех выходах `BuildMultiContentAsync`.
-- 🔹 **[ViewModels/TasksViewModel.cs]**: Объединение `base`/`update`/`dlc` при сканировании папок, порядок `Base` -> `Update`, `Pack` в `.nup` и мульти-файл в `Convert`.
-- 🔹 **[Android (`StormNczEngine.kt`, `MainActivity.kt`)]**: Поддержка `base` + `update`/`updates` без захвата подпапки `update` и прямой вывод `.nup` при `targetFormatMode == 7`.
-- 🔹 **[Релиз 8.2.8]**: Синхронизированы версии Windows (`8.2.8`) и Android (`versionCode = 8208`, `versionName = "8.2.8"`), без Legacy APK.
+- 🔹 **[Views/Dialogs/RuTrackerModDownloaderDialog.xaml.cs]**: Удалена статическая инициализация 7 кистей `SolidColorBrush` в `..cctor`, добавлена ленивая инициализация по требованию.
+- 🔹 **[Services/RuTrackerDownloadQueueService.cs]**: Защита `try/catch` в `OnTimerCallback`.
+- 🔹 **[Релиз 8.2.9]**: Обновлены версии Windows (`8.2.9`) и Android (`versionCode = 8209`, `versionName = "8.2.9"`), без Legacy APK.
 
 </details>
 
@@ -25,64 +22,54 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-- 🔸 Fixed Switch 2 (`NS2`) folder detection with `base` + `update` subfolders so both base and update are included instead of only `update`, and fixed multi-file `Convert` routing in `TasksViewModel.cs`.
-- 🔸 Fixed selecting `NUP` target output producing `.nsp` instead of `.nup` across Windows and Android, and bumped version to `8.2.8` (`versionCode = 8208`).
+- 🔸 Fixed immediate WinUI 3 startup crash (`System.TypeInitializationException` -> `COMException 0x8001010E RPC_E_WRONG_THREAD` in `RuTrackerModDownloaderDialog..cctor`) caused by `RuTrackerDownloadQueueService.OnTimerCallback` accessing `ActiveInstance` on a ThreadPool thread; moved static `SolidColorBrush` fields to lazy properties, guarded `OnTimerCallback`, and bumped version to `8.2.9` (`versionCode = 8209`).
 
 </details>
 
 ## English
 
-- Fixed Switch 2 (`NS2`) folder scanning when `base` and `update` coexist (prevents `update/` from being picked alone as root, supports both `update/` and `updates/<ver>/`, and groups folder components properly).
-- Fixed `NUP` target output producing `.nsp` across Convert, Pack, Multi-Content, Switch 2 dump packing, and Android (`targetFormatMode == 7`).
-- Updated Windows (`8.2.8`) and Android (`versionCode = 8208`, `versionName = "8.2.8"`).
+- Fixed immediate startup crash (`0x8001010E RPC_E_WRONG_THREAD` in `RuTrackerModDownloaderDialog`) by replacing static `SolidColorBrush` field initializers with lazy properties and guarding `RuTrackerDownloadQueueService.OnTimerCallback`.
+- Includes all `8.2.8` Switch 2 `base` + `update` and `.nup` fixes (`versionCode = 8209`).
 
 ## Deutsch
 
-- Fehler bei der Erkennung von Switch-2-Ordnern (`NS2`) mit `base` + `update` behoben, sodass Basisspiel und Update gemeinsam erkannt werden.
-- Ausgabeformat `NUP` erzeugt nun korrekt `.nup` statt `.nsp` unter Windows und Android (`8.2.8`).
+- Sofortigen Startabsturz (`0x8001010E RPC_E_WRONG_THREAD` in `RuTrackerModDownloaderDialog`) behoben und `OnTimerCallback` abgesichert (`8.2.9`).
 
 ## Español
 
-- Corregida la deteccion de carpetas Switch 2 (`NS2`) con `base` + `update` para incluir ambos componentes.
-- Corregida la salida del formato `NUP` para generar `.nup` en lugar de `.nsp` en Windows y Android (`8.2.8`).
+- Corregido el cierre inmediato al iniciar (`0x8001010E RPC_E_WRONG_THREAD` en `RuTrackerModDownloaderDialog`) con propiedades diferidas y proteccion en `OnTimerCallback` (`8.2.9`).
 
 ## Français
 
-- Correction de la detection des dossiers Switch 2 (`NS2`) avec `base` + `update` afin d'inclure les deux composants.
-- Correction de la sortie `NUP` pour generer `.nup` au lieu de `.nsp` sur Windows et Android (`8.2.8`).
+- Correction du plantage immediat au demarrage (`0x8001010E RPC_E_WRONG_THREAD` dans `RuTrackerModDownloaderDialog`) et protection de `OnTimerCallback` (`8.2.9`).
 
 ## Bahasa Indonesia
 
-- Memperbaiki deteksi folder Switch 2 (`NS2`) yang berisi `base` + `update` agar kedua komponen terbaca dengan benar.
-- Memperbaiki format tujuan `NUP` agar menghasilkan file `.nup` alih-alih `.nsp` di Windows dan Android (`8.2.8`).
+- Memperbaiki crash langsung saat startup (`0x8001010E RPC_E_WRONG_THREAD` di `RuTrackerModDownloaderDialog`) dan menambahkan proteksi pada `OnTimerCallback` (`8.2.9`).
 
 ## Italiano
 
-- Risolto il rilevamento delle cartelle Switch 2 (`NS2`) con `base` + `update` per includere entrambi i componenti.
-- Risolto l'output `NUP` per generare `.nup` invece di `.nsp` su Windows e Android (`8.2.8`).
+- Risolto il crash immediato all'avvio (`0x8001010E RPC_E_WRONG_THREAD` in `RuTrackerModDownloaderDialog`) e protetto `OnTimerCallback` (`8.2.9`).
 
 ## 日本語
 
-- Switch 2 (`NS2`) の `base` と `update` フォルダ認識を修正し、ベースとアップデートの両方を正しく取り込むようにしました。
-- 出力形式に `NUP` を指定した際に Windows / Android の両方で `.nsp` ではなく `.nup` が出力されるよう修正しました (`8.2.8`)。
+- 起動時の即時クラッシュ (`RuTrackerModDownloaderDialog` の `0x8001010E RPC_E_WRONG_THREAD`) を修正し、`OnTimerCallback` に保護を追加しました (`8.2.9`)。
 
 ## Português
 
-- Corrigida a deteccao de pastas Switch 2 (`NS2`) com `base` + `update` para incluir ambos os componentes.
-- Corrigida a saida do formato `NUP` para gerar `.nup` em vez de `.nsp` no Windows e Android (`8.2.8`).
+- Corrigida a falha imediata na inicializacao (`0x8001010E RPC_E_WRONG_THREAD` em `RuTrackerModDownloaderDialog`) e protegida a funcao `OnTimerCallback` (`8.2.9`).
 
 ## 简体中文
 
-- 修复 Switch 2 (`NS2`) 文件夹同时包含 `base` 与 `update` 时只识别更新的问题，确保完整包含基础版与更新。
-- 修复选择目标格式 `NUP` 时在 Windows 与 Android 仍输出 `.nsp` 的问题，版本号更新至 `8.2.8`。
+- 修复启动时立即崩溃的问题 (`RuTrackerModDownloaderDialog` 中的 `0x8001010E RPC_E_WRONG_THREAD`)，并为 `OnTimerCallback` 添加异常保护 (`8.2.9`)。
 
 <details>
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 🖥️ **`STORM_SWITCH_BOX_8.2.8_Setup.exe`** (`219.86 МБ`, SHA-256: `0CC04DCD88E4B0319102577A93038AEDF242585A7CCE01CD73DCE08E2B4E5ADB`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
-- 📦 **`STORM_SWITCH_BOX_8.2.8_win-x64.zip` / `STORM_SWITCH_BOX_8.2.8.zip`** (`151.41 МБ`, SHA-256: `03A48DA207DAAE6D55BB81D3358D62BEAEF6DBB169241315F22EC5AA4A2AF32E`) - портативная автономная сборка Windows x64 без установки.
-- 📱 **`STORM_SWITCH_BOX_8.2.8.apk`** (`14.48 МБ`, SHA-256: `C7CDAE4CB6A499E3DE38BE70B8AB70754C62A237C91451A0CB0719F054CB7E9D`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
+- 🖥️ **`STORM_SWITCH_BOX_8.2.9_Setup.exe`** (`219.86 МБ`, SHA-256: `4B6A4235D3108688F01A41F448A1E23BB132964D30D827D66C8D839A41D052D8`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
+- 📦 **`STORM_SWITCH_BOX_8.2.9_win-x64.zip` / `STORM_SWITCH_BOX_8.2.9.zip`** (`151.41 МБ`, SHA-256: `7E0DEE19E31784B39428E963272BD4106C4D7CF406800786DD48B9E4EF951D91`) - портативная автономная сборка Windows x64 без установки.
+- 📱 **`STORM_SWITCH_BOX_8.2.9.apk`** (`14.48 МБ`, SHA-256: `E5DA459E179E15958BD90E271F19A8D27098BCF8FB9B68AF702725941FEE65DC`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
 - 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны сертификатами проекта и проверены перед публикацией.
 
 </details>

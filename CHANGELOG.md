@@ -1,3 +1,35 @@
+## **8.2.9** (29.11.2026)
+
+> 💡 **Релиз 8.2.9** - *Экстренное исправление вылета при запуске WinUI 3 (`COMException 0x8001010E RPC_E_WRONG_THREAD` в `RuTrackerModDownloaderDialog..cctor`)*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.9)
+
+- 🌟 **[Исправление краша при старте приложения (`RuTrackerModDownloaderDialog.xaml.cs`, `RuTrackerDownloadQueueService.cs`)]**:
+  - Убран статический инициализатор кистей `SolidColorBrush` (`BrushStageActive`..`BrushModeInactiveFg`) в `RuTrackerModDownloaderDialog`, заменён на ленивые свойства для UI-потока. Ранее при срабатывании фонового таймера `RuTrackerDownloadQueueService.OnTimerCallback` до открытия окна RuTracker обращение к `RuTrackerModDownloaderDialog.ActiveInstance` вызывало `..cctor()` в фоновом потоке ThreadPool и приводило к немедленному вылету процесса с `TypeInitializationException` / `COMException (0x8001010E)`.
+  - Тело `OnTimerCallback` дополнительно обёрнуто в `try ... catch`, чтобы исключить необработанные исключения в системном таймере.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Views/Dialogs/RuTrackerModDownloaderDialog.xaml.cs]**: 7 статических `SolidColorBrush` переведены на ленивую инициализацию при обращении в UI-потоке.
+- 🔹 **[Services/RuTrackerDownloadQueueService.cs]**: Защита `try ... catch` в `OnTimerCallback`.
+- 🔹 **[Релиз 8.2.9]**: Синхронизированы версии Windows (`8.2.9`) и Android (`versionCode = 8209`, `versionName = "8.2.9"`), без Legacy APK.
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Fixed immediate startup crash (`System.TypeInitializationException` -> `COMException 0x8001010E RPC_E_WRONG_THREAD` in `RuTrackerModDownloaderDialog..cctor`) triggered when `RuTrackerDownloadQueueService.OnTimerCallback` accessed `ActiveInstance` on a ThreadPool thread by converting static `SolidColorBrush` fields to lazy properties and adding a `try/catch` guard to `OnTimerCallback`; bumped version to `8.2.9` (`versionCode = 8209`).
+
+</details>
+
+---
+
 ## **8.2.8** (28.11.2026)
 
 > 💡 **Релиз 8.2.8** - *Исправление определения папок `base` + `update` для Nintendo Switch 2 (NS2) и корректная сборка целевого формата `.nup` вместо `.nsp` на Windows и Android*
