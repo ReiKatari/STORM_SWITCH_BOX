@@ -1,3 +1,42 @@
+## **8.2.11** (29.11.2026)
+
+> 💡 **Релиз 8.2.11** - *Восстановление и ускорение быстрой загрузки раздач RuTracker, исправление многоигрового разбиения и онлайн-определения Title ID / версий*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.11)
+
+- 🌟 **[Ускорение и устранение самоблокировки загрузки `.torrent` (`RuTrackerModService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`)]**:
+  - Разделены словари активных загрузок для префетча (`_inFlightPrefetchTorrentFetches`) и открытия темы (`_inFlightTorrentFetches`), а `PrefetchTopicsMetadata` при автовыборе пропускает первый элемент списка - устранён конфликт, из-за которого префетч сбрасывал активный запрос и отбрасывал раздачу в медленный Magnet/DHT placeholder.
+  - Параллелизированы DoH-запросы (`cloudflare-dns.com` + `dns.google` + системный DNS), проверка Cloudflare Edge IP для TLS-split (`Task.WhenAny`), фаза B кеш-зеркал (`CF TLS-split` + `itorrents.org` + `itorrents.net`), запросы `viewtorrent.php` по зеркалам и fallback на `MonoTorrent` DHT/PEX при нехватке данных от встроенного `libtorrent`. Сокращены избыточные кулдауны зеркал/прокси с 300-600 с до 60 с.
+- 🌟 **[Многоигровые раздачи: разбиение названий и привязка слотов (`RuTrackerModService.cs`)]**:
+  - Исправлен `DetectMultiGameTitlesFromRelease` для коротких буквенных и римских суффиксов серий (`Super Robot Wars (SRW) Y / V / X / T / 30`, `1 / 2 / 3 / 4`): базовый префикс серии сохраняется для всех частей, а не превращается в голые `V`, `X`, `T` или `Y 30`.
+  - В `AutoAssignFilesToGameSlots` и `AutoAssignLinksToGameSlots` подстрочный обратный поиск `Contains` заменён на сопоставление по границам слов (`MatchesSlotBoundary`) и сохранение уже назначенных слотов у синтетических элементов - слот `"T"` больше не перехватывает файлы чужих игр.
+- 🌟 **[Определение Title ID, версий и внутренних версий (`TitleDbService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`)]**:
+  - Добавлен метод `TryResolveTitleMetadataOnlineAsync` с поиском по `stormgamesworld.ru/api/games` для редких/азиатских игр, отсутствующих в локальной `nutdb.json.zst` (например, серия `Super Robot Wars V/X/T/30`).
+  - При обновлении заголовка темы после загрузки HTML автоматически перестраиваются игровые слоты (`RebuildGameSlotsForTopic`), а фоновые запросы метаданных всегда корректно очищают `_pendingOnlineVersionLookups`.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Services/RuTrackerModService.cs]**: Разделены `_inFlightTorrentFetches` и `_inFlightPrefetchTorrentFetches`, параллельные DoH, CF TLS-split, `viewtorrent.php` и фаза B кеш-зеркал, `Stopwatch`-бюджет P2P fallback, исправления `DetectMultiGameTitlesFromRelease`, `AutoAssignFilesToGameSlots` и `AutoAssignLinksToGameSlots`.
+- 🔹 **[Services/TitleDbService.cs]**: Добавлен `TryResolveTitleMetadataOnlineAsync`, таймауты онлайн-запросов сокращены до `3.5` с.
+- 🔹 **[Views/Dialogs/RuTrackerModDownloaderDialog.xaml.cs]**: Исключён первый элемент из префетча при автовыборе, добавлены перестройка слотов после уточнения заголовка темы, `_onlineResolvedSlotMeta` и безопасная очистка `_pendingOnlineVersionLookups`.
+- 🔹 **[Релиз 8.2.11]**: Синхронизированы версии Windows (`8.2.11`) и Android (`versionCode = 8211`, `versionName = "8.2.11"`), без Legacy APK.
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Fixed prefetch/foreground collision in `RuTrackerModService` (separated `_inFlightPrefetchTorrentFetches` from `_inFlightTorrentFetches` and skipped auto-selected topic during prefetch), parallelized DoH/CF-Edge TLS-split/Phase-B cache mirror/`viewtorrent.php` races, re-enabled MonoTorrent DHT fallback budget, fixed short-token series splitting (`Super Robot Wars (SRW) Y / V / X / T / 30`) and word-boundary slot assignment, added `TitleDbService.TryResolveTitleMetadataOnlineAsync`, and bumped version to `8.2.11` (`versionCode = 8211`).
+
+</details>
+
+---
+
 ## **8.2.10** (29.11.2026)
 
 > 💡 **Релиз 8.2.10** - *Исправление верстки страницы параметров (включая Nintendo 3DS), закрепление вкладок сверху и усиление защиты сохранения настроек*

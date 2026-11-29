@@ -141,6 +141,8 @@ namespace StormSwitchBox.Services
             "known_display_versions.json");
         private int _observedVersionsSaveScheduled = 0;
         private readonly ConcurrentDictionary<string, long> _stormOnlineLookupRetryAfterUnix = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, (string TitleId, string DisplayVersion, int InternalVersion, string CleanTitle)> _onlineTitleMetaCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, long> _onlineTitleMetaRetryAfterUnix = new(StringComparer.OrdinalIgnoreCase);
         private static readonly Regex StormTitleTripleRegex = new(
             @"\(\s*[vV]?\.?\s*(?<dv>\d{1,3}\.\d{1,4}(?:\.\d{1,6}){0,2}(?:[a-zA-Z]{1,2}|(?:[-_](?:hf|hotfix|fix|rev|rc|beta|alpha)[0-9a-zA-Z]{0,4}))?)\s*-\s*(?<iv>\d{5,10})\s*-\s*(?<tid>[0-9A-Fa-f]{16})\s*\)",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -1132,7 +1134,7 @@ namespace StormSwitchBox.Services
                 try
                 {
                     using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    cts.CancelAfter(TimeSpan.FromSeconds(6.0));
+                    cts.CancelAfter(TimeSpan.FromSeconds(3.5));
 
                     string url = $"https://stormgamesworld.ru/api/games?search={Uri.EscapeDataString(q)}";
                     using var req = new HttpRequestMessage(HttpMethod.Get, url);
@@ -1205,6 +1207,125 @@ namespace StormSwitchBox.Services
                 }
                 catch { }
             }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Онлайн-поиск метаданных игры по названию (Title ID, отображаемая версия, внутренняя версия)
+        /// для редких/азиатских игр, отсутствующих в локальной базе TitleDB.
+        /// </summary>
+        public async Task<(string TitleId, string DisplayVersion, int InternalVersion, string CleanTitle)?> TryResolveTitleMetadataOnlineAsync(
+            string? gameTitleHint,
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(gameTitleHint))
+                return null;
+
+            string cleanHint = Regex.Replace(gameTitleHint, @"\[[^\]]*\]|\([^)]*\)", " ");
+            cleanHint = Regex.Replace(cleanHint, @"[^\p{L}\p{Nd}\s:+&'.\-]", " ");
+            cleanHint = Regex.Replace(cleanHint, @"\s+", " ").Trim(' ', '-', ':');
+            if (cleanHint.Length < 3)
+                return null;
+
+            string normKey = NormalizeTitleLookupKey(cleanHint, stripEditionWords: true);
+            if (normKey.Length < 3)
+                normKey = NormalizeTitleLookupKey(gameTitleHint, stripEditionWords: false);
+            if (string.IsNullOrEmpty(normKey))
+                return null;
+
+            if (_onlineTitleMetaCache.TryGetValue(normKey, out var cachedMeta))
+                return cachedMeta;
+
+            long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (_onlineTitleMetaRetryAfterUnix.TryGetValue(normKey, out long retryAfter) && nowUnix < retryAfter)
+                return null;
+            _onlineTitleMetaRetryAfterUnix[normKey] = nowUnix + 30;
+
+            string query = cleanHint.Length > 60 ? cleanHint.Substring(0, 60).Trim() : cleanHint;
+            string[] candidateFields = new[] { "finalTitle", "title", "correctTitle", "correctTitle2" };
+
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(TimeSpan.FromSeconds(3.5));
+
+                string url = $"https://stormgamesworld.ru/api/games?search={Uri.EscapeDataString(query)}";
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.TryAddWithoutValidation("Accept", "application/json");
+                using var resp = await StormHttpClientFactory.Shared.SendAsync(req, cts.Token).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                    return null;
+
+                string json = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(json))
+                    return null;
+
+                using var doc = JsonDocument.Parse(json);
+                JsonElement root = doc.RootElement;
+                JsonElement arrayEl = default;
+                if (root.ValueKind == JsonValueKind.Array)
+                {
+                    arrayEl = root;
+                }
+                else if (root.ValueKind == JsonValueKind.Object)
+                {
+                    if (root.TryGetProperty("games", out var gEl) && gEl.ValueKind == JsonValueKind.Array)
+                        arrayEl = gEl;
+                    else if (root.TryGetProperty("items", out var iEl) && iEl.ValueKind == JsonValueKind.Array)
+                        arrayEl = iEl;
+                    else
+                        return null;
+                }
+                else
+                {
+                    return null;
+                }
+
+                foreach (var item in arrayEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+
+                    foreach (var fieldName in candidateFields)
+                    {
+                        if (!item.TryGetProperty(fieldName, out var fieldEl) || fieldEl.ValueKind != JsonValueKind.String)
+                            continue;
+
+                        string? titleVal = fieldEl.GetString();
+                        if (string.IsNullOrWhiteSpace(titleVal)) continue;
+
+                        Match m = StormTitleTripleRegex.Match(titleVal);
+                        if (!m.Success) continue;
+
+                        string itemBaseTitle = StormTitleTripleRegex.Replace(titleVal, " ");
+                        itemBaseTitle = NormalizeBracketRegex.Replace(itemBaseTitle, " ");
+                        itemBaseTitle = NormalizeWhitespaceRegex.Replace(itemBaseTitle, " ").Trim(' ', '-', ':');
+
+                        string itemNorm = NormalizeTitleLookupKey(itemBaseTitle, stripEditionWords: true);
+                        string itemNormFull = NormalizeTitleLookupKey(itemBaseTitle, stripEditionWords: false);
+                        if (!string.Equals(itemNorm, normKey, StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(itemNormFull, normKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        string foundTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(m.Groups["tid"].Value);
+                        if (foundTid.Length != 16) continue;
+
+                        string candVer = m.Groups["dv"].Value.Trim().TrimStart('v', 'V');
+                        if (!IsValidSemanticVersion(candVer)) candVer = "1.0.0";
+                        int.TryParse(m.Groups["iv"].Value, out int foundIv);
+
+                        if (foundIv > 0 && IsValidSemanticVersion(candVer))
+                            RecordObservedDisplayVersion(foundTid, foundIv.ToString(CultureInfo.InvariantCulture), candVer, isAuthoritative: false);
+
+                        var resolved = (TitleId: foundTid, DisplayVersion: candVer, InternalVersion: foundIv, CleanTitle: itemBaseTitle);
+                        _onlineTitleMetaCache[normKey] = resolved;
+                        return resolved;
+                    }
+                }
+            }
+            catch { }
 
             return null;
         }

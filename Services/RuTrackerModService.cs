@@ -1318,6 +1318,7 @@ namespace StormSwitchBox.Services
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> _memoryTorrentCache = new(StringComparer.OrdinalIgnoreCase);
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<byte[]?>> _inFlightTorrentFetches = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<byte[]?>> _inFlightPrefetchTorrentFetches = new(StringComparer.OrdinalIgnoreCase);
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _cloudProxyCooldownUntilUnix = new(StringComparer.OrdinalIgnoreCase);
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _missedMirrorHashes = new(StringComparer.OrdinalIgnoreCase);
         private static long _directMirrorBlockedUntilUnix = 0;
@@ -1734,19 +1735,21 @@ namespace StormSwitchBox.Services
                 $"https://dns.google/resolve?name={Uri.EscapeDataString(host)}&type=A"
             };
 
-            foreach (var ep in dohEndpoints)
+            using var dohRaceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            dohRaceCts.CancelAfter(TimeSpan.FromSeconds(1.8));
+            var rct = dohRaceCts.Token;
+
+            async Task<IPAddress?> ProbeDoHEndpointAsync(string ep)
             {
                 try
                 {
-                    using var dohCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    dohCts.CancelAfter(TimeSpan.FromSeconds(4));
                     using var req = new HttpRequestMessage(HttpMethod.Get, ep);
                     req.Headers.TryAddWithoutValidation("Accept", "application/dns-json");
 
-                    using var resp = await StormHttpClientFactory.Shared.SendAsync(req, dohCts.Token).ConfigureAwait(false);
-                    if (!resp.IsSuccessStatusCode) continue;
+                    using var resp = await StormHttpClientFactory.Shared.SendAsync(req, rct).ConfigureAwait(false);
+                    if (!resp.IsSuccessStatusCode) return null;
 
-                    string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    string json = await resp.Content.ReadAsStringAsync(rct).ConfigureAwait(false);
                     using var doc = JsonDocument.Parse(json);
                     if (doc.RootElement.TryGetProperty("Answer", out var answer) && answer.ValueKind == JsonValueKind.Array)
                     {
@@ -1756,31 +1759,47 @@ namespace StormSwitchBox.Services
                             {
                                 string ipStr = dataProp.GetString() ?? "";
                                 if (IPAddress.TryParse(ipStr, out var ip))
-                                {
-                                    lock (_dohCache)
-                                    {
-                                        _dohCache[host] = ip;
-                                    }
                                     return ip;
-                                }
                             }
                         }
                     }
                 }
                 catch { }
+                return null;
             }
 
-            try
+            async Task<IPAddress?> ProbeSystemDnsAsync()
             {
-                var ips = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
-                var ip = ips.FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork);
-                if (ip != null)
+                try
                 {
-                    lock (_dohCache) { _dohCache[host] = ip; }
-                    return ip;
+                    var ips = await Dns.GetHostAddressesAsync(host, rct).ConfigureAwait(false);
+                    return ips.FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork);
                 }
+                catch { return null; }
             }
-            catch { }
+
+            var tasks = dohEndpoints.Select(ep => ProbeDoHEndpointAsync(ep)).ToList();
+            tasks.Add(ProbeSystemDnsAsync());
+
+            while (tasks.Count > 0 && !rct.IsCancellationRequested)
+            {
+                var finished = await Task.WhenAny(tasks).ConfigureAwait(false);
+                tasks.Remove(finished);
+                try
+                {
+                    var ip = await finished.ConfigureAwait(false);
+                    if (ip != null)
+                    {
+                        dohRaceCts.Cancel();
+                        lock (_dohCache)
+                        {
+                            _dohCache[host] = ip;
+                        }
+                        return ip;
+                    }
+                }
+                catch { }
+            }
 
             return null;
         }
@@ -3977,23 +3996,22 @@ namespace StormSwitchBox.Services
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
 
-            foreach (var edgeIp in edgeIps)
+            using var tlsRaceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            tlsRaceCts.CancelAfter(TimeSpan.FromSeconds(3.5));
+            var rct = tlsRaceCts.Token;
+
+            async Task<(string EdgeIp, byte[]? Bytes)> ProbeEdgeIpAsync(string edgeIp)
             {
-                if (ct.IsCancellationRequested) break;
                 try
                 {
-                    using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    reqCts.CancelAfter(TimeSpan.FromSeconds(4.5));
-                    var tkn = reqCts.Token;
-
                     using var tcp = new TcpClient { NoDelay = true };
-                    await tcp.ConnectAsync(IPAddress.Parse(edgeIp), 443, tkn).ConfigureAwait(false);
+                    await tcp.ConnectAsync(IPAddress.Parse(edgeIp), 443, rct).ConfigureAwait(false);
                     using var split = new TlsSplitStream(tcp.GetStream());
                     using var ssl = new SslStream(split, leaveInnerStreamOpen: false);
                     await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                     {
                         TargetHost = "itorrents.net"
-                    }, tkn).ConfigureAwait(false);
+                    }, rct).ConfigureAwait(false);
 
                     string reqStr =
                         $"GET /torrent/{hash}.torrent HTTP/1.1\r\n" +
@@ -4003,21 +4021,21 @@ namespace StormSwitchBox.Services
                         "Accept-Encoding: identity\r\n" +
                         "Connection: close\r\n\r\n";
                     byte[] reqBytes = Encoding.ASCII.GetBytes(reqStr);
-                    await ssl.WriteAsync(reqBytes, 0, reqBytes.Length, tkn).ConfigureAwait(false);
-                    await ssl.FlushAsync(tkn).ConfigureAwait(false);
+                    await ssl.WriteAsync(reqBytes, 0, reqBytes.Length, rct).ConfigureAwait(false);
+                    await ssl.FlushAsync(rct).ConfigureAwait(false);
 
                     using var ms = new MemoryStream();
                     byte[] buf = new byte[8192];
                     while (ms.Length < 4 * 1024 * 1024)
                     {
-                        int r = await ssl.ReadAsync(buf, 0, buf.Length, tkn).ConfigureAwait(false);
+                        int r = await ssl.ReadAsync(buf, 0, buf.Length, rct).ConfigureAwait(false);
                         if (r <= 0) break;
                         ms.Write(buf, 0, r);
                     }
 
                     byte[] all = ms.ToArray();
                     int hdrEnd = FindBytePatternOffset(all, "\r\n\r\n"u8.ToArray(), 0);
-                    if (hdrEnd < 0) continue;
+                    if (hdrEnd < 0) return (edgeIp, null);
 
                     string hdr = Encoding.ASCII.GetString(all, 0, hdrEnd);
                     if (!hdr.StartsWith("HTTP/1.1 200", StringComparison.OrdinalIgnoreCase) &&
@@ -4025,22 +4043,39 @@ namespace StormSwitchBox.Services
                     {
                         if (hdr.Contains(" 503 ") || hdr.Contains(" 429 "))
                             Interlocked.Exchange(ref _itorrentsRateLimitedUntilUnix, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 10);
-                        continue;
+                        return (edgeIp, null);
                     }
 
                     int bodyOffset = hdrEnd + 4;
                     int bodyLen = all.Length - bodyOffset;
-                    if (bodyLen <= 64) continue;
+                    if (bodyLen <= 64) return (edgeIp, null);
                     byte[] body = new byte[bodyLen];
                     Buffer.BlockCopy(all, bodyOffset, body, 0, bodyLen);
                     if (hdr.Contains("Transfer-Encoding: chunked", StringComparison.OrdinalIgnoreCase))
                         body = DecodeChunkedHttpBody(body);
 
-                    byte[]? valid = await MaybeDecompressTorrentAsync(body, hash, tkn).ConfigureAwait(false);
-                    if (valid != null)
+                    byte[]? valid = await MaybeDecompressTorrentAsync(body, hash, rct).ConfigureAwait(false);
+                    return (edgeIp, valid);
+                }
+                catch
+                {
+                    return (edgeIp, null);
+                }
+            }
+
+            var tasks = edgeIps.Select(ip => ProbeEdgeIpAsync(ip)).ToList();
+            while (tasks.Count > 0 && !rct.IsCancellationRequested)
+            {
+                var finished = await Task.WhenAny(tasks).ConfigureAwait(false);
+                tasks.Remove(finished);
+                try
+                {
+                    var res = await finished.ConfigureAwait(false);
+                    if (res.Bytes != null)
                     {
-                        _preferredCfEdgeIp = edgeIp;
-                        return valid;
+                        _preferredCfEdgeIp = res.EdgeIp;
+                        tlsRaceCts.Cancel();
+                        return res.Bytes;
                     }
                 }
                 catch { }
@@ -4061,10 +4096,29 @@ namespace StormSwitchBox.Services
                 DateTimeOffset.UtcNow.ToUnixTimeSeconds() < missedUntil)
                 return null;
 
-            if (!isPrefetch) Interlocked.Increment(ref _activeForegroundMirrorFetches);
+            if (isPrefetch)
+            {
+                if (Volatile.Read(ref _activeForegroundMirrorFetches) > 0 || _inFlightTorrentFetches.ContainsKey(hash))
+                    return null;
+                try
+                {
+                    Task<byte[]?> inFlightPrefetch = _inFlightPrefetchTorrentFetches.GetOrAdd(
+                        hash,
+                        h => FetchTorrentFromCacheMirrorsCoreAsync(h, cachedTorrentPath, isPrefetch: true));
+                    return await inFlightPrefetch.WaitAsync(ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    return null;
+                }
+            }
+
+            Interlocked.Increment(ref _activeForegroundMirrorFetches);
             try
             {
-                Task<byte[]?> inFlight = _inFlightTorrentFetches.GetOrAdd(hash, h => FetchTorrentFromCacheMirrorsCoreAsync(h, cachedTorrentPath, isPrefetch));
+                Task<byte[]?> inFlight = _inFlightTorrentFetches.GetOrAdd(
+                    hash,
+                    h => FetchTorrentFromCacheMirrorsCoreAsync(h, cachedTorrentPath, isPrefetch: false));
                 return await inFlight.WaitAsync(ct).ConfigureAwait(false);
             }
             catch
@@ -4073,7 +4127,7 @@ namespace StormSwitchBox.Services
             }
             finally
             {
-                if (!isPrefetch) Interlocked.Decrement(ref _activeForegroundMirrorFetches);
+                Interlocked.Decrement(ref _activeForegroundMirrorFetches);
             }
         }
 
@@ -4153,17 +4207,18 @@ namespace StormSwitchBox.Services
         private static async Task<byte[]?> FetchTorrentFromCacheMirrorsCoreAsync(string hash, string cachedTorrentPath, bool isPrefetch = false)
         {
             bool acquired = false;
+            var inFlightDict = isPrefetch ? _inFlightPrefetchTorrentFetches : _inFlightTorrentFetches;
             try
             {
-                if (isPrefetch && Volatile.Read(ref _activeForegroundMirrorFetches) > 0)
+                if (isPrefetch && (Volatile.Read(ref _activeForegroundMirrorFetches) > 0 || _inFlightTorrentFetches.ContainsKey(hash)))
                     return null;
 
                 acquired = await _mirrorFetchThrottle.WaitAsync(isPrefetch ? 1500 : 8000).ConfigureAwait(false);
                 if (!acquired && isPrefetch)
                     return null;
 
-                // Phase A: Single clean request to itorrents.net (itorrents.org 301s to itorrents.net)
-                using (var pCts = new CancellationTokenSource(TimeSpan.FromSeconds(5.5)))
+                // Phase A: Fast clean request to itorrents.net
+                using (var pCts = new CancellationTokenSource(TimeSpan.FromSeconds(3.2)))
                 {
                     var res = await TryFetchSingleMirrorUrlAsync($"https://itorrents.net/torrent/{hash}.torrent", hash, pCts.Token).ConfigureAwait(false);
                     if (res.Bytes != null)
@@ -4176,44 +4231,55 @@ namespace StormSwitchBox.Services
                         _missedMirrorHashes[hash] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 15;
                         return null;
                     }
-                    if (res.RateLimited && !isPrefetch)
+                    if (res.RateLimited)
                     {
-                        await Task.Delay(350).ConfigureAwait(false);
-                        using var retryCts = new CancellationTokenSource(TimeSpan.FromSeconds(4.5));
-                        var retry = await TryFetchSingleMirrorUrlAsync($"https://itorrents.net/torrent/{hash}.torrent", hash, retryCts.Token).ConfigureAwait(false);
-                        if (retry.Bytes != null)
-                        {
-                            PersistFetchedTorrentToMemoryAndDisk(hash, cachedTorrentPath, retry.Bytes);
-                            return retry.Bytes;
-                        }
+                        if (isPrefetch)
+                            return null;
+                        await Task.Delay(250).ConfigureAwait(false);
                     }
                 }
 
                 if (isPrefetch)
                     return null;
 
-                // Phase B (foreground bypass): TLS ClientHello split directly to Cloudflare Edge IPs for itorrents.net + itorrents.org fallback
-                using (var bCts = new CancellationTokenSource(TimeSpan.FromSeconds(5.5)))
+                // Phase B (foreground bypass): Parallel race across CF Edge TLS-split, itorrents.org, and itorrents.net retry
+                using (var bCts = new CancellationTokenSource(TimeSpan.FromSeconds(4.0)))
                 {
                     var bt = bCts.Token;
-                    var cfTask = FetchItorrentsViaCloudflareEdgeTlsSplitAsync(hash, bt);
-                    var orgTask = TryFetchSingleMirrorUrlAsync($"https://itorrents.org/torrent/{hash}.torrent", hash, bt);
+                    bool anyExplicitNotFound = false;
 
-                    byte[]? cfBytes = await cfTask.ConfigureAwait(false);
-                    if (cfBytes != null)
+                    async Task<byte[]?> WrapMirrorAsync(string url)
                     {
-                        bCts.Cancel();
-                        PersistFetchedTorrentToMemoryAndDisk(hash, cachedTorrentPath, cfBytes);
-                        return cfBytes;
+                        var r = await TryFetchSingleMirrorUrlAsync(url, hash, bt).ConfigureAwait(false);
+                        if (r.ExplicitNotFound) anyExplicitNotFound = true;
+                        return r.Bytes;
                     }
 
-                    var orgRes = await orgTask.ConfigureAwait(false);
-                    if (orgRes.Bytes != null)
+                    var raceTasks = new List<Task<byte[]?>>
                     {
-                        PersistFetchedTorrentToMemoryAndDisk(hash, cachedTorrentPath, orgRes.Bytes);
-                        return orgRes.Bytes;
+                        FetchItorrentsViaCloudflareEdgeTlsSplitAsync(hash, bt),
+                        WrapMirrorAsync($"https://itorrents.org/torrent/{hash}.torrent"),
+                        WrapMirrorAsync($"https://itorrents.net/torrent/{hash}.torrent")
+                    };
+
+                    while (raceTasks.Count > 0 && !bt.IsCancellationRequested)
+                    {
+                        var finished = await Task.WhenAny(raceTasks).ConfigureAwait(false);
+                        raceTasks.Remove(finished);
+                        try
+                        {
+                            byte[]? bytes = await finished.ConfigureAwait(false);
+                            if (bytes != null)
+                            {
+                                bCts.Cancel();
+                                PersistFetchedTorrentToMemoryAndDisk(hash, cachedTorrentPath, bytes);
+                                return bytes;
+                            }
+                        }
+                        catch { }
                     }
-                    if (orgRes.ExplicitNotFound)
+
+                    if (anyExplicitNotFound)
                     {
                         _missedMirrorHashes[hash] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 15;
                     }
@@ -4227,7 +4293,7 @@ namespace StormSwitchBox.Services
             finally
             {
                 if (acquired) _mirrorFetchThrottle.Release();
-                _inFlightTorrentFetches.TryRemove(hash, out _);
+                inFlightDict.TryRemove(hash, out _);
             }
         }
 
@@ -4238,16 +4304,50 @@ namespace StormSwitchBox.Services
             try
             {
                 using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                tCts.CancelAfter(TimeSpan.FromSeconds(1.6));
+                tCts.CancelAfter(TimeSpan.FromSeconds(3.5));
+                var rct = tCts.Token;
                 string baseMirror = NormalizeMirrorUrl(App.Settings.Current.RuTrackerMirror);
-                using var client = CreateHttpClient();
-                client.DefaultRequestHeaders.TryAddWithoutValidation("Referer", $"{baseMirror}/forum/viewtopic.php?t={topicId}");
-                using var form = new FormUrlEncodedContent(new[] { new KeyValuePair<string, string>("t", topicId) });
-                using var resp = await client.PostAsync($"{baseMirror}/forum/viewtorrent.php", form, tCts.Token).ConfigureAwait(false);
-                if (!resp.IsSuccessStatusCode) return null;
-                byte[] rawBytes = await resp.Content.ReadAsByteArrayAsync(tCts.Token).ConfigureAwait(false);
-                string html = DecodeRuTrackerHtml(rawBytes, resp.Content.Headers.ContentType?.CharSet);
-                return ParseViewTorrentHtmlTree(html);
+                string altMirror = baseMirror.Contains("rutracker.net", StringComparison.OrdinalIgnoreCase)
+                    ? "https://rutracker.org"
+                    : "https://rutracker.net";
+                string[] mirrors = string.Equals(baseMirror, altMirror, StringComparison.OrdinalIgnoreCase)
+                    ? new[] { baseMirror }
+                    : new[] { baseMirror, altMirror };
+
+                async Task<List<(string Path, long Size)>?> ProbeMirrorAsync(string mirror)
+                {
+                    try
+                    {
+                        using var client = CreateHttpClient();
+                        client.DefaultRequestHeaders.TryAddWithoutValidation("Referer", $"{mirror}/forum/viewtopic.php?t={topicId}");
+                        client.DefaultRequestHeaders.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest");
+                        using var form = new FormUrlEncodedContent(new[] { new KeyValuePair<string, string>("t", topicId) });
+                        using var resp = await client.PostAsync($"{mirror}/forum/viewtorrent.php", form, rct).ConfigureAwait(false);
+                        if (!resp.IsSuccessStatusCode) return null;
+                        byte[] rawBytes = await resp.Content.ReadAsByteArrayAsync(rct).ConfigureAwait(false);
+                        string html = DecodeRuTrackerHtml(rawBytes, resp.Content.Headers.ContentType?.CharSet);
+                        var parsed = ParseViewTorrentHtmlTree(html);
+                        return (parsed != null && parsed.Count > 0) ? parsed : null;
+                    }
+                    catch
+                    {
+                        return null;
+                    }
+                }
+
+                var tasks = mirrors.Select(m => ProbeMirrorAsync(m)).ToList();
+                while (tasks.Count > 0 && !rct.IsCancellationRequested)
+                {
+                    var finished = await Task.WhenAny(tasks).ConfigureAwait(false);
+                    tasks.Remove(finished);
+                    var res = await finished.ConfigureAwait(false);
+                    if (res != null && res.Count > 0)
+                    {
+                        tCts.Cancel();
+                        return res;
+                    }
+                }
+                return null;
             }
             catch
             {
@@ -4458,10 +4558,10 @@ namespace StormSwitchBox.Services
                 }
             }
 
-            // STEP 3 (~0.35s-1.0s HTTP mirror / auth / viewtorrent + 1.0s delayed fast P2P BEP-9 race):
+            // STEP 3 (~0.35s-1.0s HTTP mirror / auth / viewtorrent + 0.45s delayed fast P2P BEP-9 race):
             using (var fastRaceCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                fastRaceCts.CancelAfter(TimeSpan.FromSeconds(6.5));
+                fastRaceCts.CancelAfter(TimeSpan.FromSeconds(8.0));
                 var rct = fastRaceCts.Token;
                 var mirrorFailedEarlySignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -4501,11 +4601,21 @@ namespace StormSwitchBox.Services
                         {
                             try
                             {
+                                string dlMirror = NormalizeMirrorUrl(App.Settings.Current.RuTrackerMirror);
+                                string refUrl = $"{dlMirror}/forum/viewtopic.php?t={topic.TopicId}";
                                 using var client = CreateHttpClient();
-                                using var resp = await client.GetAsync(topic.DirectTorrentUrl, rct).ConfigureAwait(false);
-                                if (resp.IsSuccessStatusCode)
+                                client.DefaultRequestHeaders.TryAddWithoutValidation("Referer", refUrl);
+                                using var postContent = new FormUrlEncodedContent(Array.Empty<KeyValuePair<string, string>>());
+                                using var postResp = await client.PostAsync(topic.DirectTorrentUrl, postContent, rct).ConfigureAwait(false);
+                                if (postResp.IsSuccessStatusCode)
                                 {
-                                    var b = await resp.Content.ReadAsByteArrayAsync(rct).ConfigureAwait(false);
+                                    var b = await postResp.Content.ReadAsByteArrayAsync(rct).ConfigureAwait(false);
+                                    if (b.Length > 64 && b[0] == (byte)'d') return b;
+                                }
+                                using var getResp = await client.GetAsync(topic.DirectTorrentUrl, rct).ConfigureAwait(false);
+                                if (getResp.IsSuccessStatusCode)
+                                {
+                                    var b = await getResp.Content.ReadAsByteArrayAsync(rct).ConfigureAwait(false);
                                     if (b.Length > 64 && b[0] == (byte)'d') return b;
                                 }
                             }
@@ -4532,9 +4642,9 @@ namespace StormSwitchBox.Services
                     {
                         try
                         {
-                            await Task.WhenAny(mirrorFailedEarlySignal.Task, Task.Delay(1000, rct)).ConfigureAwait(false);
+                            await Task.WhenAny(mirrorFailedEarlySignal.Task, Task.Delay(450, rct)).ConfigureAwait(false);
                             if (rct.IsCancellationRequested) return null;
-                            return await ResolveMagnetMetadataViaSwarmAsync(_loadedMagnet, hash, TimeSpan.FromSeconds(5.2), rct).ConfigureAwait(false);
+                            return await ResolveMagnetMetadataViaSwarmAsync(_loadedMagnet, hash, TimeSpan.FromSeconds(6.8), rct).ConfigureAwait(false);
                         }
                         catch { return null; }
                     }, rct)
@@ -4854,6 +4964,22 @@ namespace StormSwitchBox.Services
             return false;
         }
 
+        private static bool IsShortSeriesPartToken(string part)
+        {
+            if (string.IsNullOrWhiteSpace(part)) return false;
+            string t = part.Trim();
+            if (Regex.IsMatch(t, @"^\d+(?:\s*-\s*\d+)?$")) return true;
+            if (Regex.IsMatch(t, @"^[IVX]{1,4}$", RegexOptions.IgnoreCase)) return true;
+            if (Regex.IsMatch(t, @"^[A-Za-z0-9]{1,3}$"))
+            {
+                return !t.Equals("the", StringComparison.OrdinalIgnoreCase) &&
+                       !t.Equals("and", StringComparison.OrdinalIgnoreCase) &&
+                       !t.Equals("for", StringComparison.OrdinalIgnoreCase) &&
+                       !t.Equals("of", StringComparison.OrdinalIgnoreCase);
+            }
+            return false;
+        }
+
         public static List<string> DetectMultiGameTitlesFromRelease(string? rawTitle, string? topicId = null)
         {
             var result = new List<string>();
@@ -4933,12 +5059,24 @@ namespace StormSwitchBox.Services
                 }
                 else if (slashParts.Count >= 2 && slashParts.Count <= 15)
                 {
-                    string prefixBase = Regex.Replace(slashParts[0], @"\s+\d+$", "").Trim();
-                    foreach (var sp in slashParts)
+                    bool hasShortPart = slashParts.Skip(1).Any(IsShortSeriesPartToken);
+                    string prefixBase;
+                    if (hasShortPart)
                     {
-                        if (Regex.IsMatch(sp, @"^\d+$") && !string.IsNullOrEmpty(prefixBase))
-                            result.Add($"{prefixBase} {sp}");
-                        else if (Regex.IsMatch(sp, @"^\d+\s*-\s*\d+") && !string.IsNullOrEmpty(prefixBase))
+                        var prefixMatch = Regex.Match(slashParts[0], @"^(?<base>.+?)\s+(?:[A-Z0-9]{1,3}|[IVX]{1,4}|\d+)$");
+                        prefixBase = (prefixMatch.Success && prefixMatch.Groups["base"].Value.Trim().Length >= 3)
+                            ? prefixMatch.Groups["base"].Value.Trim()
+                            : Regex.Replace(slashParts[0], @"\s+\d+$", "").Trim();
+                    }
+                    else
+                    {
+                        prefixBase = Regex.Replace(slashParts[0], @"\s+\d+$", "").Trim();
+                    }
+
+                    result.Add(slashParts[0]);
+                    foreach (var sp in slashParts.Skip(1))
+                    {
+                        if ((IsShortSeriesPartToken(sp) || Regex.IsMatch(sp, @"^\d+\s*-\s*\d+")) && !string.IsNullOrEmpty(prefixBase))
                             result.Add($"{prefixBase} {sp}");
                         else
                             result.Add(sp);
@@ -5320,6 +5458,9 @@ namespace StormSwitchBox.Services
 
             foreach (var f in files)
             {
+                if (!f.IsRealTorrentFile && f.TargetGameSlot >= 1 && f.TargetGameSlot <= gameSlots.Count)
+                    continue;
+
                 string pathNorm = f.RelativePath.Replace('\\', '/');
                 string rawFileTid = !string.IsNullOrEmpty(f.DetectedTitleId) ? f.DetectedTitleId : ExtractTitleId(pathNorm);
                 string normFileTid = NormalizeSwitchBaseApplicationTitleId(rawFileTid);
@@ -5349,40 +5490,69 @@ namespace StormSwitchBox.Services
                 string cleanFileTitle = ExtractCleanGameTitleFromFilePath(pathNorm);
                 var (_, filePartNum, _) = GetNaturalGameSortKey(cleanFileTitle);
 
-                int matchedSlot = 0;
-                for (int i = gameSlots.Count - 1; i >= 0; i--)
+                int bestSlot = 0;
+                int bestScore = 0;
+                for (int i = 0; i < gameSlots.Count; i++)
                 {
                     string slotTitle = gameSlots[i];
-                    if (!string.IsNullOrEmpty(cleanFileTitle) && string.Equals(cleanFileTitle, slotTitle, StringComparison.OrdinalIgnoreCase))
+                    string cleanSlotNoParens = StripParentheticalAcronyms(slotTitle);
+                    int score = 0;
+
+                    if (!string.IsNullOrEmpty(cleanFileTitle) &&
+                        (string.Equals(cleanFileTitle, slotTitle, StringComparison.OrdinalIgnoreCase) ||
+                         (!string.IsNullOrEmpty(cleanSlotNoParens) && string.Equals(cleanFileTitle, cleanSlotNoParens, StringComparison.OrdinalIgnoreCase))))
                     {
-                        matchedSlot = i + 1;
-                        break;
+                        score = 10000 + slotTitle.Length;
                     }
-                    var numMatch = Regex.Match(slotTitle, @"(\d+)\s*$");
-                    if (numMatch.Success && int.TryParse(numMatch.Groups[1].Value, out int slotNum))
+                    else
                     {
-                        if (filePartNum == slotNum)
+                        var numMatch = Regex.Match(slotTitle, @"(\d+)\s*$");
+                        if (numMatch.Success && int.TryParse(numMatch.Groups[1].Value, out int slotNum) && filePartNum == slotNum)
                         {
-                            matchedSlot = i + 1;
-                            break;
+                            score = 5000 + numMatch.Groups[1].Value.Length;
+                        }
+                        else if (MatchesSlotBoundary(pathNorm, slotTitle))
+                        {
+                            score = 1000 + slotTitle.Length;
+                        }
+                        else if (!string.IsNullOrEmpty(cleanSlotNoParens) && cleanSlotNoParens.Length >= 2 &&
+                                 MatchesSlotBoundary(pathNorm, cleanSlotNoParens))
+                        {
+                            score = 900 + cleanSlotNoParens.Length;
                         }
                     }
-                    if (pathNorm.Contains(slotTitle, StringComparison.OrdinalIgnoreCase))
+
+                    if (score > bestScore)
                     {
-                        matchedSlot = i + 1;
-                        break;
+                        bestScore = score;
+                        bestSlot = i + 1;
                     }
                 }
 
-                if (matchedSlot == 0)
-                {
-                    matchedSlot = 1;
-                }
-                f.TargetGameSlot = matchedSlot;
+                if (bestSlot == 0)
+                    bestSlot = 1;
+                f.TargetGameSlot = bestSlot;
             }
 
             // Сортируем файлы строго по блокам игр (Игра #1, Игра #2, ...) и ролям (ИГРА -> ОБНОВЛЕНИЕ -> DLC -> МОД)
             SortTorrentFilesBySlotAndRole(files);
+        }
+
+        private static string StripParentheticalAcronyms(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return string.Empty;
+            string cleaned = Regex.Replace(s, @"\s*\([^)]*\)", " ");
+            return Regex.Replace(cleaned, @"\s+", " ").Trim();
+        }
+
+        private static bool MatchesSlotBoundary(string text, string token)
+        {
+            if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(token))
+                return false;
+            string t = token.Trim();
+            if (t.Length < 2)
+                return string.Equals(text.Trim(), t, StringComparison.OrdinalIgnoreCase);
+            return Regex.IsMatch(text, $@"(?<![\p{{L}}\p{{Nd}}]){Regex.Escape(t)}(?![\p{{L}}\p{{Nd}}])", RegexOptions.IgnoreCase);
         }
 
         public static void AutoAssignLinksToGameSlots(IList<CloudModLinkItem> links, IList<string> gameSlots)
@@ -5397,27 +5567,41 @@ namespace StormSwitchBox.Services
             foreach (var l in links)
             {
                 string text = $"{l.Title} {l.SourceLocation} {l.Url}";
-                int matchedSlot = 0;
-                for (int i = gameSlots.Count - 1; i >= 0; i--)
+                int bestSlot = 0;
+                int bestScore = 0;
+                for (int i = 0; i < gameSlots.Count; i++)
                 {
                     string slotTitle = gameSlots[i];
+                    string cleanSlotNoParens = StripParentheticalAcronyms(slotTitle);
+                    int score = 0;
+
                     var numMatch = Regex.Match(slotTitle, @"(\d+)\s*$");
                     if (numMatch.Success)
                     {
                         string numStr = numMatch.Groups[1].Value;
                         if (Regex.IsMatch(text, $@"(?:\b|_|-|часть|part|#){Regex.Escape(numStr)}(?:\b|_|-|\.|\]|\))", RegexOptions.IgnoreCase))
                         {
-                            matchedSlot = i + 1;
-                            break;
+                            score = 5000 + numStr.Length;
                         }
                     }
-                    if (text.Contains(slotTitle, StringComparison.OrdinalIgnoreCase))
+
+                    if (score == 0 && MatchesSlotBoundary(text, slotTitle))
                     {
-                        matchedSlot = i + 1;
-                        break;
+                        score = 1000 + slotTitle.Length;
+                    }
+                    else if (score == 0 && !string.IsNullOrEmpty(cleanSlotNoParens) && cleanSlotNoParens.Length >= 2 &&
+                             MatchesSlotBoundary(text, cleanSlotNoParens))
+                    {
+                        score = 900 + cleanSlotNoParens.Length;
+                    }
+
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestSlot = i + 1;
                     }
                 }
-                l.TargetGameSlot = matchedSlot; // 0 = Общий / Все игры, 1..N = конкретная часть
+                l.TargetGameSlot = bestSlot; // 0 = Общий / Все игры, 1..N = конкретная часть
             }
         }
 
@@ -6327,11 +6511,17 @@ namespace StormSwitchBox.Services
                 catch { }
             }
 
+            var metaSw = Stopwatch.StartNew();
             var (ranEmbedded, embeddedMetaItems) = await TryResolveMetadataViaEmbeddedLibtorrentAsync(magnet, hashHex, cachedTorrentPath, timeout, ct).ConfigureAwait(false);
             if (embeddedMetaItems != null && embeddedMetaItems.Count > 0)
                 return embeddedMetaItems;
-            if (ranEmbedded)
+
+            TimeSpan remainingTimeout = timeout - metaSw.Elapsed;
+            if (ct.IsCancellationRequested || (ranEmbedded && remainingTimeout < TimeSpan.FromSeconds(2.0)))
                 return null;
+            if (remainingTimeout <= TimeSpan.Zero)
+                return null;
+            timeout = remainingTimeout;
 
             string dhtCacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "STORM SWITCH BOX", "dht_cache");
             Directory.CreateDirectory(dhtCacheDir);
@@ -10174,7 +10364,7 @@ namespace StormSwitchBox.Services
 
             using (var fastCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                fastCts.CancelAfter(TimeSpan.FromSeconds(3.5));
+                fastCts.CancelAfter(TimeSpan.FromSeconds(5.5));
                 var fct = fastCts.Token;
 
                 var raceTasks = new List<Task<string?>>();
@@ -10255,7 +10445,7 @@ namespace StormSwitchBox.Services
                         if (directTaskSet.Contains(done))
                             directWon = true;
                         else if (attemptedDirect && !directWon)
-                            Interlocked.Exchange(ref _directMirrorBlockedUntilUnix, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 300);
+                            Interlocked.Exchange(ref _directMirrorBlockedUntilUnix, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60);
 
                         fastCts.Cancel();
                         _topicLinksCache[cacheKey] = html!;
@@ -10266,7 +10456,7 @@ namespace StormSwitchBox.Services
             }
 
             if (attemptedDirect && !directWon && !ct.IsCancellationRequested)
-                Interlocked.Exchange(ref _directMirrorBlockedUntilUnix, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 300);
+                Interlocked.Exchange(ref _directMirrorBlockedUntilUnix, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60);
 
             if (startOffset == 0 && CloudflareChallengeHandler != null)
             {
@@ -10301,7 +10491,7 @@ namespace StormSwitchBox.Services
                 : $"https://rutracker.org/forum/viewtopic.php?t={tid}";
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            linkedCts.CancelAfter(TimeSpan.FromSeconds(2.0));
+            linkedCts.CancelAfter(TimeSpan.FromSeconds(4.5));
             var lct = linkedCts.Token;
             long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
@@ -10312,7 +10502,7 @@ namespace StormSwitchBox.Services
                 try
                 {
                     using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(lct);
-                    reqCts.CancelAfter(TimeSpan.FromSeconds(2.0));
+                    reqCts.CancelAfter(TimeSpan.FromSeconds(4.2));
                     string? html = await fetchFunc(reqCts.Token).ConfigureAwait(false);
                     if (IsValidRuTrackerTopicHtml(html))
                     {
@@ -10322,7 +10512,7 @@ namespace StormSwitchBox.Services
                 }
                 catch { }
                 if (!lct.IsCancellationRequested)
-                    _cloudProxyCooldownUntilUnix[proxyKey] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 600;
+                    _cloudProxyCooldownUntilUnix[proxyKey] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 60;
                 return null;
             }
 

@@ -40,6 +40,7 @@ namespace StormSwitchBox.Views.Dialogs
         private bool _suppressGroupRebuild;
         private bool _suppressSlotFileSync;
         private readonly Dictionary<int, HashSet<string>> _savedSlotSelectionsBeforeDisable = new();
+        private readonly Dictionary<string, (string TitleId, string DisplayVersion, int InternalVersion, string CleanTitle)> _onlineResolvedSlotMeta = new(StringComparer.OrdinalIgnoreCase);
         private bool _suppressSlotMergeSelection;
         private string _activeLoadedTopicId = string.Empty;
         private bool _activeTopicHasRealFiles;
@@ -899,7 +900,7 @@ namespace StormSwitchBox.Views.Dialogs
 
             if (_topics.Count > 0)
             {
-                _service.PrefetchTopicsMetadata(_topics, maxCount: 4);
+                _service.PrefetchTopicsMetadata(autoSelectFirst ? _topics.Skip(1) : _topics, maxCount: 4);
                 if (autoSelectFirst)
                 {
                     var firstTopic = _topics[0];
@@ -1427,9 +1428,11 @@ namespace StormSwitchBox.Views.Dialogs
                         topic.InfoHash = detailed.InfoHash;
                         discoveredNewHash = true;
                     }
+                    bool titleImproved = false;
                     if (!string.IsNullOrWhiteSpace(detailed.Title) &&
                         !detailed.Title.StartsWith("Раздача RuTracker #", StringComparison.OrdinalIgnoreCase))
                     {
+                        titleImproved = !string.Equals(topic.Title, detailed.Title, StringComparison.Ordinal);
                         topic.Title = detailed.Title;
                         _currentTopicTitle = detailed.Title;
                     }
@@ -1449,6 +1452,11 @@ namespace StormSwitchBox.Views.Dialogs
                         _currentTopicPosterUrl = detailed.PosterUrl;
                     }
                     _service.PrimeQuickTopicState(topic);
+
+                    if (titleImproved && !_activeTopicHasRealFiles)
+                    {
+                        RebuildGameSlotsForTopic(topic.Title, topic.TopicId);
+                    }
 
                     if (detailed.ExtractedModLinks.Count > 0)
                     {
@@ -2511,12 +2519,28 @@ namespace StormSwitchBox.Views.Dialogs
                         cleanTitleFromFile = slot.GameTitle.Trim();
                 }
 
+                string? onlineMetaDisplayVer = null;
+                int? onlineMetaInternalVer = null;
+                string onlineLookupNormKey = TitleDbService.NormalizeTitleLookupKey(cleanTitleFromFile, stripEditionWords: true);
+                if (string.IsNullOrEmpty(onlineLookupNormKey))
+                    onlineLookupNormKey = TitleDbService.NormalizeTitleLookupKey(slot.GameTitle, stripEditionWords: true);
+
+                if (string.IsNullOrEmpty(bestTid) && !is3ds && !string.IsNullOrEmpty(onlineLookupNormKey) &&
+                    _onlineResolvedSlotMeta.TryGetValue(onlineLookupNormKey, out var resolvedOnlineMeta))
+                {
+                    bestTid = resolvedOnlineMeta.TitleId;
+                    if (resolvedOnlineMeta.InternalVersion > 0)
+                        onlineMetaInternalVer = resolvedOnlineMeta.InternalVersion;
+                    if (TitleDbService.IsValidSemanticVersion(resolvedOnlineMeta.DisplayVersion))
+                        onlineMetaDisplayVer = resolvedOnlineMeta.DisplayVersion;
+                }
+
                 TitleDbEntry? dbEntry = null;
                 if (!string.IsNullOrEmpty(bestTid) && App.TitleDb != null && App.TitleDb.TryGetTitleInfo(bestTid, out var tidEntry) && tidEntry != null)
                 {
                     dbEntry = tidEntry;
                 }
-                else if (App.TitleDb != null)
+                else if (string.IsNullOrEmpty(bestTid) && App.TitleDb != null)
                 {
                     TitleDbEntry? nameEntry = null;
                     if (!App.TitleDb.TryFindTitleByName(cleanTitleFromFile, out nameEntry) || nameEntry == null)
@@ -2655,6 +2679,12 @@ namespace StormSwitchBox.Views.Dialogs
                 if (string.IsNullOrEmpty(explicitSemanticVer) && _gameSlots.Count == 1 && !string.IsNullOrWhiteSpace(_currentTopicTitle))
                     ScanVerTextSource(_currentTopicTitle, scanPatchInt: _gameSlots.Count == 1);
 
+                // 6. Онлайн-метаданные (Title ID + DisplayVersion + InternalVersion) при отсутствии в локальной TitleDB
+                if (maxPatchVer == 0 && onlineMetaInternalVer.HasValue && onlineMetaInternalVer.Value > 0)
+                    maxPatchVer = onlineMetaInternalVer.Value;
+                if (string.IsNullOrEmpty(explicitSemanticVer) && !string.IsNullOrEmpty(onlineMetaDisplayVer))
+                    explicitSemanticVer = onlineMetaDisplayVer;
+
                 // Кэшируем ТОЛЬКО при получении версии из файла с точным [vN] или из HTML-шапки RuTracker
                 if (cameFromTrustedSource && maxPatchVer > 0 && !string.IsNullOrEmpty(explicitSemanticVer) && !string.IsNullOrEmpty(bestTid))
                 {
@@ -2668,6 +2698,22 @@ namespace StormSwitchBox.Views.Dialogs
                         string.Equals(System.Text.RegularExpressions.Regex.Replace((kv.Value ?? string.Empty).Trim(), @"^[vV]+\.?\s*", ""), explicitSemanticVer, StringComparison.OrdinalIgnoreCase));
                     if (!string.IsNullOrEmpty(rev.Key) && int.TryParse(rev.Key, out int mappedIv) && mappedIv > 0)
                         maxPatchVer = mappedIv;
+                }
+
+                string metaLookupKey = (!is3ds && string.IsNullOrEmpty(bestTid) && !string.IsNullOrEmpty(onlineLookupNormKey) &&
+                                        onlineLookupNormKey.Length >= 3 && !IsGenericPlaceholderSlotTitle(cleanTitleFromFile))
+                    ? $"meta:{onlineLookupNormKey}"
+                    : string.Empty;
+                bool shouldStartOnlineMetaLookup = !string.IsNullOrEmpty(metaLookupKey) && App.TitleDb != null;
+                bool isOnlineMetaLookupInFlight = false;
+                if (!string.IsNullOrEmpty(metaLookupKey))
+                {
+                    lock (_pendingOnlineVersionLookups)
+                    {
+                        if (shouldStartOnlineMetaLookup)
+                            shouldStartOnlineMetaLookup = _pendingOnlineVersionLookups.Add(metaLookupKey);
+                        isOnlineMetaLookupInFlight = _pendingOnlineVersionLookups.Contains(metaLookupKey);
+                    }
                 }
 
                 string lookupKey = !string.IsNullOrEmpty(bestTid) && maxPatchVer > 0 ? $"{bestTid}:{maxPatchVer}" : string.Empty;
@@ -2690,13 +2736,13 @@ namespace StormSwitchBox.Views.Dialogs
                 {
                     displayVer = System.Text.RegularExpressions.Regex.Replace(explicitSemanticVer.Trim(), @"^[vV]+\.?\s*", "");
                 }
+                else if (isOnlineLookupInFlight || isOnlineMetaLookupInFlight)
+                {
+                    displayVer = "...";
+                }
                 else if (maxPatchVer == 0)
                 {
                     displayVer = "1.0.0";
-                }
-                else if (_isTopicLoading || isOnlineLookupInFlight)
-                {
-                    displayVer = "...";
                 }
                 else
                 {
@@ -2745,6 +2791,43 @@ namespace StormSwitchBox.Views.Dialogs
                 slot.Is3ds = is3ds;
                 slot.SetEnrichedMetadataSilently(bestTid, displayVer, internalVerStr, engTitle, rusTitle, publisher, cachedIcon);
 
+                if (shouldStartOnlineMetaLookup && App.TitleDb != null)
+                {
+                    long capturedSeq = System.Threading.Interlocked.Read(ref _topicSelectionSeq);
+                    CancellationToken capturedCt = _topicSelectionCts?.Token ?? CancellationToken.None;
+                    string capturedMetaKey = metaLookupKey;
+                    string capturedNormKey = onlineLookupNormKey;
+                    string capturedHint = !string.IsNullOrWhiteSpace(cleanTitleFromFile) ? cleanTitleFromFile : slot.GameTitle;
+                    _ = Task.Run(async () =>
+                    {
+                        (string TitleId, string DisplayVersion, int InternalVersion, string CleanTitle)? metaRes = null;
+                        try
+                        {
+                            metaRes = await App.TitleDb.TryResolveTitleMetadataOnlineAsync(capturedHint, capturedCt).ConfigureAwait(false);
+                        }
+                        catch { }
+                        finally
+                        {
+                            App.RunOnUI(() =>
+                            {
+                                lock (_pendingOnlineVersionLookups)
+                                {
+                                    _pendingOnlineVersionLookups.Remove(capturedMetaKey);
+                                }
+                                if (metaRes != null && !string.IsNullOrEmpty(capturedNormKey))
+                                {
+                                    _onlineResolvedSlotMeta[capturedNormKey] = metaRes.Value;
+                                }
+                                if (!capturedCt.IsCancellationRequested &&
+                                    capturedSeq == System.Threading.Interlocked.Read(ref _topicSelectionSeq))
+                                {
+                                    EnrichGameSlotsFromFilesAndTitleDb();
+                                }
+                            });
+                        }
+                    }, CancellationToken.None);
+                }
+
                 if (shouldStartOnlineLookup && App.TitleDb != null)
                 {
                     long capturedSeq = System.Threading.Interlocked.Read(ref _topicSelectionSeq);
@@ -2776,7 +2859,7 @@ namespace StormSwitchBox.Views.Dialogs
                                 }
                             });
                         }
-                    }, capturedCt);
+                    }, CancellationToken.None);
                 }
 
                 if ((cachedIcon == null || cachedIcon.Length == 0) && !string.IsNullOrWhiteSpace(iconUrl))
