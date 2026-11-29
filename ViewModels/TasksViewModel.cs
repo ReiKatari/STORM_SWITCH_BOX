@@ -709,6 +709,7 @@ public partial class TasksViewModel : ObservableObject
 						OutputFolder = outFolder,
 						OutputFileName = outFileName,
 						GameName = pkg.Name,
+						DeleteSourceAfterVerify = App.Settings.Current.DeleteSourceOnSuccess,
 						LogDetails = $"[Homebrew] {outFileName} v{pkg.Version} by {pkg.Author} (TitleID: {pkg.TitleId})"
 					};
 
@@ -1116,6 +1117,7 @@ public partial class TasksViewModel : ObservableObject
 							InputFolders = sw2Info.GameRootDir,
 							OutputFolder = sw2OutFolder,
 							OutputFileName = canonicalName,
+							DeleteSourceAfterVerify = App.Settings.Current.Switch2DeleteSourceOnSuccess,
 							LogDetails = $"Готов к обработке... [Nintendo Switch 2: {sw2Info.GameName} {sw2Info.CompositionDescription}]"
 						};
 
@@ -1759,6 +1761,7 @@ public partial class TasksViewModel : ObservableObject
 						InputFolders = string.Join("; ", inputFiles.Select((string path) => Path.GetDirectoryName(path) ?? string.Empty).Where(d => !string.IsNullOrEmpty(d)).Distinct()),
 						OutputFolder = prepared.outFolder,
 						OutputFileName = prepared.outputName,
+						DeleteSourceAfterVerify = prepared.isSwitch2 ? App.Settings.Current.Switch2DeleteSourceOnSuccess : App.Settings.Current.DeleteSourceOnSuccess,
 						LogDetails = "Готов к обработке..." + prepared.dbLogInfo
 					};
 					targetList.Add(task);
@@ -2165,6 +2168,7 @@ public partial class TasksViewModel : ObservableObject
 				IsRuTrackerTask = t.IsRuTrackerTask,
 				KeepExactOutputFileName = t.KeepExactOutputFileName,
 				DeleteSourceAfterVerify = t.DeleteSourceAfterVerify,
+				HasCustomDeleteSourceSetting = t.HasCustomDeleteSourceSetting,
 				ProtectedLocalInputPaths = new List<string>(t.ProtectedLocalInputPaths ?? new List<string>()),
 
 				SourceSizeBytes = t.SourceSizeBytes,
@@ -2407,6 +2411,10 @@ public partial class TasksViewModel : ObservableObject
 					if (validInputs.Count == 0)
 						continue;
 
+					bool restoredDeleteSource = (snap.IsRuTrackerTask || snap.RuTrackerSnapshot != null || snap.HasCustomDeleteSourceSetting)
+						? snap.DeleteSourceAfterVerify
+						: (snap.IsSwitch2Task ? App.Settings.Current.Switch2DeleteSourceOnSuccess : App.Settings.Current.DeleteSourceOnSuccess);
+
 					var task = new ProcessingTask
 					{
 						Id = Guid.NewGuid().ToString("N").Substring(0, 8),
@@ -2426,7 +2434,8 @@ public partial class TasksViewModel : ObservableObject
 						FilesList = snap.FilesList ?? new List<string>(),
 						IsRuTrackerTask = false,
 						KeepExactOutputFileName = snap.KeepExactOutputFileName,
-						DeleteSourceAfterVerify = snap.DeleteSourceAfterVerify,
+						DeleteSourceAfterVerify = restoredDeleteSource,
+						HasCustomDeleteSourceSetting = snap.HasCustomDeleteSourceSetting,
 						ProtectedLocalInputPaths = new List<string>(snap.ProtectedLocalInputPaths ?? new List<string>()),
 						IsRunning = false,
 						IsPaused = false,
@@ -2564,6 +2573,26 @@ public partial class TasksViewModel : ObservableObject
 		SavePersistedTasks();
 	}
 
+	public void SetTaskDeleteSourceAfterVerify(ProcessingTask? task, bool deleteSource)
+	{
+		if (task == null || !task.CanChangeDeleteSourceAfterVerify)
+			return;
+
+		task.DeleteSourceAfterVerify = deleteSource;
+		task.HasCustomDeleteSourceSetting = true;
+
+		bool synced = Services.RuTrackerDownloadQueueService.Instance.SyncDeleteSourceFromTask(task, deleteSource);
+		if (!synced)
+		{
+			string msg = deleteSource
+				? "Режим задачи обновлён вручную: исходные файлы будут удалены после успешной проверки."
+				: "Режим задачи обновлён вручную: исходные файлы останутся на диске.";
+			task.LogDetails += $"\n{msg}";
+			App.Logger?.Log($"[{task.OutputFileName}] {msg}", LogLevel.Info);
+			SavePersistedTasks();
+		}
+	}
+
 	private async Task ExecuteTaskSafelyAsync(ProcessingTask task)
 	{
 		task.HasActiveWorker = true;
@@ -2598,7 +2627,12 @@ public partial class TasksViewModel : ObservableObject
 				task.EnsureFinalMetricsPopulated();
 
 				// Удаление исходных файлов после успешной проверки выходного контейнера (отдельно для RuTracker и основных задач)
-				bool shouldDeleteSource = task.IsRuTrackerTask ? task.DeleteSourceAfterVerify : App.Settings.Current.DeleteSourceOnSuccess;
+				bool defaultDeleteSetting = task.IsSwitch2Task
+					? App.Settings.Current.Switch2DeleteSourceOnSuccess
+					: App.Settings.Current.DeleteSourceOnSuccess;
+				bool shouldDeleteSource = (task.IsRuTrackerTask || task.RuTrackerPayload != null || task.HasCustomDeleteSourceSetting)
+					? task.DeleteSourceAfterVerify
+					: defaultDeleteSetting;
 				if ((task.Status == "Успешно" || task.Status == "Готово") && shouldDeleteSource && task.InputFiles != null)
 				{
 					static bool IsPathInsideDirectory(string filePath, string? dirPath)

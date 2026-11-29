@@ -1090,7 +1090,10 @@
                                       IsChecked="False" FontSize="11" MinHeight="24"/>
                             <CheckBox x:Name="DeleteRuTrackerSourceCheckBox"
                                       Content="Удалять исходные файлы после успешной проверки контейнера"
-                                      IsChecked="True" FontSize="11" MinHeight="24"/>
+                                      IsChecked="True" FontSize="11" MinHeight="24"
+                                      Checked="DeleteRuTrackerSourceCheckBox_Changed"
+                                      Unchecked="DeleteRuTrackerSourceCheckBox_Changed"
+                                      ToolTipService.ToolTip="Применяется к новым задачам. У уже запущенных закачек режим можно переключить вручную кнопкой в таблице очереди или в параметрах задачи"/>
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -1256,7 +1259,7 @@
                                             <ColumnDefinition Width="206"/>
                                             <ColumnDefinition Width="106"/>
                                             <ColumnDefinition Width="98"/>
-                                            <ColumnDefinition Width="122"/>
+                                            <ColumnDefinition Width="150"/>
                                         </Grid.ColumnDefinitions>
                                         <Border Grid.Column="0" BorderBrush="#243754" BorderThickness="0,0,1,0" Padding="6,0">
                                             <TextBlock Text="Статус" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -1295,6 +1298,20 @@
                                     <ListView.ItemTemplate>
                                         <DataTemplate>
                                             <Border Background="#121A2B" BorderBrush="#1E304D" BorderThickness="0,0,0,1" MinHeight="32">
+                                                <Border.ContextFlyout>
+                                                    <MenuFlyout>
+                                                        <ToggleMenuFlyoutItem Text="Удалять исходные файлы после успешной проверки контейнера"
+                                                                              IsChecked="{Binding DeleteSourceAfterVerify, Mode=OneWay}"
+                                                                              IsEnabled="{Binding CanToggleDeleteSourceAfterVerify, Mode=OneWay}"
+                                                                              Click="ToggleDeleteSourceQueueItem_Click"
+                                                                              Tag="{Binding}"/>
+                                                        <MenuFlyoutSeparator/>
+                                                        <MenuFlyoutItem Text="Оставить исходники для раздачи у всех активных закачек"
+                                                                      Click="KeepAllActiveQueueForSeeding_Click"/>
+                                                        <MenuFlyoutItem Text="Удалять исходники после проверки у всех активных закачек"
+                                                                      Click="DeleteAllActiveQueueAfterVerify_Click"/>
+                                                    </MenuFlyout>
+                                                </Border.ContextFlyout>
                                                 <Grid ColumnSpacing="0">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="106"/>
@@ -1303,7 +1320,7 @@
                                                         <ColumnDefinition Width="206"/>
                                                         <ColumnDefinition Width="106"/>
                                                         <ColumnDefinition Width="98"/>
-                                                        <ColumnDefinition Width="122"/>
+                                                        <ColumnDefinition Width="150"/>
                                                     </Grid.ColumnDefinitions>
 
                                                     <Border Grid.Column="0" BorderBrush="#1E304D" BorderThickness="0,0,1,0" Padding="6,4">
@@ -1338,6 +1355,16 @@
 
                                                     <Border Grid.Column="6" Padding="6,4">
                                                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                            <Button Click="ToggleDeleteSourceQueueItem_Click" Tag="{Binding}"
+                                                                    IsEnabled="{Binding CanToggleDeleteSourceAfterVerify}"
+                                                                    Padding="4,2" Width="24" Height="22" MinHeight="22" CornerRadius="3"
+                                                                    Background="{Binding DeleteSourceButtonBackground}"
+                                                                    Foreground="{Binding DeleteSourceButtonForeground}"
+                                                                    VerticalAlignment="Center"
+                                                                    ToolTipService.ToolTip="{Binding DeleteSourceButtonTooltip}">
+                                                                <FontIcon Glyph="{Binding DeleteSourceButtonGlyph}" FontSize="10.5"/>
+                                                            </Button>
+
                                                             <Button Click="TogglePauseQueueItem_Click" Tag="{Binding}"
                                                                     Padding="4,2" Width="24" Height="22" MinHeight="22" CornerRadius="3"
                                                                     Background="#25354F" Foreground="#38BDF8" VerticalAlignment="Center"

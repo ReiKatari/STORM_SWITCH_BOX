@@ -280,8 +280,35 @@ namespace StormSwitchBox.Models
         /// <summary>Сохранять точное пользовательское имя выходного файла без принудительного добавления тегов [TitleID][vXXX](1G+1U)</summary>
         public bool KeepExactOutputFileName { get; set; }
 
-        /// <summary>Удалять исходные файлы после успешной проверки выходного контейнера (для задач RuTracker)</summary>
-        public bool DeleteSourceAfterVerify { get; set; } = true;
+        /// <summary>Удалять исходные файлы после успешной проверки выходного контейнера</summary>
+        [ObservableProperty] private bool _deleteSourceAfterVerify = false;
+
+        /// <summary>Признак того, что режим удаления исходных файлов был явно задан для этой задачи вручную</summary>
+        public bool HasCustomDeleteSourceSetting { get; set; }
+
+        partial void OnDeleteSourceAfterVerifyChanged(bool value) => OnPropertyChanged(nameof(DeleteSourceHintDisplay));
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool CanChangeDeleteSourceAfterVerify =>
+            Status != "Успешно" && Status != "Готово" && Status != "Отменено" && Status != "Отменен";
+
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string DeleteSourceHintDisplay
+        {
+            get
+            {
+                bool isRuTracker = IsRuTrackerTask || RuTrackerPayload != null;
+                if (isRuTracker)
+                {
+                    return DeleteSourceAfterVerify
+                        ? LocalizationService.Instance.TranslateText("После успешной проверки исходные файлы раздачи будут удалены (без раздачи)")
+                        : LocalizationService.Instance.TranslateText("Исходные файлы останутся на диске, а раздача автоматически продолжится");
+                }
+                return DeleteSourceAfterVerify
+                    ? LocalizationService.Instance.TranslateText("Исходные файлы будут удалены после успешной проверки контейнера")
+                    : LocalizationService.Instance.TranslateText("Исходные файлы останутся на диске без удаления");
+            }
+        }
 
         /// <summary>Защищенные локальные пути с ПК (файлы или папки), которые ЗАПРЕЩЕНО удалять после сборки</summary>
         public List<string> ProtectedLocalInputPaths { get; set; } = new();
@@ -321,6 +348,7 @@ namespace StormSwitchBox.Models
             OnPropertyChanged(nameof(SourceSize));
             OnPropertyChanged(nameof(TargetSize));
             OnPropertyChanged(nameof(FinishedAtDisplay));
+            OnPropertyChanged(nameof(DeleteSourceHintDisplay));
         }
 
         partial void OnOperationChanged(string value) => OnPropertyChanged(nameof(OperationDisplay));
@@ -440,6 +468,8 @@ namespace StormSwitchBox.Models
             OnPropertyChanged(nameof(TargetFormatWeight));
             OnPropertyChanged(nameof(FormatCompletedVisibility));
             OnPropertyChanged(nameof(FormatSelectableVisibility));
+            OnPropertyChanged(nameof(CanChangeDeleteSourceAfterVerify));
+            OnPropertyChanged(nameof(DeleteSourceHintDisplay));
         }
 
         protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
@@ -802,6 +832,7 @@ namespace StormSwitchBox.Models
         public bool IsRuTrackerTask { get; set; }
         public bool KeepExactOutputFileName { get; set; }
         public bool DeleteSourceAfterVerify { get; set; }
+        public bool HasCustomDeleteSourceSetting { get; set; }
         public List<string> ProtectedLocalInputPaths { get; set; } = new();
         public RuTrackerTaskSnapshot? RuTrackerSnapshot { get; set; }
 

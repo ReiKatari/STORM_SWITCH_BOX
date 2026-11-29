@@ -193,55 +193,72 @@ namespace StormSwitchBox.Views.Dialogs
             ApplyWorkspaceLayout();
         }
 
+        private bool _isLoadingSavedSettings;
+
         private void LoadSavedSettings()
         {
-            var cfg = App.Settings.Current;
-
-            string mirror = string.IsNullOrWhiteSpace(cfg.RuTrackerMirror) ? "rutracker.org" : cfg.RuTrackerMirror;
-            for (int i = 0; i < MirrorCombo.Items.Count; i++)
+            _isLoadingSavedSettings = true;
+            try
             {
-                if (MirrorCombo.Items[i] is ComboBoxItem item && string.Equals(item.Tag?.ToString(), mirror, StringComparison.OrdinalIgnoreCase))
+                var cfg = App.Settings.Current;
+
+                string mirror = string.IsNullOrWhiteSpace(cfg.RuTrackerMirror) ? "rutracker.org" : cfg.RuTrackerMirror;
+                for (int i = 0; i < MirrorCombo.Items.Count; i++)
                 {
-                    MirrorCombo.SelectedIndex = i;
-                    break;
+                    if (MirrorCombo.Items[i] is ComboBoxItem item && string.Equals(item.Tag?.ToString(), mirror, StringComparison.OrdinalIgnoreCase))
+                    {
+                        MirrorCombo.SelectedIndex = i;
+                        break;
+                    }
+                }
+
+                UseDoHCheckBox.IsChecked = cfg.RuTrackerUseDoH;
+                ProxyBox.Text = cfg.RuTrackerProxy ?? string.Empty;
+                LoginUserBox.Text = cfg.RuTrackerUsername ?? string.Empty;
+                CookieBox.Text = cfg.RuTrackerCookie ?? string.Empty;
+                AutoBuildCheckBox.IsChecked = cfg.RuTrackerAutoBuildTask;
+                DeleteRuTrackerSourceCheckBox.IsChecked = cfg.RuTrackerDeleteSourceOnSuccess;
+                SyncSpeedLimitControlsFromSettings();
+                SyncConcurrencyControlsFromSettings();
+
+                string normalizedSavedDl = NormalizeNonTempOutputDir(cfg.RuTrackerDownloadFolder);
+                string normalizedGlobalOut = NormalizeNonTempOutputDir(cfg.OutputFolder);
+                bool savedPointsToTemp = IsTempRuTrackerStagingDir(cfg.RuTrackerDownloadFolder);
+
+                string defaultDlFolder;
+                if (!string.IsNullOrWhiteSpace(cfg.RuTrackerDownloadFolder) && !savedPointsToTemp)
+                {
+                    defaultDlFolder = cfg.RuTrackerDownloadFolder.Trim();
+                }
+                else if (!string.IsNullOrWhiteSpace(normalizedGlobalOut))
+                {
+                    defaultDlFolder = normalizedGlobalOut;
+                }
+                else if (!string.IsNullOrWhiteSpace(normalizedSavedDl))
+                {
+                    defaultDlFolder = normalizedSavedDl;
+                }
+                else
+                {
+                    defaultDlFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "STORM_SWITCH_BOX_Downloads");
+                }
+                DownloadFolderBox.Text = defaultDlFolder;
+                if (!string.IsNullOrWhiteSpace(CookieBox.Text))
+                {
+                    AuthStatusText.Text = "Статус: Активна сессия по Cookie bb_session (доступен полный поиск и .torrent файлы)";
                 }
             }
+            finally
+            {
+                _isLoadingSavedSettings = false;
+            }
+        }
 
-            UseDoHCheckBox.IsChecked = cfg.RuTrackerUseDoH;
-            ProxyBox.Text = cfg.RuTrackerProxy ?? string.Empty;
-            LoginUserBox.Text = cfg.RuTrackerUsername ?? string.Empty;
-            CookieBox.Text = cfg.RuTrackerCookie ?? string.Empty;
-            AutoBuildCheckBox.IsChecked = cfg.RuTrackerAutoBuildTask;
-            DeleteRuTrackerSourceCheckBox.IsChecked = cfg.RuTrackerDeleteSourceOnSuccess;
-            SyncSpeedLimitControlsFromSettings();
-            SyncConcurrencyControlsFromSettings();
-
-            string normalizedSavedDl = NormalizeNonTempOutputDir(cfg.RuTrackerDownloadFolder);
-            string normalizedGlobalOut = NormalizeNonTempOutputDir(cfg.OutputFolder);
-            bool savedPointsToTemp = IsTempRuTrackerStagingDir(cfg.RuTrackerDownloadFolder);
-
-            string defaultDlFolder;
-            if (!string.IsNullOrWhiteSpace(cfg.RuTrackerDownloadFolder) && !savedPointsToTemp)
-            {
-                defaultDlFolder = cfg.RuTrackerDownloadFolder.Trim();
-            }
-            else if (!string.IsNullOrWhiteSpace(normalizedGlobalOut))
-            {
-                defaultDlFolder = normalizedGlobalOut;
-            }
-            else if (!string.IsNullOrWhiteSpace(normalizedSavedDl))
-            {
-                defaultDlFolder = normalizedSavedDl;
-            }
-            else
-            {
-                defaultDlFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "STORM_SWITCH_BOX_Downloads");
-            }
-            DownloadFolderBox.Text = defaultDlFolder;
-            if (!string.IsNullOrWhiteSpace(CookieBox.Text))
-            {
-                AuthStatusText.Text = "Статус: Активна сессия по Cookie bb_session (доступен полный поиск и .torrent файлы)";
-            }
+        private void DeleteRuTrackerSourceCheckBox_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_isLoadingSavedSettings) return;
+            App.Settings.Current.RuTrackerDeleteSourceOnSuccess = DeleteRuTrackerSourceCheckBox.IsChecked == true;
+            _ = App.Settings.SaveAsync();
         }
 
         private void SaveCurrentSettings()
@@ -5017,7 +5034,12 @@ namespace StormSwitchBox.Views.Dialogs
 
                     if (task.DeleteSourceAfterVerify && buildSucceeded)
                     {
-                        CleanupRuTrackerReleaseDirectory(payload.TargetReleaseDir, outDir);
+                        if (payload.TotalSlots <= 1 ||
+                            string.IsNullOrWhiteSpace(payload.SharedReleaseDir) ||
+                            !string.Equals(payload.TargetReleaseDir, payload.SharedReleaseDir, StringComparison.OrdinalIgnoreCase))
+                        {
+                            CleanupRuTrackerReleaseDirectory(payload.TargetReleaseDir, outDir);
+                        }
                         // Multi-slot SharedReleaseDir is cleaned up only by ExecuteMultiGameRuTrackerPipelineAsync after ALL slots finish
                         if (payload.TotalSlots <= 1 &&
                             !string.IsNullOrWhiteSpace(payload.SharedReleaseDir) &&
@@ -5025,6 +5047,48 @@ namespace StormSwitchBox.Views.Dialogs
                         {
                             CleanupRuTrackerReleaseDirectory(payload.SharedReleaseDir, outDir);
                         }
+                    }
+                    else if (buildSucceeded && !task.DeleteSourceAfterVerify && payload.HasTorrentSource && !string.IsNullOrWhiteSpace(payload.TargetReleaseDir))
+                    {
+                        try
+                        {
+                            string contentDir = Directory.Exists(payload.TargetReleaseDir) ? payload.TargetReleaseDir : payload.SharedReleaseDir;
+                            byte[]? tBytes = service?.LoadedTorrentBytes ?? payload.TorrentBytes;
+                            string magnetUri = service?.LoadedMagnet?.ToV1String()
+                                ?? payload.MagnetLink?.ToV1String()
+                                ?? payload.Topic?.MagnetUri
+                                ?? string.Empty;
+                            string topicId = payload.Topic?.TopicId ?? string.Empty;
+                            string topicTitle = !string.IsNullOrWhiteSpace(payload.Topic?.Title)
+                                ? payload.Topic!.Title
+                                : (!string.IsNullOrWhiteSpace(payload.SlotGameTitle) ? payload.SlotGameTitle : task.GameName);
+
+                            var selectedRels = (payload.TorrentFiles ?? new List<TorrentFileSelectionItem>())
+                                .Where(f => f.IsSelected)
+                                .SelectMany(f => f.GetEffectiveRelativePaths())
+                                .Where(p => !string.IsNullOrWhiteSpace(p))
+                                .Distinct(StringComparer.OrdinalIgnoreCase)
+                                .ToList();
+
+                            long totalSelectedSize = (payload.TorrentFiles ?? new List<TorrentFileSelectionItem>())
+                                .Where(f => f.IsSelected)
+                                .GroupBy(f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
+                                .Sum(g => Math.Max(0L, g.First().Length));
+
+                            var req = new RuTrackerSeedingAddRequest
+                            {
+                                DisplayTitle = !string.IsNullOrWhiteSpace(payload.SlotGameTitle) ? payload.SlotGameTitle : task.OutputFileName,
+                                TopicId = topicId,
+                                TopicTitle = topicTitle,
+                                ContentDir = contentDir,
+                                TorrentBytes = tBytes,
+                                MagnetLink = magnetUri,
+                                SelectedRelativePaths = selectedRels,
+                                TotalSelectedSizeBytes = totalSelectedSize
+                            };
+                            await RuTrackerSeedingService.Instance.AddOrUpdateSeedingAsync(req).ConfigureAwait(false);
+                        }
+                        catch { }
                     }
 
                     App.RunOnUI(() =>
@@ -6213,7 +6277,8 @@ namespace StormSwitchBox.Views.Dialogs
                 }
             }
 
-            bool preserveForSeeding = hasTorrentSource && !createdTasks.Any(c => c.Task.DeleteSourceAfterVerify);
+            // Сохраняем исходную структуру торрента в sharedReleaseDir на весь период сборки, чтобы можно было вручную оставить раздачу
+            bool preserveForSeeding = hasTorrentSource;
             if (!preserveForSeeding)
             {
                 var remainingMoveCounts = new Dictionary<string, int>(containerRefCounts, StringComparer.OrdinalIgnoreCase);
@@ -6318,8 +6383,8 @@ namespace StormSwitchBox.Views.Dialogs
                 }
             }
 
-            // Phase 3: По завершении всех задач многосоставной раздачи удаляем общую временную папку раздачи
-            if (createdTasks.Any(c => c.Task.DeleteSourceAfterVerify) &&
+            // Phase 3: По завершении всех задач многосоставной раздачи удаляем общую временную папку раздачи только если все слоты подтверждают удаление
+            if (createdTasks.All(c => c.Task.DeleteSourceAfterVerify) &&
                 createdTasks.All(c => c.Task.Status == "Успешно" || c.Task.Status == "Готово"))
             {
                 string primaryOutDir = ResolveRuTrackerFinalOutputFolder(createdTasks[0].Task.TargetFormat, createdTasks[0].Task.TitleId, createdTasks[0].Task.OutputFolder);
@@ -7380,6 +7445,24 @@ namespace StormSwitchBox.Views.Dialogs
                         : string.Empty));
             if (!string.Equals(SpeedPeersText.Text, nextSpeedPeers, StringComparison.Ordinal))
                 SpeedPeersText.Text = nextSpeedPeers;
+        }
+
+        private void ToggleDeleteSourceQueueItem_Click(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.Tag is RuTrackerActiveDownloadItem item)
+            {
+                RuTrackerDownloadQueueService.Instance.SetItemDeleteSourceAfterVerify(item, !item.DeleteSourceAfterVerify);
+            }
+        }
+
+        private void KeepAllActiveQueueForSeeding_Click(object sender, RoutedEventArgs e)
+        {
+            RuTrackerDownloadQueueService.Instance.SetAllActiveItemsDeleteSourceAfterVerify(false);
+        }
+
+        private void DeleteAllActiveQueueAfterVerify_Click(object sender, RoutedEventArgs e)
+        {
+            RuTrackerDownloadQueueService.Instance.SetAllActiveItemsDeleteSourceAfterVerify(true);
         }
 
         private void TogglePauseQueueItem_Click(object sender, RoutedEventArgs e)

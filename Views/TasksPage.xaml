@@ -445,6 +445,10 @@
                                 <FontIcon Glyph="&#xE70F;" Foreground="#82B1FF"/>
                             </MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
+                        <ToggleMenuFlyoutItem x:Name="DeleteSourceContextMenuItem"
+                                              Text="Удалять исходные файлы после успешной проверки контейнера"
+                                              Click="ToggleTaskDeleteSource_Click"
+                                              MinWidth="300"/>
                         <MenuFlyoutItem x:Name="PauseContextMenuItem" Text="Приостановить выполнение задачи" Click="PauseTask_Click" MinWidth="300">
                             <MenuFlyoutItem.Icon>
                                 <FontIcon Glyph="&#xE769;" Foreground="#F59E0B"/>
@@ -751,6 +755,21 @@
                                             <TextBox Grid.Column="2" Text="{Binding OutputFileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" 
                                                      FontSize="11" AllowDrop="True" DragOver="OutputName_DragOver" Drop="OutputName_Drop" Foreground="#81C784" Height="28" MinHeight="0" Padding="6,2" VerticalContentAlignment="Center" IsEnabled="{Binding IsNotRunning, Mode=OneWay}"/>
                                         </Grid>
+                                    </Border>
+
+                                    <!-- Карточка: Удаление исходных файлов после проверки -->
+                                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="6" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="12,8">
+                                        <StackPanel Spacing="4">
+                                            <CheckBox x:Name="TaskDeleteSourceCheckBox"
+                                                      Content="Удалять исходные файлы после успешной проверки контейнера"
+                                                      IsChecked="{Binding DeleteSourceAfterVerify, Mode=OneWay}"
+                                                      IsEnabled="{Binding CanChangeDeleteSourceAfterVerify, Mode=OneWay}"
+                                                      Click="TaskDeleteSourceCheckBox_Click"
+                                                      FontSize="11" MinHeight="24"/>
+                                            <TextBlock Text="{Binding DeleteSourceHintDisplay}"
+                                                       FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       TextWrapping="Wrap" Margin="28,0,0,0"/>
+                                        </StackPanel>
                                     </Border>
                                 </StackPanel>
                             </ScrollViewer>

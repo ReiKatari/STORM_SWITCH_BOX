@@ -291,6 +291,28 @@ namespace StormSwitchBox.Views
             {
                 ResumeContextMenuItem.Visibility = (task != null && task.IsRunning && task.IsPaused) ? Visibility.Visible : Visibility.Collapsed;
             }
+            if (DeleteSourceContextMenuItem != null)
+            {
+                DeleteSourceContextMenuItem.IsChecked = task?.DeleteSourceAfterVerify == true;
+                DeleteSourceContextMenuItem.IsEnabled = task?.CanChangeDeleteSourceAfterVerify == true;
+            }
+        }
+
+        private void TaskDeleteSourceCheckBox_Click(object sender, RoutedEventArgs e)
+        {
+            if (_activeDetailTask != null && sender is CheckBox cb)
+            {
+                ViewModel.SetTaskDeleteSourceAfterVerify(_activeDetailTask, cb.IsChecked == true);
+            }
+        }
+
+        private void ToggleTaskDeleteSource_Click(object sender, RoutedEventArgs e)
+        {
+            var task = GetTargetTask(sender) ?? _activeDetailTask;
+            if (task != null)
+            {
+                ViewModel.SetTaskDeleteSourceAfterVerify(task, !task.DeleteSourceAfterVerify);
+            }
         }
 
         private void CopyLog_Click(object sender, RoutedEventArgs e)

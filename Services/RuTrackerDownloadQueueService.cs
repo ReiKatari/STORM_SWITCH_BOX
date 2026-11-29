@@ -239,6 +239,67 @@ namespace StormSwitchBox.Services
             OnPropertyChanged(nameof(SeedsPeersTooltip));
             OnPropertyChanged(nameof(PauseResumeToolTip));
             OnPropertyChanged(nameof(PauseResumeTooltip));
+            OnPropertyChanged(nameof(DeleteSourceButtonTooltip));
+        }
+
+        private bool _deleteSourceAfterVerify = true;
+        public bool DeleteSourceAfterVerify
+        {
+            get => _deleteSourceAfterVerify;
+            set
+            {
+                if (SetProperty(ref _deleteSourceAfterVerify, value))
+                {
+                    NotifyDeleteSourceChanged();
+                }
+            }
+        }
+
+        public bool CanToggleDeleteSourceAfterVerify =>
+            !IsBuildCompletedOnDisk && StageBadge is not ("ГОТОВО" or "ОТМЕНЕНО" or "ОШИБКА");
+
+        public string DeleteSourceButtonGlyph => DeleteSourceAfterVerify ? "\uE74D" : "\uE898";
+
+        public string DeleteSourceButtonTooltip => App.Localization.TranslateText(
+            DeleteSourceAfterVerify
+                ? "Удалять исходные файлы после проверки (нажмите, чтобы оставить на раздачу)"
+                : "Исходные файлы сохраняются для раздачи (нажмите, чтобы удалять после проверки)");
+
+        private SolidColorBrush? _deleteBgTrue;
+        private SolidColorBrush? _deleteBgFalse;
+        private SolidColorBrush? _deleteFgTrue;
+        private SolidColorBrush? _deleteFgFalse;
+
+        public SolidColorBrush? DeleteSourceButtonBackground
+        {
+            get
+            {
+                if (App.MainDispatcher == null) return null;
+                return DeleteSourceAfterVerify
+                    ? (_deleteBgTrue ??= new SolidColorBrush(Windows.UI.Color.FromArgb(0x4D, 0x99, 0x1B, 0x1B)))
+                    : (_deleteBgFalse ??= new SolidColorBrush(Windows.UI.Color.FromArgb(0x2E, 0x10, 0xB9, 0x81)));
+            }
+        }
+
+        public SolidColorBrush? DeleteSourceButtonForeground
+        {
+            get
+            {
+                if (App.MainDispatcher == null) return null;
+                return DeleteSourceAfterVerify
+                    ? (_deleteFgTrue ??= new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0xFC, 0xA5, 0xA5)))
+                    : (_deleteFgFalse ??= new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x34, 0xD3, 0x99)));
+            }
+        }
+
+        public void NotifyDeleteSourceChanged()
+        {
+            OnPropertyChanged(nameof(DeleteSourceAfterVerify));
+            OnPropertyChanged(nameof(CanToggleDeleteSourceAfterVerify));
+            OnPropertyChanged(nameof(DeleteSourceButtonGlyph));
+            OnPropertyChanged(nameof(DeleteSourceButtonTooltip));
+            OnPropertyChanged(nameof(DeleteSourceButtonBackground));
+            OnPropertyChanged(nameof(DeleteSourceButtonForeground));
         }
 
         public string? ActiveLimitFilePath { get; set; }
@@ -269,7 +330,6 @@ namespace StormSwitchBox.Services
         public TasksViewModel? ViewModel { get; set; }
         public bool IsPipelineStarted { get; set; }
         public bool IsBuildCompletedOnDisk { get; set; }
-        public bool DeleteSourceAfterVerify { get; set; } = true;
         public Task? ExecutionTask { get; set; }
 
         protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
@@ -312,6 +372,7 @@ namespace StormSwitchBox.Services
                 OnPropertyChanged(nameof(PauseResumeGlyph));
                 OnPropertyChanged(nameof(PauseResumeToolTip));
                 OnPropertyChanged(nameof(PauseResumeTooltip));
+                OnPropertyChanged(nameof(CanToggleDeleteSourceAfterVerify));
             }
             if (dq != null)
             {
@@ -1341,7 +1402,12 @@ namespace StormSwitchBox.Services
                 {
                     try
                     {
-                        RuTrackerModDownloaderDialog.CleanupRuTrackerReleaseDirectory(payload.TargetReleaseDir, outDir);
+                        if (payload.TotalSlots <= 1 ||
+                            string.IsNullOrWhiteSpace(payload.SharedReleaseDir) ||
+                            !string.Equals(payload.TargetReleaseDir, payload.SharedReleaseDir, StringComparison.OrdinalIgnoreCase))
+                        {
+                            RuTrackerModDownloaderDialog.CleanupRuTrackerReleaseDirectory(payload.TargetReleaseDir, outDir);
+                        }
                         // Multi-slot SharedReleaseDir is owned by ExecuteMultiTaskPipelineAsync and deleted ONLY after ALL slots complete
                         if (payload.TotalSlots <= 1 &&
                             !string.IsNullOrWhiteSpace(payload.SharedReleaseDir) &&
@@ -1539,7 +1605,9 @@ namespace StormSwitchBox.Services
                 }
             }
 
-            bool preserveForSeeding = hasTorrentSource && !createdTasks.Any(c => c.Task.DeleteSourceAfterVerify);
+            // Сохраняем исходную структуру торрента в sharedReleaseDir на весь период сборки (даже если изначально
+            // включено удаление исходников), чтобы пользователь мог в любой момент вручную отменить удаление и оставить раздачу.
+            bool preserveForSeeding = hasTorrentSource;
             if (!preserveForSeeding)
             {
                 var remainingMoveCounts = new Dictionary<string, int>(containerRefCounts, StringComparer.OrdinalIgnoreCase);
@@ -1642,7 +1710,7 @@ namespace StormSwitchBox.Services
             int okCount = createdTasks.Count(c => c.Task.Status == "Успешно" || c.Task.Status == "Готово");
             bool allSucceeded = okCount == createdTasks.Count;
 
-            if (allSucceeded && createdTasks.Any(c => c.Task.DeleteSourceAfterVerify))
+            if (allSucceeded && item.DeleteSourceAfterVerify && createdTasks.All(c => c.Task.DeleteSourceAfterVerify))
             {
                 try
                 {
@@ -1819,6 +1887,103 @@ namespace StormSwitchBox.Services
                 item.CommitUiUpdates();
                 SaveQueueState();
             }
+        }
+
+        public bool SetItemDeleteSourceAfterVerify(RuTrackerActiveDownloadItem? item, bool deleteSource, bool logChange = true)
+        {
+            List<ProcessingTask> tasksSnapshot;
+            TasksViewModel? vm;
+            string itemTitle;
+
+            lock (_syncLock)
+            {
+                if (item == null || item.IsBuildCompletedOnDisk || item.StageBadge is "ГОТОВО" or "ОТМЕНЕНО" or "ОШИБКА")
+                    return false;
+
+                item.DeleteSourceAfterVerify = deleteSource;
+                tasksSnapshot = item.CreatedTasks.Select(c => c.Task).Distinct().ToList();
+                vm = item.ViewModel;
+                itemTitle = item.DisplayTitle;
+            }
+
+            if (logChange)
+            {
+                App.Logger?.Log(
+                    deleteSource
+                        ? $"[RuTracker Queue] Для '{itemTitle}' вручную включено удаление исходных файлов после проверки."
+                        : $"[RuTracker Queue] Для '{itemTitle}' вручную отключено удаление исходников - файлы останутся для раздачи.",
+                    LogLevel.Info);
+            }
+
+            RunOnUiSyncOrAsync(() =>
+            {
+                string logNote = deleteSource
+                    ? "\n[RuTracker] Режим обновлён вручную: исходные файлы будут удалены после успешной проверки."
+                    : "\n[RuTracker] Режим обновлён вручную: исходные файлы будут сохранены для раздачи.";
+
+                foreach (var t in tasksSnapshot)
+                {
+                    t.DeleteSourceAfterVerify = deleteSource;
+                    t.HasCustomDeleteSourceSetting = true;
+                    t.LogDetails += logNote;
+                }
+
+                item.NotifyDeleteSourceChanged();
+                SaveQueueState();
+                vm?.SavePersistedTasks();
+            });
+
+            return true;
+        }
+
+        public int SetAllActiveItemsDeleteSourceAfterVerify(bool deleteSource)
+        {
+            List<RuTrackerActiveDownloadItem> activeSnapshot;
+            lock (_syncLock)
+            {
+                activeSnapshot = _backingItems
+                    .Where(i => !i.IsBuildCompletedOnDisk && i.StageBadge is not ("ГОТОВО" or "ОТМЕНЕНО" or "ОШИБКА"))
+                    .ToList();
+            }
+
+            int updated = 0;
+            foreach (var it in activeSnapshot)
+            {
+                if (SetItemDeleteSourceAfterVerify(it, deleteSource, logChange: false))
+                    updated++;
+            }
+
+            if (updated > 0)
+            {
+                App.Logger?.Log(
+                    deleteSource
+                        ? $"[RuTracker Queue] Для {updated} активных закачек включено удаление исходных файлов после проверки."
+                        : $"[RuTracker Queue] Для {updated} активных закачек отключено удаление исходников (останутся на раздаче).",
+                    LogLevel.Info);
+            }
+
+            return updated;
+        }
+
+        public bool SyncDeleteSourceFromTask(ProcessingTask? task, bool deleteSource)
+        {
+            if (task == null)
+                return false;
+
+            RuTrackerActiveDownloadItem? owner;
+            lock (_syncLock)
+            {
+                owner = _backingItems.FirstOrDefault(i =>
+                    i.CreatedTasks.Any(c =>
+                        ReferenceEquals(c.Task, task) ||
+                        (!string.IsNullOrWhiteSpace(task.Id) &&
+                         string.Equals(c.Task.Id, task.Id, StringComparison.OrdinalIgnoreCase))));
+            }
+
+            if (owner == null)
+                return false;
+
+            return SetItemDeleteSourceAfterVerify(owner, deleteSource, logChange: true);
         }
 
         public void CancelOrRemoveItem(RuTrackerActiveDownloadItem item)

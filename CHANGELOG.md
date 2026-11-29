@@ -1,3 +1,42 @@
+## **8.2.13** (29.11.2026)
+
+> 💡 **Релиз 8.2.13** - *Переключение удаления исходных файлов у уже запущенных задач и надёжное сохранение торрентов для раздачи*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.13)
+
+- 🌟 **[Ручное управление удалением исходников у активных задач (`RuTrackerDownloadQueueService.cs`, `RuTrackerModDownloaderDialog.xaml(.cs)`, `TasksPage.xaml(.cs)`, `TasksViewModel.cs`)]**:
+  - В таблице активной очереди RuTracker (`ActiveDownloadsItemsControl`) добавлена отдельная кнопка действия (`ToggleDeleteSourceQueueItem_Click`) и контекстное меню строки с мгновенным переключением режима сохранения/удаления для конкретной закачки или сразу для всех активных задач (`KeepAllActiveQueueForSeeding_Click`, `DeleteAllActiveQueueAfterVerify_Click`).
+  - На главной вкладке задач в панели «Параметры задачи» и в контекстном меню `TasksGrid` добавлен переключатель `Удалять исходные файлы после успешной проверки контейнера` (`SetTaskDeleteSourceAfterVerify`), синхронизирующийся в реальном времени с очередью `RuTrackerDownloadQueueService` и всеми слотами одной раздачи.
+  - Переключение чекбокса `DeleteRuTrackerSourceCheckBox` в окне RuTracker теперь сразу сохраняет настройку в `AppSettings` без ожидания запуска новой загрузки.
+- 🌟 **[Гарантированное сохранение структуры торрента для раздачи (`RuTrackerDownloadQueueService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`, `ProcessingTask.cs`)]**:
+  - В многоигровых сборках `ExecuteMultiTaskPipelineAsync` и `ExecuteMultiGameRuTrackerPipelineAsync` контейнеры торрента всегда сохраняются в `SharedReleaseDir` без разрушительного `File.Move`, а очистка выполняется только в финале при подтверждении всеми слотами; при отключении удаления во время работы задачи исходники остаются на диске и автоматически передаются в `RuTrackerSeedingService`.
+  - В `ProcessingTask` добавлено наблюдаемое свойство `DeleteSourceAfterVerify` (по умолчанию `false` для обычных задач), флаг ручного переопределения `HasCustomDeleteSourceSetting`, `CanChangeDeleteSourceAfterVerify` и переводы новых строк интерфейса на 10 языков.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Services/RuTrackerDownloadQueueService.cs]**: Наблюдаемое `RuTrackerActiveDownloadItem.DeleteSourceAfterVerify`, свойства `CanToggleDeleteSourceAfterVerify` / `DeleteSourceButtonGlyph` / `DeleteSourceButtonTooltip` / безопасные кисти без статики, методы `SetItemDeleteSourceAfterVerify`, `SetAllActiveItemsDeleteSourceAfterVerify`, `SyncDeleteSourceFromTask`, неразрушающее `preserveForSeeding = hasTorrentSource` и защита `SharedReleaseDir` в `ExecuteSingleTaskPipelineAsync`.
+- 🔹 **[Views/Dialogs/RuTrackerModDownloaderDialog.xaml(.cs)]**: Кнопка переключения режима в столбце действий очереди, контекстное меню строки (одиночное и массовое), немедленное сохранение `RuTrackerDeleteSourceOnSuccess` (`DeleteRuTrackerSourceCheckBox_Changed`), регистрация сидинга в fallback-пайплайне `ExecuteRuTrackerPipelineAsync`.
+- 🔹 **[Models/ProcessingTask.cs, ViewModels/TasksViewModel.cs, Views/TasksPage.xaml(.cs)]**: `HasCustomDeleteSourceSetting`, `CanChangeDeleteSourceAfterVerify`, `DeleteSourceHintDisplay`, переключатель в «Параметры задачи» и контекстном меню, синхронизация `SetTaskDeleteSourceAfterVerify` и корректное восстановление флага из `PersistedTaskSnapshot`.
+- 🔹 **[Services/LocalizationService.UiTree.cs]**: Добавлены переводы всех новых элементов управления и подсказок на 10 языков.
+- 🔹 **[Релиз 8.2.13]**: Обновлены версии Windows (`8.2.13`) и Android (`versionCode = 8213`, `versionName = "8.2.13"`).
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Added live per-task and bulk toggling of the `DeleteSourceAfterVerify` flag for already running and queued downloads in both the RuTracker queue table (row action button + context menu) and the main `TasksPage` (`Параметры задачи` card + grid context menu), with real-time bidirectional sync across all multi-slot tasks belonging to the same batch.
+- 🔸 Preserved torrent files in `SharedReleaseDir` without destructive `File.Move` during multi-game builds and added seeding registration to `ExecuteRuTrackerPipelineAsync` so unchecking deletion mid-flight always keeps files for `RuTrackerSeedingService`, added immediate checkbox persistence (`RuTrackerDeleteSourceOnSuccess`), `HasCustomDeleteSourceSetting` migration safety, 10-language localizations, and bumped version to `8.2.13` (`versionCode = 8213`).
+
+</details>
+
+---
+
 ## **8.2.12** (29.11.2026)
 
 > 💡 **Релиз 8.2.12** - *Ручное добавление локальных файлов с ПК в игры раздач RuTracker и комплексное устранение зависаний интерфейса при скачивании, сборке и сидинге*

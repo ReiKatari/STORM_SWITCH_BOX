@@ -1,21 +1,21 @@
 ## Русский
 
-> 💡 **Релиз 8.2.12** - *Ручное добавление локальных файлов с ПК перетаскиванием в игры RuTracker и глубокая оптимизация производительности интерфейса и фоновой сборки*
+> 💡 **Релиз 8.2.13** - *Переключение удаления исходных файлов у уже запущенных задач и надёжное сохранение торрентов для раздачи*
 
 ---
 
 ### 🚀 Ключевые изменения и улучшения
-- 🌟 **[Добавление локальных файлов с ПК в нужную игру (`RuTrackerModDownloaderDialog.xaml(.cs)`, `RuTrackerDownloadQueueService.cs`, `TasksViewModel.cs`)]**: Перетаскивайте файлы и папки с ПК (новые обновления, базовые игры, DLC, архивы или папки модов `romfs`/`exefs`) прямо в блок нужной игры в «Файлах в раздаче» или на карточку слота, либо используйте кнопку `+ С ПК`. При добавлении более нового обновления с ПК программа автоматически снимает галочку со старого обновления из торрента для этой игры. Исходные файлы с ПК защищены от удаления (`ProtectedLocalInputPaths`).
-- 🌟 **[Глубокая оптимизация плавности интерфейса и сборки (`RuTrackerSeedingService.cs`, `RuTrackerDownloadQueueService.cs`, `BuildConcurrencyCoordinator`, `MultiContentService.cs`, `TasksViewModel.cs`)]**: Устранено замирание UI после запуска задач: убрана избыточная перерисовка и блокирующий `Flush(true)` при 88+ раздачах, введён общий лимит одновременных сборок между очередями, компрессия и дочерние процессы переведены на `BelowNormal` с резервом ядер под интерфейс, убран `GC.Collect()` после сборок, а разбор `ParseNsp`/`Parse3dsFile`, сканирование папок и извлечение иконок полностью вынесены с потока UI.
+- 🌟 **[Управление удалением исходников в уже запущенных задачах (`RuTrackerModDownloaderDialog.xaml(.cs)`, `RuTrackerDownloadQueueService.cs`, `TasksPage.xaml(.cs)`)]**: Теперь вы можете вручную отменить удаление или включить очистку исходных файлов у уже скачивающихся, поставленных в очередь или собираемых задач - отдельной кнопкой прямо в строке очереди RuTracker, через контекстное меню (для одной или всех активных закачек), а также в панели «Параметры задачи» и контекстном меню основной таблицы задач.
+- 🌟 **[Сохранение файлов и автоматический выход на раздачу (`RuTrackerDownloadQueueService.cs`, `ProcessingTask.cs`)]**: Изменение флага мгновенно синхронизируется между очередью, карточкой задачи и всеми слотами многоигровой раздачи; в многосоставных сборках структура торрента в общей папке больше не перемещается деструктивно до завершения всех частей, поэтому при снятии галочки во время работы раздача гарантированно остаётся на диске и переходит в сидинг.
 
 <details>
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[Drag-and-Drop с ПК в RuTracker]**: Поддержка перетаскивания и кнопок `+ С ПК` / `✕` в блоках «Файлы в раздаче» и «Игры и части в раздаче», анализ заголовков Switch / Switch 2 / 3DS в фоне, бейдж `ПК`, сохранение локальных файлов при подгрузке темы и защита оригиналов при сборке.
-- 🔹 **[Сидинг и очередь RuTracker]**: Выборочный `PropertyChanged` и кеш кистей в `RuTrackerSeedingItem`, асинхронное сохранение `rutracker_seeding_state.json`, пауза снимков `storm_lt_turbo.py` при старте, `_uiTickInFlight` и коалесцированное обновление прогресса задач.
-- 🔹 **[Процессор, память и UI-поток]**: Единый `BuildConcurrencyCoordinator`, корректное деление потоков между `NSZ` и `Z3DS` с резервом 2 ядер, `BelowNormal` приоритет для `StormNczCompressor`, `Z3dsService`, `libtorrent`, `yanu-cli` и `hacpack`, `SemaphoreSlim(2, 2)` на распаковку NSZ/XCZ, вынос `BindDownloadedFilesToExistingTaskAsync`, `AddDroppedFilesBatchAsync` и `AddOrUpdateTask` в фон, пакетный `LogService`, debounce поиска в `TasksPage`.
-- 🔹 **[Релиз 8.2.12]**: Обновлены версии Windows (`8.2.12`) и Android (`versionCode = 8212`, `versionName = "8.2.12"`), без Legacy APK.
+- 🔹 **[Очередь RuTracker]**: Кнопка быстрого переключения режима сохранения/удаления для каждой строки в `ActiveDownloadsItemsControl`, контекстное меню (для одной задачи и для всех активных закачек сразу), мгновенное сохранение настройки `RuTrackerDeleteSourceOnSuccess` при клике по чекбоксу.
+- 🔹 **[Основная таблица задач (`TasksPage`) и `TasksViewModel`]**: Переключатель «Удалять исходные файлы после успешной проверки контейнера» в блоке «Параметры задачи» и контекстном меню строки, двусторонняя синхронизация с активной очередью RuTracker и защита старых снапшотов через `HasCustomDeleteSourceSetting`.
+- 🔹 **[Надёжность конвейера сборки]**: Сохранение структуры торрента в `SharedReleaseDir` во время многоигровых сборок (`preserveForSeeding = hasTorrentSource`), регистрация сидинга при отключённом удалении в `ExecuteRuTrackerPipelineAsync` и локализация новых элементов на 10 языков.
+- 🔹 **[Релиз 8.2.13]**: Обновлены версии Windows (`8.2.13`) и Android (`versionCode = 8213`, `versionName = "8.2.13"`), без Legacy APK.
 
 </details>
 
@@ -23,62 +23,62 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-- 🔸 Added Drag-and-Drop and `+ From PC` buttons to RuTracker game blocks/slots so newer updates, DLCs, archives, or `romfs`/`exefs` mod folders from PC can be attached straight to any game slot (with background header inspection, automatic deselection of older torrent updates in that slot, and strict `ProtectedLocalInputPaths` deletion protection), plus comprehensive anti-freeze optimization across seeding (`88+` torrents), shared build concurrency gating, `BelowNormal` worker priorities, off-UI parsing/binding, batched logging, and removed blocking `GC.Collect()` calls (`8.2.12`, `versionCode = 8212`).
+- 🔸 Added live per-task and bulk toggling of source deletion (`DeleteSourceAfterVerify`) on already-running and queued downloads via a new queue row button, queue context menu, and `TasksPage` task details/context menu, keeping all slots in sync and preserving torrent files for `RuTrackerSeedingService` (`8.2.13`, `versionCode = 8213`).
 
 </details>
 
 ## English
 
-- Added Drag-and-Drop and `+ From PC` support to RuTracker game blocks and slots, allowing you to attach newer local updates, games, DLCs, archives, or `romfs`/`exefs` mod folders directly to the target game while automatically unchecking older torrent updates and protecting PC source files from deletion.
-- Performed deep anti-freeze and responsiveness optimizations across the UI, `88+` torrent seeding updates, shared build concurrency gating, `BelowNormal` worker/compression priorities, off-UI container/icon scanning, and batched logging (`8.2.12`, `versionCode = 8212`).
+- Added live manual toggling of source file deletion for already-running and queued tasks directly from the RuTracker queue row actions/context menu and the main `TasksPage` parameters/context menu, with real-time synchronization across multi-slot batches.
+- Preserved torrent directory structure throughout multi-game builds and fallback pipelines so disabling source deletion mid-flight always keeps files on disk and automatically continues seeding (`8.2.13`, `versionCode = 8213`).
 
 ## Deutsch
 
-- Drag-and-Drop und `+ Vom PC` fur RuTracker-Spielgruppen hinzugefugt: Lokale Updates, Spiele, DLCs, Archive oder Mod-Ordner lassen sich direkt einer Spiel-Kachel zuordnen (mit Schutz vor Loschung und automatischem Abwahlen alterer Torrent-Updates).
-- Umfassende Anti-Freeze- und Performance-Optimierung fur UI, `88+` Seeding-Torrents, gemeinsame Build-Drosselung, `BelowNormal`-Workerprioritaten und Hintergrund-Parsing (`8.2.12`).
+- Manuelles Umschalten der Quellloschung jetzt auch bei bereits laufenden und eingereihten Aufgaben direkt in der RuTracker-Warteschlange und in den Aufgabenparametern (`TasksPage`) verfugbar, inklusive Echtzeit-Synchronisation uber alle Slots einer Sammlung.
+- Torrent-Dateien bleiben bei Multi-Game-Builds durchgehend unberuhrt, sodass ein Deaktivieren der Loschung wahrend der Ausfuhrung das Seeding zuverlassig fortsetzt (`8.2.13`, `versionCode = 8213`).
 
 ## Español
 
-- Anadido Drag-and-Drop y botones `+ Desde PC` en los bloques de juegos de RuTracker para adjuntar actualizaciones locales mas nuevas, juegos, DLCs, archivos o carpetas de mods directamente al juego deseado, desmarcando actualizaciones antiguas del torrent y protegiendo los originales.
-- Optimizacion profunda contra bloqueos de interfaz durante el seeding (`88+` torrents), compilaciones paralelas, prioridades `BelowNormal`, escaneo fuera del hilo de UI y registro por lotes (`8.2.12`).
+- Ahora es posible activar o desactivar manualmente la eliminacion de archivos fuente en tareas ya iniciadas o en cola desde los botones/menu contextual de RuTracker y desde los parametros de `TasksPage`, sincronizando todos los slots al instante.
+- La estructura del torrent se conserva intacta durante compilaciones multijuego para garantizar el seeding automatico si se desactiva la eliminacion en curso (`8.2.13`, `versionCode = 8213`).
 
 ## Français
 
-- Ajout du glisser-deposer et des boutons `+ Du PC` dans les groupes de jeux RuTracker pour ajouter des mises a jour locales recentes, jeux, DLC, archives ou dossiers de mods directement a un slot de jeu, avec protection contre la suppression des sources.
-- Optimisation approfondie contre les blocages UI lors du seeding (`88+` torrents), coordination globale des compilations, priorites `BelowNormal` et analyse en arriere-plan (`8.2.12`).
+- Ajout du basculement manuel de la suppression des sources sur les taches deja lancees ou en file d'attente depuis la file RuTracker et les parametres `TasksPage`, avec synchronisation en temps reel sur tous les slots d'un torrent.
+- Preservation complete de la structure du torrent pendant les assemblages multi-jeux afin de garantir la mise en partage si la suppression est desactivee en cours de route (`8.2.13`, `versionCode = 8213`).
 
 ## Bahasa Indonesia
 
-- Menambahkan dukungan Drag-and-Drop dan `+ Dari PC` pada blok/slot game RuTracker untuk menambahkan pembaruan lokal terbaru, game, DLC, arsip, atau folder mod langsung ke game target dengan perlindungan penuh terhadap file sumber PC.
-- Optimasi menyeluruh terhadap freeze UI saat seeding (`88+` torrent), pembatasan antrean build bersama, prioritas pekerja `BelowNormal`, dan pemindaian I/O di latar belakang (`8.2.12`).
+- Menambahkan tombol dan menu konteks untuk mengubah opsi penghapusan file sumber secara manual pada tugas yang sudah berjalan atau mengantre, dengan sinkronisasi real-time antar slot di antrean RuTracker dan `TasksPage`.
+- Struktur file torrent selalu dipertahankan selama proses build multi-game agar proses seeding tetap berjalan otomatis ketika penghapusan dimatikan saat tugas berlangsung (`8.2.13`, `versionCode = 8213`).
 
 ## Italiano
 
-- Aggiunto supporto Drag-and-Drop e pulsanti `+ Da PC` nei blocchi/slot di RuTracker per allegare aggiornamenti locali piu recenti, giochi, DLC, archivi o cartelle mod direttamente al gioco desiderato proteggendo i file originali.
-- Ottimizzazione approfondita anti-blocco per UI, seeding (`88+` torrent), limite condiviso delle compilazioni, priorita `BelowNormal` e parsing in background (`8.2.12`).
+- Aggiunta la possibilita di modificare manualmente l'eliminazione dei file sorgente anche su attivita gia avviate o in coda dalla tabella RuTracker e dai parametri di `TasksPage`, sincronizzando tutti gli slot in tempo reale.
+- I file torrent vengono preservati nella cartella condivisa durante le compilazioni multi-gioco per continuare il seeding automaticamente se si disattiva l'eliminazione in corso (`8.2.13`, `versionCode = 8213`).
 
 ## 日本語
 
-- RuTracker の各ゲームグループ・スロットにローカルファイル/フォルダのドラッグ&ドロップおよび `+ PCから` 追加機能を搭載し、新しいアップデートや DLC、MOD を直接割り当てられるようになりました (古いトレント更新の自動解除と元ファイルの削除保護付き)。
-- 88件以上のシード中や同時ビルド時の UI フリーズを解消するため、UI タイマー・非同期保存・並列ビルド制御・`BelowNormal` 優先度・バックグラウンド解析・バッチログ出力を全面的に最適化しました (`8.2.12`)。
+- 実行中または待機中のタスクに対して、RuTracker キュー行のボタン・コンテキストメニューおよび `TasksPage` のタスク設定から元ファイル削除の有無を手動で切り替えられるようになりました（マルチゲームの各スロットも即時同期）。
+- マルチゲームビルド中もトレント構成を破壊せず保持するため、処理途中で削除をオフにしても自動でシードが継続されます (`8.2.13`, `versionCode = 8213`)。
 
 ## Português
 
-- Adicionado suporte a Drag-and-Drop e botoes `+ Do PC` nos blocos de jogos do RuTracker para anexar atualizacoes locais recentes, jogos, DLCs, arquivos ou pastas de mods diretamente ao slot escolhido, com protecao contra exclusao dos originais.
-- Otimizacao profunda contra travamentos da interface durante seeding (`88+` torrents), coordenacao global de compilacoes, prioridades `BelowNormal` e analise em segundo plano (`8.2.12`).
+- Adicionado suporte para alternar manualmente a exclusao dos arquivos de origem em tarefas ja iniciadas ou na fila, tanto pela tabela do RuTracker quanto pelos parametros de `TasksPage`, com sincronizacao em tempo real entre todos os slots.
+- A estrutura do torrent e preservada durante compilacoes multi-jogo para garantir a continuidade automatica do seed ao desativar a exclusao em andamento (`8.2.13`, `versionCode = 8213`).
 
 ## 简体中文
 
-- 在 RuTracker 游戏分组与槽位中新增本地文件/文件夹拖放和 `+ 从电脑添加` 功能，可将更新、DLC、游戏或 Mod 直接附加到指定游戏，同时自动取消同游戏的旧版种子更新并严格保护本地源文件不被删除。
-- 全面优化界面流畅度与后台并发，解决 88+ 做种与任务启动后的卡顿问题：优化 UI 刷新与异步状态保存、统一多队列编译并发限制、设置 `BelowNormal` 后台优先级、移除阻塞的 `GC.Collect()` 并把容器解析迁移至后台线程 (`8.2.12`)。
+- 新增对已启动或排队中任务的“校验后删除源文件”实时手动切换功能：可直接在 RuTracker 下载队列行按钮/右键菜单或主任务列表参数面板与右键菜单中开关，并自动同步同种子的全部游戏槽位。
+- 多游戏合集构建期间完整保留 `SharedReleaseDir` 中的种子文件结构，即使在下载或构建中途取消删除，也会自动保留文件并继续做种 (`8.2.13`, `versionCode = 8213`)。
 
 <details>
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 🖥️ **`STORM_SWITCH_BOX_8.2.12_Setup.exe`** (`219.89 МБ`, SHA-256: `4418B6FED9D60F46406A26745DEAA11025C018E8941B1B45B3BBF7E57D6008BC`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
-- 📦 **`STORM_SWITCH_BOX_8.2.12_win-x64.zip` / `STORM_SWITCH_BOX_8.2.12.zip`** (`151.44 МБ`, SHA-256: `0AC382A8B86F9C9AA8EB3B44D75C800E79295040D02A21660961110DC612E759`) - портативная автономная сборка Windows x64 без установки.
-- 📱 **`STORM_SWITCH_BOX_8.2.12.apk`** (`14.48 МБ`, SHA-256: `DFC554D58D7D6FD71905421395847E4216686F3869368E3555F71A84E5159C0E`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
+- 🖥️ **`STORM_SWITCH_BOX_8.2.13_Setup.exe`** (`219,90 МБ`, SHA-256: `D1AE885AD5EE7C2FB8EFBD51C54C9A9EDF3BA613ADCF2ADBD196618114E5D07E`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
+- 📦 **`STORM_SWITCH_BOX_8.2.13_win-x64.zip` / `STORM_SWITCH_BOX_8.2.13.zip`** (`151,45 МБ`, SHA-256: `D3DE4BAC56E44EC04782DDDFEE4C3A605E282C25F4DBD10A3F6F3E10FC4523A5`) - портативная автономная сборка Windows x64 без установки.
+- 📱 **`STORM_SWITCH_BOX_8.2.13.apk`** (`14,48 МБ`, SHA-256: `F0CF98501103F15C29F233FA45A8C8EDC58A3CCD561DA06764CB52F18CA0DD94`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
 - 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны сертификатами проекта и проверены перед публикацией.
 
 </details>
