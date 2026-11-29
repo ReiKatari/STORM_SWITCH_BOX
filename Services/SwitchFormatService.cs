@@ -1993,6 +1993,7 @@ namespace StormSwitchBox.Services
                             using var packProcess = System.Diagnostics.Process.Start(packPsi);
                             if (packProcess != null)
                             {
+                                try { packProcess.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal; } catch { }
                                 var stdoutTask = packProcess.StandardOutput.ReadToEndAsync(cancellationToken);
                                 var stderrTask = packProcess.StandardError.ReadToEndAsync(cancellationToken);
                                 try
@@ -2560,6 +2561,7 @@ namespace StormSwitchBox.Services
             }
             using var proc = System.Diagnostics.Process.Start(psi);
             if (proc == null) throw new Exception("Не удалось запустить hacpack.exe.");
+            try { proc.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal; } catch { }
             var outTask = proc.StandardOutput.ReadToEndAsync(ct);
             var errTask = proc.StandardError.ReadToEndAsync(ct);
             try

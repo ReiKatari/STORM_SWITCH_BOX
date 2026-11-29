@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using StormSwitchBox.Models;
@@ -15,6 +17,8 @@ namespace StormSwitchBox.Services
 
         private readonly string _logFilePath;
         private readonly Channel<LogMessage> _logChannel;
+        private readonly ConcurrentQueue<LogMessage> _uiPendingLogs = new();
+        private int _uiFlushScheduled = 0;
         private bool _disposed;
 
         public LogService()
@@ -83,12 +87,47 @@ namespace StormSwitchBox.Services
 
             if (App.MainDispatcher != null)
             {
+                _uiPendingLogs.Enqueue(log);
+                if (Interlocked.CompareExchange(ref _uiFlushScheduled, 1, 0) == 0)
+                {
+                    _ = ScheduleUiLogFlushAsync();
+                }
+            }
+        }
+
+        private async Task ScheduleUiLogFlushAsync()
+        {
+            try
+            {
+                await Task.Delay(120).ConfigureAwait(false);
                 App.RunOnUI(() =>
                 {
-                    Logs.Add(log);
-                    if (Logs.Count > 1000)
-                        Logs.RemoveAt(0);
+                    try
+                    {
+                        int drained = 0;
+                        while (drained < 400 && _uiPendingLogs.TryDequeue(out var log))
+                        {
+                            Logs.Add(log);
+                            drained++;
+                        }
+                        while (Logs.Count > 1000)
+                        {
+                            Logs.RemoveAt(0);
+                        }
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref _uiFlushScheduled, 0);
+                        if (!_uiPendingLogs.IsEmpty && Interlocked.CompareExchange(ref _uiFlushScheduled, 1, 0) == 0)
+                        {
+                            _ = ScheduleUiLogFlushAsync();
+                        }
+                    }
                 });
+            }
+            catch
+            {
+                Volatile.Write(ref _uiFlushScheduled, 0);
             }
         }
 

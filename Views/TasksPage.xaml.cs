@@ -545,12 +545,23 @@ namespace StormSwitchBox.Views
             }
         }
 
+        private DateTime _lastLogAutoScrollUtc = DateTime.MinValue;
+        private Microsoft.UI.Dispatching.DispatcherQueueTimer? _taskSearchDebounceTimer;
+
         private void TaskLogTextBlock_SizeChanged(object sender, SizeChangedEventArgs e)
         {
+            var now = DateTime.UtcNow;
+            if ((now - _lastLogAutoScrollUtc).TotalMilliseconds < 150)
+                return;
+
             if (sender is FrameworkElement fe && FindParent<ScrollViewer>(fe) is ScrollViewer sv)
             {
-                // Позволяет ScrollViewer плавно прокрутиться до самого низа (авто-скролл) при изменении высоты лога
-                sv.ChangeView(null, sv.ScrollableHeight, null, false);
+                // Авто-скролл без анимации и только когда пользователь уже у низа (или лог короткий)
+                if (sv.ScrollableHeight < 400 || sv.VerticalOffset >= sv.ScrollableHeight - 80)
+                {
+                    _lastLogAutoScrollUtc = now;
+                    sv.ChangeView(null, sv.ScrollableHeight, null, true);
+                }
             }
         }
 
@@ -604,7 +615,18 @@ namespace StormSwitchBox.Views
         }
 
         // ===== Фильтрация таблицы =====
-        private void TaskSearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyTaskFilters();
+        private void TaskSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_taskSearchDebounceTimer == null)
+            {
+                _taskSearchDebounceTimer = DispatcherQueue.CreateTimer();
+                _taskSearchDebounceTimer.Interval = TimeSpan.FromMilliseconds(150);
+                _taskSearchDebounceTimer.IsRepeating = false;
+                _taskSearchDebounceTimer.Tick += (_, _) => ApplyTaskFilters();
+            }
+            _taskSearchDebounceTimer.Stop();
+            _taskSearchDebounceTimer.Start();
+        }
         private void TaskOpFilter_Changed(object sender, SelectionChangedEventArgs e) => ApplyTaskFilters();
 
         private void ApplyTaskFilters()
@@ -1224,7 +1246,7 @@ namespace StormSwitchBox.Views
             return ParseColor(hex);
         }
 
-        // ===== Выходная папка — Drag-and-Drop на TextBox =====
+        // ===== Выходная папка - Drag-and-Drop на TextBox =====
         private void OutputFolder_DragOver(object sender, DragEventArgs e)
         {
             e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
@@ -1245,7 +1267,7 @@ namespace StormSwitchBox.Views
                     {
                         var item = items[0];
                         string path = item.Path;
-                        // Если перетащили файл — берем его директорию
+                        // Если перетащили файл - берем его директорию
                         if (System.IO.File.Exists(path))
                             path = System.IO.Path.GetDirectoryName(path) ?? path;
 

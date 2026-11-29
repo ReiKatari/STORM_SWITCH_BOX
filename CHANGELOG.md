@@ -1,3 +1,46 @@
+## **8.2.12** (29.11.2026)
+
+> 💡 **Релиз 8.2.12** - *Ручное добавление локальных файлов с ПК в игры раздач RuTracker и комплексное устранение зависаний интерфейса при скачивании, сборке и сидинге*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.12)
+
+- 🌟 **[Локальные файлы с ПК в окне RuTracker (`RuTrackerModDownloaderDialog.xaml(.cs)`, `RuTrackerModService.cs`, `ProcessingTask.cs`)]**:
+  - В блоках игр («ИГРА #1», «ИГРА #2» и т.д.), на карточках слотов и на панели «Файлы в раздаче» поддерживается перетаскивание (`Drag-and-Drop`) локальных файлов и папок с ПК (игр, обновлений, DLC, архивов `.zip`/`.7z`/`.rar` и папок `romfs`/`exefs`), а также кнопки `+ С ПК` и `✕` для быстрого добавления/удаления из списка.
+  - В фоне выполняется чтение заголовков Switch/Switch 2 (`ParseNsp`) и Nintendo 3DS (`Parse3dsFile`) для автоматического определения категории, Title ID и версии; при добавлении более нового обновления с ПК программа автоматически снимает галочку со старого обновления в торренте для той же игры.
+  - Добавлена сквозная защита `ProtectedLocalInputPaths` в конвейерах `RuTrackerDownloadQueueService` и `TasksViewModel.ExecuteTaskAsync`: исходные локальные файлы и папки с ПК никогда не удаляются даже при включённом удалении временных файлов после проверки контейнера.
+- 🌟 **[Устранение зависаний интерфейса и оптимизация многопоточности (`RuTrackerSeedingService.cs`, `RuTrackerDownloadQueueService.cs`, `NszCompressionService.cs`, `StormNczCompressor.cs`, `Z3dsService.cs`, `MultiContentService.cs`, `TasksViewModel.cs`, `TasksPage.xaml.cs`, `LogService.cs`)]**:
+  - Оптимизировано обновление 88+ раздач: `RuTrackerSeedingItem.CommitUiUpdates` отправляет `PropertyChanged` только при фактическом изменении значений и переиспользует кешированные кисти; сохранение `rutracker_seeding_state.json` вынесено в фоновую очередь без блокирующего `Flush(true)` на потоке UI; `storm_lt_turbo.py --seed-daemon` ограничивает частоту снимков при старте.
+  - В таймере `RuTrackerDownloadQueueService` добавлена защита от накопления тиков (`_uiTickInFlight`), отключено пробуждение UI-потока при закрытом окне RuTracker и простое очереди, а обновления прогресса агрегируются в одном тике.
+  - Введён общий координатор лимита одновременных сборок (`BuildConcurrencyCoordinator`) между основной очередью `TasksViewModel` и очередью RuTracker; расчёт потоков `Zstd`/`Z3DS` резервирует 2 логических ядра ЦП и делит бюджет на все активные сборщики; фоновые процессы (`storm_lt_turbo.py`, `hacpack`, `yanu-cli`, потоки компрессии) переведены на приоритет `BelowNormal`.
+  - Убран принудительный `GC.Collect(); GC.WaitForPendingFinalizers();` после каждой сборки в `MultiContentService.cs`, ограничена параллельная декомпрессия `NSZ`/`XCZ` (`SemaphoreSlim(2, 2)`), исправлен риск deadlock канала `7za.exe`, а тяжёлое сканирование директорий, архивов, заголовков `ParseNsp`/`Parse3dsFile` и извлечение иконок в `BindDownloadedFilesToExistingTaskAsync`, `AddDroppedFilesBatchAsync` и `AddOrUpdateTask` полностью вынесено в фоновые потоки.
+  - Логирование в `LogService` объединяется пакетами (~120 мс), авто-прокрутка подробного лога в `TasksPage` отключила анимацию и троттлится до 150 мс, а поиск задач использует debounce 150 мс.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Views/Dialogs/RuTrackerModDownloaderDialog.xaml(.cs)]**: Drag-and-Drop и `+ С ПК` на карточках игр/слотов и панели файлов, бейдж `ПК`, кнопка `✕`, `PrepareLocalPcInputsForPipelineAsync`, `BindDownloadedFilesToExistingTaskAsync`, сохранение локальных файлов при асинхронном обновлении темы и снятие старых торрент-обновлений.
+- 🔹 **[Models/ProcessingTask.cs, Services/RuTrackerModService.cs]**: Поля `IsLocalPcFile`, `LocalPcPath`, `IsLocalDirectory`, `ProtectedLocalInputPaths`, `LocalPcInputPaths`; защита локальных слотов в `AutoAssignFilesToGameSlots`; исправление чтения `stdout`/`stderr` в `ExtractArchiveWith7zAsync`; понижение приоритета `storm_lt_turbo.py`.
+- 🔹 **[Services/RuTrackerSeedingService.cs, tools/nsz/storm_lt_turbo.py]**: Кеш кистей UI, минимальные `PropertyChanged`, асинхронная запись состояния `RequestSaveState()`, опрос MonoTorrent fallback вне UI, пониженный приоритет демона сидинга, сглаженный интервал снимков `emit_snapshot`.
+- 🔹 **[Services/NszCompressionService.cs, RuTrackerDownloadQueueService.cs, Z3dsService.cs, StormNczCompressor.cs, MultiContentService.cs, SwitchFormatService.cs]**: Общий `BuildConcurrencyCoordinator`, учёт `Z3DS` в бюджете потоков, `ThreadPriority.BelowNormal` и `ProcessPriorityClass.BelowNormal`, `SemaphoreSlim(2, 2)` для распаковки `.nsz`/`.xcz`, удаление `GC.Collect()`, потокобезопасное завершение задач.
+- 🔹 **[ViewModels/TasksViewModel.cs, Views/TasksPage.xaml.cs, Services/LogService.cs]**: Вынос `EnsureArchivesExtractedAsync`, `AddDroppedFilesBatchAsync`, `AddOrUpdateTask` в `Task.Run`, защита `ProtectedLocalInputPaths` и внешних файлов при очистке после сборки, пакетный вывод `LogService`, быстрый `TaskLogTextBlock_SizeChanged`, debounce поиска.
+- 🔹 **[Релиз 8.2.12]**: Синхронизированы версии Windows (`8.2.12`) и Android (`versionCode = 8212`, `versionName = "8.2.12"`), в `Build_Release.ps1` очистка процессов ограничена путём рабочего каталога.
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Added Drag-and-Drop and `+ From PC` buttons in RuTracker game blocks/slots so users can attach local games, newer updates, DLCs, archives, or `romfs`/`exefs` mod folders directly to any game slot (with automatic background Switch/Switch 2/3DS header inspection, automatic deselection of older torrent updates in the same slot, and strict protection against source deletion in `ProtectedLocalInputPaths` / `TasksViewModel.ExecuteTaskAsync`).
+- 🔸 Performed deep performance and anti-freeze optimization across UI timers, 88-torrent seeding (`RuTrackerSeedingService` & `storm_lt_turbo.py`), shared global build concurrency coordination (`BuildConcurrencyCoordinator`), `BelowNormal` worker/compression priorities, bounded parallel NSZ decompression, off-UI filesystem/header/icon scanning (`BindDownloadedFilesToExistingTaskAsync`, `AddDroppedFilesBatchAsync`, `AddOrUpdateTask`), batched logging (`LogService`), removed blocking `GC.Collect()`, and bumped version to `8.2.12` (`versionCode = 8212`).
+
+</details>
+
+---
+
 ## **8.2.11** (29.11.2026)
 
 > 💡 **Релиз 8.2.11** - *Восстановление и ускорение быстрой загрузки раздач RuTracker, исправление многоигрового разбиения и онлайн-определения Title ID / версий*

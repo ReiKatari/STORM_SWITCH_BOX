@@ -255,6 +255,8 @@ namespace StormSwitchBox.Services
         public int RawPeers;
         public string RawDetails = string.Empty;
         public string RawSpeedText = string.Empty;
+        public string RawStatusText = string.Empty;
+        public string RawTaskSpeedText = string.Empty;
         public string RawStageBadge = "В ОЧЕРЕДИ";
         public Windows.UI.Color RawStageColor = Windows.UI.Color.FromArgb(255, 100, 116, 139);
 
@@ -369,6 +371,7 @@ namespace StormSwitchBox.Services
         public string TorrentBytesBase64 { get; set; } = string.Empty;
         public List<PersistedTorrentFileItem> TorrentFiles { get; set; } = new();
         public List<string> CloudLinks { get; set; } = new();
+        public List<string> LocalPcInputPaths { get; set; } = new();
         public string TaskTitle { get; set; } = string.Empty;
     }
 
@@ -401,12 +404,10 @@ namespace StormSwitchBox.Services
         public RuTrackerSeedingService Seeding => RuTrackerSeedingService.Instance;
         private readonly List<RuTrackerActiveDownloadItem> _backingItems = new();
         private readonly HashSet<string> _completedIdentityKeys = new(StringComparer.OrdinalIgnoreCase);
-        private readonly object _buildGateLock = new();
-        private int _activeBuildCount = 0;
-        private readonly LinkedList<TaskCompletionSource<bool>> _buildWaiters = new();
 
         private readonly object _syncLock = new();
         private readonly System.Threading.Timer _uiTimer;
+        private int _uiTickInFlight = 0;
         private static readonly JsonSerializerOptions _queueJsonOptions = new JsonSerializerOptions { WriteIndented = false };
         private readonly string _queueStatePath;
 
@@ -426,102 +427,13 @@ namespace StormSwitchBox.Services
 
         public void EnsureInitialized() { }
 
-        private Task AcquireBuildSlotAsync(CancellationToken ct)
-        {
-            ct.ThrowIfCancellationRequested();
-            LinkedListNode<TaskCompletionSource<bool>> node;
-            TaskCompletionSource<bool> tcs;
-            lock (_buildGateLock)
-            {
-                if (_activeBuildCount < MaxConcurrentBuilds)
-                {
-                    _activeBuildCount++;
-                    return Task.CompletedTask;
-                }
-                tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                node = _buildWaiters.AddLast(tcs);
-            }
+        private static Task AcquireBuildSlotAsync(CancellationToken ct) => BuildConcurrencyCoordinator.AcquireBuildSlotAsync(ct);
 
-            if (ct.CanBeCanceled)
-            {
-                CancellationTokenRegistration reg = ct.Register(() =>
-                {
-                    bool removed = false;
-                    lock (_buildGateLock)
-                    {
-                        if (node.List == _buildWaiters)
-                        {
-                            _buildWaiters.Remove(node);
-                            removed = true;
-                        }
-                    }
-                    if (removed)
-                        tcs.TrySetCanceled(ct);
-                });
-
-                return tcs.Task.ContinueWith(
-                    t =>
-                    {
-                        reg.Dispose();
-                        return t;
-                    },
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default).Unwrap();
-            }
-
-            return tcs.Task;
-        }
-
-        private void ReleaseBuildSlot()
-        {
-            List<TaskCompletionSource<bool>>? toWake = null;
-            lock (_buildGateLock)
-            {
-                if (_activeBuildCount > 0)
-                    _activeBuildCount--;
-                int limit = MaxConcurrentBuilds;
-                while (_activeBuildCount < limit && _buildWaiters.First != null)
-                {
-                    var node = _buildWaiters.First;
-                    _buildWaiters.RemoveFirst();
-                    _activeBuildCount++;
-                    toWake ??= new List<TaskCompletionSource<bool>>();
-                    toWake.Add(node.Value);
-                }
-            }
-            if (toWake != null)
-            {
-                foreach (var waiter in toWake)
-                    waiter.TrySetResult(true);
-            }
-        }
-
-        private void NotifyBuildConcurrencyChanged()
-        {
-            List<TaskCompletionSource<bool>>? toWake = null;
-            lock (_buildGateLock)
-            {
-                int limit = MaxConcurrentBuilds;
-                while (_activeBuildCount < limit && _buildWaiters.First != null)
-                {
-                    var node = _buildWaiters.First;
-                    _buildWaiters.RemoveFirst();
-                    _activeBuildCount++;
-                    toWake ??= new List<TaskCompletionSource<bool>>();
-                    toWake.Add(node.Value);
-                }
-            }
-            if (toWake != null)
-            {
-                foreach (var waiter in toWake)
-                    waiter.TrySetResult(true);
-            }
-        }
+        private static void ReleaseBuildSlot() => BuildConcurrencyCoordinator.ReleaseBuildSlot();
 
         public void NotifyConcurrencySettingsChanged()
         {
-            NotifyBuildConcurrencyChanged();
+            BuildConcurrencyCoordinator.NotifyLimitChanged();
             EvaluateQueuePriorities(allowPreemptionForReorder: true);
         }
 
@@ -586,8 +498,10 @@ namespace StormSwitchBox.Services
                         i.ExecutionTask is { IsCompleted: true } && i.EffectiveStage is not ("ГОТОВО" or "ОТМЕНЕНО" or "ОШИБКА" or "ПАУЗА") ||
                         i.StageBadge != i.RawStageBadge);
                 }
-                if (!anyWork && RuTrackerModDownloaderDialog.ActiveInstance == null && RuTrackerSeedingService.Instance.GetSummarySnapshot().ActiveSeedingCount == 0)
+                if (!anyWork && RuTrackerModDownloaderDialog.ActiveInstance == null)
                 {
+                    // Не будим UI-поток ради одних только 88 раздач при закрытом окне RuTracker
+                    RuTrackerSeedingService.Instance.CheckPeriodicBackgroundSave();
                     if (_lastTimerWasIdle) return;
                     _lastTimerWasIdle = true;
                 }
@@ -596,12 +510,25 @@ namespace StormSwitchBox.Services
                     _lastTimerWasIdle = false;
                 }
 
+                if (Interlocked.CompareExchange(ref _uiTickInFlight, 1, 0) != 0)
+                    return;
+
                 RunOnUiSyncOrAsync(() =>
                 {
-                    OnUiTimerTick();
+                    try
+                    {
+                        OnUiTimerTick();
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref _uiTickInFlight, 0);
+                    }
                 });
             }
-            catch { }
+            catch
+            {
+                Volatile.Write(ref _uiTickInFlight, 0);
+            }
         }
 
                 private void OnUiTimerTick()
@@ -656,7 +583,7 @@ namespace StormSwitchBox.Services
                     totalPeers += Math.Max(0, item.RawPeers);
                 }
 
-                // Синхронизируем состояние задач в TasksViewModel.Tasks (только при реальном изменении)
+                // Синхронизируем состояние задач в TasksViewModel.Tasks (коалесцированно в тике 350 мс)
                 foreach (var (t, _, _) in item.CreatedTasks)
                 {
                     if (item.StageBadge is "СКАЧИВАНИЕ" or "МОДЫ" or "МЕТАДАННЫЕ" or "ПРОВЕРКА")
@@ -664,8 +591,11 @@ namespace StormSwitchBox.Services
                         double clampedPct = Math.Clamp(item.RawPercent, 0, 100);
                         if (Math.Abs(t.Progress - clampedPct) > 0.05)
                             t.Progress = clampedPct;
-                        if (!string.IsNullOrEmpty(item.RawSpeedText) && !string.Equals(t.Speed, item.RawSpeedText, StringComparison.Ordinal))
-                            t.Speed = item.RawSpeedText;
+                        if (!string.IsNullOrEmpty(item.RawStatusText) && !string.Equals(t.Status, item.RawStatusText, StringComparison.Ordinal))
+                            t.Status = item.RawStatusText;
+                        string effTaskSpeed = !string.IsNullOrEmpty(item.RawTaskSpeedText) ? item.RawTaskSpeedText : item.RawSpeedText;
+                        if (!string.IsNullOrEmpty(effTaskSpeed) && !string.Equals(t.Speed, effTaskSpeed, StringComparison.Ordinal))
+                            t.Speed = effTaskSpeed;
                     }
                 }
             }
@@ -1175,14 +1105,6 @@ namespace StormSwitchBox.Services
                 var torrentProg = new Progress<TorrentDownloadProgress>(p =>
                 {
                     UpdateItemTorrentProgress(item, p);
-                    App.RunOnUI(() =>
-                    {
-                        task.Progress = Math.Clamp(p.Percent, 0, 100);
-                        task.Status = p.StatusText;
-                        task.Speed = p.SwarmTotal > p.Seeds
-                            ? $"{p.SpeedMbPerSec:F2} МБ/с | Сиды: {p.Seeds} (в рое: {p.SwarmTotal})"
-                            : $"{p.SpeedMbPerSec:F2} МБ/с | Сиды: {p.Seeds}";
-                    });
                 });
 
                 downloadedTorrentFiles = await service.DownloadTorrentAsync(
@@ -1219,18 +1141,6 @@ namespace StormSwitchBox.Services
                 var modProg = new Progress<(double Percent, string Status)>(mp =>
                 {
                     UpdateItemCloudProgress(item, mp);
-                    App.RunOnUI(() =>
-                    {
-                        task.Progress = Math.Clamp(mp.Percent, 0, 100);
-                        task.Status = mp.Status;
-                        if (mp.Status.Contains("МБ/с"))
-                        {
-                            int sIdx = mp.Status.IndexOf('(');
-                            int eIdx = mp.Status.IndexOf(')');
-                            if (sIdx >= 0 && eIdx > sIdx)
-                                task.Speed = mp.Status.Substring(sIdx + 1, eIdx - sIdx - 1);
-                        }
-                    });
                 });
 
                 var extractedPaths = await service.DownloadAndExtractCloudModsAsync(
@@ -1325,20 +1235,11 @@ namespace StormSwitchBox.Services
                 }
             }
 
-            // 4. Привязка файлов к задаче на UI-потоке
-            var bindTcs = new TaskCompletionSource<bool>();
-            App.RunOnUI(() =>
-            {
-                try
-                {
-                    RuTrackerModDownloaderDialog.BindDownloadedFilesToExistingTask(task, payload.TargetReleaseDir, discoveredModPayloads, payload.CustomModTitle, matchedContainers);
-                }
-                finally
-                {
-                    bindTcs.TrySetResult(true);
-                }
-            });
-            await bindTcs.Task.ConfigureAwait(false);
+            // 3.5. Присоединяем вручную добавленные локальные файлы/папки с ПК (исходники НИКОГДА не удаляются)
+            await RuTrackerModDownloaderDialog.PrepareLocalPcInputsForPipelineAsync(task, payload, discoveredModPayloads, matchedContainers, ct).ConfigureAwait(false);
+
+            // 4. Привязка файлов к задаче (сканирование в фоне, коммит свойств в UI)
+            await RuTrackerModDownloaderDialog.BindDownloadedFilesToExistingTaskAsync(task, payload.TargetReleaseDir, discoveredModPayloads, payload.CustomModTitle, matchedContainers).ConfigureAwait(false);
 
             // 5. Автоматическая сборка мульти-контента (параллельно до MaxConcurrentBuilds)
             if (payload.AutoBuild && task.InputFiles.Count > 0)
@@ -1562,7 +1463,7 @@ namespace StormSwitchBox.Services
             if (hasTorrentSource)
             {
                 unionFiles = createdTasks
-                    .SelectMany(c => c.Payload.TorrentFiles)
+                    .SelectMany(c => c.Payload.TorrentFiles.Where(f => !f.IsLocalPcFile))
                     .GroupBy(f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
                     .Select(g => g.FirstOrDefault(x => x.IsSelected) ?? g.First())
                     .ToList();
@@ -1570,17 +1471,6 @@ namespace StormSwitchBox.Services
                 var torrentProg = new Progress<TorrentDownloadProgress>(p =>
                 {
                     UpdateItemTorrentProgress(item, p);
-                    App.RunOnUI(() =>
-                    {
-                        foreach (var (t, _, _) in createdTasks)
-                        {
-                            t.Progress = Math.Clamp(p.Percent, 0, 100);
-                            t.Status = p.StatusText;
-                            t.Speed = p.SwarmTotal > p.Seeds
-                                ? $"{p.SpeedMbPerSec:F2} МБ/с | Сиды: {p.Seeds} (в рое: {p.SwarmTotal})"
-                                : $"{p.SpeedMbPerSec:F2} МБ/с | Сиды: {p.Seeds}";
-                        }
-                    });
                 });
 
                 byte[]? effectiveTorrentBytes = service.LoadedTorrentBytes
@@ -1720,7 +1610,8 @@ namespace StormSwitchBox.Services
                     SharedReleaseDir = sharedReleaseDir,
                     AppendAutoTags = payload.AppendAutoTags,
                     CustomMetadata = payload.CustomMetadata,
-                    PreMatchedContainerPaths = preserveForSeeding ? perSlotMatches[i] : null
+                    PreMatchedContainerPaths = preserveForSeeding ? perSlotMatches[i] : null,
+                    LocalPcInputPaths = payload.LocalPcInputPaths ?? new List<string>()
                 };
 
                 try
@@ -1799,6 +1690,10 @@ namespace StormSwitchBox.Services
             if (item.IsPausedByUser || item.IsPreemptedByQueue)
                 return;
             item.RawPercent = Math.Clamp(p.Percent, 0, 100);
+            item.RawStatusText = p.StatusText ?? string.Empty;
+            item.RawTaskSpeedText = p.SwarmTotal > p.Seeds
+                ? $"{p.SpeedMbPerSec:F2} МБ/с | Сиды: {p.Seeds} (в рое: {p.SwarmTotal})"
+                : $"{p.SpeedMbPerSec:F2} МБ/с | Сиды: {p.Seeds}";
 
             if (p.IsCheckingPhase)
             {
@@ -1856,14 +1751,19 @@ namespace StormSwitchBox.Services
                 return;
             item.RawPercent = Math.Clamp(mp.Percent, 0, 100);
             item.RawDetails = $"{mp.Percent:F1}%";
+            item.RawStatusText = mp.Status ?? string.Empty;
             item.RawStageBadge = "МОДЫ";
             item.RawStageColor = Windows.UI.Color.FromArgb(255, 124, 58, 237);
-            if (mp.Status.Contains("МБ/с"))
+            if (mp.Status != null && mp.Status.Contains("МБ/с"))
             {
                 int sIdx = mp.Status.IndexOf('(');
                 int eIdx = mp.Status.IndexOf(')');
                 if (sIdx >= 0 && eIdx > sIdx)
-                    item.RawSpeedText = mp.Status.Substring(sIdx + 1, eIdx - sIdx - 1);
+                {
+                    string sp = mp.Status.Substring(sIdx + 1, eIdx - sIdx - 1);
+                    item.RawSpeedText = sp;
+                    item.RawTaskSpeedText = sp;
+                }
             }
         }
 
@@ -2696,7 +2596,10 @@ namespace StormSwitchBox.Services
                                 Length = tf.Length,
                                 IsSelected = tf.IsSelected,
                                 CategoryBadge = tf.CategoryBadge,
-                                IsRealTorrentFile = tf.IsRealTorrentFile
+                                IsRealTorrentFile = tf.IsRealTorrentFile,
+                                IsLocalPcFile = tf.IsLocalPcFile,
+                                LocalPcPath = tf.LocalPcPath ?? string.Empty,
+                                IsLocalDirectory = tf.IsLocalDirectory
                             }).ToList(),
                             CloudLinks = new List<string>(rtSnap.CloudLinks ?? new List<string>()),
                             TargetReleaseDir = rtSnap.TargetReleaseDir,
@@ -2709,7 +2612,8 @@ namespace StormSwitchBox.Services
                             TotalSlots = rtSnap.TotalSlots,
                             SlotGameTitle = rtSnap.SlotGameTitle,
                             PosterUrl = rtSnap.PosterUrl,
-                            CustomMetadata = cleanMeta
+                            CustomMetadata = cleanMeta,
+                            LocalPcInputPaths = new List<string>(rtSnap.LocalPcInputPaths ?? new List<string>())
                         };
 
                         var freshTask = new ProcessingTask
@@ -2734,6 +2638,7 @@ namespace StormSwitchBox.Services
                             IsRuTrackerTask = true,
                             KeepExactOutputFileName = snap.KeepExactOutputFileName,
                             DeleteSourceAfterVerify = snap.DeleteSourceAfterVerify,
+                            ProtectedLocalInputPaths = new List<string>(snap.ProtectedLocalInputPaths ?? new List<string>()),
                             IsRunning = false,
                             IsPaused = false,
                             HasActiveWorker = false,
@@ -2976,9 +2881,13 @@ namespace StormSwitchBox.Services
                                     Length = f.Length,
                                     IsSelected = f.IsSelected,
                                     CategoryBadge = f.CategoryBadge,
-                                    IsRealTorrentFile = f.IsRealTorrentFile
+                                    IsRealTorrentFile = f.IsRealTorrentFile,
+                                    IsLocalPcFile = f.IsLocalPcFile,
+                                    LocalPcPath = f.LocalPcPath,
+                                    IsLocalDirectory = f.IsLocalDirectory
                                 }).ToList(),
                                 CloudLinks = (payload.CloudLinks ?? new List<string>()).ToList(),
+                                LocalPcInputPaths = (payload.LocalPcInputPaths ?? new List<string>()).ToList(),
                                 TaskTitle = t.GameName
                             });
                         }
@@ -3301,6 +3210,7 @@ namespace StormSwitchBox.Services
                         OutputFolder = RuTrackerModDownloaderDialog.ResolveRuTrackerFinalOutputFolder(tp.OutputFormat, string.Empty, tp.OutputFolder),
                         OutputFileName = ProcessingTask.SanitizeFileName(gameTitle),
                         DeleteSourceAfterVerify = tp.DeleteSourceAfterVerify,
+                        ProtectedLocalInputPaths = new List<string>(tp.LocalPcInputPaths ?? new List<string>()),
                         KeepExactOutputFileName = !tp.IncludeTechTags,
                         Progress = isCompleted ? 100.0 : 0.0,
                         Status = isCompleted ? "Успешно" : "В очереди",
@@ -3350,8 +3260,12 @@ namespace StormSwitchBox.Services
                             Length = tf.Length,
                             IsSelected = tf.IsSelected,
                             CategoryBadge = tf.CategoryBadge ?? string.Empty,
-                            IsRealTorrentFile = tf.IsRealTorrentFile
-                        }).ToList()
+                            IsRealTorrentFile = tf.IsRealTorrentFile,
+                            IsLocalPcFile = tf.IsLocalPcFile,
+                            LocalPcPath = tf.LocalPcPath ?? string.Empty,
+                            IsLocalDirectory = tf.IsLocalDirectory
+                        }).ToList(),
+                        LocalPcInputPaths = (tp.LocalPcInputPaths ?? new List<string>()).ToList()
                     };
                     SetInjectDlcUnlockerFlag(payload, tp.InjectDlcUnlocker);
 

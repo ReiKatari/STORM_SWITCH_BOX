@@ -631,7 +631,7 @@ namespace StormSwitchBox.Services
         public static Z3dsMetadata ExtractContainerMetadata(string plainPath, byte[] underlyingMagic, uint frameSize)
         {
             var meta = new Z3dsMetadata();
-            string ver = !string.IsNullOrWhiteSpace(App.AppVersionString) ? App.AppVersionString : "8.2.11";
+            string ver = !string.IsNullOrWhiteSpace(App.AppVersionString) ? App.AppVersionString : "8.2.12";
             meta.SetString("compressor", $"STORM SWITCH BOX {ver}");
             meta.SetString("date", DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"));
             meta.SetString("maxframesize", frameSize.ToString());
@@ -831,89 +831,103 @@ namespace StormSwitchBox.Services
                 windowLog = Math.Clamp(windowLog, 10, 25);
 
                 int configuredCores = maxThreads > 0 ? maxThreads : (App.Settings?.Current?.UsedCores ?? 0);
-                int optimalWorkers = NszCompressionService.GetOptimalCompressionThreads(configuredCores > 0 ? configuredCores : null);
-                int parallelWorkers = frameSize >= 16 * 1024 * 1024 ? Math.Clamp(optimalWorkers, 1, 4) : optimalWorkers;
-                int batchSize = frameCount == 0 ? 1 : Math.Min(frameCount, frameSize >= 16 * 1024 * 1024 ? parallelWorkers : Math.Max(4, parallelWorkers * 4));
-                int maxCompBound = Compressor.GetCompressBound((int)frameSize);
-
-                App.RunOnUI(() =>
+                BuildConcurrencyCoordinator.EnterExtraCompressor();
+                try
                 {
-                    if (task != null)
+                    int optimalWorkers = NszCompressionService.GetOptimalCompressionThreads(configuredCores > 0 ? configuredCores : null);
+                    int parallelWorkers = frameSize >= 16 * 1024 * 1024 ? Math.Clamp(optimalWorkers, 1, 4) : optimalWorkers;
+                    int batchSize = frameCount == 0 ? 1 : Math.Min(frameCount, frameSize >= 16 * 1024 * 1024 ? parallelWorkers : Math.Max(4, parallelWorkers * 4));
+                    int maxCompBound = Compressor.GetCompressBound((int)frameSize);
+
+                    App.RunOnUI(() =>
                     {
-                        task.IsRunning = true;
-                        task.Progress = 12;
-                        task.Status = $"Сжатие в {Path.GetExtension(outputPath).TrimStart('.').ToUpperInvariant()} (Z3DS)...";
-                        task.LogDetails += $"\n🗜️ [Z3DS] Формат: {magicStr} -> {Path.GetFileName(outputPath)} | Кадр: {frameSize / 1024} КиБ ({frameCount} кадр.) | Уровень Zstd: {level} | Потоков: {parallelWorkers}";
-                    }
-                });
-
-                var seekEntries = new List<Z3dsSeekEntry>(frameCount);
-                ulong compressedPayloadSize = 0;
-
-                await Task.Run(() =>
-                {
-                    byte[][] rawBuffers = new byte[batchSize][];
-                    byte[][] compBuffers = new byte[batchSize][];
-                    int[] rawLens = new int[batchSize];
-                    int[] compLens = new int[batchSize];
-
-                    for (int i = 0; i < batchSize; i++)
-                    {
-                        rawBuffers[i] = ArrayPool<byte>.Shared.Rent((int)frameSize);
-                        compBuffers[i] = ArrayPool<byte>.Shared.Rent(maxCompBound);
-                    }
-
-                    using var compressors = new ThreadLocal<Compressor>(() =>
-                    {
-                        var c = new Compressor(level);
-                        try { c.SetParameter(ZstdSharp.Unsafe.ZSTD_cParameter.ZSTD_c_windowLog, windowLog); } catch { }
-                        return c;
-                    }, trackAllValues: true);
-
-                    try
-                    {
-                        using var inFs = new FileStream(workingInput, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1024 * 1024);
-                        using var outFs = new FileStream(tempOut, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024);
-
-                        var placeholderHdr = new Z3dsHeader
+                        if (task != null)
                         {
-                            Magic = (byte[])Z3dsHeader.ExpectedMagic.Clone(),
-                            UnderlyingMagic = (byte[])underlyingMagic.Clone(),
-                            Version = Z3dsHeader.ExpectedVersion,
-                            Reserved = 0,
-                            HeaderSize = Z3dsHeader.DefaultHeaderSize,
-                            MetadataSize = (uint)metaBytes.Length,
-                            CompressedSize = 0,
-                            UncompressedSize = (ulong)uncompressedSize
-                        };
-                        outFs.Write(placeholderHdr.ToBytes());
-                        if (metaBytes.Length > 0)
+                            task.IsRunning = true;
+                            task.Progress = 12;
+                            task.Status = $"Сжатие в {Path.GetExtension(outputPath).TrimStart('.').ToUpperInvariant()} (Z3DS)...";
+                            task.LogDetails += $"\n🗜️ [Z3DS] Формат: {magicStr} -> {Path.GetFileName(outputPath)} | Кадр: {frameSize / 1024} КиБ ({frameCount} кадр.) | Уровень Zstd: {level} | Потоков: {parallelWorkers}";
+                        }
+                    });
+
+                    var seekEntries = new List<Z3dsSeekEntry>(frameCount);
+                    ulong compressedPayloadSize = 0;
+
+                    await Task.Run(() =>
+                    {
+                        byte[][] rawBuffers = new byte[batchSize][];
+                        byte[][] compBuffers = new byte[batchSize][];
+                        int[] rawLens = new int[batchSize];
+                        int[] compLens = new int[batchSize];
+
+                        for (int i = 0; i < batchSize; i++)
                         {
-                            outFs.Write(metaBytes);
+                            rawBuffers[i] = ArrayPool<byte>.Shared.Rent((int)frameSize);
+                            compBuffers[i] = ArrayPool<byte>.Shared.Rent(maxCompBound);
                         }
 
-                        long processedBytes = 0;
-                        long lastUiReportMs = 0;
-
-                        for (int batchStart = 0; batchStart < frameCount; batchStart += batchSize)
+                        using var compressors = new ThreadLocal<Compressor>(() =>
                         {
-                            task?.PauseEvent.Wait(ct);
-                            ct.ThrowIfCancellationRequested();
+                            var c = new Compressor(level);
+                            try { c.SetParameter(ZstdSharp.Unsafe.ZSTD_cParameter.ZSTD_c_windowLog, windowLog); } catch { }
+                            return c;
+                        }, trackAllValues: true);
 
-                            int curCount = Math.Min(batchSize, frameCount - batchStart);
-                            for (int i = 0; i < curCount; i++)
+                        try
+                        {
+                            using var inFs = new FileStream(workingInput, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1024 * 1024);
+                            using var outFs = new FileStream(tempOut, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024);
+
+                            var placeholderHdr = new Z3dsHeader
                             {
-                                int toRead = (int)Math.Min(frameSize, uncompressedSize - inFs.Position);
-                                rawLens[i] = toRead;
-                                inFs.ReadExactly(rawBuffers[i], 0, toRead);
+                                Magic = (byte[])Z3dsHeader.ExpectedMagic.Clone(),
+                                UnderlyingMagic = (byte[])underlyingMagic.Clone(),
+                                Version = Z3dsHeader.ExpectedVersion,
+                                Reserved = 0,
+                                HeaderSize = Z3dsHeader.DefaultHeaderSize,
+                                MetadataSize = (uint)metaBytes.Length,
+                                CompressedSize = 0,
+                                UncompressedSize = (ulong)uncompressedSize
+                            };
+                            outFs.Write(placeholderHdr.ToBytes());
+                            if (metaBytes.Length > 0)
+                            {
+                                outFs.Write(metaBytes);
                             }
 
-                            Parallel.For(0, curCount, new ParallelOptions { MaxDegreeOfParallelism = parallelWorkers, CancellationToken = ct }, i =>
+                            long processedBytes = 0;
+                            long lastUiReportMs = 0;
+
+                            for (int batchStart = 0; batchStart < frameCount; batchStart += batchSize)
                             {
-                                var comp = compressors.Value!;
-                                int cLen = comp.Wrap(rawBuffers[i].AsSpan(0, rawLens[i]), compBuffers[i].AsSpan(0, maxCompBound));
-                                compLens[i] = cLen;
-                            });
+                                task?.PauseEvent.Wait(ct);
+                                ct.ThrowIfCancellationRequested();
+
+                                int curCount = Math.Min(batchSize, frameCount - batchStart);
+                                for (int i = 0; i < curCount; i++)
+                                {
+                                    int toRead = (int)Math.Min(frameSize, uncompressedSize - inFs.Position);
+                                    rawLens[i] = toRead;
+                                    inFs.ReadExactly(rawBuffers[i], 0, toRead);
+                                }
+
+                                Parallel.For(0, curCount, new ParallelOptions { MaxDegreeOfParallelism = parallelWorkers, CancellationToken = ct }, i =>
+                                {
+                                    var prevPrio = Thread.CurrentThread.Priority;
+                                    if (prevPrio != ThreadPriority.BelowNormal)
+                                        try { Thread.CurrentThread.Priority = ThreadPriority.BelowNormal; } catch { }
+                                    try
+                                    {
+                                        var comp = compressors.Value!;
+                                        int cLen = comp.Wrap(rawBuffers[i].AsSpan(0, rawLens[i]), compBuffers[i].AsSpan(0, maxCompBound));
+                                        compLens[i] = cLen;
+                                    }
+                                    finally
+                                    {
+                                        if (prevPrio != ThreadPriority.BelowNormal)
+                                            try { Thread.CurrentThread.Priority = prevPrio; } catch { }
+                                    }
+                                });
 
                             for (int i = 0; i < curCount; i++)
                             {
@@ -1007,9 +1021,14 @@ namespace StormSwitchBox.Services
                         long saved = Math.Max(0L, uncompressedSize - finalOutBytes);
                         double ratio = uncompressedSize > 0 ? (double)finalOutBytes * 100.0 / uncompressedSize : 100.0;
                         task.SizeDifference = saved > 0 ? $"-{ProcessingTask.FormatSize(saved)}" : "0 Б";
-                        task.LogDetails += $"\n✅ [Z3DS Готово] {Path.GetFileName(outputPath)} ({ProcessingTask.FormatSize(finalOutBytes)}, {ratio:F1}% от {ProcessingTask.FormatSize(uncompressedSize)})";
-                    }
-                });
+                    task.LogDetails += $"\n✅ [Z3DS Готово] {Path.GetFileName(outputPath)} ({ProcessingTask.FormatSize(finalOutBytes)}, {ratio:F1}% от {ProcessingTask.FormatSize(uncompressedSize)})";
+                        }
+                    });
+                }
+                finally
+                {
+                    BuildConcurrencyCoordinator.ExitExtraCompressor();
+                }
             }
             catch
             {

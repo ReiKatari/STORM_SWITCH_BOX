@@ -313,6 +313,18 @@ namespace StormSwitchBox.Services
             return Windows.UI.Color.FromArgb(255, 148, 163, 184);
         }
 
+        private static readonly Dictionary<Windows.UI.Color, SolidColorBrush> _uiBrushCache = new();
+
+        private static SolidColorBrush GetCachedBrush(Windows.UI.Color color)
+        {
+            if (!_uiBrushCache.TryGetValue(color, out var brush))
+            {
+                brush = new SolidColorBrush(color);
+                _uiBrushCache[color] = brush;
+            }
+            return brush;
+        }
+
         public void CommitUiUpdates()
         {
             var dq = App.MainDispatcher;
@@ -325,13 +337,18 @@ namespace StormSwitchBox.Services
                 return;
             }
 
+            bool anyChanged = false;
             if (StageBadge != RawStageBadge && !string.IsNullOrEmpty(RawStageBadge))
+            {
                 StageBadge = RawStageBadge;
+                anyChanged = true;
+            }
 
-            if (_stageBrush == null || _stageBrush.Color != RawStageColor)
-                StageBrush = new SolidColorBrush(RawStageColor);
+            if (dq != null && (_stageBrush == null || _stageBrush.Color != RawStageColor))
+                StageBrush = GetCachedBrush(RawStageColor);
 
-            SessionUploadedBytes = RawSessionUploadedBytes;
+            if (SessionUploadedBytes != RawSessionUploadedBytes)
+                SessionUploadedBytes = RawSessionUploadedBytes;
             long totalUpNow = TotalUploadedBytes;
             bool uploadedChanged = _uiTotalUploadedBytes != totalUpNow;
             if (uploadedChanged)
@@ -344,30 +361,52 @@ namespace StormSwitchBox.Services
                 OnPropertyChanged(nameof(RatioDisplay));
                 OnPropertyChanged(nameof(RatioOnlyDisplay));
                 OnPropertyChanged(nameof(TooltipDetails));
+                anyChanged = true;
             }
 
-            var targetRatioColor = ResolveRatioColor();
-            if (_ratioBrush == null || _ratioBrush.Color != targetRatioColor)
-                RatioBrush = new SolidColorBrush(targetRatioColor);
+            if (dq != null)
+            {
+                var targetRatioColor = ResolveRatioColor();
+                if (_ratioBrush == null || _ratioBrush.Color != targetRatioColor)
+                    RatioBrush = GetCachedBrush(targetRatioColor);
+            }
 
             if (Math.Abs(UploadSpeedBps - RawUploadSpeedBps) > 0.5)
+            {
                 UploadSpeedBps = RawUploadSpeedBps;
+                anyChanged = true;
+            }
 
             if (ConnectedLeeches != RawLeeches)
+            {
                 ConnectedLeeches = RawLeeches;
+                anyChanged = true;
+            }
             if (ConnectedSeeds != RawSeeds)
+            {
                 ConnectedSeeds = RawSeeds;
+                anyChanged = true;
+            }
             if (ErrorMessage != RawErrorMessage)
+            {
                 ErrorMessage = RawErrorMessage;
+                anyChanged = true;
+            }
 
-            var targetSpeedColor = ResolveSpeedColor();
-            if (_speedBrush == null || _speedBrush.Color != targetSpeedColor)
-                SpeedBrush = new SolidColorBrush(targetSpeedColor);
+            if (dq != null)
+            {
+                var targetSpeedColor = ResolveSpeedColor();
+                if (_speedBrush == null || _speedBrush.Color != targetSpeedColor)
+                    SpeedBrush = GetCachedBrush(targetSpeedColor);
+            }
 
-            OnPropertyChanged(nameof(SpeedAndPeersDisplay));
-            OnPropertyChanged(nameof(UploadSpeedOnlyDisplay));
-            OnPropertyChanged(nameof(PeersSeedsDisplay));
-            OnPropertyChanged(nameof(PeersSeedsTooltip));
+            if (anyChanged)
+            {
+                OnPropertyChanged(nameof(SpeedAndPeersDisplay));
+                OnPropertyChanged(nameof(UploadSpeedOnlyDisplay));
+                OnPropertyChanged(nameof(PeersSeedsDisplay));
+                OnPropertyChanged(nameof(PeersSeedsTooltip));
+            }
         }
 
         public void NotifyLocalizationChanged()
@@ -455,6 +494,12 @@ namespace StormSwitchBox.Services
         private volatile bool _statsDirty;
         private DateTime _lastPersistAtUtc = DateTime.MinValue;
         private DateTime _lastDaemonLaunchAttemptUtc = DateTime.MinValue;
+        private DateTime _lastFallbackPollUtc = DateTime.MinValue;
+        private int _fallbackPollActive = 0;
+        private int _dirtyUiPending = 1;
+        private int _saveVersion = 0;
+        private int _saveLoopActive = 0;
+        private readonly SemaphoreSlim _saveSemaphore = new(1, 1);
 
         private RuTrackerSeedingService()
         {
@@ -715,7 +760,7 @@ namespace StormSwitchBox.Services
                 target.CommitUiUpdates();
             });
 
-            SaveState();
+            RequestSaveState();
             await DispatchAddToEngineAsync(new[] { target }).ConfigureAwait(false);
             App.Logger?.Log($"[RuTracker Seeding] Раздача добавлена на сидинг: {target.DisplayTitle} ({target.InfoHash})", LogLevel.Info);
             return target;
@@ -841,7 +886,7 @@ namespace StormSwitchBox.Services
             }
 
             item.CommitUiUpdates();
-            SaveState();
+            RequestSaveState();
 
             string hashLower = item.InfoHash.ToLowerInvariant();
             _ = Task.Run(async () =>
@@ -949,7 +994,7 @@ namespace StormSwitchBox.Services
             {
                 Items.Remove(item);
             });
-            SaveState();
+            RequestSaveState();
 
             string hashLower = item.InfoHash.ToLowerInvariant();
             _ = Task.Run(async () =>
@@ -991,21 +1036,53 @@ namespace StormSwitchBox.Services
             return new RuTrackerSeedingSummarySnapshot(total, active, totalUpBps, totalUploaded, leeches, seeds);
         }
 
-        public void CommitAllUiUpdates()
+        public void CheckPeriodicBackgroundSave()
         {
-            if (_usingFallbackEngine)
-                PollFallbackEngineStats();
-
-            RuTrackerSeedingItem[] snap;
-            lock (_syncLock) { snap = _backingItems.ToArray(); }
-            foreach (var it in snap)
-                it.CommitUiUpdates();
+            if (_usingFallbackEngine &&
+                (DateTime.UtcNow - _lastFallbackPollUtc).TotalMilliseconds >= 1500.0 &&
+                Interlocked.CompareExchange(ref _fallbackPollActive, 1, 0) == 0)
+            {
+                _lastFallbackPollUtc = DateTime.UtcNow;
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        PollFallbackEngineStats();
+                        Interlocked.Exchange(ref _dirtyUiPending, 1);
+                    }
+                    catch { }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _fallbackPollActive, 0);
+                    }
+                });
+            }
 
             if (_statsDirty && (DateTime.UtcNow - _lastPersistAtUtc).TotalSeconds >= 30.0)
             {
                 _statsDirty = false;
-                SaveState();
+                RequestSaveState();
             }
+        }
+
+        public void CommitAllUiUpdates()
+        {
+            CheckPeriodicBackgroundSave();
+
+            if (Views.Dialogs.RuTrackerModDownloaderDialog.ActiveInstance == null)
+            {
+                Interlocked.Exchange(ref _dirtyUiPending, 1);
+                return;
+            }
+
+            RuTrackerSeedingItem[] snap;
+            lock (_syncLock) { snap = _backingItems.ToArray(); }
+            if (snap.Length == 0)
+                return;
+
+            Interlocked.Exchange(ref _dirtyUiPending, 0);
+            foreach (var it in snap)
+                it.CommitUiUpdates();
         }
 
         private async Task DispatchAddToEngineAsync(IEnumerable<RuTrackerSeedingItem> items)
@@ -1084,6 +1161,7 @@ namespace StormSwitchBox.Services
                     return false;
                 }
 
+                try { proc.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
                 JobObjectManager.AddProcess(proc);
                 _daemonProcess = proc;
                 _daemonStdin = new StreamWriter(proc.StandardInput.BaseStream, new UTF8Encoding(false)) { AutoFlush = true };
@@ -1181,6 +1259,7 @@ namespace StormSwitchBox.Services
                                     it.RawStageColor = Windows.UI.Color.FromArgb(255, 16, 185, 129);
                                 }
                             }
+                            Interlocked.Exchange(ref _dirtyUiPending, 1);
                         }
                     }
                     catch { }
@@ -1203,7 +1282,7 @@ namespace StormSwitchBox.Services
                         it.RawSessionUploadedBytes = 0;
                     }
                 }
-                SaveState();
+                RequestSaveState();
 
                 if (snap.Any(x => !x.IsPaused && Directory.Exists(x.ContentDir)) &&
                     (DateTime.UtcNow - _lastDaemonLaunchAttemptUtc).TotalSeconds >= 5.0)
@@ -1402,10 +1481,52 @@ namespace StormSwitchBox.Services
             }
         }
 
-        public void SaveState()
+        public void RequestSaveState()
+        {
+            Interlocked.Increment(ref _saveVersion);
+            if (Interlocked.CompareExchange(ref _saveLoopActive, 1, 0) == 0)
+            {
+                _ = Task.Run(RunCoalescedSaveLoopAsync);
+            }
+        }
+
+        private async Task RunCoalescedSaveLoopAsync()
         {
             try
             {
+                while (true)
+                {
+                    await Task.Delay(350).ConfigureAwait(false);
+                    int targetVer = Volatile.Read(ref _saveVersion);
+                    SaveStateCore(flushToDisk: false);
+                    if (Volatile.Read(ref _saveVersion) == targetVer)
+                        break;
+                }
+            }
+            catch { }
+            finally
+            {
+                int lastSeen = Volatile.Read(ref _saveVersion);
+                Volatile.Write(ref _saveLoopActive, 0);
+                if (Volatile.Read(ref _saveVersion) != lastSeen &&
+                    Interlocked.CompareExchange(ref _saveLoopActive, 1, 0) == 0)
+                {
+                    _ = Task.Run(RunCoalescedSaveLoopAsync);
+                }
+            }
+        }
+
+        public void SaveState() => SaveStateCore(flushToDisk: true);
+
+        private void SaveStateCore(bool flushToDisk)
+        {
+            bool acquired = false;
+            try
+            {
+                acquired = _saveSemaphore.Wait(flushToDisk ? 2500 : 1000);
+                if (!acquired && !flushToDisk)
+                    return;
+
                 List<RuTrackerPersistedSeedingRecord> records;
                 lock (_syncLock)
                 {
@@ -1428,10 +1549,17 @@ namespace StormSwitchBox.Services
                 }
 
                 string json = JsonSerializer.Serialize(records, _jsonOptions);
-                SafeFileOperations.WriteAllTextAtomic(_stateFilePath, json, flushToDisk: true);
+                SafeFileOperations.WriteAllTextAtomic(_stateFilePath, json, flushToDisk: flushToDisk);
                 _lastPersistAtUtc = DateTime.UtcNow;
             }
             catch { }
+            finally
+            {
+                if (acquired)
+                {
+                    try { _saveSemaphore.Release(); } catch { }
+                }
+            }
         }
 
         public void ShutdownGracefully()

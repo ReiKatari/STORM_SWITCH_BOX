@@ -493,7 +493,8 @@
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <Border Background="#141829" BorderBrush="#293552" BorderThickness="1" CornerRadius="6" Padding="7,5" Margin="0,1">
+                                <Border Background="#141829" BorderBrush="#293552" BorderThickness="1" CornerRadius="6" Padding="7,5" Margin="0,1"
+                                        AllowDrop="True" DragOver="GameSlotCard_DragOver" DragLeave="GameSlotCard_DragLeave" Drop="GameSlotCard_Drop" Tag="{Binding}">
                                     <StackPanel Spacing="5">
                                         <!-- Главная строка слота (всегда видна: позволяет видеть сразу 4-6 игр в окне!) -->
                                         <Grid ColumnSpacing="6">
@@ -722,7 +723,8 @@
 
             <!-- 3. Центральная нижняя карточка: Файлы в раздаче (с мгновенным фильтром и групповым выделением по играм) -->
             <Border x:Name="TorrentFilesCardBorder" Grid.Row="1" Grid.Column="1"
-                    Background="#151226" BorderBrush="#2A2344" BorderThickness="1" CornerRadius="8" Padding="9,8">
+                    Background="#151226" BorderBrush="#2A2344" BorderThickness="1" CornerRadius="8" Padding="9,8"
+                    AllowDrop="True" DragOver="TorrentFilesArea_DragOver" DragLeave="TorrentFilesArea_DragLeave" Drop="TorrentFilesArea_Drop">
                 <Grid RowSpacing="6">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -733,7 +735,8 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="175"/>
+                            <ColumnDefinition Width="160"/>
+                            <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
@@ -755,6 +758,9 @@
                                 ToolTipService.ToolTip="Снять выделение со всех файлов раздачи"/>
                         <Button Grid.Column="5" Content="Патчи и моды" Click="SelectOnlyUpdatesAndMods_Click" Height="26" MinHeight="26" Padding="8,0" FontSize="11" CornerRadius="4"
                                 ToolTipService.ToolTip="Снять галочку с базовой игры и оставить только обновления, DLC и моды"/>
+                        <Button Grid.Column="6" Content="+ С ПК" Click="AddLocalFilesGeneral_Click" Height="26" MinHeight="26" Padding="8,0" FontSize="11" CornerRadius="4"
+                                Background="#0F3D3E" BorderBrush="#14B8A6" Foreground="#CCFBF1" FontWeight="SemiBold"
+                                ToolTipService.ToolTip="Добавить локальные файлы (обновление, DLC, игру или мод) с ПК в раздачу"/>
                     </Grid>
 
                     <ListView x:Name="TorrentFilesListView" Grid.Row="1" SelectionMode="None"
@@ -768,7 +774,8 @@
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <Border Background="#121A2B" BorderBrush="#263754" BorderThickness="1" CornerRadius="7" Padding="7,5" Margin="0,1">
+                                <Border Background="#121A2B" BorderBrush="#263754" BorderThickness="1" CornerRadius="7" Padding="7,5" Margin="0,1"
+                                        AllowDrop="True" DragOver="FileGroupBlock_DragOver" DragLeave="FileGroupBlock_DragLeave" Drop="FileGroupBlock_Drop" Tag="{Binding}">
                                     <StackPanel Spacing="4">
                                         <!-- Шапка блока конкретной игры с кнопкой переключения всех файлов группы в 1 клик -->
                                         <Border Background="#1A2740" CornerRadius="5" Padding="7,4">
@@ -777,6 +784,7 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <Button Grid.Column="0" Click="ToggleFileGroupSelection_Click" Tag="{Binding}"
@@ -790,7 +798,11 @@
                                                 </Border>
                                                 <TextBlock Grid.Column="2" Text="{Binding GroupTitle}" FontSize="11.5" FontWeight="Bold" Foreground="#F8FAFC"
                                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Grid.Column="3" Text="{Binding GroupSummary}" FontSize="10.5" FontFamily="Consolas" Foreground="#38BDF8" FontWeight="SemiBold"
+                                                <Button Grid.Column="3" Content="+ С ПК" Click="AddLocalFilesToGroup_Click" Tag="{Binding}"
+                                                        Height="22" MinHeight="22" Padding="7,0" FontSize="10" FontWeight="SemiBold" CornerRadius="4"
+                                                        Background="#113B47" BorderBrush="#22D3EE" BorderThickness="1" Foreground="#CFFAFE"
+                                                        ToolTipService.ToolTip="Добавить локальный файл (обновление, DLC, игру или мод) с ПК в эту игру. Также можно перетащить файлы прямо на этот блок"/>
+                                                <TextBlock Grid.Column="4" Text="{Binding GroupSummary}" FontSize="10.5" FontFamily="Consolas" Foreground="#38BDF8" FontWeight="SemiBold"
                                                            VerticalAlignment="Center"/>
                                             </Grid>
                                         </Border>
@@ -844,22 +856,29 @@
                                                                                 <ColumnDefinition Width="Auto"/>
                                                                                 <ColumnDefinition Width="*"/>
                                                                                 <ColumnDefinition Width="Auto"/>
+                                                                                <ColumnDefinition Width="Auto"/>
                                                                                 <ColumnDefinition Width="102"/>
                                                                                 <ColumnDefinition Width="122"/>
                                                                                 <ColumnDefinition Width="72"/>
+                                                                                <ColumnDefinition Width="Auto"/>
                                                                             </Grid.ColumnDefinitions>
                                                                             <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" MinWidth="0" VerticalAlignment="Center"/>
                                                                             <TextBlock Grid.Column="1" Text="{Binding DisplayPath}" FontSize="11.5" Foreground="#E2E8F0"
                                                                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                                                                       ToolTipService.ToolTip="{Binding RelativePath}"/>
-                                                                            <Button Grid.Column="2" Click="CopyDlcName_Click" Tag="{Binding}"
+                                                                                       ToolTipService.ToolTip="{Binding EffectiveTooltip}"/>
+                                                                            <Border Grid.Column="2" Visibility="{Binding LocalPcBadgeVisibility}"
+                                                                                    Background="#0F3D3E" BorderBrush="#14B8A6" BorderThickness="1" CornerRadius="3" Padding="5,1"
+                                                                                    VerticalAlignment="Center">
+                                                                                <TextBlock Text="ПК" FontSize="9" FontWeight="Bold" Foreground="#5EEAD4" VerticalAlignment="Center"/>
+                                                                            </Border>
+                                                                            <Button Grid.Column="3" Click="CopyDlcName_Click" Tag="{Binding}"
                                                                                     Visibility="{Binding CopyDlcButtonVisibility}"
                                                                                     Height="22" MinHeight="22" Padding="6,0" CornerRadius="4"
                                                                                     Background="#2E1065" BorderBrush="#7C3AED" BorderThickness="1"
                                                                                     ToolTipService.ToolTip="{Binding CopyDlcTooltip}">
                                                                                 <FontIcon Glyph="&#xE8C8;" FontSize="10.5" Foreground="#E9D5FF"/>
                                                                             </Button>
-                                                                            <ComboBox Grid.Column="3" SelectedIndex="{Binding TargetGameSlot, Mode=TwoWay}" SelectionChanged="SlotAssignmentCombo_SelectionChanged"
+                                                                            <ComboBox Grid.Column="4" SelectedIndex="{Binding TargetGameSlot, Mode=TwoWay}" SelectionChanged="SlotAssignmentCombo_SelectionChanged"
                                                                                       FontSize="10.5" Height="25" MinHeight="25" Padding="7,0,5,0"
                                                                                       VerticalAlignment="Center" VerticalContentAlignment="Center" HorizontalAlignment="Stretch" CornerRadius="4"
                                                                                       ToolTipService.ToolTip="К какой игре или части относится этот файл раздачи">
@@ -875,13 +894,18 @@
                                                                                 <ComboBoxItem Content="Игра #9"/>
                                                                                 <ComboBoxItem Content="Игра #10"/>
                                                                             </ComboBox>
-                                                                            <Border Grid.Column="4" Background="{Binding RoleBadgeBackground}" CornerRadius="4" Padding="6,2"
+                                                                            <Border Grid.Column="5" Background="{Binding RoleBadgeBackground}" CornerRadius="4" Padding="6,2"
                                                                                     HorizontalAlignment="Stretch" VerticalAlignment="Center">
                                                                                 <TextBlock Text="{Binding CategoryBadge}" FontSize="9.5" Foreground="{Binding RoleBadgeForeground}"
                                                                                            FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                                             </Border>
-                                                                            <TextBlock Grid.Column="5" Text="{Binding SizeFormatted}" FontSize="10.5" FontFamily="Consolas" Foreground="#94A3B8"
+                                                                            <TextBlock Grid.Column="6" Text="{Binding SizeFormatted}" FontSize="10.5" FontFamily="Consolas" Foreground="#94A3B8"
                                                                                        HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                            <Button Grid.Column="7" Content="✕" Click="RemoveLocalPcFile_Click" Tag="{Binding}"
+                                                                                    Visibility="{Binding LocalPcBadgeVisibility}"
+                                                                                    Height="22" MinHeight="22" Width="22" MinWidth="22" Padding="0" FontSize="10" CornerRadius="4"
+                                                                                    Background="#3F1522" BorderBrush="#F43F5E" BorderThickness="1" Foreground="#FDA4AF"
+                                                                                    ToolTipService.ToolTip="Убрать локальный файл из списка (файл на ПК не удаляется)"/>
                                                                         </Grid>
                                                                     </Border>
                                                                 </DataTemplate>

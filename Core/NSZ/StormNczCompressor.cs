@@ -933,44 +933,55 @@ namespace StormSwitchBox.Core.NSZ
                         currentReadOffset += toRead;
                     }
 
-                    // 2. Параллельная дешифровка AES-CTR (64 КБ батчи + Vector256 SIMD) и Zstandard-компрессия во всех потоках
+                    // 2. Параллельная дешифровка AES-CTR (64 КБ батчи + Vector256 SIMD) и Zstandard-компрессия в фоне с пониженным приоритетом
                     Parallel.For(0, currentBatchCount, new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = cancellationToken }, i =>
                     {
-                        var ws = threadWorkspace.Value!;
-                        int toRead = currentRawSizes[i];
-                        long blockOffset = blockGlobalOffsets[i];
-                        byte[] rawBuf = pooledRaw[i];
-
-                        for (int secIdx = 0; secIdx < decryptInfos.Count; secIdx++)
+                        var prevPrio = Thread.CurrentThread.Priority;
+                        if (prevPrio != ThreadPriority.BelowNormal)
+                            try { Thread.CurrentThread.Priority = ThreadPriority.BelowNormal; } catch { }
+                        try
                         {
-                            var sec = decryptInfos[secIdx];
-                            if ((sec.EncryptionType == 3 || sec.EncryptionType == 4 || sec.EncryptionType == 5) && !sec.IsZeroKey && !sec.IsAlreadyDecrypted)
-                            {
-                                long overlapStart = Math.Max(blockOffset, sec.PhysicalOffset);
-                                long overlapEnd = Math.Min(blockOffset + toRead, sec.PhysicalOffset + sec.PhysicalSize);
+                            var ws = threadWorkspace.Value!;
+                            int toRead = currentRawSizes[i];
+                            long blockOffset = blockGlobalOffsets[i];
+                            byte[] rawBuf = pooledRaw[i];
 
-                                if (overlapStart < overlapEnd)
+                            for (int secIdx = 0; secIdx < decryptInfos.Count; secIdx++)
+                            {
+                                var sec = decryptInfos[secIdx];
+                                if ((sec.EncryptionType == 3 || sec.EncryptionType == 4 || sec.EncryptionType == 5) && !sec.IsZeroKey && !sec.IsAlreadyDecrypted)
                                 {
-                                    int overlapLen = (int)(overlapEnd - overlapStart);
-                                    int offsetInBlock = (int)(overlapStart - blockOffset);
-                                    DecryptSectionRegion(rawBuf, offsetInBlock, overlapLen, overlapStart, sec, ws);
+                                    long overlapStart = Math.Max(blockOffset, sec.PhysicalOffset);
+                                    long overlapEnd = Math.Min(blockOffset + toRead, sec.PhysicalOffset + sec.PhysicalSize);
+
+                                    if (overlapStart < overlapEnd)
+                                    {
+                                        int overlapLen = (int)(overlapEnd - overlapStart);
+                                        int offsetInBlock = (int)(overlapStart - blockOffset);
+                                        DecryptSectionRegion(rawBuf, offsetInBlock, overlapLen, overlapStart, sec, ws);
+                                    }
                                 }
                             }
-                        }
 
-                        var rawSpan = new ReadOnlySpan<byte>(rawBuf, 0, toRead);
-                        var compSpan = new Span<byte>(pooledComp[i], 0, maxCompressedBound);
-                        int compLen = ws.ZstdCompressor.Wrap(rawSpan, compSpan);
+                            var rawSpan = new ReadOnlySpan<byte>(rawBuf, 0, toRead);
+                            var compSpan = new Span<byte>(pooledComp[i], 0, maxCompressedBound);
+                            int compLen = ws.ZstdCompressor.Wrap(rawSpan, compSpan);
 
-                        if (compLen > 0 && compLen < toRead)
-                        {
-                            batchUseCompressed[i] = true;
-                            batchFinalSizes[i] = compLen;
+                            if (compLen > 0 && compLen < toRead)
+                            {
+                                batchUseCompressed[i] = true;
+                                batchFinalSizes[i] = compLen;
+                            }
+                            else
+                            {
+                                batchUseCompressed[i] = false;
+                                batchFinalSizes[i] = toRead;
+                            }
                         }
-                        else
+                        finally
                         {
-                            batchUseCompressed[i] = false;
-                            batchFinalSizes[i] = toRead;
+                            if (prevPrio != ThreadPriority.BelowNormal)
+                                try { Thread.CurrentThread.Priority = prevPrio; } catch { }
                         }
                     });
 

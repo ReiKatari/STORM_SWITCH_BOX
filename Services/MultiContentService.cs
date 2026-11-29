@@ -256,19 +256,28 @@ namespace StormSwitchBox.Services
                 Directory.CreateDirectory(tempDecompDir);
                 TempCleanupService.RegisterActiveTempDirectory(tempDecompDir);
 
+                using var decompGate = new SemaphoreSlim(2, 2);
                 var decompTasks = inputFiles.Select(async f =>
                 {
                     if (mustDecompressNsz.Contains(f))
                     {
-                        string? decompResult = await App.NszCompression.DecompressNszAsync(task, f, tempDecompDir, cancellationToken);
+                        await decompGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        try
+                        {
+                            string? decompResult = await App.NszCompression.DecompressNszAsync(task, f, tempDecompDir, cancellationToken);
 
-                        if (!string.IsNullOrEmpty(decompResult) && File.Exists(decompResult))
-                        {
-                            finalInputFiles.Add(PrepareSafeFileForTemp(decompResult, tempDecompDir));
+                            if (!string.IsNullOrEmpty(decompResult) && File.Exists(decompResult))
+                            {
+                                finalInputFiles.Add(PrepareSafeFileForTemp(decompResult, tempDecompDir));
+                            }
+                            else
+                            {
+                                throw new Exception($"Нативная декомпрессия файла {System.IO.Path.GetFileName(f)} завершилась с ошибкой.");
+                            }
                         }
-                        else
+                        finally
                         {
-                            throw new Exception($"Нативная декомпрессия файла {System.IO.Path.GetFileName(f)} завершилась с ошибкой.");
+                            decompGate.Release();
                         }
                     }
                     else
@@ -1415,8 +1424,6 @@ namespace StormSwitchBox.Services
                     {
                         foreach (var f in openedFiles) { try { f.Dispose(); } catch { } }
                         foreach (var s in openedStreams) { try { s.Dispose(); } catch { } }
-                        GC.Collect();
-                        GC.WaitForPendingFinalizers();
                     }
                 }
                 catch (Exception ex)

@@ -1214,7 +1214,7 @@ def run_seed_daemon(ses, args):
             return 0
 
         drain_alerts()
-        if did_cmd or (now_t - last_emit) >= 1.0:
+        if (now_t - last_emit) >= 1.5 or (did_cmd and (now_t - last_emit) >= 0.4):
             last_emit = now_t
             emit_snapshot()
 

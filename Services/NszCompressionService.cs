@@ -18,6 +18,122 @@ using StormSwitchBox.Models;
 namespace StormSwitchBox.Services
 {
     /// <summary>
+    /// Общий координатор лимита одновременных сборок (основная очередь + очередь RuTracker).
+    /// Предотвращает одновременный запуск 3+3 сборок и перегрузку потоков ЦП.
+    /// </summary>
+    public static class BuildConcurrencyCoordinator
+    {
+        private static readonly object _gateLock = new();
+        private static int _activeBuildWorkers = 0;
+        private static int _activeExtraCompressors = 0;
+        private static readonly LinkedList<TaskCompletionSource<bool>> _waiters = new();
+
+        public static int MaxConcurrentBuilds => Math.Clamp(App.Settings?.Current?.ConcurrentTasks ?? 3, 1, 8);
+        public static int ActiveBuildWorkers => Math.Max(0, Volatile.Read(ref _activeBuildWorkers));
+        public static int ActiveExtraCompressors => Math.Max(0, Volatile.Read(ref _activeExtraCompressors));
+
+        public static void EnterExtraCompressor() => Interlocked.Increment(ref _activeExtraCompressors);
+        public static void ExitExtraCompressor()
+        {
+            if (Interlocked.Decrement(ref _activeExtraCompressors) < 0)
+                Interlocked.Exchange(ref _activeExtraCompressors, 0);
+        }
+
+        public static Task AcquireBuildSlotAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            LinkedListNode<TaskCompletionSource<bool>> node;
+            TaskCompletionSource<bool> tcs;
+            lock (_gateLock)
+            {
+                if (_activeBuildWorkers < MaxConcurrentBuilds)
+                {
+                    _activeBuildWorkers++;
+                    return Task.CompletedTask;
+                }
+                tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                node = _waiters.AddLast(tcs);
+            }
+
+            if (ct.CanBeCanceled)
+            {
+                CancellationTokenRegistration reg = ct.Register(() =>
+                {
+                    bool removed = false;
+                    lock (_gateLock)
+                    {
+                        if (node.List == _waiters)
+                        {
+                            _waiters.Remove(node);
+                            removed = true;
+                        }
+                    }
+                    if (removed)
+                        tcs.TrySetCanceled(ct);
+                });
+
+                return tcs.Task.ContinueWith(
+                    t =>
+                    {
+                        reg.Dispose();
+                        return t;
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default).Unwrap();
+            }
+
+            return tcs.Task;
+        }
+
+        public static void ReleaseBuildSlot()
+        {
+            List<TaskCompletionSource<bool>>? toWake = null;
+            lock (_gateLock)
+            {
+                if (_activeBuildWorkers > 0)
+                    _activeBuildWorkers--;
+                int limit = MaxConcurrentBuilds;
+                while (_activeBuildWorkers < limit && _waiters.First != null)
+                {
+                    var node = _waiters.First;
+                    _waiters.RemoveFirst();
+                    _activeBuildWorkers++;
+                    toWake ??= new List<TaskCompletionSource<bool>>();
+                    toWake.Add(node.Value);
+                }
+            }
+            if (toWake != null)
+            {
+                foreach (var waiter in toWake)
+                    waiter.TrySetResult(true);
+            }
+        }
+
+        public static void NotifyLimitChanged()
+        {
+            List<TaskCompletionSource<bool>>? toWake = null;
+            lock (_gateLock)
+            {
+                int limit = MaxConcurrentBuilds;
+                while (_activeBuildWorkers < limit && _waiters.First != null)
+                {
+                    var node = _waiters.First;
+                    _waiters.RemoveFirst();
+                    _activeBuildWorkers++;
+                    toWake ??= new List<TaskCompletionSource<bool>>();
+                    toWake.Add(node.Value);
+                }
+            }
+            if (toWake != null)
+            {
+                foreach (var waiter in toWake)
+                    waiter.TrySetResult(true);
+            }
+        }
+    }
+
+    /// <summary>
     /// Сервис сжатия и распаковки контейнеров NSP <-> NSZ / XCI <-> XCZ.
     /// Использует встроенный StormNczCompressor (ZstdSharp) и внешний nsz.exe.
     /// </summary>
@@ -131,7 +247,7 @@ namespace StormSwitchBox.Services
         /// <summary>
         /// Сжатие контейнера NSP/XCI -> NSZ/XCZ с помощью алгоритма Zstandard.
         /// Секции .nca сжимаются в .ncz, а метаданные переносятся as-is.
-        /// Для XCI создается полноценный HFS0 контейнер .xcz, для NSP — PFS0 .nsz.
+        /// Для XCI создается полноценный HFS0 контейнер .xcz, для NSP - PFS0 .nsz.
         /// </summary>
         private static int _activeCompressionWorkers = 0;
 
@@ -139,11 +255,11 @@ namespace StormSwitchBox.Services
         {
             int totalCores = Math.Max(1, Environment.ProcessorCount);
             int configured = overrideUsedCores is > 0 ? overrideUsedCores.Value : (App.Settings?.Current?.UsedCores ?? 0);
-            int budget = configured > 0 ? Math.Clamp(configured, 1, totalCores) : (totalCores > 2 ? totalCores - 2 : totalCores);
-            if (budget >= totalCores && totalCores >= 4)
-                budget = totalCores - 1;
-            int active = Math.Max(1, activeWorkersOverride ?? Volatile.Read(ref _activeCompressionWorkers));
-            int minPerWorker = totalCores >= 2 ? 2 : 1;
+            int maxSafeBudget = totalCores >= 6 ? totalCores - 2 : (totalCores >= 4 ? totalCores - 1 : totalCores);
+            int budget = configured > 0 ? Math.Clamp(configured, 1, maxSafeBudget) : maxSafeBudget;
+            int activeCompressors = Volatile.Read(ref _activeCompressionWorkers) + BuildConcurrencyCoordinator.ActiveExtraCompressors;
+            int active = Math.Max(1, activeWorkersOverride ?? Math.Max(activeCompressors, BuildConcurrencyCoordinator.ActiveBuildWorkers));
+            int minPerWorker = active >= 3 ? 1 : (totalCores >= 2 ? 2 : 1);
             if (budget < minPerWorker) minPerWorker = budget;
             return Math.Clamp(budget / active, minPerWorker, budget);
         }
@@ -153,9 +269,10 @@ namespace StormSwitchBox.Services
             int totalCores = Math.Max(1, Environment.ProcessorCount);
             int baseThreads = GetOptimalCompressionThreads();
             int configuredConcurrent = Math.Clamp(App.Settings?.Current?.ConcurrentTasks ?? 1, 1, 8);
-            int active = Math.Max(1, Volatile.Read(ref _activeCompressionWorkers));
+            int activeCompressors = Volatile.Read(ref _activeCompressionWorkers) + BuildConcurrencyCoordinator.ActiveExtraCompressors;
+            int active = Math.Max(1, Math.Max(activeCompressors, BuildConcurrencyCoordinator.ActiveBuildWorkers));
             int effectiveSlots = Math.Max(active, Math.Min(configuredConcurrent, 3));
-            int perTaskBudget = Math.Max(2, Math.Max(2, totalCores - 1) / effectiveSlots);
+            int perTaskBudget = Math.Max(1, Math.Max(2, totalCores - 2) / effectiveSlots);
             int maxPythonWorkers = isSolidMode
                 ? (compressionLevel >= 20 ? 4 : 8)
                 : Math.Clamp(totalCores / 2, 2, 8);

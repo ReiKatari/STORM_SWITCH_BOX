@@ -270,7 +270,7 @@ namespace StormSwitchBox.Models
         public List<string> FilesList { get; set; } = new();
         
         // Предварительный анализ
-        /// <summary>Мульти-программный тайтл (несколько TitleID в одном NSP) — yanu-cli не может обработать</summary>
+        /// <summary>Мульти-программный тайтл (несколько TitleID в одном NSP) - yanu-cli не может обработать</summary>
         [System.Text.Json.Serialization.JsonIgnore]
         public bool IsMultiProgramTitle { get; set; }
 
@@ -282,6 +282,9 @@ namespace StormSwitchBox.Models
 
         /// <summary>Удалять исходные файлы после успешной проверки выходного контейнера (для задач RuTracker)</summary>
         public bool DeleteSourceAfterVerify { get; set; } = true;
+
+        /// <summary>Защищенные локальные пути с ПК (файлы или папки), которые ЗАПРЕЩЕНО удалять после сборки</summary>
+        public List<string> ProtectedLocalInputPaths { get; set; } = new();
         
         /// <summary>Результат предварительного анализа входных файлов</summary>
         [System.Text.Json.Serialization.JsonIgnore]
@@ -776,6 +779,7 @@ namespace StormSwitchBox.Models
         public bool AppendAutoTags { get; set; } = false;
         public GameMetadataEditModel? CustomMetadata { get; set; }
         public List<string>? PreMatchedContainerPaths { get; set; }
+        public List<string> LocalPcInputPaths { get; set; } = new();
     }
 
     public sealed class PersistedTaskSnapshot
@@ -798,6 +802,7 @@ namespace StormSwitchBox.Models
         public bool IsRuTrackerTask { get; set; }
         public bool KeepExactOutputFileName { get; set; }
         public bool DeleteSourceAfterVerify { get; set; }
+        public List<string> ProtectedLocalInputPaths { get; set; } = new();
         public RuTrackerTaskSnapshot? RuTrackerSnapshot { get; set; }
 
         public long SourceSizeBytes { get; set; }
@@ -843,6 +848,7 @@ namespace StormSwitchBox.Models
         public int TotalSlots { get; set; } = 1;
         public string SlotGameTitle { get; set; } = string.Empty;
         public string PosterUrl { get; set; } = string.Empty;
+        public List<string> LocalPcInputPaths { get; set; } = new();
     }
 
     public sealed class PersistedTorrentFileItem
@@ -852,6 +858,9 @@ namespace StormSwitchBox.Models
         public bool IsSelected { get; set; }
         public string CategoryBadge { get; set; } = "ФАЙЛ";
         public bool IsRealTorrentFile { get; set; }
+        public bool IsLocalPcFile { get; set; }
+        public string LocalPcPath { get; set; } = string.Empty;
+        public bool IsLocalDirectory { get; set; }
     }
 
 }

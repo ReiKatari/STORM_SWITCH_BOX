@@ -5,6 +5,7 @@ using StormSwitchBox.Models;
 using StormSwitchBox.Services;
 using StormSwitchBox.ViewModels;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -1014,7 +1015,7 @@ namespace StormSwitchBox.Views.Dialogs
                     RebuildGameSlotsForTopic(_currentTopicTitle, null);
                     var entries = await _service.InspectTorrentFilesAsync(dummyTopic, file.Path, CancellationToken.None);
                     SyncGameSlotsWithDiscoveredFiles(entries);
-                    PopulateTorrentFiles(entries);
+                    PopulateTorrentFiles(entries, preserveLocalPcFiles: false);
                     var slotTitles = _gameSlots.Select(s => s.GameTitle).ToList();
                     _suppressGroupRebuild = true;
                     RuTrackerModService.AutoAssignFilesToGameSlots(_torrentFiles, slotTitles);
@@ -1585,8 +1586,12 @@ namespace StormSwitchBox.Views.Dialogs
             }
         }
 
-        private void PopulateTorrentFiles(List<TorrentFileSelectionItem> entries)
+        private void PopulateTorrentFiles(List<TorrentFileSelectionItem> entries, bool preserveLocalPcFiles = true)
         {
+            var preservedLocal = preserveLocalPcFiles
+                ? _torrentFiles.Where(f => f.IsLocalPcFile).ToList()
+                : new List<TorrentFileSelectionItem>();
+
             foreach (var oldItem in _torrentFiles)
                 oldItem.PropertyChanged -= OnItemSelectionChangedForUnlocker;
             _torrentFiles.Clear();
@@ -1595,7 +1600,14 @@ namespace StormSwitchBox.Views.Dialogs
                 entry.PropertyChanged += OnItemSelectionChangedForUnlocker;
                 _torrentFiles.Add(entry);
             }
-            TorrentFilesHeader.Text = $"Файлы в раздаче ({entries.Count} шт.)";
+            foreach (var loc in preservedLocal)
+            {
+                if (_torrentFiles.Any(x => x.IsLocalPcFile && string.Equals(x.LocalPcPath, loc.LocalPcPath, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                loc.PropertyChanged += OnItemSelectionChangedForUnlocker;
+                _torrentFiles.Add(loc);
+            }
+            TorrentFilesHeader.Text = $"Файлы в раздаче ({_torrentFiles.Count} шт.)";
             UpdateDlcUnlockerAutoState();
             RebuildFileAndLinkGroups();
         }
@@ -2485,7 +2497,7 @@ namespace StormSwitchBox.Views.Dialogs
                 {
                     foreach (var f in slotFiles)
                     {
-                        if (!f.IsRealTorrentFile)
+                        if (!f.IsRealTorrentFile && !f.IsLocalPcFile)
                             continue;
                         string fallbackFromAnyFile = RuTrackerModService.ExtractCleanGameTitleFromFilePath(f.RelativePath ?? string.Empty);
                         if (!string.IsNullOrWhiteSpace(fallbackFromAnyFile))
@@ -2874,12 +2886,22 @@ namespace StormSwitchBox.Views.Dialogs
             }
         }
 
+        private static readonly ConcurrentDictionary<string, byte[]?> _cachedIconBytesMap = new(StringComparer.OrdinalIgnoreCase);
+
         private static byte[]? TryLoadCachedIconBytes(string? titleId, string? cleanGameName)
         {
+            string cacheKey = $"{titleId ?? ""}|{cleanGameName ?? ""}";
+            if (_cachedIconBytesMap.TryGetValue(cacheKey, out var cachedBytes))
+                return cachedBytes;
+
             try
             {
                 string iconsDir = HistoryService.GetIconsDirectory();
-                if (!Directory.Exists(iconsDir)) return null;
+                if (!Directory.Exists(iconsDir))
+                {
+                    _cachedIconBytesMap.TryAdd(cacheKey, null);
+                    return null;
+                }
 
                 var candidates = new List<string>();
                 if (!string.IsNullOrWhiteSpace(titleId))
@@ -2902,11 +2924,16 @@ namespace StormSwitchBox.Views.Dialogs
                     if (File.Exists(c))
                     {
                         byte[] bytes = File.ReadAllBytes(c);
-                        if (bytes.Length > 0) return bytes;
+                        if (bytes.Length > 0)
+                        {
+                            _cachedIconBytesMap[cacheKey] = bytes;
+                            return bytes;
+                        }
                     }
                 }
             }
             catch { }
+            _cachedIconBytesMap.TryAdd(cacheKey, null);
             return null;
         }
 
@@ -3002,6 +3029,7 @@ namespace StormSwitchBox.Views.Dialogs
             {
                 e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
                 e.DragUIOverride.Caption = "Заменить иконку (256x256)";
+                e.Handled = true;
             }
         }
 
@@ -3033,6 +3061,617 @@ namespace StormSwitchBox.Views.Dialogs
             {
                 deferral.Complete();
             }
+        }
+
+        private static readonly HashSet<string> SupportedLocalPcExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".nsp", ".nsz", ".xci", ".xcz", ".nup",
+            ".3ds", ".cci", ".cia", ".zcci", ".zcia", ".zcxi", ".z3dsx", ".bcci", ".bcxi", ".bcia", ".3dsx",
+            ".zip", ".7z", ".rar",
+            ".ips", ".pchtxt", ".bps", ".pak", ".romfs", ".sarc", ".zs"
+        };
+
+        private static readonly HashSet<string> ModDirectoryLeafNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "romfs", "exefs", "exefs_patches", "cheats", "atmosphere"
+        };
+
+        private Microsoft.UI.Xaml.Media.SolidColorBrush? _dropHighlightBorderBrush;
+        private Microsoft.UI.Xaml.Media.SolidColorBrush? _fileGroupDefaultBorderBrush;
+        private Microsoft.UI.Xaml.Media.SolidColorBrush? _slotCardDefaultBorderBrush;
+        private Microsoft.UI.Xaml.Media.SolidColorBrush? _torrentCardDefaultBorderBrush;
+
+        private Microsoft.UI.Xaml.Media.SolidColorBrush DropHighlightBorderBrush =>
+            _dropHighlightBorderBrush ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 34, 211, 238));
+        private Microsoft.UI.Xaml.Media.SolidColorBrush FileGroupDefaultBorderBrush =>
+            _fileGroupDefaultBorderBrush ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 38, 55, 84));
+        private Microsoft.UI.Xaml.Media.SolidColorBrush SlotCardDefaultBorderBrush =>
+            _slotCardDefaultBorderBrush ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 41, 53, 82));
+        private Microsoft.UI.Xaml.Media.SolidColorBrush TorrentCardDefaultBorderBrush =>
+            _torrentCardDefaultBorderBrush ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 35, 68));
+
+        private void FileGroupBlock_DragOver(object sender, DragEventArgs e)
+        {
+            if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            {
+                e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+                if (sender is Border b && b.Tag is RuTrackerFileGroupBlock block)
+                {
+                    e.DragUIOverride.Caption = $"Добавить в {block.GroupBadge}: {block.GroupTitle}";
+                    b.BorderBrush = DropHighlightBorderBrush;
+                }
+                else
+                {
+                    e.DragUIOverride.Caption = "Добавить файлы с ПК в игру";
+                }
+                e.Handled = true;
+            }
+        }
+
+        private void FileGroupBlock_DragLeave(object sender, DragEventArgs e)
+        {
+            if (sender is Border b)
+                b.BorderBrush = FileGroupDefaultBorderBrush;
+        }
+
+        private async void FileGroupBlock_Drop(object sender, DragEventArgs e)
+        {
+            if (sender is Border b)
+                b.BorderBrush = FileGroupDefaultBorderBrush;
+            e.Handled = true;
+            var deferral = e.GetDeferral();
+            try
+            {
+                if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+                    return;
+                var items = await e.DataView.GetStorageItemsAsync();
+                int targetSlot = 1;
+                if (sender is FrameworkElement fe && fe.Tag is RuTrackerFileGroupBlock block)
+                    targetSlot = block.SlotNumber > 0 ? block.SlotNumber : 1;
+                await AddLocalPcStorageItemsAsync(items, targetSlot);
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"Ошибка добавления файлов с ПК: {ex.Message}";
+            }
+            finally
+            {
+                deferral.Complete();
+            }
+        }
+
+        private void GameSlotCard_DragOver(object sender, DragEventArgs e)
+        {
+            if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            {
+                e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+                if (sender is Border b && b.Tag is RuTrackerGameSlotItem slot)
+                {
+                    e.DragUIOverride.Caption = $"Добавить в ИГРА #{slot.SlotNumber}: {slot.GameTitle}";
+                    b.BorderBrush = DropHighlightBorderBrush;
+                }
+                e.Handled = true;
+            }
+        }
+
+        private void GameSlotCard_DragLeave(object sender, DragEventArgs e)
+        {
+            if (sender is Border b)
+                b.BorderBrush = SlotCardDefaultBorderBrush;
+        }
+
+        private async void GameSlotCard_Drop(object sender, DragEventArgs e)
+        {
+            if (sender is Border b)
+                b.BorderBrush = SlotCardDefaultBorderBrush;
+            e.Handled = true;
+            var deferral = e.GetDeferral();
+            try
+            {
+                if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+                    return;
+                var items = await e.DataView.GetStorageItemsAsync();
+                int targetSlot = 1;
+                if (sender is FrameworkElement fe && fe.Tag is RuTrackerGameSlotItem slot && slot.SlotNumber > 0)
+                    targetSlot = slot.SlotNumber;
+                await AddLocalPcStorageItemsAsync(items, targetSlot);
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"Ошибка добавления файлов с ПК: {ex.Message}";
+            }
+            finally
+            {
+                deferral.Complete();
+            }
+        }
+
+        private void TorrentFilesArea_DragOver(object sender, DragEventArgs e)
+        {
+            if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            {
+                e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+                e.DragUIOverride.Caption = "Добавить файлы с ПК в раздачу";
+                if (TorrentFilesCardBorder != null)
+                    TorrentFilesCardBorder.BorderBrush = DropHighlightBorderBrush;
+                e.Handled = true;
+            }
+        }
+
+        private void TorrentFilesArea_DragLeave(object sender, DragEventArgs e)
+        {
+            if (TorrentFilesCardBorder != null)
+                TorrentFilesCardBorder.BorderBrush = TorrentCardDefaultBorderBrush;
+        }
+
+        private async void TorrentFilesArea_Drop(object sender, DragEventArgs e)
+        {
+            if (TorrentFilesCardBorder != null)
+                TorrentFilesCardBorder.BorderBrush = TorrentCardDefaultBorderBrush;
+            e.Handled = true;
+            var deferral = e.GetDeferral();
+            try
+            {
+                if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+                    return;
+                var items = await e.DataView.GetStorageItemsAsync();
+                await AddLocalPcStorageItemsAsync(items, explicitTargetSlot: null);
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"Ошибка добавления файлов с ПК: {ex.Message}";
+            }
+            finally
+            {
+                deferral.Complete();
+            }
+        }
+
+        private async void AddLocalFilesToGroup_Click(object sender, RoutedEventArgs e)
+        {
+            int targetSlot = 1;
+            if (sender is FrameworkElement fe && fe.Tag is RuTrackerFileGroupBlock block && block.SlotNumber > 0)
+                targetSlot = block.SlotNumber;
+            await PickAndAddLocalPcFilesAsync(targetSlot);
+        }
+
+        private async void AddLocalFilesGeneral_Click(object sender, RoutedEventArgs e)
+        {
+            await PickAndAddLocalPcFilesAsync(explicitTargetSlot: null);
+        }
+
+        private async Task PickAndAddLocalPcFilesAsync(int? explicitTargetSlot)
+        {
+            try
+            {
+                var picker = new FileOpenPicker();
+                InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.MainWindow));
+                picker.FileTypeFilter.Add("*");
+                var picked = await picker.PickMultipleFilesAsync();
+                if (picked != null && picked.Count > 0)
+                {
+                    await AddLocalPcPathsAsync(picked.Select(f => f.Path), explicitTargetSlot);
+                }
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"Ошибка выбора файлов с ПК: {ex.Message}";
+            }
+        }
+
+        private void RemoveLocalPcFile_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement fe || fe.Tag is not TorrentFileSelectionItem item || !item.IsLocalPcFile)
+                return;
+
+            item.PropertyChanged -= OnItemSelectionChangedForUnlocker;
+            _torrentFiles.Remove(item);
+            UpdateDlcUnlockerAutoState();
+            EnrichGameSlotsFromFilesAndTitleDb();
+            UpdateGameSlotsSummary();
+            RebuildFileAndLinkGroups();
+            StatusText.Text = $"Локальный файл убран из списка раздачи: {Path.GetFileName(item.LocalPcPath)} (исходник на ПК сохранён).";
+        }
+
+        private Task AddLocalPcStorageItemsAsync(IReadOnlyList<Windows.Storage.IStorageItem> storageItems, int? explicitTargetSlot)
+        {
+            if (storageItems == null || storageItems.Count == 0)
+                return Task.CompletedTask;
+            var paths = storageItems
+                .Select(i => i?.Path ?? string.Empty)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .ToList();
+            return AddLocalPcPathsAsync(paths, explicitTargetSlot);
+        }
+
+        private static bool IsLocalModDirectory(string dirPath)
+        {
+            try
+            {
+                string leaf = Path.GetFileName(dirPath.TrimEnd('\\', '/')) ?? string.Empty;
+                if (ModDirectoryLeafNames.Contains(leaf))
+                    return true;
+                if (Directory.Exists(Path.Combine(dirPath, "romfs")) ||
+                    Directory.Exists(Path.Combine(dirPath, "exefs")) ||
+                    Directory.Exists(Path.Combine(dirPath, "exefs_patches")) ||
+                    Directory.Exists(Path.Combine(dirPath, "cheats")))
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
+        private static int ExtractInternalPatchVersionFromText(string? text, int headerVersion = 0)
+        {
+            int best = Math.Max(0, headerVersion);
+            if (string.IsNullOrWhiteSpace(text))
+                return best;
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text, @"\[v(?<v>\d+)\]", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            {
+                if (int.TryParse(m.Groups["v"].Value, out int parsed) && parsed > best)
+                    best = parsed;
+            }
+            foreach (System.Text.RegularExpressions.Match m in PatchCodeExtractRegex.Matches(text))
+            {
+                if (int.TryParse(m.Groups["iv"].Value, out int parsed) && parsed > best)
+                    best = parsed;
+            }
+            return best;
+        }
+
+        private sealed class ScannedLocalPcEntry
+        {
+            public string FullPath { get; init; } = string.Empty;
+            public bool IsDirectory { get; init; }
+            public long SizeBytes { get; init; }
+            public string CategoryBadge { get; init; } = "ФАЙЛ";
+            public string DetectedTitleId { get; init; } = string.Empty;
+            public int HeaderVersion { get; init; }
+            public string DisplayPath { get; init; } = string.Empty;
+            public string InferredGameName { get; init; } = string.Empty;
+        }
+
+        private async Task AddLocalPcPathsAsync(IEnumerable<string> rawPaths, int? explicitTargetSlot)
+        {
+            var inputPaths = rawPaths
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => Path.GetFullPath(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (inputPaths.Count == 0)
+                return;
+
+            StatusText.Text = "Анализ локальных файлов с ПК...";
+
+            var scanned = await Task.Run(() =>
+            {
+                var results = new List<ScannedLocalPcEntry>();
+                var expandedTargets = new List<(string FullPath, bool IsDir)>();
+                var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var p in inputPaths)
+                {
+                    if (File.Exists(p))
+                    {
+                        string ext = Path.GetExtension(p);
+                        if (SupportedLocalPcExtensions.Contains(ext) && seenPaths.Add(p))
+                            expandedTargets.Add((p, false));
+                    }
+                    else if (Directory.Exists(p))
+                    {
+                        if (IsLocalModDirectory(p))
+                        {
+                            if (seenPaths.Add(p))
+                                expandedTargets.Add((p, true));
+                        }
+                        else
+                        {
+                            try
+                            {
+                                foreach (var subDir in Directory.EnumerateDirectories(p, "*", SearchOption.AllDirectories))
+                                {
+                                    if (IsLocalModDirectory(subDir) && seenPaths.Add(subDir))
+                                        expandedTargets.Add((subDir, true));
+                                }
+                            }
+                            catch { }
+
+                            try
+                            {
+                                foreach (var f in Directory.EnumerateFiles(p, "*.*", SearchOption.AllDirectories))
+                                {
+                                    string ext = Path.GetExtension(f);
+                                    if (SupportedLocalPcExtensions.Contains(ext) && seenPaths.Add(f))
+                                    {
+                                        // Не дублируем отдельные файлы, которые уже внутри добавленной папки мода
+                                        bool insideModDir = expandedTargets.Any(t => t.IsDir &&
+                                            f.StartsWith(t.FullPath.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+                                        if (!insideModDir)
+                                            expandedTargets.Add((f, false));
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+
+                foreach (var (fullPath, isDir) in expandedTargets)
+                {
+                    if (isDir)
+                    {
+                        long dirSize = 0;
+                        try
+                        {
+                            dirSize = Directory.EnumerateFiles(fullPath, "*.*", SearchOption.AllDirectories)
+                                .Sum(fp => { try { return new FileInfo(fp).Length; } catch { return 0L; } });
+                        }
+                        catch { }
+
+                        string tidFromDir = RuTrackerModService.ExtractRawTitleId(fullPath);
+                        string dirName = Path.GetFileName(fullPath.TrimEnd('\\', '/')) ?? fullPath;
+                        results.Add(new ScannedLocalPcEntry
+                        {
+                            FullPath = fullPath,
+                            IsDirectory = true,
+                            SizeBytes = dirSize,
+                            CategoryBadge = "МОДЫ",
+                            DetectedTitleId = tidFromDir,
+                            HeaderVersion = 0,
+                            DisplayPath = dirName,
+                            InferredGameName = RuTrackerModService.ExtractCleanGameTitleFromFilePath(dirName)
+                        });
+                        continue;
+                    }
+
+                    long fileLen = 0;
+                    try { fileLen = new FileInfo(fullPath).Length; } catch { }
+                    string fileName = Path.GetFileName(fullPath);
+                    string ext = Path.GetExtension(fullPath).ToLowerInvariant();
+                    string badge = RuTrackerModService.ClassifyTorrentEntryBadge(fileName);
+                    string detectedTid = RuTrackerModService.ExtractRawTitleId(fileName);
+                    int headerVer = 0;
+                    string gameName = string.Empty;
+
+                    try
+                    {
+                        if (ext is ".nsp" or ".nsz" or ".xci" or ".xcz" or ".nup")
+                        {
+                            var info = App.SwitchFormat.ParseNsp(fullPath);
+                            if (info != null)
+                            {
+                                if (!string.IsNullOrWhiteSpace(info.TitleId))
+                                    detectedTid = info.TitleId.ToUpperInvariant();
+                                else if (!string.IsNullOrWhiteSpace(info.BaseTitleId))
+                                    detectedTid = info.BaseTitleId.ToUpperInvariant();
+
+                                if (string.Equals(info.ContentType, "Application", StringComparison.OrdinalIgnoreCase))
+                                    badge = "ИГРА";
+                                else if (string.Equals(info.ContentType, "Patch", StringComparison.OrdinalIgnoreCase))
+                                    badge = "ОБНОВЛЕНИЕ";
+                                else if (string.Equals(info.ContentType, "AddOnContent", StringComparison.OrdinalIgnoreCase))
+                                    badge = "DLC";
+
+                                if (int.TryParse(info.Version, out int parsedSwVer) && parsedSwVer > 0)
+                                    headerVer = parsedSwVer;
+                                else if (info.EmbeddedPatchVersion > 0)
+                                    headerVer = (int)info.EmbeddedPatchVersion;
+
+                                if (!string.IsNullOrWhiteSpace(info.GameName))
+                                    gameName = info.GameName.Trim();
+                            }
+                        }
+                        else if (Nintendo3dsService.Is3dsExtension(ext))
+                        {
+                            var info3ds = App.Nintendo3ds.Parse3dsFile(fullPath);
+                            if (info3ds != null)
+                            {
+                                if (!string.IsNullOrWhiteSpace(info3ds.TitleId))
+                                    detectedTid = info3ds.TitleId.ToUpperInvariant();
+
+                                if (string.Equals(info3ds.ContentType, "Application", StringComparison.OrdinalIgnoreCase))
+                                    badge = "ИГРА";
+                                else if (string.Equals(info3ds.ContentType, "Patch", StringComparison.OrdinalIgnoreCase))
+                                    badge = "ОБНОВЛЕНИЕ";
+                                else if (string.Equals(info3ds.ContentType, "AddOnContent", StringComparison.OrdinalIgnoreCase))
+                                    badge = "DLC";
+                                else if (string.Equals(info3ds.ContentType, "Homebrew", StringComparison.OrdinalIgnoreCase))
+                                    badge = "МОДЫ";
+
+                                if (int.TryParse(info3ds.Version, out int parsed3dsVer) && parsed3dsVer > 0)
+                                    headerVer = parsed3dsVer;
+
+                                if (!string.IsNullOrWhiteSpace(info3ds.GameName))
+                                    gameName = info3ds.GameName.Trim();
+                            }
+                        }
+                    }
+                    catch { }
+
+                    if (string.IsNullOrWhiteSpace(gameName))
+                        gameName = RuTrackerModService.ExtractCleanGameTitleFromFilePath(fileName);
+
+                    string displayPath = fileName;
+                    bool hasTidTag = !string.IsNullOrWhiteSpace(detectedTid) &&
+                                     fileName.Contains(detectedTid, StringComparison.OrdinalIgnoreCase);
+                    bool hasVerTag = System.Text.RegularExpressions.Regex.IsMatch(fileName, @"\[v\d+\]", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    string extraTags = string.Empty;
+                    if (!hasTidTag && !string.IsNullOrWhiteSpace(detectedTid))
+                        extraTags += $"[{detectedTid}]";
+                    if (!hasVerTag && headerVer > 0)
+                        extraTags += $"[v{headerVer}]";
+                    if (!string.IsNullOrEmpty(extraTags))
+                        displayPath = $"{fileName} {extraTags}";
+
+                    results.Add(new ScannedLocalPcEntry
+                    {
+                        FullPath = fullPath,
+                        IsDirectory = false,
+                        SizeBytes = fileLen,
+                        CategoryBadge = badge,
+                        DetectedTitleId = detectedTid,
+                        HeaderVersion = headerVer,
+                        DisplayPath = displayPath,
+                        InferredGameName = gameName
+                    });
+                }
+
+                return results;
+            }).ConfigureAwait(true);
+
+            if (scanned.Count == 0)
+            {
+                StatusText.Text = "Среди перетащенных файлов нет поддерживаемых контейнеров, обновлений, DLC или модов.";
+                return;
+            }
+
+            if (_gameSlots.Count == 0)
+            {
+                var first = scanned[0];
+                string defaultTitle = !string.IsNullOrWhiteSpace(first.InferredGameName)
+                    ? first.InferredGameName
+                    : (!string.IsNullOrWhiteSpace(_currentTopicTitle) ? _currentTopicTitle : "Игра 1");
+                var initialSlot = new RuTrackerGameSlotItem
+                {
+                    SlotNumber = 1,
+                    IsEnabled = true,
+                    IsManuallyAdded = true,
+                    GameTitle = defaultTitle,
+                    TargetFormat = GetDefaultTargetFormat()
+                };
+                initialSlot.PropertyChanged += OnGameSlotPropertyChanged;
+                _gameSlots.Add(initialSlot);
+                RefreshGameSlotTargetOptions();
+            }
+
+            int addedOrUpdatedCount = 0;
+            int deselectedOldUpdatesCount = 0;
+            var touchedSlots = new HashSet<int>();
+
+            _suppressGroupRebuild = true;
+            try
+            {
+                foreach (var entry in scanned)
+                {
+                    int targetSlot = 1;
+                    if (explicitTargetSlot.HasValue && explicitTargetSlot.Value >= 1)
+                    {
+                        targetSlot = explicitTargetSlot.Value;
+                        if (_gameSlots.All(s => s.SlotNumber != targetSlot) && targetSlot <= 10)
+                        {
+                            var missingSlot = new RuTrackerGameSlotItem
+                            {
+                                SlotNumber = targetSlot,
+                                IsEnabled = true,
+                                IsManuallyAdded = true,
+                                GameTitle = !string.IsNullOrWhiteSpace(entry.InferredGameName) ? entry.InferredGameName : $"Игра #{targetSlot}",
+                                TargetFormat = GetDefaultTargetFormat()
+                            };
+                            missingSlot.PropertyChanged += OnGameSlotPropertyChanged;
+                            InsertSlotSorted(missingSlot);
+                            RefreshGameSlotTargetOptions();
+                        }
+                    }
+                    else if (_gameSlots.Count == 1)
+                    {
+                        targetSlot = _gameSlots[0].SlotNumber;
+                    }
+                    else
+                    {
+                        string normEntryTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(entry.DetectedTitleId);
+                        RuTrackerGameSlotItem? matchedSlot = null;
+                        if (normEntryTid.Length == 16)
+                        {
+                            matchedSlot = _gameSlots.FirstOrDefault(s =>
+                                string.Equals(RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(s.TitleId), normEntryTid, StringComparison.OrdinalIgnoreCase));
+                        }
+                        matchedSlot ??= _gameSlots.FirstOrDefault(s => s.IsEnabled) ?? _gameSlots.FirstOrDefault();
+                        targetSlot = matchedSlot != null ? matchedSlot.SlotNumber : 1;
+                    }
+
+                    var existingLocal = _torrentFiles.FirstOrDefault(f =>
+                        f.IsLocalPcFile &&
+                        string.Equals(f.LocalPcPath, entry.FullPath, StringComparison.OrdinalIgnoreCase));
+
+                    if (existingLocal != null)
+                    {
+                        existingLocal.TargetGameSlot = targetSlot;
+                        existingLocal.IsSelected = true;
+                        existingLocal.CategoryBadge = entry.CategoryBadge;
+                        existingLocal.DetectedTitleId = entry.DetectedTitleId;
+                        existingLocal.DisplayPath = entry.DisplayPath;
+                        existingLocal.Length = entry.SizeBytes;
+                    }
+                    else
+                    {
+                        var newLocalItem = new TorrentFileSelectionItem
+                        {
+                            IsSelected = true,
+                            TargetGameSlot = targetSlot,
+                            RelativePath = entry.DisplayPath,
+                            DisplayPath = entry.DisplayPath,
+                            Length = entry.SizeBytes,
+                            CategoryBadge = entry.CategoryBadge,
+                            DetectedTitleId = entry.DetectedTitleId,
+                            IsRealTorrentFile = false,
+                            IsLocalPcFile = true,
+                            LocalPcPath = entry.FullPath,
+                            IsLocalDirectory = entry.IsDirectory
+                        };
+                        newLocalItem.PropertyChanged += OnItemSelectionChangedForUnlocker;
+                        _torrentFiles.Add(newLocalItem);
+                    }
+
+                    addedOrUpdatedCount++;
+                    touchedSlots.Add(targetSlot);
+
+                    // Если пользователь вручную добавил обновление (ОБНОВЛЕНИЕ / ОБНОВЛЕНИЕ (РУС)) с ПК,
+                    // автоматически снимаем галочку со старых торрент-обновлений в этом же слоте
+                    if (entry.CategoryBadge is "ОБНОВЛЕНИЕ" or "ОБНОВЛЕНИЕ (РУС)")
+                    {
+                        int localVer = ExtractInternalPatchVersionFromText(entry.DisplayPath, entry.HeaderVersion);
+                        foreach (var oldTorrentUpd in _torrentFiles)
+                        {
+                            if (oldTorrentUpd.IsLocalPcFile || !oldTorrentUpd.IsSelected)
+                                continue;
+                            if (oldTorrentUpd.TargetGameSlot != targetSlot && _gameSlots.Count > 1)
+                                continue;
+                            if (oldTorrentUpd.CategoryBadge is not ("ОБНОВЛЕНИЕ" or "ОБНОВЛЕНИЕ (РУС)"))
+                                continue;
+
+                            int oldVer = ExtractInternalPatchVersionFromText(oldTorrentUpd.RelativePath);
+                            if ((localVer > 0 && (oldVer == 0 || localVer > oldVer)) || localVer == 0)
+                            {
+                                oldTorrentUpd.IsSelected = false;
+                                deselectedOldUpdatesCount++;
+                            }
+                        }
+                    }
+                }
+
+                foreach (var s in _gameSlots.Where(gs => touchedSlots.Contains(gs.SlotNumber) && !gs.IsEnabled))
+                    s.IsEnabled = true;
+
+                RuTrackerModService.SortTorrentFilesBySlotAndRole(_torrentFiles);
+            }
+            finally
+            {
+                _suppressGroupRebuild = false;
+            }
+
+            UpdateDlcUnlockerAutoState();
+            EnrichGameSlotsFromFilesAndTitleDb();
+            UpdateGameSlotsSummary();
+            RebuildFileAndLinkGroups();
+
+            string slotSummary = touchedSlots.Count == 1
+                ? $"ИГРА #{touchedSlots.First()}"
+                : $"слотов: {touchedSlots.Count}";
+            string extraNote = deselectedOldUpdatesCount > 0
+                ? $" (снято устаревших торрент-обновлений: {deselectedOldUpdatesCount})"
+                : string.Empty;
+            StatusText.Text = $"Добавлено с ПК в {slotSummary}: {addedOrUpdatedCount} шт.{extraNote}";
         }
 
 
@@ -3839,18 +4478,22 @@ namespace StormSwitchBox.Views.Dialogs
                 }
             }
 
-            if (downloadTorrent && _torrentFiles.Count > 0 && !_torrentFiles.Any(f => f.IsSelected))
+            bool hasSelectedTorrentFiles = _torrentFiles.Any(f => f.IsSelected && !f.IsLocalPcFile);
+            bool hasSelectedLocalFiles = _torrentFiles.Any(f => f.IsSelected && f.IsLocalPcFile);
+            bool hasUnselectedOnlyTorrent = _torrentFiles.Any(f => !f.IsLocalPcFile) && !hasSelectedTorrentFiles;
+
+            if (downloadTorrent && hasUnselectedOnlyTorrent && !hasSelectedLocalFiles)
             {
-                StatusText.Text = "Выберите хотя бы один файл из раздачи (отметьте галочкой) или скачайте только моды.";
+                StatusText.Text = "Выберите хотя бы один файл из раздачи (отметьте галочкой) или добавьте файлы с ПК.";
                 return;
             }
             bool hasTorrentSource = downloadTorrent && (
-                (_torrentFiles.Count > 0 && _torrentFiles.Any(f => f.IsSelected)) ||
-                _service.LoadedTorrentBytes != null ||
-                _service.LoadedMagnet != null);
-            if (!hasTorrentSource && !anyLinksSelected)
+                hasSelectedTorrentFiles ||
+                (!_torrentFiles.Any(f => !f.IsLocalPcFile) && !hasSelectedLocalFiles &&
+                 (_service.LoadedTorrentBytes != null || _service.LoadedMagnet != null)));
+            if (!hasTorrentSource && !anyLinksSelected && !hasSelectedLocalFiles)
             {
-                StatusText.Text = "Выберите раздачу RuTracker / .torrent файл или отметьте ссылки на русификатор / облачный мод.";
+                StatusText.Text = "Выберите раздачу RuTracker / .torrent файл, добавьте локальные файлы с ПК или отметьте ссылки на мод.";
                 return;
             }
 
@@ -3901,6 +4544,7 @@ namespace StormSwitchBox.Views.Dialogs
                     : (!string.IsNullOrWhiteSpace(_currentTopicTitle) ? _currentTopicTitle : $"Игра {slot.SlotNumber}");
 
                 var slotFiles = _torrentFiles
+                    .Where(f => !f.IsLocalPcFile)
                     .Select(f => new TorrentFileSelectionItem
                     {
                         IsSelected = f.IsSelected && (_gameSlots.Count <= 1 || f.TargetGameSlot == 0 || f.TargetGameSlot == slot.SlotNumber),
@@ -3913,6 +4557,17 @@ namespace StormSwitchBox.Views.Dialogs
                         DetectedTitleId = f.DetectedTitleId,
                         DisplayPath = f.DisplayPath
                     })
+                    .ToList();
+
+                var slotLocalSelectedEntries = _torrentFiles
+                    .Where(f => f.IsSelected && f.IsLocalPcFile && (_gameSlots.Count <= 1 || f.TargetGameSlot == 0 || f.TargetGameSlot == slot.SlotNumber))
+                    .ToList();
+
+                var slotLocalPcPaths = slotLocalSelectedEntries
+                    .Select(f => f.LocalPcPath)
+                    .Where(p => !string.IsNullOrWhiteSpace(p) && (File.Exists(p) || Directory.Exists(p)))
+                    .Select(Path.GetFullPath)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
                 var slotDiscussionLinks = _discussionLinks
@@ -3934,8 +4589,11 @@ namespace StormSwitchBox.Views.Dialogs
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
-                if (_gameSlots.Count > 1 && !slotFiles.Any(f => f.IsSelected) && slotCloudLinks.Count == 0)
+                if (_gameSlots.Count > 1 && !slotFiles.Any(f => f.IsSelected) && slotLocalPcPaths.Count == 0 && slotCloudLinks.Count == 0)
                     continue;
+
+                bool slotHasTorrentSource = hasTorrentSource &&
+                    (slotFiles.Any(f => f.IsSelected) || (slotFiles.Count == 0 && slotLocalPcPaths.Count == 0));
 
                 string slotTargetDir = activeSlots.Count > 1
                     ? Path.Combine(sharedReleaseDir, $"Part_{slot.SlotNumber}_{SanitizeFolderName(slotTitle)}")
@@ -3963,13 +4621,14 @@ namespace StormSwitchBox.Views.Dialogs
                     TargetReleaseDir = slotTargetDir,
                     CustomModTitle = effectiveModTitle,
                     AutoBuild = autoBuild,
-                    HasTorrentSource = hasTorrentSource,
+                    HasTorrentSource = slotHasTorrentSource,
                     SlotNumber = slot.SlotNumber,
                     TotalSlots = activeSlots.Count,
                     SlotGameTitle = slotTitle,
                     SharedReleaseDir = sharedReleaseDir,
                     AppendAutoTags = appendAutoTags,
-                    CustomMetadata = slotMetadataModel
+                    CustomMetadata = slotMetadataModel,
+                    LocalPcInputPaths = slotLocalPcPaths
                 };
 
                 ProcessingTask task;
@@ -3977,7 +4636,8 @@ namespace StormSwitchBox.Views.Dialogs
                 payload.PosterUrl = !string.IsNullOrWhiteSpace(_currentTopicPosterUrl) ? _currentTopicPosterUrl : (payload.Topic?.PosterUrl ?? string.Empty);
                 var slotIconBytes = slot.CustomIconBytes ?? slot.OriginalIconBytes;
 
-                long initBytes = slotFiles.Where(f => f.IsSelected && f.Length > 0).Sum(f => f.Length);
+                long initBytes = slotFiles.Where(f => f.IsSelected && f.Length > 0).Sum(f => f.Length)
+                    + slotLocalSelectedEntries.Where(f => f.Length > 0).Sum(f => f.Length);
                 if (initBytes <= 0 && slotFiles.Count > 0)
                     initBytes = slotFiles.Where(f => f.Length > 0).Sum(f => f.Length);
 
@@ -3995,6 +4655,7 @@ namespace StormSwitchBox.Views.Dialogs
                     task.KeepExactOutputFileName = !appendAutoTags;
                     task.IsRuTrackerTask = true;
                     task.DeleteSourceAfterVerify = deleteRtSource;
+                    task.ProtectedLocalInputPaths = new List<string>(slotLocalPcPaths);
                     task.RuTrackerPayload = payload;
                     task.CustomMetadata = slotMetadataModel;
                     if (!string.IsNullOrWhiteSpace(effectiveTid))
@@ -4037,11 +4698,12 @@ namespace StormSwitchBox.Views.Dialogs
                         SourceFormat = "MULTI",
                         TargetFormat = chosenFormat,
                         KeepExactOutputFileName = !appendAutoTags,
-                        Status = hasTorrentSource ? "Подключение к рою DHT/P2P..." : "Скачивание модов...",
+                        Status = hasTorrentSource ? "Подключение к рою DHT/P2P..." : (slotCloudLinks.Count > 0 ? "Скачивание модов..." : "Подготовка локальных файлов..."),
                         Progress = 0,
                         IsRunning = true,
                         IsRuTrackerTask = true,
                         DeleteSourceAfterVerify = deleteRtSource,
+                        ProtectedLocalInputPaths = new List<string>(slotLocalPcPaths),
                         OutputFolder = slotFinalOutputDir,
                         OutputFileName = SanitizeFileName(slotTitle),
                         SourceSizeBytes = initBytes,
@@ -4096,6 +4758,7 @@ namespace StormSwitchBox.Views.Dialogs
                 ? createdTasks[0].Payload.SlotGameTitle
                 : $"{_currentTopicTitle} ({createdTasks.Count} игр)";
 
+            bool anyTaskHasTorrent = createdTasks.Any(c => c.Payload.HasTorrentSource);
             var rowItem = new RuTrackerActiveDownloadItem
             {
                 BatchId = batchShortId,
@@ -4109,7 +4772,7 @@ namespace StormSwitchBox.Views.Dialogs
                 Cts = batchCts,
                 CreatedTasks = createdTasks,
                 SharedReleaseDir = sharedReleaseDir,
-                HasTorrentSource = hasTorrentSource,
+                HasTorrentSource = anyTaskHasTorrent,
                 CurrentTopic = currentTopic,
                 Service = isolatedService,
                 ViewModel = _viewModel,
@@ -4308,20 +4971,11 @@ namespace StormSwitchBox.Views.Dialogs
                     }
                 }
 
-                // 3. Привязка файлов к задаче (на UI-потоке во избежание RPC_E_WRONG_THREAD)
-                var bindTcs = new TaskCompletionSource<bool>();
-                App.RunOnUI(() =>
-                {
-                    try
-                    {
-                        BindDownloadedFilesToExistingTask(task, payload.TargetReleaseDir, discoveredModPayloads, payload.CustomModTitle, matchedContainers);
-                    }
-                    finally
-                    {
-                        bindTcs.TrySetResult(true);
-                    }
-                });
-                await bindTcs.Task.ConfigureAwait(false);
+                // 2.5. Добавляем вручную прикрепленные локальные файлы/папки с ПК (исходники НИКОГДА не удаляются)
+                await PrepareLocalPcInputsForPipelineAsync(task, payload, discoveredModPayloads, matchedContainers, ct).ConfigureAwait(false);
+
+                // 3. Привязка файлов к задаче (тяжелый анализ в фоне, коммит свойств в UI)
+                await BindDownloadedFilesToExistingTaskAsync(task, payload.TargetReleaseDir, discoveredModPayloads, payload.CustomModTitle, matchedContainers).ConfigureAwait(false);
 
                 // 4. Автоматическая сборка мульти-контента (как в Android-версии)
                 if (payload.AutoBuild && task.InputFiles.Count > 0)
@@ -4445,6 +5099,468 @@ namespace StormSwitchBox.Views.Dialogs
             }
         }
 
+        public static async Task PrepareLocalPcInputsForPipelineAsync(
+            ProcessingTask task,
+            RuTrackerTaskPayload payload,
+            List<string> discoveredModPayloads,
+            List<string> matchedContainers,
+            CancellationToken ct)
+        {
+            if (payload?.LocalPcInputPaths == null || payload.LocalPcInputPaths.Count == 0)
+                return;
+
+            var newlyProtected = new List<string>();
+            var archivesToExtract = new List<string>();
+
+            foreach (var rawPath in payload.LocalPcInputPaths)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(rawPath))
+                    continue;
+
+                string fullPath;
+                try { fullPath = Path.GetFullPath(rawPath); }
+                catch { continue; }
+
+                newlyProtected.Add(fullPath);
+
+                if (File.Exists(fullPath))
+                {
+                    string ext = Path.GetExtension(fullPath).ToLowerInvariant();
+                    if (IsSupportedGameContainerPath(fullPath))
+                    {
+                        if (!matchedContainers.Contains(fullPath, StringComparer.OrdinalIgnoreCase))
+                            matchedContainers.Add(fullPath);
+                    }
+                    else if (ext is ".zip" or ".7z" or ".rar")
+                    {
+                        archivesToExtract.Add(fullPath);
+                    }
+                    else
+                    {
+                        if (!discoveredModPayloads.Contains(fullPath, StringComparer.OrdinalIgnoreCase))
+                            discoveredModPayloads.Add(fullPath);
+                    }
+                }
+                else if (Directory.Exists(fullPath))
+                {
+                    try
+                    {
+                        foreach (var subFile in Directory.EnumerateFiles(fullPath, "*.*", SearchOption.AllDirectories))
+                        {
+                            newlyProtected.Add(subFile);
+                            if (IsSupportedGameContainerPath(subFile) &&
+                                !matchedContainers.Contains(subFile, StringComparer.OrdinalIgnoreCase))
+                            {
+                                matchedContainers.Add(subFile);
+                            }
+                        }
+                    }
+                    catch { }
+
+                    if (IsLocalModDirectory(fullPath))
+                    {
+                        if (!discoveredModPayloads.Contains(fullPath, StringComparer.OrdinalIgnoreCase))
+                            discoveredModPayloads.Add(fullPath);
+                    }
+                    else
+                    {
+                        foreach (var mp in RuTrackerModService.DiscoverModPayloadsInDirectory(fullPath))
+                        {
+                            if (!discoveredModPayloads.Contains(mp, StringComparer.OrdinalIgnoreCase))
+                                discoveredModPayloads.Add(mp);
+                        }
+                    }
+                }
+            }
+
+            if (archivesToExtract.Count > 0 && !string.IsNullOrWhiteSpace(payload.TargetReleaseDir))
+            {
+                foreach (var arc in archivesToExtract)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        string arcHash = Math.Abs(arc.GetHashCode()).ToString("X8");
+                        string extractDir = Path.Combine(payload.TargetReleaseDir, $"Extracted_LocalPc_{arcHash}");
+                        Directory.CreateDirectory(extractDir);
+                        await RuTrackerModService.ExtractArchiveWith7zAsync(arc, extractDir, ct).ConfigureAwait(false);
+
+                        foreach (var mp in RuTrackerModService.DiscoverModPayloadsInDirectory(extractDir))
+                        {
+                            if (!discoveredModPayloads.Contains(mp, StringComparer.OrdinalIgnoreCase))
+                                discoveredModPayloads.Add(mp);
+                        }
+                        foreach (var c in Directory.EnumerateFiles(extractDir, "*.*", SearchOption.AllDirectories)
+                            .Where(IsSupportedGameContainerPath))
+                        {
+                            if (!matchedContainers.Contains(c, StringComparer.OrdinalIgnoreCase))
+                                matchedContainers.Add(c);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        App.Logger?.Log($"[RuTracker Local] Не удалось распаковать локальный архив '{Path.GetFileName(arc)}': {ex.Message}", LogLevel.Warning);
+                    }
+                }
+            }
+
+            if (newlyProtected.Count > 0)
+            {
+                var merged = new HashSet<string>(task.ProtectedLocalInputPaths ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+                foreach (var p in newlyProtected)
+                    merged.Add(p);
+                task.ProtectedLocalInputPaths = merged.ToList();
+            }
+        }
+
+        public static async Task BindDownloadedFilesToExistingTaskAsync(
+            ProcessingTask task,
+            string downloadDir,
+            List<string> modPayloads,
+            string customModTitle,
+            IReadOnlyCollection<string>? allowedContainerPaths = null)
+        {
+            // Snapshot immutable task config before hopping off UI thread
+            string initialTargetFormat = task.TargetFormat;
+            bool initialIsSwitch2 = task.IsSwitch2Task;
+            string initialOperation = task.Operation;
+            bool initialKeepExact = task.KeepExactOutputFileName;
+            string initialOutputFolder = task.OutputFolder;
+            string initialOutputFileName = task.OutputFileName;
+            string initialTitleId = task.TitleId;
+            string initialGroupId = task.GroupId;
+            var initialPayload = task.RuTrackerPayload;
+            var initialCustomMetadata = task.CustomMetadata;
+            var existingInputsSnapshot = new List<string>(task.InputFiles ?? new List<string>());
+
+            var computed = await Task.Run(() =>
+            {
+                var inputFiles = new List<string>(existingInputsSnapshot);
+                var filesList = inputFiles.Select(p => Path.GetFileName(p) ?? p).ToList();
+                bool addedRomFs = false;
+                bool addedExeFs = false;
+
+                foreach (var payload in modPayloads)
+                {
+                    if (!inputFiles.Contains(payload, StringComparer.OrdinalIgnoreCase))
+                    {
+                        inputFiles.Add(payload);
+                        filesList.Add(Path.GetFileName(payload) ?? payload);
+                    }
+
+                    string name = (Path.GetFileName(payload) ?? string.Empty).ToLowerInvariant();
+                    if (name == "romfs" || name.EndsWith(".romfs") || name == "romfs.bin" || name.EndsWith(".pak") || name.EndsWith(".sarc.zs") || name.EndsWith(".sarc") || name.EndsWith(".zs") ||
+                        (Directory.Exists(payload) && Directory.Exists(Path.Combine(payload, "romfs"))))
+                        addedRomFs = true;
+                    if (name == "exefs" || name == "exefs_patches" || name.EndsWith(".ips") || name.EndsWith(".pchtxt") || name.EndsWith(".bps") ||
+                        (Directory.Exists(payload) && (Directory.Exists(Path.Combine(payload, "exefs")) || Directory.Exists(Path.Combine(payload, "exefs_patches")))))
+                        addedExeFs = true;
+                }
+
+                if (Directory.Exists(downloadDir))
+                {
+                    var discoveredFiles = Directory.EnumerateFiles(downloadDir, "*.*", SearchOption.AllDirectories)
+                        .Where(IsSupportedGameContainerPath)
+                        .ToList();
+
+                    HashSet<string>? allowedNames = null;
+                    HashSet<string>? allowedFull = null;
+                    if (allowedContainerPaths != null && allowedContainerPaths.Count > 0)
+                    {
+                        allowedFull = new HashSet<string>(allowedContainerPaths.Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase);
+                        allowedNames = new HashSet<string>(allowedContainerPaths.Select(p => Path.GetFileName(p) ?? p), StringComparer.OrdinalIgnoreCase);
+                    }
+
+                    foreach (var f in discoveredFiles)
+                    {
+                        if (allowedFull != null && allowedNames != null)
+                        {
+                            string fullF = Path.GetFullPath(f);
+                            string nameF = Path.GetFileName(f) ?? f;
+                            if (!allowedFull.Contains(fullF) && !allowedNames.Contains(nameF))
+                                continue;
+                        }
+
+                        if (!inputFiles.Contains(f, StringComparer.OrdinalIgnoreCase))
+                        {
+                            inputFiles.Add(f);
+                            filesList.Add(Path.GetFileName(f) ?? f);
+                        }
+                    }
+                }
+
+                if (allowedContainerPaths != null && allowedContainerPaths.Count > 0)
+                {
+                    foreach (var explicitPath in allowedContainerPaths)
+                    {
+                        if (!string.IsNullOrWhiteSpace(explicitPath) &&
+                            (File.Exists(explicitPath) || Directory.Exists(explicitPath)) &&
+                            !inputFiles.Contains(explicitPath, StringComparer.OrdinalIgnoreCase))
+                        {
+                            inputFiles.Add(explicitPath);
+                            filesList.Add(Path.GetFileName(explicitPath) ?? explicitPath);
+                        }
+                    }
+                }
+
+                long totalBytes = 0;
+                foreach (var f in inputFiles)
+                {
+                    try
+                    {
+                        if (File.Exists(f)) totalBytes += new FileInfo(f).Length;
+                        else if (Directory.Exists(f))
+                        {
+                            totalBytes += Directory.EnumerateFiles(f, "*.*", SearchOption.AllDirectories)
+                                .Sum(fi => new FileInfo(fi).Length);
+                        }
+                    }
+                    catch { }
+                }
+
+                string inputFolders = string.Empty;
+                if (inputFiles.Count > 0)
+                {
+                    var distinctDirs = inputFiles
+                        .Select(p => Directory.Exists(p) ? p : (Path.GetDirectoryName(p) ?? ""))
+                        .Where(p => !string.IsNullOrWhiteSpace(p))
+                        .Distinct(StringComparer.OrdinalIgnoreCase);
+                    inputFolders = string.Join("; ", distinctDirs);
+                }
+                else if (!string.IsNullOrWhiteSpace(downloadDir))
+                {
+                    inputFolders = downloadDir;
+                }
+
+                string nextOperation = initialOperation;
+                string nextSourceFormat = string.Empty;
+                string nextGameName = string.Empty;
+                string nextOutputFileName = initialOutputFileName;
+                var effectiveMeta = initialCustomMetadata ?? initialPayload?.CustomMetadata;
+
+                if (modPayloads.Count > 0 || inputFiles.Count > 1 || addedRomFs || addedExeFs)
+                {
+                    if (initialOperation != "Homebrew" && initialOperation != "Verify" && initialOperation != "Unpack")
+                    {
+                        nextOperation = "Multi";
+                        nextSourceFormat = "MULTI";
+                    }
+                    if (initialPayload != null && !string.IsNullOrWhiteSpace(initialPayload.SlotGameTitle))
+                    {
+                        nextGameName = initialPayload.SlotGameTitle.Trim();
+                        if (string.IsNullOrWhiteSpace(nextOutputFileName) || initialKeepExact)
+                            nextOutputFileName = SanitizeFileName(nextGameName);
+                    }
+                    if (!initialKeepExact && (initialPayload == null || initialPayload.AppendAutoTags))
+                    {
+                        string ext = initialTargetFormat.Equals("XCZ", StringComparison.OrdinalIgnoreCase) ? ".xcz"
+                            : (initialTargetFormat.Equals("XCI", StringComparison.OrdinalIgnoreCase) ? ".xci"
+                            : (initialTargetFormat.Equals("NSZ", StringComparison.OrdinalIgnoreCase) ? ".nsz" : ".nsp"));
+                        string formattedName = MultiContentService.FormatOutputFileName(
+                            Path.Combine(initialOutputFolder, (string.IsNullOrWhiteSpace(nextOutputFileName) ? "Game" : nextOutputFileName) + ext),
+                            inputFiles);
+                        nextOutputFileName = Path.GetFileNameWithoutExtension(formattedName);
+                    }
+                }
+
+                // Извлечение TitleID и обложки в фоне (без обращения к UI-потоку)
+                byte[]? bestIconBytes = null;
+                string bestTitleId = initialTitleId ?? string.Empty;
+                try
+                {
+                    var orderedFiles = inputFiles
+                        .Where(File.Exists)
+                        .OrderByDescending(f => f.Contains("[v0]", StringComparison.OrdinalIgnoreCase) || f.Contains("000]", StringComparison.OrdinalIgnoreCase))
+                        .ThenByDescending(f => { try { return new FileInfo(f).Length; } catch { return 0L; } })
+                        .ToList();
+
+                    foreach (var file in orderedFiles)
+                    {
+                        string ext = Path.GetExtension(file).ToLowerInvariant();
+                        try
+                        {
+                            if (Nintendo3dsService.Is3dsExtension(ext))
+                            {
+                                var info3ds = App.Nintendo3ds.Parse3dsFile(file);
+                                if (string.IsNullOrEmpty(bestTitleId) && !string.IsNullOrEmpty(info3ds.TitleId))
+                                    bestTitleId = info3ds.TitleId.ToUpperInvariant();
+                                if (info3ds.IconBytes != null && info3ds.IconBytes.Length > 0)
+                                {
+                                    bestIconBytes = info3ds.IconBytes;
+                                    break;
+                                }
+                            }
+                            else if (ext == ".nsp" || ext == ".nsz" || ext == ".xci" || ext == ".xcz" || ext == ".nup")
+                            {
+                                var info = App.SwitchFormat.ParseNsp(file);
+                                if (string.IsNullOrEmpty(bestTitleId) && !string.IsNullOrEmpty(info.TitleId))
+                                    bestTitleId = info.TitleId.ToUpperInvariant();
+                                if (info.IconBytes != null && info.IconBytes.Length > 0)
+                                {
+                                    bestIconBytes = info.IconBytes;
+                                    break;
+                                }
+                            }
+                        }
+                        catch { }
+
+                        if (string.IsNullOrEmpty(bestTitleId))
+                        {
+                            var m = System.Text.RegularExpressions.Regex.Match(Path.GetFileName(file), "(?i)([0-9a-f]{16})");
+                            if (m.Success) bestTitleId = m.Groups[1].Value.ToUpperInvariant();
+                        }
+                    }
+                }
+                catch { }
+
+                string bestGroupId = !string.IsNullOrEmpty(initialGroupId)
+                    ? initialGroupId
+                    : TasksViewModel.GetTitleGroupPrefix(bestTitleId);
+
+                if (bestIconBytes != null && bestIconBytes.Length > 0 && !string.IsNullOrEmpty(bestGroupId))
+                {
+                    try
+                    {
+                        string safeGroupId = string.Join("_", bestGroupId.Split(Path.GetInvalidFileNameChars()));
+                        if (!string.IsNullOrEmpty(safeGroupId))
+                        {
+                            string iconCachePath = Path.Combine(HistoryService.GetIconsDirectory(), $"{safeGroupId}.png");
+                            File.WriteAllBytes(iconCachePath, bestIconBytes);
+                        }
+                    }
+                    catch { }
+                }
+                else if ((bestIconBytes == null || bestIconBytes.Length == 0) && !string.IsNullOrEmpty(bestGroupId))
+                {
+                    try
+                    {
+                        string safeGroupId = string.Join("_", bestGroupId.Split(Path.GetInvalidFileNameChars()));
+                        string iconCachePath = Path.Combine(HistoryService.GetIconsDirectory(), $"{safeGroupId}.png");
+                        if (File.Exists(iconCachePath))
+                            bestIconBytes = File.ReadAllBytes(iconCachePath);
+                    }
+                    catch { }
+                }
+
+                byte[]? renderedCustomIconBytes = null;
+                if (effectiveMeta != null && bestIconBytes != null && bestIconBytes.Length > 0 &&
+                    (effectiveMeta.OriginalIconBytes == null || effectiveMeta.OriginalIconBytes.Length == 0) &&
+                    string.IsNullOrEmpty(effectiveMeta.CustomIconPath) && effectiveMeta.HasBadges)
+                {
+                    try
+                    {
+                        int targetSize = effectiveMeta.Is3ds ? 48 : 256;
+                        renderedCustomIconBytes = IconBadgeStudioService.RenderIconWithBadges(
+                            bestIconBytes, targetSize,
+                            effectiveMeta.BadgeRus, effectiveMeta.Badge60Fps,
+                            effectiveMeta.BadgeMod, effectiveMeta.BadgeAllDlc,
+                            effectiveMeta.CustomBadgeText, effectiveMeta.BadgePosition, outputPng: true);
+                    }
+                    catch { }
+                }
+
+                return (inputFiles, filesList, addedRomFs, addedExeFs, totalBytes, inputFolders,
+                    nextOperation, nextSourceFormat, nextGameName, nextOutputFileName, effectiveMeta,
+                    bestTitleId, bestGroupId, bestIconBytes, renderedCustomIconBytes);
+            }).ConfigureAwait(false);
+
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            App.RunOnUI(async () =>
+            {
+                try
+                {
+                    task.InputFiles ??= new List<string>();
+                    task.FilesList ??= new List<string>();
+                    task.InputFiles.Clear();
+                    task.InputFiles.AddRange(computed.inputFiles);
+                    task.FilesList.Clear();
+                    task.FilesList.AddRange(computed.filesList);
+                    task.FilesCount = $"{task.InputFiles.Count} файл(ов)";
+                    task.SourceSizeBytes = computed.totalBytes;
+                    if (computed.totalBytes > 0)
+                        task.SourceSize = ProcessingTask.FormatSize(computed.totalBytes);
+                    task.InputFolders = computed.inputFolders;
+                    task.CompressionLevel = ProcessingTask.ComputeDefaultCompressionLevel(task.TargetFormat, task.IsSwitch2Task);
+
+                    if (computed.addedRomFs) task.HasRomFs = "Да";
+                    if (computed.addedExeFs) task.HasExeFs = "Да";
+
+                    if (!string.IsNullOrWhiteSpace(customModTitle))
+                    {
+                        if (task.HasRomFs == "Да") task.ModNameRomFs = customModTitle;
+                        if (task.HasExeFs == "Да") task.ModNameExeFs = customModTitle;
+                    }
+
+                    if (!string.IsNullOrEmpty(computed.nextOperation))
+                        task.Operation = computed.nextOperation;
+                    if (!string.IsNullOrEmpty(computed.nextSourceFormat))
+                        task.SourceFormat = computed.nextSourceFormat;
+                    if (task.CustomMetadata == null && computed.effectiveMeta != null)
+                        task.CustomMetadata = computed.effectiveMeta;
+                    if (!string.IsNullOrEmpty(computed.nextGameName))
+                        task.GameName = computed.nextGameName;
+                    if (!string.IsNullOrEmpty(computed.nextOutputFileName))
+                        task.OutputFileName = computed.nextOutputFileName;
+
+                    if (!string.IsNullOrEmpty(computed.bestTitleId))
+                    {
+                        task.TitleId = computed.bestTitleId;
+                        if (string.IsNullOrEmpty(task.GroupId))
+                            task.GroupId = computed.bestGroupId;
+                    }
+
+                    byte[]? finalIcon = computed.bestIconBytes;
+                    if (task.CustomMetadata != null)
+                    {
+                        if ((string.IsNullOrEmpty(task.CustomMetadata.TitleId) || task.CustomMetadata.TitleId == "0100000000000000") &&
+                            !string.IsNullOrEmpty(computed.bestTitleId))
+                        {
+                            task.CustomMetadata.TitleId = computed.bestTitleId;
+                        }
+                        if ((task.CustomMetadata.OriginalIconBytes == null || task.CustomMetadata.OriginalIconBytes.Length == 0) &&
+                            computed.bestIconBytes != null && computed.bestIconBytes.Length > 0)
+                        {
+                            task.CustomMetadata.OriginalIconBytes = computed.bestIconBytes;
+                        }
+                        if (computed.renderedCustomIconBytes != null && computed.renderedCustomIconBytes.Length > 0)
+                        {
+                            task.CustomMetadata.CustomIconBytes = computed.renderedCustomIconBytes;
+                        }
+                        if (task.CustomMetadata.CustomIconBytes != null && task.CustomMetadata.CustomIconBytes.Length > 0)
+                        {
+                            finalIcon = task.CustomMetadata.CustomIconBytes;
+                        }
+                    }
+
+                    if (finalIcon != null && finalIcon.Length > 64)
+                    {
+                        task.IconBytes = finalIcon;
+                        HistoryService.SaveTaskIconToCache(task, finalIcon);
+                        try
+                        {
+                            using var ms = new MemoryStream(finalIcon);
+                            var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 256, DecodePixelType = Microsoft.UI.Xaml.Media.Imaging.DecodePixelType.Logical };
+                            await bitmap.SetSourceAsync(ms.AsRandomAccessStream());
+                            task.GameIcon = bitmap;
+                        }
+                        catch { }
+                    }
+                    else if (task.GameIcon == null)
+                    {
+                        HistoryService.TryLoadIconForTask(task);
+                    }
+
+                    App.TasksVM?.SavePersistedTasks();
+                }
+                finally
+                {
+                    tcs.TrySetResult(true);
+                }
+            });
+            await tcs.Task.ConfigureAwait(false);
+        }
+
         public static void BindDownloadedFilesToExistingTask(
             ProcessingTask task,
             string downloadDir,
@@ -4511,7 +5627,7 @@ namespace StormSwitchBox.Views.Dialogs
                 foreach (var explicitPath in allowedContainerPaths)
                 {
                     if (!string.IsNullOrWhiteSpace(explicitPath) &&
-                        File.Exists(explicitPath) &&
+                        (File.Exists(explicitPath) || Directory.Exists(explicitPath)) &&
                         !task.InputFiles.Contains(explicitPath, StringComparer.OrdinalIgnoreCase))
                     {
                         task.InputFiles.Add(explicitPath);
@@ -5021,7 +6137,7 @@ namespace StormSwitchBox.Views.Dialogs
             if (hasTorrentSource)
             {
                 unionFiles = createdTasks
-                    .SelectMany(c => c.Payload.TorrentFiles)
+                    .SelectMany(c => c.Payload.TorrentFiles.Where(f => !f.IsLocalPcFile))
                     .GroupBy(f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
                     .Select(g => g.FirstOrDefault(x => x.IsSelected) ?? g.First())
                     .ToList();
@@ -5162,7 +6278,8 @@ namespace StormSwitchBox.Views.Dialogs
                     SharedReleaseDir = sharedReleaseDir,
                     AppendAutoTags = payload.AppendAutoTags,
                     CustomMetadata = payload.CustomMetadata,
-                    PreMatchedContainerPaths = preserveForSeeding ? perSlotMatches[i] : null
+                    PreMatchedContainerPaths = preserveForSeeding ? perSlotMatches[i] : null,
+                    LocalPcInputPaths = payload.LocalPcInputPaths ?? new List<string>()
                 };
 
                 int capturedIdx = i + 1;

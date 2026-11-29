@@ -436,115 +436,120 @@ public partial class TasksViewModel : ObservableObject
 	/// <summary>
 	/// Автоматически находит и распаковывает архивы (.zip, .rar, .7z) с проверкой на уже распакованные
 	/// </summary>
-	private async Task<List<string>> EnsureArchivesExtractedAsync(List<string> paths)
+	private Task<List<string>> EnsureArchivesExtractedAsync(List<string> paths)
 	{
-		var expandedPaths = new List<string>(paths);
-		var archivesToProcess = new List<string>();
-
-		foreach (var p in paths)
+		bool isHomebrew = _currentPageType == "Homebrew";
+		return Task.Run(async () =>
 		{
-			if (File.Exists(p))
+			var expandedPaths = new List<string>(paths);
+			var archivesToProcess = new List<string>();
+
+			foreach (var p in paths)
 			{
-				string ext = Path.GetExtension(p).ToLowerInvariant();
-				if (ext == ".zip" || ext == ".rar" || ext == ".7z")
-					archivesToProcess.Add(p);
-			}
-			else if (Directory.Exists(p) && _currentPageType != "Homebrew")
-			{
-				try
+				if (File.Exists(p))
 				{
-					var subArchives = Directory.EnumerateFiles(p, "*.*", SearchOption.AllDirectories)
-						.Where(f => {
-							string ext = Path.GetExtension(f).ToLowerInvariant();
-							return ext == ".zip" || ext == ".rar" || ext == ".7z";
-						});
-					archivesToProcess.AddRange(subArchives);
+					string ext = Path.GetExtension(p).ToLowerInvariant();
+					if (ext == ".zip" || ext == ".rar" || ext == ".7z")
+						archivesToProcess.Add(p);
 				}
-				catch { }
-			}
-		}
-
-		foreach (var archive in archivesToProcess.Distinct(StringComparer.OrdinalIgnoreCase))
-		{
-			expandedPaths.RemoveAll(p => p.Equals(archive, StringComparison.OrdinalIgnoreCase));
-
-			try
-			{
-				string archiveDir = Path.GetDirectoryName(archive) ?? "";
-				string extractDir = Path.Combine(archiveDir, Path.GetFileNameWithoutExtension(archive));
-
-				// Проверка: распакован ли архив уже ранее
-				bool isAlreadyUnpacked = Directory.Exists(extractDir) && Directory.EnumerateFileSystemEntries(extractDir).Any();
-
-				if (isAlreadyUnpacked)
-				{
-					App.Logger.Log($"ℹ️ Архив {Path.GetFileName(archive)} уже распакован в «{Path.GetFileName(extractDir)}» (пропуск повторного извлечения).", LogLevel.Info);
-					if (!expandedPaths.Contains(extractDir, StringComparer.OrdinalIgnoreCase))
-						expandedPaths.Add(extractDir);
-					continue;
-				}
-
-				App.RunOnUI(() => App.Logger.Log($"📦 Автораспаковка архива: {Path.GetFileName(archive)}..."));
-				bool extracted = false;
-				string ext = Path.GetExtension(archive).ToLowerInvariant();
-
-				if (ext == ".zip")
+				else if (Directory.Exists(p) && !isHomebrew)
 				{
 					try
 					{
-						Directory.CreateDirectory(extractDir);
-						ZipFile.ExtractToDirectory(archive, extractDir, overwriteFiles: true);
-						extracted = true;
+						var subArchives = Directory.EnumerateFiles(p, "*.*", SearchOption.AllDirectories)
+							.Where(f => {
+								string ext = Path.GetExtension(f).ToLowerInvariant();
+								return ext == ".zip" || ext == ".rar" || ext == ".7z";
+							});
+						archivesToProcess.AddRange(subArchives);
 					}
-					catch (Exception ex)
-					{
-						App.Logger.Log($"⚠️ Ошибка распаковки ZIP: {ex.Message}", LogLevel.Warning);
-					}
+					catch { }
 				}
+			}
 
-				if (!extracted)
+			foreach (var archive in archivesToProcess.Distinct(StringComparer.OrdinalIgnoreCase))
+			{
+				expandedPaths.RemoveAll(p => p.Equals(archive, StringComparison.OrdinalIgnoreCase));
+
+				try
 				{
-					string sevenZipPath = GetSevenZipPath();
+					string archiveDir = Path.GetDirectoryName(archive) ?? "";
+					string extractDir = Path.Combine(archiveDir, Path.GetFileNameWithoutExtension(archive));
 
-					if (File.Exists(sevenZipPath))
+					// Проверка: распакован ли архив уже ранее
+					bool isAlreadyUnpacked = Directory.Exists(extractDir) && Directory.EnumerateFileSystemEntries(extractDir).Any();
+
+					if (isAlreadyUnpacked)
+					{
+						App.Logger.Log($"ℹ️ Архив {Path.GetFileName(archive)} уже распакован в «{Path.GetFileName(extractDir)}» (пропуск повторного извлечения).", LogLevel.Info);
+						if (!expandedPaths.Contains(extractDir, StringComparer.OrdinalIgnoreCase))
+							expandedPaths.Add(extractDir);
+						continue;
+					}
+
+					App.Logger.Log($"📦 Автораспаковка архива: {Path.GetFileName(archive)}...");
+					bool extracted = false;
+					string ext = Path.GetExtension(archive).ToLowerInvariant();
+
+					if (ext == ".zip")
 					{
 						try
 						{
 							Directory.CreateDirectory(extractDir);
-							var proc = new Process();
-							proc.StartInfo.FileName = sevenZipPath;
-							proc.StartInfo.Arguments = $"x \"{archive}\" -o\"{extractDir}\" -y -aoa -mmt=on -bso0 -bsp0";
-							proc.StartInfo.UseShellExecute = false;
-							proc.StartInfo.CreateNoWindow = true;
-							proc.Start();
-							await proc.WaitForExitAsync();
-							if (proc.ExitCode == 0) extracted = true;
+							ZipFile.ExtractToDirectory(archive, extractDir, overwriteFiles: true);
+							extracted = true;
 						}
 						catch (Exception ex)
 						{
-							App.Logger.Log($"⚠️ Ошибка распаковки через 7z.exe: {ex.Message}", LogLevel.Error);
+							App.Logger.Log($"⚠️ Ошибка распаковки ZIP: {ex.Message}", LogLevel.Warning);
 						}
 					}
-					else
+
+					if (!extracted)
 					{
-						App.Logger.Log($"Для распаковки {ext} требуется наличие tools\\7z.exe", LogLevel.Warning);
+						string sevenZipPath = GetSevenZipPath();
+
+						if (File.Exists(sevenZipPath))
+						{
+							try
+							{
+								Directory.CreateDirectory(extractDir);
+								var proc = new Process();
+								proc.StartInfo.FileName = sevenZipPath;
+								proc.StartInfo.Arguments = $"x \"{archive}\" -o\"{extractDir}\" -y -aoa -mmt=on -bso0 -bsp0";
+								proc.StartInfo.UseShellExecute = false;
+								proc.StartInfo.CreateNoWindow = true;
+								proc.Start();
+								try { proc.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+								await proc.WaitForExitAsync().ConfigureAwait(false);
+								if (proc.ExitCode == 0) extracted = true;
+							}
+							catch (Exception ex)
+							{
+								App.Logger.Log($"⚠️ Ошибка распаковки через 7z.exe: {ex.Message}", LogLevel.Error);
+							}
+						}
+						else
+						{
+							App.Logger.Log($"Для распаковки {ext} требуется наличие tools\\7z.exe", LogLevel.Warning);
+						}
+					}
+
+					if (extracted)
+					{
+						App.Logger.Log($"✅ Архив {Path.GetFileName(archive)} успешно распакован в папку: «{Path.GetFileName(extractDir)}».", LogLevel.Success);
+						if (!expandedPaths.Contains(extractDir, StringComparer.OrdinalIgnoreCase))
+							expandedPaths.Add(extractDir);
 					}
 				}
-
-				if (extracted)
+				catch (Exception ex)
 				{
-					App.RunOnUI(() => App.Logger.Log($"✅ Архив {Path.GetFileName(archive)} успешно распакован в папку: «{Path.GetFileName(extractDir)}».", LogLevel.Success));
-					if (!expandedPaths.Contains(extractDir, StringComparer.OrdinalIgnoreCase))
-						expandedPaths.Add(extractDir);
+					App.Logger.Log($"Ошибка обработки архива {Path.GetFileName(archive)}: {ex.Message}", LogLevel.Warning);
 				}
 			}
-			catch (Exception ex)
-			{
-				App.Logger.Log($"Ошибка обработки архива {Path.GetFileName(archive)}: {ex.Message}", LogLevel.Warning);
-			}
-		}
 
-		return expandedPaths;
+			return expandedPaths;
+		});
 	}
 
 	public static string GetTitleGroupPrefix(string? titleId)
@@ -752,62 +757,50 @@ public partial class TasksViewModel : ObservableObject
 			}
 		}
 
-		// 0. Check for Switch 2 dumps upfront so that their base/romfs/exefs folders are NEVER touched by modDirs scanner
-		var remainingPaths = new List<string>();
-		var processedSw2Roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-		foreach (var path in paths)
+		// 0-1. Тяжёлый скан файловой системы (Switch 2 дампы, моды, сэйвы, подпапки) выносим в фон
+		var scanResult = await Task.Run(async () =>
 		{
-			if (string.IsNullOrWhiteSpace(path)) continue;
+			var sw2PathsToAdd = new List<string>();
+			var processedSw2Roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			var remPaths = new List<string>();
 
-			var sw2Roots = Switch2DumpHelper.FindAllSwitch2DumpRootDirectories(path);
-			if (sw2Roots != null && sw2Roots.Count > 0)
+			foreach (var path in paths)
 			{
-				foreach (var sw2Root in sw2Roots)
+				if (string.IsNullOrWhiteSpace(path)) continue;
+
+				var sw2Roots = Switch2DumpHelper.FindAllSwitch2DumpRootDirectories(path);
+				if (sw2Roots != null && sw2Roots.Count > 0)
 				{
-					if (processedSw2Roots.Add(sw2Root))
+					foreach (var sw2Root in sw2Roots)
 					{
-						await AddDroppedFileAsync(sw2Root);
+						if (processedSw2Roots.Add(sw2Root))
+							sw2PathsToAdd.Add(sw2Root);
 					}
+					continue;
 				}
-				// All Switch 2 dumps found in this path were added, do NOT process this path as modDirs or normalPath!
-				continue;
+				remPaths.Add(path);
 			}
 
-			remainingPaths.Add(path);
-		}
+			var mDirs = remPaths.Where(p => Directory.Exists(p) && IsModOrCheatDirectory(p)).ToList();
+			var sDirs = remPaths.Where(p => Directory.Exists(p) &&
+				(Path.GetFileName(p).Equals("save", StringComparison.OrdinalIgnoreCase) ||
+				 Path.GetFileName(p).Equals("saves", StringComparison.OrdinalIgnoreCase) ||
+				 Path.GetFileName(p).Equals("savedata", StringComparison.OrdinalIgnoreCase) ||
+				 Path.GetFileName(p).Equals("save_data", StringComparison.OrdinalIgnoreCase) ||
+				 Path.GetFileName(p).Equals("checkpoint", StringComparison.OrdinalIgnoreCase) ||
+				 Path.GetFileName(p).Equals("jksv", StringComparison.OrdinalIgnoreCase) ||
+				 Path.GetFileName(p).Equals("edizon", StringComparison.OrdinalIgnoreCase))).ToList();
+			var nPaths = remPaths.Except(mDirs).Except(sDirs).ToList();
 
-		// 1. Separate mod and save directories from other paths
-		var modDirs = remainingPaths.Where(p => Directory.Exists(p) && IsModOrCheatDirectory(p)).ToList();
-
-
-
-
-		var saveDirs = remainingPaths.Where(p => Directory.Exists(p) &&
-			(Path.GetFileName(p).Equals("save", StringComparison.OrdinalIgnoreCase) ||
-			 Path.GetFileName(p).Equals("saves", StringComparison.OrdinalIgnoreCase) ||
-			 Path.GetFileName(p).Equals("savedata", StringComparison.OrdinalIgnoreCase) ||
-			 Path.GetFileName(p).Equals("save_data", StringComparison.OrdinalIgnoreCase) ||
-			 Path.GetFileName(p).Equals("checkpoint", StringComparison.OrdinalIgnoreCase) ||
-			 Path.GetFileName(p).Equals("jksv", StringComparison.OrdinalIgnoreCase) ||
-			 Path.GetFileName(p).Equals("edizon", StringComparison.OrdinalIgnoreCase))).ToList();
-
-		var normalPaths = remainingPaths.Except(modDirs).Except(saveDirs).ToList();
-
-		// Also scan normal paths (if they are directories) to find nested romfs/exefs/saves folders
-		foreach (var normalPath in normalPaths)
-		{
-			if (Directory.Exists(normalPath))
+			foreach (var normalPath in nPaths)
 			{
+				if (!Directory.Exists(normalPath)) continue;
 				if (Switch2DumpHelper.FindAllSwitch2DumpRootDirectories(normalPath).Count > 0)
 					continue;
 				try
 				{
-					bool hasGameContainers = false;
-					try {
-						hasGameContainers = Directory.EnumerateFiles(normalPath, "*", SearchOption.AllDirectories)
-							.Any(f => GameExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()));
-					} catch { }
+					bool hasGameContainers = Directory.EnumerateFiles(normalPath, "*", SearchOption.AllDirectories)
+						.Any(f => GameExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()));
 
 					if (hasGameContainers)
 					{
@@ -819,17 +812,17 @@ public partial class TasksViewModel : ObservableObject
 
 						if (unextractedArchives.Count > 0)
 						{
-							var extractedDirs = await EnsureArchivesExtractedAsync(unextractedArchives);
+							var extractedDirs = await EnsureArchivesExtractedAsync(unextractedArchives).ConfigureAwait(false);
 							foreach (var ed in extractedDirs)
 							{
-								if (Directory.Exists(ed) && !modDirs.Contains(ed, StringComparer.OrdinalIgnoreCase))
-								{
-									modDirs.Add(ed);
-								}
+								if (Directory.Exists(ed) && !mDirs.Contains(ed, StringComparer.OrdinalIgnoreCase))
+									mDirs.Add(ed);
 							}
 						}
 					}
-				} catch { }
+				}
+				catch { }
+
 				try
 				{
 					var childDirs = Directory.GetDirectories(normalPath);
@@ -838,37 +831,34 @@ public partial class TasksViewModel : ObservableObject
 						if (IsModOrCheatDirectory(child))
 						{
 							bool hasGames = false;
-							try {
-								hasGames = Directory.GetFiles(child, "*", SearchOption.AllDirectories)
-									.Any(f => GameExtensions.Contains(Path.GetExtension(f)));
-							} catch { }
-
-							if (!hasGames && !modDirs.Contains(child, StringComparer.OrdinalIgnoreCase))
+							try
 							{
-								modDirs.Add(child);
+								hasGames = Directory.EnumerateFiles(child, "*", SearchOption.AllDirectories)
+									.Any(f => GameExtensions.Contains(Path.GetExtension(f)));
 							}
+							catch { }
+
+							if (!hasGames && !mDirs.Contains(child, StringComparer.OrdinalIgnoreCase))
+								mDirs.Add(child);
 						}
 					}
-					var subDirs = Directory.GetDirectories(normalPath, "*", SearchOption.AllDirectories);
+
+					var subDirs = Directory.EnumerateDirectories(normalPath, "*", SearchOption.AllDirectories);
 					foreach (var subDir in subDirs)
 					{
 						string name = Path.GetFileName(subDir).ToLowerInvariant();
 						if (name == "romfs" || name == "exefs" || name == "exefs_patches" || name == "cheats")
 						{
-							bool alreadyCoveredByParent = modDirs.Any(m =>
+							bool alreadyCoveredByParent = mDirs.Any(m =>
 								subDir.StartsWith(m + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
 								subDir.Equals(m, StringComparison.OrdinalIgnoreCase));
 							if (!alreadyCoveredByParent)
-							{
-								modDirs.Add(subDir);
-							}
+								mDirs.Add(subDir);
 						}
 						else if (name == "save" || name == "saves" || name == "savedata" || name == "save_data" || name == "checkpoint" || name == "jksv" || name == "edizon")
 						{
-							if (!saveDirs.Contains(subDir, StringComparer.OrdinalIgnoreCase))
-							{
-								saveDirs.Add(subDir);
-							}
+							if (!sDirs.Contains(subDir, StringComparer.OrdinalIgnoreCase))
+								sDirs.Add(subDir);
 						}
 					}
 				}
@@ -877,7 +867,18 @@ public partial class TasksViewModel : ObservableObject
 					App.Logger.Log($"Ошибка сканирования поддиректорий в {normalPath}: {ex.Message}", LogLevel.Error);
 				}
 			}
+
+			return (sw2PathsToAdd, mDirs, sDirs, nPaths);
+		});
+
+		foreach (var sw2Root in scanResult.sw2PathsToAdd)
+		{
+			await AddDroppedFileAsync(sw2Root);
 		}
+
+		var modDirs = scanResult.mDirs;
+		var saveDirs = scanResult.sDirs;
+		var normalPaths = scanResult.nPaths;
 
 		// Keep track of tasks created in this batch
 		var initialTaskCount = Tasks.Count;
@@ -944,7 +945,7 @@ public partial class TasksViewModel : ObservableObject
 						// Привязываем modDir только если он из того же дерева директорий, что и задача
 						if (newlyCreatedTasks.Count > 1 && !string.IsNullOrEmpty(taskBaseDir) && !modDir.StartsWith(taskBaseDir, StringComparison.OrdinalIgnoreCase))
 						{
-							continue; // modDir из другой папки — пропускаем
+							continue; // modDir из другой папки - пропускаем
 						}
 
 						if (!task.InputFiles.Contains(modDir, StringComparer.OrdinalIgnoreCase))
@@ -978,36 +979,41 @@ public partial class TasksViewModel : ObservableObject
 					
 					if (updated)
 					{
-						// Update task properties
-						task.SourceSizeBytes = task.InputFiles.Sum(p => CalculateSize(p));
-						task.FilesCount = task.InputFiles.Count(p => File.Exists(p)).ToString();
-						
-						bool hasRomFs = false;
-						bool hasExeFs = false;
-						foreach (var p in task.InputFiles)
-						{
-							if (Directory.Exists(p))
-							{
-								var (r, e) = InspectModDirectoryCapabilities(p);
-								if (r) hasRomFs = true;
-								if (e) hasExeFs = true;
-							}
-						}
-						
-						task.HasRomFs = hasRomFs ? "1" : "-";
-						task.HasExeFs = hasExeFs ? "1" : "-";
+						var inputSnap = new List<string>(task.InputFiles);
+						string outPathSnap = Path.Combine(task.OutputFolder, task.OutputFileName + task.GetPrimaryExtension());
+						string curOp = task.Operation;
 
-						if (task.Operation != "Homebrew" && task.Operation != "Verify" && task.Operation != "Unpack")
+						var modStats = await Task.Run(() =>
+						{
+							long bytes = inputSnap.Sum(p => CalculateSize(p));
+							int fCount = inputSnap.Count(p => File.Exists(p));
+							bool hasRomFs = false;
+							bool hasExeFs = false;
+							foreach (var p in inputSnap)
+							{
+								if (Directory.Exists(p))
+								{
+									var (r, e) = InspectModDirectoryCapabilities(p);
+									if (r) hasRomFs = true;
+									if (e) hasExeFs = true;
+								}
+							}
+							string formattedName = MultiContentService.FormatOutputFileName(outPathSnap, inputSnap);
+							return (bytes, fCount, hasRomFs, hasExeFs, Path.GetFileNameWithoutExtension(formattedName));
+						});
+
+						task.SourceSizeBytes = modStats.bytes;
+						task.FilesCount = modStats.fCount.ToString();
+						task.HasRomFs = modStats.hasRomFs ? "1" : "-";
+						task.HasExeFs = modStats.hasExeFs ? "1" : "-";
+
+						if (curOp != "Homebrew" && curOp != "Verify" && curOp != "Unpack")
 						{
 							task.Operation = "Multi";
 							task.SourceFormat = "MULTI";
 						}
 
-						string formattedName = MultiContentService.FormatOutputFileName(
-							Path.Combine(task.OutputFolder, task.OutputFileName + task.GetPrimaryExtension()), 
-							task.InputFiles);
-						task.OutputFileName = Path.GetFileNameWithoutExtension(formattedName);
-						
+						task.OutputFileName = modStats.Item5;
 						App.Logger.Log($"Папки модов/читов/сэйвов привязаны к задаче {task.Id} ({task.OutputFileName})", LogLevel.Success);
 					}
 				}
@@ -1250,7 +1256,7 @@ public partial class TasksViewModel : ObservableObject
 					List<string> allFiles = (await Task.Run(() => SafeGetGameFiles(path))).Where((string f) => GameExtensions.Contains(Path.GetExtension(f))).ToList();
 					if (allFiles.Count == 0)
 					{
-						App.Logger.Log($"Папка «{Path.GetFileName(path)}» не содержит игровых файлов — задача не создана.", LogLevel.Info);
+						App.Logger.Log($"Папка «{Path.GetFileName(path)}» не содержит игровых файлов - задача не создана.", LogLevel.Info);
 						return;
 					}
 					verifyFiles.AddRange(allFiles);
@@ -1272,7 +1278,7 @@ public partial class TasksViewModel : ObservableObject
 					List<string> gameFiles = (await Task.Run(() => SafeGetGameFiles(path))).Where((string f) => GameExtensions.Contains(Path.GetExtension(f))).ToList();
 					if (gameFiles.Count == 0)
 					{
-						App.Logger.Log($"Папка «{Path.GetFileName(path)}» не содержит поддерживаемых игровых файлов (NSP/NSZ/XCI/XCZ/3DS/CIA/CXI) — задача не создана.", LogLevel.Info);
+						App.Logger.Log($"Папка «{Path.GetFileName(path)}» не содержит поддерживаемых игровых файлов (NSP/NSZ/XCI/XCZ/3DS/CIA/CXI) - задача не создана.", LogLevel.Info);
 						return; // НЕ СОЗДАВАТЬ ЗАДАЧУ ИЗ ПАПКИ БЕЗ ИГРОВЫХ ФАЙЛОВ!
 					}
 
@@ -1444,39 +1450,203 @@ public partial class TasksViewModel : ObservableObject
 		return "MULTI";
 	}
 
-	private Task AddOrUpdateTask(List<string> files, string groupId, string basePath, byte[]? iconBytes = null)
+	private async Task AddOrUpdateTask(List<string> files, string groupId, string basePath, byte[]? iconBytes = null)
 	{
 		if (files == null || files.Count == 0)
 		{
-			return Task.CompletedTask;
+			return;
 		}
-		var tcs = new TaskCompletionSource();
+
+		// Snapshot UI-bound settings before background I/O & header parsing
+		string pageTypeSnap = _currentPageType;
+		string selectedFmtSnap = SelectedFormat;
+		int selectedIdx3dsSnap = SelectedFormatIndex3ds;
+		bool complexFoldersSnap = App.Settings.Current.ComplexFolders;
+		int multiBuildModeSnap = App.Settings.Current.MultiContentBuildMode;
+		string pageOutFolderSnap = GetOutPathForPage(pageTypeSnap);
+
+		var prepared = await Task.Run(() =>
+		{
+			bool is3ds = files.Any(f => Nintendo3dsService.Is3dsExtension(Path.GetExtension(f)));
+			string targetFmt = is3ds
+				? FormatNames3ds[Math.Clamp(selectedIdx3dsSnap, 0, FormatNames3ds.Length - 1)]
+				: selectedFmtSnap;
+			if (string.IsNullOrEmpty(targetFmt))
+				targetFmt = is3ds ? "BCCI" : "NSP";
+
+			var fileStats = new Dictionary<string, (long Size, bool IsDir, bool RomFs, bool ExeFs, int SortOrder)>(StringComparer.OrdinalIgnoreCase);
+			bool rFs = false;
+			bool eFs = false;
+			long totalBytes = 0;
+			int fileOnlyCount = 0;
+
+			foreach (var f in files)
+			{
+				bool isDir = Directory.Exists(f);
+				bool existsFile = !isDir && File.Exists(f);
+				long sz = CalculateSize(f);
+				bool fRom = false;
+				bool fExe = false;
+				int sortOrd = isDir ? 3 : 2;
+
+				if (isDir)
+				{
+					var (r, e) = InspectModDirectoryCapabilities(f);
+					fRom = r;
+					fExe = e;
+				}
+				else if (existsFile)
+				{
+					fileOnlyCount++;
+					string extLow = Path.GetExtension(f).ToLowerInvariant();
+					if (extLow is ".pak" or ".sarc" or ".zs" || f.EndsWith(".sarc.zs", StringComparison.OrdinalIgnoreCase)) fRom = true;
+					if (extLow is ".ips" or ".bps" or ".pchtxt") fExe = true;
+
+					try
+					{
+						if (is3ds)
+						{
+							var n3ds = App.Nintendo3ds.Parse3dsFile(f);
+							if (n3ds.ContentType == "Application" || (!string.IsNullOrEmpty(n3ds.TitleId) && n3ds.TitleId.StartsWith("00040000", StringComparison.OrdinalIgnoreCase)))
+								sortOrd = 0;
+						}
+						else
+						{
+							var swInfo = App.SwitchFormat.ParseNsp(f);
+							if (string.Equals(swInfo.ContentType, "Application", StringComparison.OrdinalIgnoreCase) ||
+								(!string.IsNullOrEmpty(swInfo.TitleId) && swInfo.TitleId.EndsWith("000", StringComparison.OrdinalIgnoreCase)))
+								sortOrd = 0;
+							else if (string.Equals(swInfo.ContentType, "Patch", StringComparison.OrdinalIgnoreCase) ||
+								(!string.IsNullOrEmpty(swInfo.TitleId) && swInfo.TitleId.EndsWith("800", StringComparison.OrdinalIgnoreCase)))
+								sortOrd = 1;
+						}
+					}
+					catch { }
+				}
+
+				if (fRom) rFs = true;
+				if (fExe) eFs = true;
+				totalBytes += sz;
+				fileStats[f] = (sz, isDir, fRom, fExe, sortOrd);
+			}
+
+			string firstFile = files[0];
+			bool firstIsDir = fileStats.TryGetValue(firstFile, out var fs0) && fs0.IsDir;
+			string ext = DetermineSourceFormat(files);
+
+			string outputName;
+			if (files.Count > 1)
+			{
+				string baseGame = files.FirstOrDefault(fp => fileStats.TryGetValue(fp, out var st) && st.SortOrder == 0) ?? files[0];
+				outputName = Path.GetFileNameWithoutExtension(baseGame);
+			}
+			else
+			{
+				outputName = (firstIsDir ? Path.GetFileName(firstFile) : Path.GetFileNameWithoutExtension(firstFile)) ?? "Game";
+			}
+
+			if (complexFoldersSnap && !string.IsNullOrEmpty(basePath))
+			{
+				string dirName2 = Path.GetFileName(basePath) ?? string.Empty;
+				if (dirName2.StartsWith("["))
+				{
+					string parentDir = Path.GetFileName(Path.GetDirectoryName(basePath) ?? string.Empty);
+					if (!string.IsNullOrEmpty(parentDir))
+						outputName = parentDir + " " + dirName2;
+				}
+				else
+				{
+					try
+					{
+						string[] subDirs = Directory.GetDirectories(basePath, "[*");
+						if (subDirs.Length != 0)
+						{
+							string subDirName = Path.GetFileName(subDirs[0]);
+							outputName = dirName2 + " " + subDirName;
+						}
+					}
+					catch { }
+				}
+			}
+
+			string dbLogInfo = string.Empty;
+			if (!is3ds && groupId != null && groupId.Length >= 12 && Regex.IsMatch(groupId.Substring(0, 12), "^[0-9a-fA-F]{12}$"))
+			{
+				string tid16 = groupId.Substring(0, 12).ToUpper() + "000";
+				if (App.TitleDb.TryGetTitleInfo(tid16, out var entry) && entry != null)
+				{
+					if (!string.IsNullOrEmpty(entry.Name))
+					{
+						string safeName = string.Join("_", entry.Name.Split(Path.GetInvalidFileNameChars())).Replace(" ", "_");
+						safeName = StormSwitchBox.Services.NszCompressionService.SanitizeFileName(safeName);
+						outputName = safeName;
+						if (pageTypeSnap == "Multi")
+							outputName += "_Multi";
+						else if (pageTypeSnap == "Update")
+							outputName += "_Update";
+					}
+					int totalDlc = App.TitleDb.GetDlcCount(tid16);
+					string remoteVer = entry.Version ?? string.Empty;
+					dbLogInfo += "\n[NSWDB] Игра найдена: " + entry.Name;
+					if (!string.IsNullOrEmpty(remoteVer))
+						dbLogInfo += "\n[NSWDB] Актуальная версия патча: " + remoteVer;
+					if (totalDlc > 0)
+						dbLogInfo += $"\n[NSWDB] Всего выпущено DLC: {totalDlc}";
+				}
+			}
+
+			List<string> inputFiles = new List<string>(files);
+			if (inputFiles.Count > 1 && !is3ds)
+			{
+				inputFiles = inputFiles
+					.OrderBy(f => fileStats.TryGetValue(f, out var st) ? st.SortOrder : 2)
+					.ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
+					.ToList();
+			}
+			List<string> filesList = inputFiles
+				.Where(p => !(fileStats.TryGetValue(p, out var st) && st.IsDir))
+				.Select(p => Path.GetFileName(p) ?? p)
+				.ToList();
+
+			bool isSwitch2 = (groupId?.StartsWith("04", StringComparison.OrdinalIgnoreCase) == true)
+				|| inputFiles.Any(f => (fileStats.TryGetValue(f, out var st) && st.IsDir && Switch2DumpHelper.IsSwitch2OrExtractedGameDumpDirectory(f))
+					|| (File.Exists(f) && (Path.GetFileName(f).Contains("[04", StringComparison.OrdinalIgnoreCase)
+						|| System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @"\b04[0-9A-Fa-f]{14}\b"))));
+
+			string outFolder = isSwitch2
+				? (!string.IsNullOrEmpty(App.Settings.Current.OutputFolderSwitch2) ? App.Settings.Current.OutputFolderSwitch2 : (!string.IsNullOrEmpty(App.Settings.Current.LastOutPath_Switch2) ? App.Settings.Current.LastOutPath_Switch2 : App.Settings.Current.OutputFolder))
+				: (is3ds
+					? (!string.IsNullOrEmpty(App.Settings.Current.OutputFolder3ds) ? App.Settings.Current.OutputFolder3ds : (!string.IsNullOrEmpty(App.Settings.Current.LastOutPath_3ds) ? App.Settings.Current.LastOutPath_3ds : App.Settings.Current.OutputFolder))
+					: App.Settings.Current.OutputFolder);
+
+			if (string.IsNullOrEmpty(outFolder))
+				outFolder = pageOutFolderSnap;
+			if (string.IsNullOrEmpty(outFolder) && inputFiles.Count > 0)
+				outFolder = Path.GetDirectoryName(inputFiles[0]) ?? string.Empty;
+
+			return (is3ds, targetFmt, fileStats, totalBytes, fileOnlyCount, ext, outputName, dbLogInfo, inputFiles, filesList, rFs, eFs, isSwitch2, outFolder);
+		}).ConfigureAwait(false);
+
+		var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		App.RunOnUI(delegate
 		{
 			try
 			{
-				bool is3ds = files.Any(f => Nintendo3dsService.Is3dsExtension(Path.GetExtension(f)));
-				string targetFmt = is3ds 
-					? FormatNames3ds[Math.Clamp(SelectedFormatIndex3ds, 0, FormatNames3ds.Length - 1)] 
-					: SelectedFormat;
-				if (string.IsNullOrEmpty(targetFmt))
-				{
-					targetFmt = is3ds ? "BCCI" : "NSP";
-				}
+				bool is3ds = prepared.is3ds;
+				string targetFmt = prepared.targetFmt;
 
 				ProcessingTask? existingTask = null;
 				string? groupBase = (groupId != null && groupId.Length >= 12) ? GetTitleGroupPrefix(groupId) : null;
-				if ((_currentPageType == "Update" || _currentPageType == "Multi") && groupBase != null)
+				if ((pageTypeSnap == "Update" || pageTypeSnap == "Multi") && groupBase != null)
 				{
-					existingTask = Tasks.FirstOrDefault((ProcessingTask t) => 
-						t.GroupId != null && 
-						t.GroupId.Length >= 12 && 
-						GetTitleGroupPrefix(t.GroupId) == groupBase && 
-						t.Operation == _currentPageType && 
-						string.Equals(t.TargetFormat, targetFmt, StringComparison.OrdinalIgnoreCase) && 
+					existingTask = Tasks.FirstOrDefault((ProcessingTask t) =>
+						t.GroupId != null &&
+						t.GroupId.Length >= 12 &&
+						GetTitleGroupPrefix(t.GroupId) == groupBase &&
+						t.Operation == pageTypeSnap &&
+						string.Equals(t.TargetFormat, targetFmt, StringComparison.OrdinalIgnoreCase) &&
 						t.Status == "Ожидание");
 
-					// Не объединять задачи из разных папок: одинаковый TitleID, но разные источники = разные задачи
 					if (existingTask != null && existingTask.InputFiles.Count > 0 && !string.IsNullOrEmpty(basePath))
 					{
 						string firstInput = existingTask.InputFiles[0];
@@ -1489,16 +1659,13 @@ public partial class TasksViewModel : ObservableObject
 							|| normalizedBase.StartsWith(existingDir, StringComparison.OrdinalIgnoreCase);
 
 						if (!isSameSource)
-						{
 							existingTask = null;
-						}
 					}
 				}
-				else if (_currentPageType != "Verify")
+				else if (pageTypeSnap != "Verify")
 				{
-					// Для одиночных операций (Конвертация, Упаковка и др.): ищем идентичную задачу с тем же форматом и входными файлами
 					existingTask = Tasks.FirstOrDefault((ProcessingTask t) =>
-						t.Operation == _currentPageType &&
+						t.Operation == pageTypeSnap &&
 						string.Equals(t.TargetFormat, targetFmt, StringComparison.OrdinalIgnoreCase) &&
 						t.Status == "Ожидание" &&
 						t.InputFiles.Count == files.Count &&
@@ -1514,12 +1681,19 @@ public partial class TasksViewModel : ObservableObject
 					}
 
 					int added = 0;
+					long addedBytes = 0;
 					foreach (string f in files)
 					{
 						if (!existingTask.InputFiles.Contains<string>(f, StringComparer.OrdinalIgnoreCase))
 						{
 							existingTask.InputFiles.Add(f);
-							if (!Directory.Exists(f))
+							if (prepared.fileStats.TryGetValue(f, out var st))
+							{
+								addedBytes += st.Size;
+								if (!st.IsDir)
+									existingTask.FilesList.Add(Path.GetFileName(f) ?? f);
+							}
+							else
 							{
 								existingTask.FilesList.Add(Path.GetFileName(f) ?? f);
 							}
@@ -1528,34 +1702,16 @@ public partial class TasksViewModel : ObservableObject
 					}
 					if (added > 0)
 					{
-						existingTask.SourceSizeBytes = existingTask.InputFiles.Sum((string path) => CalculateSize(path));
-						existingTask.FilesCount = existingTask.InputFiles.Count((string path) => File.Exists(path)).ToString();
+						existingTask.SourceSizeBytes += addedBytes;
+						existingTask.FilesCount = existingTask.FilesList.Count.ToString();
 						existingTask.SourceFormat = DetermineSourceFormat(existingTask.InputFiles);
-						string[] dirs = existingTask.InputFiles.Select((string path) => Path.GetDirectoryName(path)).Where(d => d != null).Select(d => d!).Distinct().ToArray();
+						string[] dirs = existingTask.InputFiles.Select(path => Path.GetDirectoryName(path)).Where(d => d != null).Select(d => d!).Distinct().ToArray();
 						existingTask.InputFolders = string.Join("; ", dirs);
-						bool romFs = false;
-						bool exeFs = false;
-						foreach (string f2 in existingTask.InputFiles)
-						{
-							if (Directory.Exists(f2))
-							{
-								var (r, e) = InspectModDirectoryCapabilities(f2);
-								if (r) romFs = true;
-								if (e) exeFs = true;
-							}
-						}
-						foreach (string f2 in existingTask.InputFiles)
-						{
-							if (File.Exists(f2))
-							{
-								string ext2 = Path.GetExtension(f2).ToLowerInvariant();
-								if (ext2 == ".pak" || ext2 == ".sarc" || ext2 == ".zs" || f2.EndsWith(".sarc.zs", StringComparison.OrdinalIgnoreCase)) romFs = true;
-								if (ext2 == ".ips" || ext2 == ".bps" || ext2 == ".pchtxt") exeFs = true;
-							}
-						}
-						existingTask.HasRomFs = (romFs ? "1" : "-");
-						existingTask.HasExeFs = (exeFs ? "1" : "-");
-						if ((romFs || exeFs || existingTask.InputFiles.Count > 1) && existingTask.Operation != "Verify" && existingTask.Operation != "Homebrew" && existingTask.Operation != "Unpack" && existingTask.Operation != "Pack" && existingTask.Operation != "Convert" && existingTask.Operation != "Update" && _currentPageType != "Pack" && _currentPageType != "Convert" && _currentPageType != "Update")
+						if (prepared.rFs) existingTask.HasRomFs = "1";
+						if (prepared.eFs) existingTask.HasExeFs = "1";
+						bool mergedRom = existingTask.HasRomFs == "1";
+						bool mergedExe = existingTask.HasExeFs == "1";
+						if ((mergedRom || mergedExe || existingTask.InputFiles.Count > 1) && existingTask.Operation != "Verify" && existingTask.Operation != "Homebrew" && existingTask.Operation != "Unpack" && existingTask.Operation != "Pack" && existingTask.Operation != "Convert" && existingTask.Operation != "Update" && pageTypeSnap != "Pack" && pageTypeSnap != "Convert" && pageTypeSnap != "Update")
 						{
 							existingTask.Operation = "Multi";
 							existingTask.SourceFormat = "MULTI";
@@ -1570,163 +1726,11 @@ public partial class TasksViewModel : ObservableObject
 				}
 				else
 				{
-					string firstFile = files[0];
-					bool isDirectory = Directory.Exists(firstFile);
-					string ext = DetermineSourceFormat(files);
-					string outputName;
-					if (files.Count > 1)
-					{
-						string baseGame = files.FirstOrDefault(delegate(string filePath)
-						{
-							try
-							{
-								if (Nintendo3dsService.Is3dsExtension(Path.GetExtension(filePath)))
-								{
-									var n3ds = App.Nintendo3ds.Parse3dsFile(filePath);
-									return n3ds.ContentType == "Application" || (!string.IsNullOrEmpty(n3ds.TitleId) && n3ds.TitleId.StartsWith("00040000", StringComparison.OrdinalIgnoreCase));
-								}
-								SwitchFormatInfo switchFormatInfo = App.SwitchFormat.ParseNsp(filePath);
-								return switchFormatInfo.ContentType == "Application" || (switchFormatInfo.TitleId != null && switchFormatInfo.TitleId.EndsWith("000"));
-							}
-							catch
-							{
-								return false;
-							}
-						}) ?? files[0];
-						outputName = Path.GetFileNameWithoutExtension(baseGame);
-					}
-					else
-					{
-						outputName = (isDirectory ? Path.GetFileName(firstFile) : Path.GetFileNameWithoutExtension(firstFile)) ?? "Game";
-					}
-					if (App.Settings.Current.ComplexFolders && basePath != null)
-					{
-						string dirName2 = Path.GetFileName(basePath) ?? string.Empty;
-						if (dirName2.StartsWith("["))
-						{
-							string parentDir = Path.GetFileName(Path.GetDirectoryName(basePath) ?? string.Empty);
-							if (!string.IsNullOrEmpty(parentDir))
-							{
-								outputName = parentDir + " " + dirName2;
-							}
-						}
-						else
-						{
-							try
-							{
-								string[] subDirs = Directory.GetDirectories(basePath, "[*");
-								if (subDirs.Length != 0)
-								{
-									string subDirName = Path.GetFileName(subDirs[0]);
-									outputName = dirName2 + " " + subDirName;
-								}
-							}
-							catch
-							{
-							}
-						}
-					}
-					string dbLogInfo = "";
-					if (!is3ds && groupId != null && groupId.Length >= 12 && Regex.IsMatch(groupId.Substring(0, 12), "^[0-9a-fA-F]{12}$"))
-					{
-						string tid16 = groupId.Substring(0, 12).ToUpper() + "000";
-						if (App.TitleDb.TryGetTitleInfo(tid16, out var entry) && entry != null)
-						{
-							if (!string.IsNullOrEmpty(entry.Name))
-							{
-								string safeName = string.Join("_", entry.Name.Split(Path.GetInvalidFileNameChars())).Replace(" ", "_");
-								safeName = StormSwitchBox.Services.NszCompressionService.SanitizeFileName(safeName);
-								outputName = safeName;
-								if (_currentPageType == "Multi")
-								{
-									outputName += "_Multi";
-								}
-								else if (_currentPageType == "Update")
-								{
-									outputName += "_Update";
-								}
-							}
-							int totalDlc = App.TitleDb.GetDlcCount(tid16);
-							string remoteVer = entry.Version ?? "";
-							dbLogInfo = dbLogInfo + "\n[NSWDB] Игра найдена: " + entry.Name;
-							if (!string.IsNullOrEmpty(remoteVer))
-							{
-								dbLogInfo = dbLogInfo + "\n[NSWDB] Актуальная версия патча: " + remoteVer;
-							}
-							if (totalDlc > 0)
-							{
-								dbLogInfo += $"\n[NSWDB] Всего выпущено DLC: {totalDlc}";
-							}
-						}
-					}
-					long sizeBytes = files.Sum((string path) => CalculateSize(path));
-					int filesCount = files.Count((string path) => File.Exists(path));
-					List<string> inputFiles = new List<string>(files);
-					// Гарантируем порядок: Application/Base (*000) всегда первый, далее Patch/Update (*800), затем DLC и моды
-					if (inputFiles.Count > 1 && !is3ds)
-					{
-						inputFiles = inputFiles
-							.OrderBy(f =>
-							{
-								if (Directory.Exists(f)) return 3;
-								try
-								{
-									var pInfo = App.SwitchFormat.ParseNsp(f);
-									if (string.Equals(pInfo.ContentType, "Application", StringComparison.OrdinalIgnoreCase) ||
-									    (!string.IsNullOrEmpty(pInfo.TitleId) && pInfo.TitleId.EndsWith("000", StringComparison.OrdinalIgnoreCase)))
-										return 0;
-									if (string.Equals(pInfo.ContentType, "Patch", StringComparison.OrdinalIgnoreCase) ||
-									    (!string.IsNullOrEmpty(pInfo.TitleId) && pInfo.TitleId.EndsWith("800", StringComparison.OrdinalIgnoreCase)))
-										return 1;
-									return 2;
-								}
-								catch { return 2; }
-							})
-							.ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
-							.ToList();
-					}
-					List<string> filesList = inputFiles.Where((string path) => !Directory.Exists(path)).Select((string path) => Path.GetFileName(path) ?? path).ToList();
-					bool rFs = false;
-					bool eFs = false;
-					foreach (string f3 in files)
-					{
-						if (Directory.Exists(f3))
-						{
-							var (r, e) = InspectModDirectoryCapabilities(f3);
-							if (r) rFs = true;
-							if (e) eFs = true;
-						}
-						else if (File.Exists(f3))
-						{
-							string ext3 = Path.GetExtension(f3).ToLowerInvariant();
-							if (ext3 == ".pak" || ext3 == ".sarc" || ext3 == ".zs" || f3.EndsWith(".sarc.zs", StringComparison.OrdinalIgnoreCase)) rFs = true;
-							if (ext3 == ".ips" || ext3 == ".bps" || ext3 == ".pchtxt") eFs = true;
-						}
-					}
-					bool isSwitch2 = (groupId?.StartsWith("04", StringComparison.OrdinalIgnoreCase) == true)
-						|| inputFiles.Any(f => (Directory.Exists(f) && Switch2DumpHelper.IsSwitch2OrExtractedGameDumpDirectory(f))
-							|| (File.Exists(f) && (Path.GetFileName(f).Contains("[04", StringComparison.OrdinalIgnoreCase)
-								|| System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @"\b04[0-9A-Fa-f]{14}\b"))));
-					string outFolder = isSwitch2
-						? (!string.IsNullOrEmpty(App.Settings.Current.OutputFolderSwitch2) ? App.Settings.Current.OutputFolderSwitch2 : (!string.IsNullOrEmpty(App.Settings.Current.LastOutPath_Switch2) ? App.Settings.Current.LastOutPath_Switch2 : App.Settings.Current.OutputFolder))
-						: (is3ds 
-							? (!string.IsNullOrEmpty(App.Settings.Current.OutputFolder3ds) ? App.Settings.Current.OutputFolder3ds : (!string.IsNullOrEmpty(App.Settings.Current.LastOutPath_3ds) ? App.Settings.Current.LastOutPath_3ds : App.Settings.Current.OutputFolder))
-							: App.Settings.Current.OutputFolder);
-
-					if (string.IsNullOrEmpty(outFolder))
-					{
-						outFolder = GetOutPathForPage(_currentPageType);
-					}
-					if (string.IsNullOrEmpty(outFolder) && inputFiles != null && inputFiles.Count > 0)
-					{
-						outFolder = Path.GetDirectoryName(inputFiles[0]) ?? "";
-					}
-
-					ObservableCollection<ProcessingTask> targetList = _currentPageType == "Verify" ? VerifyTasks : Tasks;
-					string effectiveOp = _currentPageType;
-					string effectiveSrcFmt = ext;
-					inputFiles ??= new List<string>();
-					if ((rFs || eFs || inputFiles.Count > 1) && _currentPageType != "Verify" && _currentPageType != "Homebrew" && _currentPageType != "Unpack" && _currentPageType != "Pack" && _currentPageType != "Convert" && _currentPageType != "Update")
+					ObservableCollection<ProcessingTask> targetList = pageTypeSnap == "Verify" ? VerifyTasks : Tasks;
+					string effectiveOp = pageTypeSnap;
+					string effectiveSrcFmt = prepared.ext;
+					var inputFiles = prepared.inputFiles;
+					if ((prepared.rFs || prepared.eFs || inputFiles.Count > 1) && pageTypeSnap != "Verify" && pageTypeSnap != "Homebrew" && pageTypeSnap != "Unpack" && pageTypeSnap != "Pack" && pageTypeSnap != "Convert" && pageTypeSnap != "Update")
 					{
 						effectiveOp = "Multi";
 						effectiveSrcFmt = "MULTI";
@@ -1737,25 +1741,25 @@ public partial class TasksViewModel : ObservableObject
 						GroupId = (groupId ?? ""),
 						Operation = effectiveOp,
 						SourceFormat = effectiveSrcFmt,
-						IsSwitch2Task = isSwitch2,
+						IsSwitch2Task = prepared.isSwitch2,
 						Is3dsTask = is3ds,
-						BuildMode = App.Settings.Current.MultiContentBuildMode,
+						BuildMode = multiBuildModeSnap,
 						TargetFormat = targetFmt,
-						SourceSizeBytes = sizeBytes,
+						SourceSizeBytes = prepared.totalBytes,
 						TargetSize = "-",
 						SizeDifference = "-",
-						CompressionLevel = ProcessingTask.ComputeDefaultCompressionLevel(targetFmt, isSwitch2),
-						FilesCount = filesCount.ToString(),
+						CompressionLevel = ProcessingTask.ComputeDefaultCompressionLevel(targetFmt, prepared.isSwitch2),
+						FilesCount = prepared.fileOnlyCount.ToString(),
 						InputFiles = inputFiles,
-						FilesList = filesList,
-						HasRomFs = (rFs ? "1" : "-"),
-						HasExeFs = (eFs ? "1" : "-"),
+						FilesList = prepared.filesList,
+						HasRomFs = (prepared.rFs ? "1" : "-"),
+						HasExeFs = (prepared.eFs ? "1" : "-"),
 						Status = "Ожидание",
 						Progress = 0.0,
 						InputFolders = string.Join("; ", inputFiles.Select((string path) => Path.GetDirectoryName(path) ?? string.Empty).Where(d => !string.IsNullOrEmpty(d)).Distinct()),
-						OutputFolder = outFolder,
-						OutputFileName = outputName,
-						LogDetails = "Готов к обработке..." + dbLogInfo
+						OutputFolder = prepared.outFolder,
+						OutputFileName = prepared.outputName,
+						LogDetails = "Готов к обработке..." + prepared.dbLogInfo
 					};
 					targetList.Add(task);
 					if (iconBytes != null && iconBytes.Length > 64)
@@ -1767,7 +1771,7 @@ public partial class TasksViewModel : ObservableObject
 					{
 						HistoryService.TryLoadIconForTask(task);
 					}
-					App.Logger.Log($"Добавлена задача: {outputName} ({filesCount} файлов)");
+					App.Logger.Log($"Добавлена задача: {prepared.outputName} ({prepared.fileOnlyCount} файлов)");
 					App.TicketHarvester.HarvestTicketsBackground(inputFiles);
 				}
 				tcs.SetResult();
@@ -1777,16 +1781,17 @@ public partial class TasksViewModel : ObservableObject
 				tcs.SetException(ex);
 			}
 		});
-		if (iconBytes == null || iconBytes.Length == 0 || string.IsNullOrEmpty(groupId) || !(_currentPageType != "Verify"))
+		await tcs.Task.ConfigureAwait(false);
+		if (iconBytes == null || iconBytes.Length == 0 || string.IsNullOrEmpty(groupId) || !(pageTypeSnap != "Verify"))
 		{
-			return tcs.Task;
+			return;
 		}
 		string safeGroupId = string.Join("_", groupId.Split(Path.GetInvalidFileNameChars()));
 		if (string.IsNullOrEmpty(safeGroupId))
 		{
-			return tcs.Task;
+			return;
 		}
-		Task.Run(delegate
+		_ = Task.Run(delegate
 		{
 			try
 			{
@@ -1813,7 +1818,6 @@ public partial class TasksViewModel : ObservableObject
 			{
 			}
 		});
-		return tcs.Task;
 	}
 
 	private string GetOutPathForPage(string pageType)
@@ -1937,9 +1941,11 @@ public partial class TasksViewModel : ObservableObject
 				TaskCompletionSource<bool> tcs = new TaskCompletionSource<bool>();
 				App.RunOnUI(delegate
 				{
-					runningCount = targetList.Count((ProcessingTask t) => t.IsRunning);
+					int localRunning = targetList.Count((ProcessingTask t) => t.IsRunning);
+					int totalActiveBuilds = Math.Max(localRunning, BuildConcurrencyCoordinator.ActiveBuildWorkers);
+					runningCount = localRunning;
 					hasWaitTasks = targetList.Any((ProcessingTask t) => t.Status == "Ожидание" || (t.IsPaused && !t.HasActiveWorker));
-					if (runningCount < maxConcurrent)
+					if (totalActiveBuilds < maxConcurrent)
 					{
 						var runningTasks = targetList.Where((ProcessingTask t) => t.IsRunning).ToList();
 						nextTask = targetList.FirstOrDefault((ProcessingTask t) => 
@@ -2152,13 +2158,14 @@ public partial class TasksViewModel : ObservableObject
 				TargetSize = t.TargetSize,
 				OutputFolder = t.OutputFolder,
 				OutputFileName = t.OutputFileName,
-				LogDetails = t.LogDetails,
+				LogDetails = (t.LogDetails != null && t.LogDetails.Length > 4000) ? t.LogDetails.Substring(t.LogDetails.Length - 4000) : (t.LogDetails ?? string.Empty),
 				GroupId = t.GroupId,
 				InputFiles = new List<string>(t.InputFiles ?? new List<string>()),
 				FilesList = new List<string>(t.FilesList ?? new List<string>()),
 				IsRuTrackerTask = t.IsRuTrackerTask,
 				KeepExactOutputFileName = t.KeepExactOutputFileName,
 				DeleteSourceAfterVerify = t.DeleteSourceAfterVerify,
+				ProtectedLocalInputPaths = new List<string>(t.ProtectedLocalInputPaths ?? new List<string>()),
 
 				SourceSizeBytes = t.SourceSizeBytes,
 				SizeDifference = t.SizeDifference,
@@ -2228,7 +2235,10 @@ public partial class TasksViewModel : ObservableObject
 						Length = tf.Length,
 						IsSelected = tf.IsSelected,
 						CategoryBadge = tf.CategoryBadge,
-						IsRealTorrentFile = tf.IsRealTorrentFile
+						IsRealTorrentFile = tf.IsRealTorrentFile,
+						IsLocalPcFile = tf.IsLocalPcFile,
+						LocalPcPath = tf.LocalPcPath,
+						IsLocalDirectory = tf.IsLocalDirectory
 					}).ToList(),
 					CloudLinks = new List<string>(payload.CloudLinks ?? new List<string>()),
 					TargetReleaseDir = payload.TargetReleaseDir,
@@ -2240,7 +2250,8 @@ public partial class TasksViewModel : ObservableObject
 					SlotNumber = payload.SlotNumber,
 					TotalSlots = payload.TotalSlots,
 					SlotGameTitle = payload.SlotGameTitle,
-					PosterUrl = payload.PosterUrl
+					PosterUrl = payload.PosterUrl,
+					LocalPcInputPaths = new List<string>(payload.LocalPcInputPaths ?? new List<string>())
 				};
 			}
 			return snap;
@@ -2416,6 +2427,7 @@ public partial class TasksViewModel : ObservableObject
 						IsRuTrackerTask = false,
 						KeepExactOutputFileName = snap.KeepExactOutputFileName,
 						DeleteSourceAfterVerify = snap.DeleteSourceAfterVerify,
+						ProtectedLocalInputPaths = new List<string>(snap.ProtectedLocalInputPaths ?? new List<string>()),
 						IsRunning = false,
 						IsPaused = false,
 						HasActiveWorker = false,
@@ -2555,8 +2567,13 @@ public partial class TasksViewModel : ObservableObject
 	private async Task ExecuteTaskSafelyAsync(ProcessingTask task)
 	{
 		task.HasActiveWorker = true;
+		bool buildSlotAcquired = false;
+		var slotToken = task.Cts?.Token ?? CancellationToken.None;
 		try
 		{
+			await BuildConcurrencyCoordinator.AcquireBuildSlotAsync(slotToken).ConfigureAwait(false);
+			buildSlotAcquired = true;
+
 			App.RunOnUI(() =>
 			{
 				task.EnsureSourceMetricsPopulated();
@@ -2584,10 +2601,41 @@ public partial class TasksViewModel : ObservableObject
 				bool shouldDeleteSource = task.IsRuTrackerTask ? task.DeleteSourceAfterVerify : App.Settings.Current.DeleteSourceOnSuccess;
 				if ((task.Status == "Успешно" || task.Status == "Готово") && shouldDeleteSource && task.InputFiles != null)
 				{
+					static bool IsPathInsideDirectory(string filePath, string? dirPath)
+					{
+						if (string.IsNullOrWhiteSpace(filePath) || string.IsNullOrWhiteSpace(dirPath))
+							return false;
+						try
+						{
+							string normFile = System.IO.Path.GetFullPath(filePath);
+							string normDir = System.IO.Path.GetFullPath(dirPath).TrimEnd('\\', '/');
+							return normFile.Equals(normDir, StringComparison.OrdinalIgnoreCase) ||
+								normFile.StartsWith(normDir + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+						}
+						catch { return false; }
+					}
+
 					foreach (var file in task.InputFiles)
 					{
 						try
 						{
+							if (task.ProtectedLocalInputPaths != null && task.ProtectedLocalInputPaths.Any(p => IsPathInsideDirectory(file, p)))
+							{
+								App.Logger.Log($"[Очистка] Локальный файл с ПК сохранён (не удаляется): {System.IO.Path.GetFileName(file)}", LogLevel.Info);
+								continue;
+							}
+
+							if (task.IsRuTrackerTask && task.RuTrackerPayload != null)
+							{
+								bool insideTarget = IsPathInsideDirectory(file, task.RuTrackerPayload.TargetReleaseDir);
+								bool insideShared = IsPathInsideDirectory(file, task.RuTrackerPayload.SharedReleaseDir);
+								if (!insideTarget && !insideShared)
+								{
+									App.Logger.Log($"[Очистка] Внешний файл вне папки раздачи сохранён (не удаляется): {System.IO.Path.GetFileName(file)}", LogLevel.Info);
+									continue;
+								}
+							}
+
 							if (System.IO.File.Exists(file))
 							{
 								// Проверяем: используется ли этот же файл другими ожидающими или выполняющимися задачами
@@ -2685,6 +2733,8 @@ public partial class TasksViewModel : ObservableObject
 		}
 		finally
 		{
+			if (buildSlotAcquired)
+				BuildConcurrencyCoordinator.ReleaseBuildSlot();
 			task.HasActiveWorker = false;
 			App.RunOnUI(() => SavePersistedTasks());
 		}
@@ -3513,7 +3563,7 @@ public partial class TasksViewModel : ObservableObject
 									// Извлечение TitleID из CNMT-NCA (содержит TitleID в имени)
 									if (name.Contains(".cnmt.nca", StringComparison.OrdinalIgnoreCase))
 									{
-										// Формат CNMT: <hash>.cnmt.nca — TitleID недоступен из имени
+										// Формат CNMT: <hash>.cnmt.nca - TitleID недоступен из имени
 										// Используем ParseNsp выше для основного TitleID
 									}
 								}
@@ -3565,13 +3615,13 @@ public partial class TasksViewModel : ObservableObject
 				
 				if (hasMultiProgram)
 				{
-					sb.AppendLine("⚠️ Обнаружен мульти-программный тайтл — yanu-cli будет пропущен");
+					sb.AppendLine("⚠️ Обнаружен мульти-программный тайтл - yanu-cli будет пропущен");
 					task.IsMultiProgramTitle = true;
 				}
 				
 				if (totalNczCount > 0)
 				{
-					sb.AppendLine($"📦 Обнаружены сжатые NCZ ({totalNczCount} шт.) — потребуется декомпрессия");
+					sb.AppendLine($"📦 Обнаружены сжатые NCZ ({totalNczCount} шт.) - потребуется декомпрессия");
 				}
 				
 				sb.AppendLine("══════════════════════════════════════════\n");

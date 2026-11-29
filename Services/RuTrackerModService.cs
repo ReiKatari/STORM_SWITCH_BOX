@@ -588,7 +588,18 @@ namespace StormSwitchBox.Services
         }
         public long Length { get; set; }
         public long SizeBytes { get => Length; set => Length = value; }
-        public string SizeFormatted => Length > 0 ? ProcessingTask.FormatSize(Length) : "DHT/Magnet";
+        public bool IsLocalPcFile { get; set; } = false;
+        public string LocalPcPath { get; set; } = string.Empty;
+        public bool IsLocalDirectory { get; set; } = false;
+        public Microsoft.UI.Xaml.Visibility LocalPcBadgeVisibility =>
+            IsLocalPcFile ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        public string EffectiveTooltip =>
+            IsLocalPcFile && !string.IsNullOrWhiteSpace(LocalPcPath)
+                ? $"Локальный файл с ПК: {LocalPcPath}"
+                : RelativePath;
+        public string SizeFormatted => Length > 0
+            ? ProcessingTask.FormatSize(Length)
+            : (IsLocalPcFile ? (IsLocalDirectory ? "Папка ПК" : "ПК") : "DHT/Magnet");
 
         private string _categoryBadge = "ФАЙЛ";
         public string CategoryBadge
@@ -5357,7 +5368,12 @@ namespace StormSwitchBox.Services
             if (files == null || files.Count == 0) return;
             if (gameSlots == null || gameSlots.Count <= 1)
             {
-                foreach (var f in files) f.TargetGameSlot = 1;
+                foreach (var f in files)
+                {
+                    if (f.IsLocalPcFile && f.TargetGameSlot >= 1)
+                        continue;
+                    f.TargetGameSlot = 1;
+                }
                 SortTorrentFilesBySlotAndRole(files);
                 return;
             }
@@ -5458,6 +5474,8 @@ namespace StormSwitchBox.Services
 
             foreach (var f in files)
             {
+                if (f.IsLocalPcFile && f.TargetGameSlot >= 1 && f.TargetGameSlot <= gameSlots.Count)
+                    continue;
                 if (!f.IsRealTorrentFile && f.TargetGameSlot >= 1 && f.TargetGameSlot <= gameSlots.Count)
                     continue;
 
@@ -8521,7 +8539,7 @@ namespace StormSwitchBox.Services
                 proc.Start();
                 procId = proc.Id;
                 JobObjectManager.AddProcess(proc);
-                try { proc.PriorityClass = ProcessPriorityClass.Normal; } catch { }
+                try { proc.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
 
                 var stderrBuilder = new StringBuilder();
                 _ = Task.Run(async () =>
@@ -10143,10 +10161,13 @@ namespace StormSwitchBox.Services
             try
             {
                 try { proc.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal; } catch { }
+                var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
+                var stderrTask = proc.StandardError.ReadToEndAsync(ct);
                 await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+                await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
                 if (proc.ExitCode != 0)
                 {
-                    string err = await proc.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
+                    string err = stderrTask.Result;
                     throw new InvalidOperationException($"Ошибка 7z распаковки (код {proc.ExitCode}): {err}");
                 }
             }

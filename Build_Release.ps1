@@ -15,7 +15,7 @@ if (-not (Test-Path $assemblingDir)) { New-Item -ItemType Directory -Path $assem
 if (-not (Test-Path $filesDir)) { New-Item -ItemType Directory -Path $filesDir | Out-Null }
 if (-not (Test-Path $outputDir)) { New-Item -ItemType Directory -Path $outputDir | Out-Null }
 
-$appVersion = "8.2.11"
+$appVersion = "8.2.12"
 try {
     [xml]$appProjXml = Get-Content (Join-Path $appProjDir "StormSwitchBox.csproj")
     $verFromProj = ($appProjXml.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1)
@@ -32,11 +32,18 @@ $outputSetupExePath = Join-Path $outputDir $setupExeName
 $portableZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_win-x64.zip"
 $bundleZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Setup_Bundle.zip"
 
-# Step 0: Terminate running instances
-Write-Host "[0/6] Closing running instances to release file locks..." -ForegroundColor Yellow
-cmd.exe /c "taskkill /F /IM StormSwitchBox.exe /T >nul 2>&1"
-cmd.exe /c "taskkill /F /IM StormInstaller.exe /T >nul 2>&1"
-Get-Process "StormSwitchBox", "StormInstaller", "XamlCompiler", "VBCSCompiler", "msbuild" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# Step 0: Terminate only workspace-scoped instances to release build locks without closing installed app
+Write-Host "[0/6] Closing workspace-scoped instances to release file locks..." -ForegroundColor Yellow
+$normalizedBaseDir = [System.IO.Path]::GetFullPath($baseDir).TrimEnd('\', '/') + '\'
+Get-Process -Name "StormSwitchBox", "StormInstaller" -ErrorAction SilentlyContinue | ForEach-Object {
+    try {
+        $procPath = $_.Path
+        if ($procPath -and $procPath.StartsWith($normalizedBaseDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+        }
+    } catch { }
+}
+Get-Process "XamlCompiler", "VBCSCompiler", "msbuild" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 1
 
 # Step 1: Clean build outputs
