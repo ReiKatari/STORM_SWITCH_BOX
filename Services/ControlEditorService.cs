@@ -216,103 +216,140 @@ namespace StormSwitchBox.Services
                 }
                 catch { }
 
-                byte[] nacpData = currentTargetNacp != null
-                    ? (byte[])currentTargetNacp.Clone()
-                    : (model.RawNacpBytes != null && model.RawNacpBytes.Length >= 0x4000
-                        ? (byte[])model.RawNacpBytes.Clone()
-                        : new byte[0x4000]);
+                byte[] nacpData = PatchNacpBytes(
+                    currentTargetNacp ?? (model.RawNacpBytes != null && model.RawNacpBytes.Length >= 0x4000 ? model.RawNacpBytes : null),
+                    model);
 
-                string origEng = Encoding.UTF8.GetString(nacpData, 0, 0x200).TrimEnd('\0');
-                string origRus = Encoding.UTF8.GetString(nacpData, 11 * 0x300, 0x200).TrimEnd('\0');
-                string origPub = Encoding.UTF8.GetString(nacpData, 0x200, 0x100).TrimEnd('\0');
-                if (string.IsNullOrEmpty(origPub))
+                string targetTitleId = !string.IsNullOrEmpty(model.TitleId) ? model.TitleId : "0100000000010000";
+
+                // 1.5 Сохраняем ВСЁ существующее содержимое RomFS оригинального Control NCA
+                // (включая Acd_1/ для Switch 2 Edition и редкие региональные иконки icon_*.dat)
+                if (File.Exists(targetNspPath))
                 {
-                    for (int i = 0; i < 16; i++)
+                    try
                     {
-                        string sp = Encoding.UTF8.GetString(nacpData, i * 0x300 + 0x200, 0x100).TrimEnd('\0');
-                        if (!string.IsNullOrEmpty(sp)) { origPub = sp; break; }
-                    }
-                }
+                        using var origCtrlContainer = SwitchContainerHandle.Open(targetNspPath);
+                        IFileSystem origCtrlPfs = origCtrlContainer.FileSystem;
+                        byte[]? fallbackCtrlBytes = null;
+                        bool extractedExactCtrl = false;
 
-                bool hasExistingNacp = currentTargetNacp != null || (model.RawNacpBytes != null && model.RawNacpBytes.Length >= 0x4000);
-
-                // Обновляем только измененные языковые слоты (не затирая остальные 16 слотов)
-                if (!string.IsNullOrEmpty(model.TitleNameEnglish) && (!hasExistingNacp || !string.Equals(model.TitleNameEnglish, origEng, StringComparison.Ordinal)))
-                {
-                    byte[] engBytes = Encoding.UTF8.GetBytes(model.TitleNameEnglish);
-                    if (!hasExistingNacp)
-                    {
-                        for (int i = 0; i < 16; i++)
+                        foreach (var entry in origCtrlPfs.EnumerateEntries())
                         {
-                            if (i == 11 && !string.IsNullOrEmpty(model.TitleNameRussian)) continue;
-                            Array.Clear(nacpData, i * 0x300, 0x200);
-                            Array.Copy(engBytes, 0, nacpData, i * 0x300, Math.Min(engBytes.Length, 0x1FF));
+                            if (entry.Type == DirectoryEntryType.Directory) continue;
+                            string name = entry.Name;
+                            bool isNca = name.EndsWith(".nca", StringComparison.OrdinalIgnoreCase);
+                            bool isNcz = name.EndsWith(".ncz", StringComparison.OrdinalIgnoreCase);
+                            if (!isNca && !isNcz) continue;
+
+                            try
+                            {
+                                using var ef = OpenFileSafe(origCtrlPfs, "/" + name);
+                                IStorage rawEfStorage = ef.AsStorage();
+                                using var nczEfStorage = isNcz
+                                    ? new Core.NSZ.StormNczStorage(rawEfStorage, null, null, App.Keys.CurrentKeyset)
+                                    : null;
+                                var nca = new Nca(App.Keys.CurrentKeyset, nczEfStorage ?? rawEfStorage);
+                                if (nca.Header.ContentType != NcaContentType.Control && (byte)nca.Header.ContentType != 2)
+                                    continue;
+
+                                bool exactTid = nca.Header.TitleId.ToString("X16").Equals(targetTitleId, StringComparison.OrdinalIgnoreCase);
+                                if (!exactTid && fallbackCtrlBytes != null) continue;
+
+                                IFileSystem? ctrlRomfs = null;
+                                try { ctrlRomfs = nca.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.None); } catch { }
+                                if (ctrlRomfs == null)
+                                {
+                                    try { ctrlRomfs = nca.OpenFileSystem(0, IntegrityCheckLevel.None); } catch { }
+                                }
+                                if (ctrlRomfs != null)
+                                {
+                                    using var ctrlRomfsDisp = ctrlRomfs as IDisposable;
+                                    if (exactTid)
+                                    {
+                                        ExtractVirtualFsToDisk(ctrlRomfs, "/", romfsDir, ct);
+                                        extractedExactCtrl = true;
+                                        break;
+                                    }
+                                    else if (fallbackCtrlBytes == null)
+                                    {
+                                        string tmpFallbackDir = Path.Combine(tempDir, "fallback_ctrl_romfs");
+                                        ExtractVirtualFsToDisk(ctrlRomfs, "/", tmpFallbackDir, ct);
+                                        fallbackCtrlBytes = Array.Empty<byte>();
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+
+                        if (!extractedExactCtrl)
+                        {
+                            string tmpFallbackDir = Path.Combine(tempDir, "fallback_ctrl_romfs");
+                            if (Directory.Exists(tmpFallbackDir))
+                            {
+                                foreach (string fPath in Directory.GetFiles(tmpFallbackDir, "*", SearchOption.AllDirectories))
+                                {
+                                    string rel = Path.GetRelativePath(tmpFallbackDir, fPath);
+                                    string dst = Path.Combine(romfsDir, rel);
+                                    Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+                                    File.Copy(fPath, dst, true);
+                                }
+                            }
                         }
                     }
-                    else
-                    {
-                        Array.Clear(nacpData, 0, 0x200);
-                        Array.Copy(engBytes, 0, nacpData, 0, Math.Min(engBytes.Length, 0x1FF));
-                        string brEng = Encoding.UTF8.GetString(nacpData, 1 * 0x300, 0x200).TrimEnd('\0');
-                        if (string.IsNullOrEmpty(brEng) || string.Equals(brEng, origEng, StringComparison.Ordinal))
-                        {
-                            Array.Clear(nacpData, 1 * 0x300, 0x200);
-                            Array.Copy(engBytes, 0, nacpData, 1 * 0x300, Math.Min(engBytes.Length, 0x1FF));
-                        }
-                    }
-                }
-
-                if (!string.IsNullOrEmpty(model.TitleNameRussian) && (!hasExistingNacp || !string.Equals(model.TitleNameRussian, origRus, StringComparison.Ordinal)))
-                {
-                    byte[] rusBytes = Encoding.UTF8.GetBytes(model.TitleNameRussian);
-                    Array.Clear(nacpData, 11 * 0x300, 0x200);
-                    Array.Copy(rusBytes, 0, nacpData, 11 * 0x300, Math.Min(rusBytes.Length, 0x1FF));
-                }
-
-                // Издатель обновляется независимо от изменения имени игры
-                string? pubToWrite = !string.IsNullOrEmpty(model.Publisher) ? model.Publisher : (!hasExistingNacp ? "Nintendo" : null);
-                if (!string.IsNullOrEmpty(pubToWrite) && (!hasExistingNacp || !string.Equals(pubToWrite, origPub, StringComparison.Ordinal)))
-                {
-                    byte[] pubBytes = Encoding.UTF8.GetBytes(pubToWrite);
-                    for (int i = 0; i < 16; i++)
-                    {
-                        string slotTitle = Encoding.UTF8.GetString(nacpData, i * 0x300, 0x200).TrimEnd('\0');
-                        string slotPub = Encoding.UTF8.GetString(nacpData, i * 0x300 + 0x200, 0x100).TrimEnd('\0');
-                        if (!hasExistingNacp || i == 0 || i == 11 || !string.IsNullOrEmpty(slotTitle) || !string.IsNullOrEmpty(slotPub))
-                        {
-                            Array.Clear(nacpData, i * 0x300 + 0x200, 0x100);
-                            Array.Copy(pubBytes, 0, nacpData, i * 0x300 + 0x200, Math.Min(pubBytes.Length, 0xFF));
-                        }
-                    }
+                    catch { }
                 }
 
                 File.WriteAllBytes(Path.Combine(romfsDir, "control.nacp"), nacpData);
 
                 // 2. Подготовка иконки (256x256 JPEG со сжатием без метаданных EXIF)
-                byte[]? iconBytes = model.CustomIconBytes ?? model.OriginalIconBytes;
-                if (model.HasBadges && model.CustomIconBytes == null && iconBytes != null && iconBytes.Length > 0)
-                {
-                    iconBytes = IconBadgeStudioService.RenderIconWithBadges(
-                        iconBytes, 256, model.BadgeRus, model.Badge60Fps, model.BadgeMod, model.BadgeAllDlc, model.CustomBadgeText, model.BadgePosition, outputPng: false);
-                }
-                if (iconBytes != null && iconBytes.Length > 0)
-                {
-                    iconBytes = SmartShrinkService.OptimizeSwitchIconJpeg(iconBytes);
-                    // Пишем для всех распространенных языков
-                    string[] iconNames = { 
-                        "icon_AmericanEnglish.dat", "icon_Russian.dat", "icon_BritishEnglish.dat",
-                        "icon_Japanese.dat", "icon_French.dat", "icon_German.dat", "icon_Spanish.dat",
-                        "icon_Italian.dat", "icon_Default.dat"
-                    };
+                // Не перезаписываем существующие иконки, если пользователь не менял иконку и не добавлял бейджи
+                bool wantsCustomIcon = (model.CustomIconBytes != null && model.CustomIconBytes.Length > 0) ||
+                                       !string.IsNullOrWhiteSpace(model.CustomIconPath) ||
+                                       model.HasBadges;
+                string[] existingRootIcons = Directory.Exists(romfsDir) ? Directory.GetFiles(romfsDir, "icon_*.dat") : Array.Empty<string>();
 
-                    foreach (var iname in iconNames)
+                if (wantsCustomIcon || existingRootIcons.Length == 0)
+                {
+                    byte[]? iconBytes = model.CustomIconBytes ?? model.OriginalIconBytes;
+                    if (model.HasBadges && model.CustomIconBytes == null && iconBytes != null && iconBytes.Length > 0)
                     {
-                        File.WriteAllBytes(Path.Combine(romfsDir, iname), iconBytes);
+                        iconBytes = IconBadgeStudioService.RenderIconWithBadges(
+                            iconBytes, 256, model.BadgeRus, model.Badge60Fps, model.BadgeMod, model.BadgeAllDlc, model.CustomBadgeText, model.BadgePosition, outputPng: false);
+                    }
+                    if (iconBytes != null && iconBytes.Length > 0)
+                    {
+                        iconBytes = SmartShrinkService.OptimizeSwitchIconJpeg(iconBytes);
+                        string[] iconNames = {
+                            "icon_AmericanEnglish.dat", "icon_Russian.dat", "icon_BritishEnglish.dat",
+                            "icon_Japanese.dat", "icon_French.dat", "icon_German.dat", "icon_Spanish.dat",
+                            "icon_Italian.dat", "icon_Default.dat"
+                        };
+
+                        var iconTargets = new HashSet<string>(existingRootIcons.Select(Path.GetFileName).Where(n => !string.IsNullOrEmpty(n))!, StringComparer.OrdinalIgnoreCase);
+                        foreach (var iname in iconNames)
+                            iconTargets.Add(iname);
+
+                        foreach (var iname in iconTargets)
+                        {
+                            File.WriteAllBytes(Path.Combine(romfsDir, iname), iconBytes);
+                        }
+
+                        if (wantsCustomIcon)
+                        {
+                            string acdDir = Path.Combine(romfsDir, "Acd_1");
+                            if (Directory.Exists(acdDir))
+                            {
+                                foreach (string acdIcon in Directory.GetFiles(acdDir, "icon_*.dat"))
+                                {
+                                    File.WriteAllBytes(acdIcon, iconBytes);
+                                }
+                            }
+                        }
                     }
                 }
 
                 // 3. Сборка нового Control NCA через hacpack.exe
-                string titleId = !string.IsNullOrEmpty(model.TitleId) ? model.TitleId : "0100000000010000";
+                string titleId = targetTitleId;
                 string keysFile = App.Settings.Current.KeysPath;
                 if (string.IsNullOrEmpty(keysFile) || !File.Exists(keysFile)) keysFile = _keysPath;
 
@@ -730,6 +767,103 @@ namespace StormSwitchBox.Services
             finally
             {
                 TempCleanupService.ForceDeleteDirectory(tempDir);
+            }
+        }
+
+        internal static byte[] PatchNacpBytes(byte[]? existingNacp, GameMetadataEditModel model)
+        {
+            bool hasExistingNacp = existingNacp != null && existingNacp.Length >= 0x4000;
+            byte[] nacpData = hasExistingNacp
+                ? (byte[])existingNacp!.Clone()
+                : new byte[0x4000];
+
+            string origEng = Encoding.UTF8.GetString(nacpData, 0, 0x200).TrimEnd('\0');
+            string origRus = Encoding.UTF8.GetString(nacpData, 11 * 0x300, 0x200).TrimEnd('\0');
+            string origPub = Encoding.UTF8.GetString(nacpData, 0x200, 0x100).TrimEnd('\0');
+            if (string.IsNullOrEmpty(origPub))
+            {
+                for (int i = 0; i < 16; i++)
+                {
+                    string sp = Encoding.UTF8.GetString(nacpData, i * 0x300 + 0x200, 0x100).TrimEnd('\0');
+                    if (!string.IsNullOrEmpty(sp)) { origPub = sp; break; }
+                }
+            }
+
+            if (!string.IsNullOrEmpty(model.TitleNameEnglish) && (!hasExistingNacp || !string.Equals(model.TitleNameEnglish, origEng, StringComparison.Ordinal)))
+            {
+                byte[] engBytes = Encoding.UTF8.GetBytes(model.TitleNameEnglish);
+                if (!hasExistingNacp)
+                {
+                    for (int i = 0; i < 16; i++)
+                    {
+                        if (i == 11 && !string.IsNullOrEmpty(model.TitleNameRussian)) continue;
+                        Array.Clear(nacpData, i * 0x300, 0x200);
+                        Array.Copy(engBytes, 0, nacpData, i * 0x300, Math.Min(engBytes.Length, 0x1FF));
+                    }
+                }
+                else
+                {
+                    Array.Clear(nacpData, 0, 0x200);
+                    Array.Copy(engBytes, 0, nacpData, 0, Math.Min(engBytes.Length, 0x1FF));
+                    string brEng = Encoding.UTF8.GetString(nacpData, 1 * 0x300, 0x200).TrimEnd('\0');
+                    if (string.IsNullOrEmpty(brEng) || string.Equals(brEng, origEng, StringComparison.Ordinal))
+                    {
+                        Array.Clear(nacpData, 1 * 0x300, 0x200);
+                        Array.Copy(engBytes, 0, nacpData, 1 * 0x300, Math.Min(engBytes.Length, 0x1FF));
+                    }
+                }
+            }
+
+            if (!string.IsNullOrEmpty(model.TitleNameRussian) && (!hasExistingNacp || !string.Equals(model.TitleNameRussian, origRus, StringComparison.Ordinal)))
+            {
+                byte[] rusBytes = Encoding.UTF8.GetBytes(model.TitleNameRussian);
+                Array.Clear(nacpData, 11 * 0x300, 0x200);
+                Array.Copy(rusBytes, 0, nacpData, 11 * 0x300, Math.Min(rusBytes.Length, 0x1FF));
+            }
+
+            string? pubToWrite = !string.IsNullOrEmpty(model.Publisher)
+                ? model.Publisher
+                : (!string.IsNullOrEmpty(origPub) ? origPub : (!hasExistingNacp ? "Nintendo" : null));
+
+            if (!string.IsNullOrEmpty(pubToWrite))
+            {
+                bool pubChanged = !hasExistingNacp || !string.Equals(pubToWrite, origPub, StringComparison.Ordinal);
+                byte[] pubBytes = Encoding.UTF8.GetBytes(pubToWrite);
+                for (int i = 0; i < 16; i++)
+                {
+                    string slotTitle = Encoding.UTF8.GetString(nacpData, i * 0x300, 0x200).TrimEnd('\0');
+                    string slotPub = Encoding.UTF8.GetString(nacpData, i * 0x300 + 0x200, 0x100).TrimEnd('\0');
+                    bool needsMissingPubFill = !string.IsNullOrEmpty(slotTitle) && string.IsNullOrEmpty(slotPub);
+                    bool shouldUpdatePub = needsMissingPubFill ||
+                        (pubChanged && (!hasExistingNacp || i == 0 || i == 11 || !string.IsNullOrEmpty(slotTitle) || !string.IsNullOrEmpty(slotPub)));
+                    if (shouldUpdatePub)
+                    {
+                        Array.Clear(nacpData, i * 0x300 + 0x200, 0x100);
+                        Array.Copy(pubBytes, 0, nacpData, i * 0x300 + 0x200, Math.Min(pubBytes.Length, 0xFF));
+                    }
+                }
+            }
+
+            return nacpData;
+        }
+
+        private static void ExtractVirtualFsToDisk(IFileSystem fs, string subPath, string destinationDirectory, CancellationToken ct)
+        {
+            Directory.CreateDirectory(destinationDirectory);
+            foreach (var entry in fs.EnumerateEntries(subPath, "*"))
+            {
+                ct.ThrowIfCancellationRequested();
+                string destPath = Path.Combine(destinationDirectory, entry.Name);
+                if (entry.Type == DirectoryEntryType.Directory)
+                {
+                    ExtractVirtualFsToDisk(fs, entry.FullPath, destPath, ct);
+                }
+                else
+                {
+                    using var f = OpenFileSafe(fs, entry.FullPath);
+                    using var fsOut = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                    f.AsStream().CopyTo(fsOut);
+                }
             }
         }
     }

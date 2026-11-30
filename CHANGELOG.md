@@ -1,3 +1,49 @@
+## **8.2.14** (30.11.2026)
+
+> 💡 **Релиз 8.2.14** - *Защита от смешивания обновлений разных игр по TitleID, сохранение Switch 2 Control RomFS и точный подсчёт тегов дополнений*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.14)
+
+- 🌟 **[Строгая проверка Base TitleID для обновлений и целостности HardPatch (`MultiContentService.cs`, `HardPatchEngine.cs`, `RuTrackerModDownloaderDialog.xaml.cs`)]**:
+  - В конвейерах `MultiContentService` (до и после декомпрессии) и `HardPatchEngine` полностью исключена подмена обновления игры патчем от другой базовой игры или самостоятельного дополнения (например, обновление `Torna` `0100C9F009F7A800` при сборке `Xenoblade Chronicles 2` `0100E95004038000`): несовместимые обновления отсеиваются по 16-символьному Base TitleID с понятным предупреждением `TitleID Guard`.
+  - В `ExtractControlNcaIfMissing` и пост-проверке пересобранного `tempHardPatchedNsp` (`ValidateHardPatchedNspIntegrity`) добавлена строгая проверка совпадения TitleID у Program / Control / Meta NCA (плюс увеличен порог минимального размера до `0.70` при отключённой обрезке языков), что гарантирует автоматический откат при малейшем повреждении образа.
+  - При перетаскивании или добавлении локальных файлов с ПК в `RuTrackerModDownloaderDialog` файлы обновления или DLC с чужим Base TitleID добавляются без галочки, не снимают отметку с родного обновления слота и показывают предупреждение пользователю.
+- 🌟 **[Исправление `ControlEditorService` и отказ от лишней пересборки NACP (`ControlEditorService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`)]**:
+  - `task.CustomMetadata` теперь передаётся только когда пользователь действительно менял название, издателя, иконку, бейджи или звук в «Студии NACP» (`slot.HasCustomMetadata == true`), что сохраняет оригинальный Nintendo Control NCA байт-в-байт и возвращает быстрый `FastPassthrough` без повторного сжатия для нетронутых Block NSZ DLC.
+  - При ручном редактировании через `ControlEditorService` перед пересборкой через `hacpack` извлекается полное содержимое RomFS оригинального Control NCA (включая каталог `Acd_1/` для Switch 2 Edition и все региональные `icon_*.dat`), заполняется издатель `Publisher` для всех непустых языковых слотов NACP без пустых значений, и убран повторный вызов `ControlEditor` после `HardPatchEngine`.
+- 🌟 **[Точный подсчёт тегов дополнений `+ND` (`RuTrackerModService.cs`, `MultiContentService.cs`)]**:
+  - В `IsStandaloneBonusFile` и `FormatOutputFileName` файлы с AddOnContent TitleID Switch (`01...`/`04...`, не заканчивающиеся на `000`/`800`) больше не отбрасываются как автономные бонусные приложения из-за слова `Bonus` в названии DLC (например, `Early Purchase Bonus`), корректно формируя тег `(1G+1U+1D)` и выше.
+- 🌟 **[Распознавание FTP-дампов Nintendo Switch 2 (`Switch2DumpCompilerService.cs`)]**:
+  - Корневая папка дампа с каноническими тегами в названии (`[RUS]`, `(1G+1U)` и т.д.) и структурой `base/` + `updates/<версия>/` теперь всегда распознаётся как одна игра, даже если рядом лежат `.nsp`/`.nsz`; папка версии обновления (например, `updates\327680`) больше не превращается в отдельную задачу с названием `327680`.
+  - При перетаскивании любой вложенной папки или файла из дампа (`exefs`, `romfs`, `main.npdm`, `.nrr`) программа автоматически поднимается к корню дампа, а название игры очищается от тегов (`Mario Tennis Fever`).
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Services/MultiContentService.cs]**: `NormalizeSwitchBaseTid`, `SelectMatchingPatchForBase`, строгая фильтрация обновлений по Base TitleID на этапах pre-decomp и post-decomp, `ValidateHardPatchedNspIntegrity` для проверки Program/Control/Meta NCA, устранение дублирования `ControlEditor`, учёт AddOnContent TitleID в `FormatOutputFileName`.
+- 🔹 **[Services/HardPatchEngine.cs]**: Проверка совместимости `explicitUpdateFile` и авто-подбираемых обновлений с `detectedBaseTid`, передача `expectedBaseTid` в `ExtractControlNcaIfMissing`.
+- 🔹 **[Services/ControlEditorService.cs]**: Извлечение полного Control NCA RomFS (`ExtractVirtualFsToDisk` с сохранением `Acd_1/` и всех региональных иконок), `PatchNacpBytes` с обязательным заполнением `Publisher` на каждом непустом языковом слоте, сохранение оригинальных иконок без перезаписи при отсутствии кастомной иконки/бейджей.
+- 🔹 **[Services/RuTrackerModService.cs, Views/Dialogs/RuTrackerModDownloaderDialog.xaml.cs, Services/LocalizationService.UiTree.cs]**: Фиксация AddOnContent TitleID в `IsStandaloneBonusFile`, проверка несовместимого TitleID в `AddLocalPcPathsAsync` с уведомлением на 10 языках, условие `slot.HasCustomMetadata ? slot.ToMetadataEditModel() : null`.
+- 🔹 **[Services/Switch2DumpCompilerService.cs]**: Структурная проверка `base/exefs/main.npdm` + `base/romfs` выполняется до проверок по имени и соседним контейнерам, папки версий внутри `updates`/`update`/`patch` исключены из самостоятельных корней, подъём к корню дампа до 6 уровней для файлов и любых папок, очистка `CleanGameTitle` от тегов `[...]`/`(...)` и версии, имя из TitleDB для безымянных дампов.
+- 🔹 **[Релиз 8.2.14]**: Обновлены версии Windows (`8.2.14`) и Android (`versionCode = 8214`, `versionName = "8.2.14"`).
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Added strict 16-hex Switch Base TitleID matching across `MultiContentService`, `HardPatchEngine`, `ExtractControlNcaIfMissing`, and `RuTrackerModDownloaderDialog` local file drop (`AddLocalPcPathsAsync`) so mismatched updates (e.g. Torna `0100C9F009F7A800` dropped into Xenoblade Chronicles 2 `0100E95004038000`) are rejected/unchecked with a clear warning instead of producing corrupted half-size builds, plus NCA TitleID & size integrity validation (`ValidateHardPatchedNspIntegrity`).
+- 🔸 Gated `ControlEditorService` invocation behind `slot.HasCustomMetadata` (restoring zero-recompression Block NSZ passthrough and keeping stock Switch/Switch 2 Control NCAs untouched by default), fixed `ControlEditorService` to preserve full Control RomFS (`Acd_1/` and regional `icon_*.dat`) and fill empty `Publisher` slots (`PatchNacpBytes`), prevented double `ControlEditor` execution, and fixed `IsStandaloneBonusFile` + `FormatOutputFileName` so DLCs containing "Bonus" in their name are accurately counted as `+ND` (`8.2.14`, `versionCode = 8214`).
+- 🔸 Fixed Nintendo Switch 2 FTP dump detection: dump roots with canonical tags such as `[RUS]` are recognized structurally (`base/exefs/main.npdm` + `base/romfs`), update version folders (`updates\327680`) are no longer added as standalone games, any subfolder or file dropped from inside a dump redirects to its root, and game names are cleaned from `[...]`/`(...)` tags.
+
+</details>
+
+---
+
 ## **8.2.13** (29.11.2026)
 
 > 💡 **Релиз 8.2.13** - *Переключение удаления исходных файлов у уже запущенных задач и надёжное сохранение торрентов для раздачи*

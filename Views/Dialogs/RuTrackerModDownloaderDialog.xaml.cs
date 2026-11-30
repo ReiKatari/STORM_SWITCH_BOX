@@ -3565,6 +3565,35 @@ namespace StormSwitchBox.Views.Dialogs
             int addedOrUpdatedCount = 0;
             int deselectedOldUpdatesCount = 0;
             var touchedSlots = new HashSet<int>();
+            var mismatchedEntries = new List<(string Name, string EntryTid, string SlotTid)>();
+
+            string ResolveSlotBaseTitleId(int slotNumber)
+            {
+                var slotObj = _gameSlots.FirstOrDefault(s => s.SlotNumber == slotNumber);
+                string tidFromSlot = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(slotObj?.TitleId);
+                if (tidFromSlot.Length == 16 && (tidFromSlot.StartsWith("01", StringComparison.OrdinalIgnoreCase) || tidFromSlot.StartsWith("04", StringComparison.OrdinalIgnoreCase)))
+                    return tidFromSlot;
+
+                var slotItems = _torrentFiles.Where(f => f.TargetGameSlot == slotNumber || (_gameSlots.Count == 1 && f.TargetGameSlot <= 1)).ToList();
+                foreach (var sf in slotItems.Where(x => x.CategoryBadge == "ИГРА"))
+                {
+                    string raw = !string.IsNullOrWhiteSpace(sf.DetectedTitleId) ? sf.DetectedTitleId : RuTrackerModService.ExtractRawTitleId(sf.RelativePath);
+                    string norm = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(raw);
+                    if (norm.Length == 16 && (norm.StartsWith("01", StringComparison.OrdinalIgnoreCase) || norm.StartsWith("04", StringComparison.OrdinalIgnoreCase)))
+                        return norm;
+                }
+                foreach (var sf in slotItems.Where(x => x.IsSelected))
+                {
+                    string raw = !string.IsNullOrWhiteSpace(sf.DetectedTitleId) ? sf.DetectedTitleId : RuTrackerModService.ExtractRawTitleId(sf.RelativePath);
+                    string norm = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(raw);
+                    if (norm.Length == 16 && (norm.StartsWith("01", StringComparison.OrdinalIgnoreCase) || norm.StartsWith("04", StringComparison.OrdinalIgnoreCase)))
+                        return norm;
+                }
+                return string.Empty;
+            }
+
+            static bool IsSwitchBaseTidHex(string tid) =>
+                tid.Length == 16 && (tid.StartsWith("01", StringComparison.OrdinalIgnoreCase) || tid.StartsWith("04", StringComparison.OrdinalIgnoreCase));
 
             _suppressGroupRebuild = true;
             try
@@ -3596,15 +3625,28 @@ namespace StormSwitchBox.Views.Dialogs
                     }
                     else
                     {
-                        string normEntryTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(entry.DetectedTitleId);
+                        string normAutoTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(entry.DetectedTitleId);
                         RuTrackerGameSlotItem? matchedSlot = null;
-                        if (normEntryTid.Length == 16)
+                        if (normAutoTid.Length == 16)
                         {
                             matchedSlot = _gameSlots.FirstOrDefault(s =>
-                                string.Equals(RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(s.TitleId), normEntryTid, StringComparison.OrdinalIgnoreCase));
+                                string.Equals(RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(s.TitleId), normAutoTid, StringComparison.OrdinalIgnoreCase));
                         }
                         matchedSlot ??= _gameSlots.FirstOrDefault(s => s.IsEnabled) ?? _gameSlots.FirstOrDefault();
                         targetSlot = matchedSlot != null ? matchedSlot.SlotNumber : 1;
+                    }
+
+                    string normEntryTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(entry.DetectedTitleId);
+                    string slotBaseTid = ResolveSlotBaseTitleId(targetSlot);
+                    bool isTidMismatch = entry.CategoryBadge is "ОБНОВЛЕНИЕ" or "ОБНОВЛЕНИЕ (РУС)" or "DLC"
+                                         && IsSwitchBaseTidHex(normEntryTid)
+                                         && IsSwitchBaseTidHex(slotBaseTid)
+                                         && !string.Equals(normEntryTid, slotBaseTid, StringComparison.OrdinalIgnoreCase);
+
+                    if (isTidMismatch)
+                    {
+                        mismatchedEntries.Add((Path.GetFileName(entry.FullPath), normEntryTid, slotBaseTid));
+                        App.Logger?.Log($"[RuTracker Local] TitleID mismatch: '{entry.DisplayPath}' ({normEntryTid}) != слот #{targetSlot} ({slotBaseTid}). Файл добавлен без отметки.", LogLevel.Warning);
                     }
 
                     var existingLocal = _torrentFiles.FirstOrDefault(f =>
@@ -3614,7 +3656,7 @@ namespace StormSwitchBox.Views.Dialogs
                     if (existingLocal != null)
                     {
                         existingLocal.TargetGameSlot = targetSlot;
-                        existingLocal.IsSelected = true;
+                        existingLocal.IsSelected = !isTidMismatch;
                         existingLocal.CategoryBadge = entry.CategoryBadge;
                         existingLocal.DetectedTitleId = entry.DetectedTitleId;
                         existingLocal.DisplayPath = entry.DisplayPath;
@@ -3624,7 +3666,7 @@ namespace StormSwitchBox.Views.Dialogs
                     {
                         var newLocalItem = new TorrentFileSelectionItem
                         {
-                            IsSelected = true,
+                            IsSelected = !isTidMismatch,
                             TargetGameSlot = targetSlot,
                             RelativePath = entry.DisplayPath,
                             DisplayPath = entry.DisplayPath,
@@ -3641,11 +3683,12 @@ namespace StormSwitchBox.Views.Dialogs
                     }
 
                     addedOrUpdatedCount++;
-                    touchedSlots.Add(targetSlot);
+                    if (!isTidMismatch)
+                        touchedSlots.Add(targetSlot);
 
-                    // Если пользователь вручную добавил обновление (ОБНОВЛЕНИЕ / ОБНОВЛЕНИЕ (РУС)) с ПК,
-                    // автоматически снимаем галочку со старых торрент-обновлений в этом же слоте
-                    if (entry.CategoryBadge is "ОБНОВЛЕНИЕ" or "ОБНОВЛЕНИЕ (РУС)")
+                    // Если пользователь вручную добавил совместимое обновление (ОБНОВЛЕНИЕ / ОБНОВЛЕНИЕ (РУС)) с ПК,
+                    // автоматически снимаем галочку со старых торрент-обновлений той же игры в этом же слоте
+                    if (!isTidMismatch && entry.CategoryBadge is "ОБНОВЛЕНИЕ" or "ОБНОВЛЕНИЕ (РУС)")
                     {
                         int localVer = ExtractInternalPatchVersionFromText(entry.DisplayPath, entry.HeaderVersion);
                         foreach (var oldTorrentUpd in _torrentFiles)
@@ -3656,6 +3699,16 @@ namespace StormSwitchBox.Views.Dialogs
                                 continue;
                             if (oldTorrentUpd.CategoryBadge is not ("ОБНОВЛЕНИЕ" or "ОБНОВЛЕНИЕ (РУС)"))
                                 continue;
+
+                            string oldRawTid = !string.IsNullOrWhiteSpace(oldTorrentUpd.DetectedTitleId)
+                                ? oldTorrentUpd.DetectedTitleId
+                                : RuTrackerModService.ExtractRawTitleId(oldTorrentUpd.RelativePath);
+                            string oldBaseTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(oldRawTid);
+                            if (normEntryTid.Length == 16 && oldBaseTid.Length == 16 &&
+                                !string.Equals(oldBaseTid, normEntryTid, StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
 
                             int oldVer = ExtractInternalPatchVersionFromText(oldTorrentUpd.RelativePath);
                             if ((localVer > 0 && (oldVer == 0 || localVer > oldVer)) || localVer == 0)
@@ -3681,6 +3734,21 @@ namespace StormSwitchBox.Views.Dialogs
             EnrichGameSlotsFromFilesAndTitleDb();
             UpdateGameSlotsSummary();
             RebuildFileAndLinkGroups();
+
+            if (mismatchedEntries.Count > 0)
+            {
+                var firstMm = mismatchedEntries[0];
+                string statusWarnPrefix = App.Localization.TranslateText("Несовместимый TitleID: файл принадлежит другой игре и добавлен без галочки");
+                StatusText.Text = $"⚠ {statusWarnPrefix}: {firstMm.Name} ({firstMm.EntryTid} != {firstMm.SlotTid})";
+
+                string warnTitle = App.Localization.TranslateText("Предупреждение: несовместимый TitleID");
+                string warnIntro = App.Localization.TranslateText("Следующие файлы принадлежат другой базовой игре и не могут быть вшиты в выбранный слот (добавлены без галочки, чтобы не повредить сборку):");
+                string warnHint = App.Localization.TranslateText("Для отдельной игры или самостоятельного дополнения (например, Torna) создайте отдельный слот кнопкой «+ Игра».");
+                string linesText = string.Join("\n", mismatchedEntries.Select(m => $"- {m.Name} ({m.EntryTid} != {m.SlotTid})"));
+                string warnBody = $"{warnIntro}\n\n{linesText}\n\n{warnHint}";
+                MessageBoxW(App.MainWindowHandle, warnBody, warnTitle, 0x00000030);
+                return;
+            }
 
             string slotSummary = touchedSlots.Count == 1
                 ? $"ИГРА #{touchedSlots.First()}"
@@ -4627,7 +4695,7 @@ namespace StormSwitchBox.Views.Dialogs
                 string slotFinalOutputDir = ResolveRuTrackerFinalOutputFolder(chosenFormat, slot.TitleId, DownloadFolderBox.Text);
                 dirsToCreate.Add(slotFinalOutputDir);
 
-                var slotMetadataModel = slot.ToMetadataEditModel();
+                var slotMetadataModel = slot.HasCustomMetadata ? slot.ToMetadataEditModel() : null;
                 var payload = new RuTrackerTaskPayload
                 {
                     Topic = currentTopic,
@@ -4684,6 +4752,7 @@ namespace StormSwitchBox.Views.Dialogs
                         task.GameIcon = slot.SlotIconBitmap;
                     if (slotIconBytes != null && slotIconBytes.Length > 64)
                     {
+                        task.IconBytes = slotIconBytes;
                         HistoryService.SaveTaskIconToCache(task, slotIconBytes);
                     }
                     else if (task.GameIcon == null)
@@ -4710,6 +4779,7 @@ namespace StormSwitchBox.Views.Dialogs
                         TitleId = effectiveTid,
                         GroupId = !string.IsNullOrWhiteSpace(effectiveTid) ? TasksViewModel.GetTitleGroupPrefix(effectiveTid) : string.Empty,
                         GameIcon = slot.SlotIconBitmap,
+                        IconBytes = (slotIconBytes != null && slotIconBytes.Length > 64) ? slotIconBytes : null,
                         CustomMetadata = slotMetadataModel,
                         Operation = "Multi",
                         SourceFormat = "MULTI",
@@ -4734,6 +4804,7 @@ namespace StormSwitchBox.Views.Dialogs
                     };
                     if (slotIconBytes != null && slotIconBytes.Length > 64)
                     {
+                        task.IconBytes = slotIconBytes;
                         HistoryService.SaveTaskIconToCache(task, slotIconBytes);
                     }
                     else if (task.GameIcon == null)
@@ -7545,6 +7616,9 @@ namespace StormSwitchBox.Views.Dialogs
         {
             RuTrackerSeedingService.Instance.ResumeAll();
         }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
 
     }
 }

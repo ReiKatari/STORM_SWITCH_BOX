@@ -1,21 +1,26 @@
 ## Русский
 
-> 💡 **Релиз 8.2.13** - *Переключение удаления исходных файлов у уже запущенных задач и надёжное сохранение торрентов для раздачи*
+> 💡 **Релиз 8.2.14** - *Защита от смешивания обновлений разных игр, сохранение оригинального Control NCA, точный тег DLC и распознавание FTP-дампов Nintendo Switch 2*
 
 ---
 
 ### 🚀 Ключевые изменения и улучшения
-- 🌟 **[Управление удалением исходников в уже запущенных задачах (`RuTrackerModDownloaderDialog.xaml(.cs)`, `RuTrackerDownloadQueueService.cs`, `TasksPage.xaml(.cs)`)]**: Теперь вы можете вручную отменить удаление или включить очистку исходных файлов у уже скачивающихся, поставленных в очередь или собираемых задач - отдельной кнопкой прямо в строке очереди RuTracker, через контекстное меню (для одной или всех активных закачек), а также в панели «Параметры задачи» и контекстном меню основной таблицы задач.
-- 🌟 **[Сохранение файлов и автоматический выход на раздачу (`RuTrackerDownloadQueueService.cs`, `ProcessingTask.cs`)]**: Изменение флага мгновенно синхронизируется между очередью, карточкой задачи и всеми слотами многоигровой раздачи; в многосоставных сборках структура торрента в общей папке больше не перемещается деструктивно до завершения всех частей, поэтому при снятии галочки во время работы раздача гарантированно остаётся на диске и переходит в сидинг.
+- 🌟 **[Защита от чужих обновлений (`MultiContentService.cs`, `HardPatchEngine.cs`, `RuTrackerModDownloaderDialog.xaml.cs`)]**: Обновление другой игры или самостоятельного дополнения (например, Torna `0100C9F009F7A800` в слоте Xenoblade Chronicles 2 `0100E95004038000`) больше никогда не вшивается в чужую базу. Такие файлы отсеиваются по Base TitleID с предупреждением `TitleID Guard`, а при добавлении с ПК попадают в список без галочки и с окном-подсказкой. Это устраняет «обрезанные» вдвое и нерабочие сборки.
+- 🌟 **[Проверка целостности HardPatch]**: Пересобранный файл проверяется на наличие Program, Control и Meta NCA с правильным TitleID и на минимальный размер. При любом отклонении выполняется автоматический откат к безопасному сшиванию.
+- 🌟 **[Оригинальный Control NCA и «Студия NACP» (`ControlEditorService.cs`)]**: Если название, издатель, иконка или бейджи не менялись, Control NCA остаётся байт-в-байт оригинальным (полные названия, все языки, данные Switch 2 Edition `Acd_1/`), а нетронутые Block NSZ DLC переносятся без повторного сжатия. При ручном редактировании сохраняется вся RomFS Control (`Acd_1/`, редкие региональные иконки), у всех заполненных языков указывается издатель, повторный запуск редактора исключён.
+- 🌟 **[Точный тег дополнений `+ND`]**: DLC со словом `Bonus` в названии (например, `Early Purchase Bonus Exploration Support Pack`) снова учитываются, итоговое имя получает правильный тег `(1G+1U+1D)`.
+- 🌟 **[FTP-дампы Nintendo Switch 2 (`Switch2DumpCompilerService.cs`)]**: Папка дампа со структурой `base/` + `updates/<версия>/` и тегами `[RUS]`, `(1G+1U)` в названии распознаётся как одна игра. Папка версии обновления (например, `updates\327680`) больше не превращается в отдельную задачу, вложенные папки и файлы из дампа автоматически перенаправляются к его корню, а название очищается от тегов.
 
 <details>
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[Очередь RuTracker]**: Кнопка быстрого переключения режима сохранения/удаления для каждой строки в `ActiveDownloadsItemsControl`, контекстное меню (для одной задачи и для всех активных закачек сразу), мгновенное сохранение настройки `RuTrackerDeleteSourceOnSuccess` при клике по чекбоксу.
-- 🔹 **[Основная таблица задач (`TasksPage`) и `TasksViewModel`]**: Переключатель «Удалять исходные файлы после успешной проверки контейнера» в блоке «Параметры задачи» и контекстном меню строки, двусторонняя синхронизация с активной очередью RuTracker и защита старых снапшотов через `HasCustomDeleteSourceSetting`.
-- 🔹 **[Надёжность конвейера сборки]**: Сохранение структуры торрента в `SharedReleaseDir` во время многоигровых сборок (`preserveForSeeding = hasTorrentSource`), регистрация сидинга при отключённом удалении в `ExecuteRuTrackerPipelineAsync` и локализация новых элементов на 10 языков.
-- 🔹 **[Релиз 8.2.13]**: Обновлены версии Windows (`8.2.13`) и Android (`versionCode = 8213`, `versionName = "8.2.13"`), без Legacy APK.
+- 🔹 **[MultiContentService]**: `SelectMatchingPatchForBase` и `NormalizeSwitchBaseTid` до и после декомпрессии, `ValidateHardPatchedNspIntegrity`, порог размера `0.70` без обрезки языков, единичный вызов `ControlEditor`, учёт AddOnContent TitleID в `FormatOutputFileName`.
+- 🔹 **[HardPatchEngine]**: Проверка совместимости явного и авто-подобранного обновления с базой, Control NCA принимается только с ожидаемым Base TitleID.
+- 🔹 **[ControlEditorService]**: Полное извлечение RomFS Control NCA перед пересборкой, `PatchNacpBytes` с заполнением издателя, сохранение оригинальных иконок без кастомизации.
+- 🔹 **[Окно RuTracker]**: `CustomMetadata` передаётся только при реальных правках в «Студии NACP», проверка TitleID при добавлении файлов с ПК, переводы новых сообщений на 10 языков.
+- 🔹 **[Switch 2]**: Структурная проверка корня дампа до проверок по имени, исключение папок версий внутри `updates`, подъём к корню до 6 уровней, очистка `CleanGameTitle`.
+- 🔹 **[Релиз 8.2.14]**: Windows `8.2.14`, Android `versionCode = 8214`, `versionName = "8.2.14"`, без Legacy APK.
 
 </details>
 
@@ -23,62 +28,63 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-- 🔸 Added live per-task and bulk toggling of source deletion (`DeleteSourceAfterVerify`) on already-running and queued downloads via a new queue row button, queue context menu, and `TasksPage` task details/context menu, keeping all slots in sync and preserving torrent files for `RuTrackerSeedingService` (`8.2.13`, `versionCode = 8213`).
+- 🔸 Strict Base TitleID matching prevents an update of another game or standalone expansion (e.g. Torna in the Xenoblade Chronicles 2 slot) from being merged into the wrong base, plus HardPatch integrity validation with automatic rollback.
+- 🔸 The original Control NCA is kept untouched unless metadata was actually edited; manual edits now preserve the full Control RomFS (`Acd_1/`, regional icons) and fill publishers for all populated languages; DLCs named with `Bonus` are counted as `+ND`; Nintendo Switch 2 FTP dumps with `[RUS]` tags and `updates/<version>` folders are recognized as a single game (`8.2.14`, `versionCode = 8214`).
 
 </details>
 
 ## English
 
-- Added live manual toggling of source file deletion for already-running and queued tasks directly from the RuTracker queue row actions/context menu and the main `TasksPage` parameters/context menu, with real-time synchronization across multi-slot batches.
-- Preserved torrent directory structure throughout multi-game builds and fallback pipelines so disabling source deletion mid-flight always keeps files on disk and automatically continues seeding (`8.2.13`, `versionCode = 8213`).
+- Strict Base TitleID matching: updates of another game or standalone expansion (e.g. Torna in the Xenoblade Chronicles 2 slot) are never merged into the wrong base; files added from PC with a foreign TitleID are added unchecked with a warning. HardPatch output is validated (Program/Control/Meta NCA TitleID and size) with automatic rollback.
+- The original Control NCA stays byte-identical unless metadata was edited (full titles, all languages, Switch 2 Edition `Acd_1/`), untouched Block NSZ DLCs pass through without recompression, DLCs with `Bonus` in the name are counted as `+ND`, and Nintendo Switch 2 FTP dumps (`base/` + `updates/<version>/`) with `[RUS]` tags are recognized as a single game (`8.2.14`, `versionCode = 8214`).
 
 ## Deutsch
 
-- Manuelles Umschalten der Quellloschung jetzt auch bei bereits laufenden und eingereihten Aufgaben direkt in der RuTracker-Warteschlange und in den Aufgabenparametern (`TasksPage`) verfugbar, inklusive Echtzeit-Synchronisation uber alle Slots einer Sammlung.
-- Torrent-Dateien bleiben bei Multi-Game-Builds durchgehend unberuhrt, sodass ein Deaktivieren der Loschung wahrend der Ausfuhrung das Seeding zuverlassig fortsetzt (`8.2.13`, `versionCode = 8213`).
+- Strikter Abgleich der Basis-TitleID: Updates eines anderen Spiels oder einer eigenstandigen Erweiterung (z. B. Torna im Slot von Xenoblade Chronicles 2) werden nie mehr in die falsche Basis integriert; vom PC hinzugefugte fremde Dateien werden deaktiviert mit Warnung hinzugefugt. Das HardPatch-Ergebnis wird gepruft (TitleID und Grosse von Program/Control/Meta NCA) und bei Fehlern automatisch zuruckgesetzt.
+- Der originale Control NCA bleibt unverandert, solange keine Metadaten bearbeitet wurden (inkl. Switch 2 Edition `Acd_1/`), unveranderte Block-NSZ-DLCs werden ohne Neukomprimierung ubernommen, DLCs mit `Bonus` im Namen zahlen als `+ND`, und Nintendo Switch 2 FTP-Dumps mit `[RUS]`-Tags werden als ein Spiel erkannt (`8.2.14`, `versionCode = 8214`).
 
 ## Español
 
-- Ahora es posible activar o desactivar manualmente la eliminacion de archivos fuente en tareas ya iniciadas o en cola desde los botones/menu contextual de RuTracker y desde los parametros de `TasksPage`, sincronizando todos los slots al instante.
-- La estructura del torrent se conserva intacta durante compilaciones multijuego para garantizar el seeding automatico si se desactiva la eliminacion en curso (`8.2.13`, `versionCode = 8213`).
+- Comprobacion estricta del TitleID base: las actualizaciones de otro juego o expansion autonoma (por ejemplo, Torna en la ranura de Xenoblade Chronicles 2) ya no se integran en la base equivocada; los archivos ajenos anadidos desde el PC quedan sin marcar con aviso. El resultado de HardPatch se valida (TitleID y tamano de Program/Control/Meta NCA) con reversion automatica.
+- El Control NCA original se conserva intacto si no se editaron los metadatos (incluido `Acd_1/` de Switch 2 Edition), los DLC Block NSZ sin cambios se copian sin recomprimir, los DLC con `Bonus` en el nombre cuentan como `+ND` y los volcados FTP de Nintendo Switch 2 con etiquetas `[RUS]` se reconocen como un solo juego (`8.2.14`, `versionCode = 8214`).
 
 ## Français
 
-- Ajout du basculement manuel de la suppression des sources sur les taches deja lancees ou en file d'attente depuis la file RuTracker et les parametres `TasksPage`, avec synchronisation en temps reel sur tous les slots d'un torrent.
-- Preservation complete de la structure du torrent pendant les assemblages multi-jeux afin de garantir la mise en partage si la suppression est desactivee en cours de route (`8.2.13`, `versionCode = 8213`).
+- Verification stricte du TitleID de base : les mises a jour d'un autre jeu ou d'une extension autonome (par exemple Torna dans l'emplacement de Xenoblade Chronicles 2) ne sont plus integrees a la mauvaise base ; les fichiers etrangers ajoutes depuis le PC sont ajoutes decoches avec un avertissement. Le resultat HardPatch est verifie (TitleID et taille des NCA Program/Control/Meta) avec retour automatique.
+- Le Control NCA d'origine reste intact sans modification des metadonnees (y compris `Acd_1/` de Switch 2 Edition), les DLC Block NSZ inchanges sont copies sans recompression, les DLC contenant `Bonus` comptent comme `+ND`, et les dumps FTP Nintendo Switch 2 avec les etiquettes `[RUS]` sont reconnus comme un seul jeu (`8.2.14`, `versionCode = 8214`).
 
 ## Bahasa Indonesia
 
-- Menambahkan tombol dan menu konteks untuk mengubah opsi penghapusan file sumber secara manual pada tugas yang sudah berjalan atau mengantre, dengan sinkronisasi real-time antar slot di antrean RuTracker dan `TasksPage`.
-- Struktur file torrent selalu dipertahankan selama proses build multi-game agar proses seeding tetap berjalan otomatis ketika penghapusan dimatikan saat tugas berlangsung (`8.2.13`, `versionCode = 8213`).
+- Pencocokan Base TitleID yang ketat: pembaruan dari game lain atau ekspansi mandiri (misalnya Torna di slot Xenoblade Chronicles 2) tidak lagi digabungkan ke base yang salah; file asing yang ditambahkan dari PC masuk tanpa centang dengan peringatan. Hasil HardPatch divalidasi (TitleID dan ukuran NCA Program/Control/Meta) dengan pemulihan otomatis.
+- Control NCA asli tetap utuh jika metadata tidak diubah (termasuk `Acd_1/` Switch 2 Edition), DLC Block NSZ yang tidak diubah disalin tanpa kompresi ulang, DLC dengan kata `Bonus` dihitung sebagai `+ND`, dan dump FTP Nintendo Switch 2 dengan tag `[RUS]` dikenali sebagai satu game (`8.2.14`, `versionCode = 8214`).
 
 ## Italiano
 
-- Aggiunta la possibilita di modificare manualmente l'eliminazione dei file sorgente anche su attivita gia avviate o in coda dalla tabella RuTracker e dai parametri di `TasksPage`, sincronizzando tutti gli slot in tempo reale.
-- I file torrent vengono preservati nella cartella condivisa durante le compilazioni multi-gioco per continuare il seeding automaticamente se si disattiva l'eliminazione in corso (`8.2.13`, `versionCode = 8213`).
+- Verifica rigorosa del TitleID base: gli aggiornamenti di un altro gioco o di un'espansione autonoma (ad esempio Torna nello slot di Xenoblade Chronicles 2) non vengono piu integrati nella base sbagliata; i file estranei aggiunti dal PC vengono aggiunti deselezionati con un avviso. Il risultato HardPatch viene verificato (TitleID e dimensione degli NCA Program/Control/Meta) con ripristino automatico.
+- Il Control NCA originale resta invariato se i metadati non sono stati modificati (incluso `Acd_1/` di Switch 2 Edition), i DLC Block NSZ non modificati vengono copiati senza ricompressione, i DLC con `Bonus` nel nome contano come `+ND` e i dump FTP di Nintendo Switch 2 con tag `[RUS]` vengono riconosciuti come un unico gioco (`8.2.14`, `versionCode = 8214`).
 
 ## 日本語
 
-- 実行中または待機中のタスクに対して、RuTracker キュー行のボタン・コンテキストメニューおよび `TasksPage` のタスク設定から元ファイル削除の有無を手動で切り替えられるようになりました（マルチゲームの各スロットも即時同期）。
-- マルチゲームビルド中もトレント構成を破壊せず保持するため、処理途中で削除をオフにしても自動でシードが継続されます (`8.2.13`, `versionCode = 8213`)。
+- ベース TitleID の厳密な照合: 別のゲームや単独拡張版のアップデート（例: Xenoblade Chronicles 2 のスロットに入れた Torna）が誤ったベースに統合されることはなくなりました。PC から追加した別タイトルのファイルはチェックなしで追加され、警告が表示されます。HardPatch の結果は Program/Control/Meta NCA の TitleID とサイズで検証され、問題があれば自動的に元に戻されます。
+- メタデータを編集しない限り元の Control NCA はそのまま保持され（Switch 2 Edition の `Acd_1/` を含む）、未変更の Block NSZ DLC は再圧縮なしでコピーされます。名前に `Bonus` を含む DLC も `+ND` として数えられ、`[RUS]` タグ付きの Nintendo Switch 2 FTP ダンプは 1 つのゲームとして認識されます (`8.2.14`, `versionCode = 8214`)。
 
 ## Português
 
-- Adicionado suporte para alternar manualmente a exclusao dos arquivos de origem em tarefas ja iniciadas ou na fila, tanto pela tabela do RuTracker quanto pelos parametros de `TasksPage`, com sincronizacao em tempo real entre todos os slots.
-- A estrutura do torrent e preservada durante compilacoes multi-jogo para garantir a continuidade automatica do seed ao desativar a exclusao em andamento (`8.2.13`, `versionCode = 8213`).
+- Verificacao rigorosa do TitleID base: atualizacoes de outro jogo ou expansao autonoma (por exemplo, Torna no slot de Xenoblade Chronicles 2) nao sao mais mescladas na base errada; arquivos estranhos adicionados do PC entram desmarcados com aviso. O resultado do HardPatch e validado (TitleID e tamanho dos NCA Program/Control/Meta) com reversao automatica.
+- O Control NCA original permanece intacto se os metadados nao forem editados (incluindo `Acd_1/` da Switch 2 Edition), DLCs Block NSZ inalterados sao copiados sem recompressao, DLCs com `Bonus` no nome contam como `+ND` e dumps FTP do Nintendo Switch 2 com tags `[RUS]` sao reconhecidos como um unico jogo (`8.2.14`, `versionCode = 8214`).
 
 ## 简体中文
 
-- 新增对已启动或排队中任务的“校验后删除源文件”实时手动切换功能：可直接在 RuTracker 下载队列行按钮/右键菜单或主任务列表参数面板与右键菜单中开关，并自动同步同种子的全部游戏槽位。
-- 多游戏合集构建期间完整保留 `SharedReleaseDir` 中的种子文件结构，即使在下载或构建中途取消删除，也会自动保留文件并继续做种 (`8.2.13`, `versionCode = 8213`)。
+- 严格匹配基础 TitleID：其他游戏或独立扩展内容的更新（例如放入 Xenoblade Chronicles 2 槽位的 Torna）不会再被合并到错误的基础游戏中；从电脑添加的其他 TitleID 文件会以未勾选状态加入并显示警告。HardPatch 结果会校验 Program/Control/Meta NCA 的 TitleID 与大小，异常时自动回退。
+- 未编辑元数据时保留原始 Control NCA（包括 Switch 2 Edition 的 `Acd_1/`），未改动的 Block NSZ DLC 直接复制无需重新压缩，名称含 `Bonus` 的 DLC 也会计入 `+ND`，带 `[RUS]` 标签的 Nintendo Switch 2 FTP 转储会被识别为单个游戏 (`8.2.14`, `versionCode = 8214`)。
 
 <details>
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 🖥️ **`STORM_SWITCH_BOX_8.2.13_Setup.exe`** (`219,90 МБ`, SHA-256: `D1AE885AD5EE7C2FB8EFBD51C54C9A9EDF3BA613ADCF2ADBD196618114E5D07E`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
-- 📦 **`STORM_SWITCH_BOX_8.2.13_win-x64.zip` / `STORM_SWITCH_BOX_8.2.13.zip`** (`151,45 МБ`, SHA-256: `D3DE4BAC56E44EC04782DDDFEE4C3A605E282C25F4DBD10A3F6F3E10FC4523A5`) - портативная автономная сборка Windows x64 без установки.
-- 📱 **`STORM_SWITCH_BOX_8.2.13.apk`** (`14,48 МБ`, SHA-256: `F0CF98501103F15C29F233FA45A8C8EDC58A3CCD561DA06764CB52F18CA0DD94`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
+- 🖥️ **`STORM_SWITCH_BOX_8.2.14_Setup.exe`** (`219,90 МБ`, SHA-256: `8082F925D33B35A11DE21939AC351EA904F32DD2D8DFF609CCB76BF3483B16F2`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
+- 📦 **`STORM_SWITCH_BOX_8.2.14_win-x64.zip`** (`151,46 МБ`, SHA-256: `50E479237DDB2EC93D32382AA53F479423801A532EEC6E6B15C28FEA118E0679`) - портативная автономная сборка Windows x64 без установки.
+- 📱 **`STORM_SWITCH_BOX_8.2.14.apk`** (`14,48 МБ`, SHA-256: `82611E80D7E941A9B9CAB5AF7E0B4770A8D646EFFC6DF29B52A2BB53B9415056`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
 - 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны сертификатами проекта и проверены перед публикацией.
 
 </details>

@@ -103,36 +103,69 @@ namespace StormSwitchBox.Services
                 string baseFile = explicitBaseFile;
                 string updateFile = explicitUpdateFile;
 
+                static string ResolveSwitchBaseTidFromPath(string? filePath)
+                {
+                    if (string.IsNullOrWhiteSpace(filePath) || System.IO.Directory.Exists(filePath)) return string.Empty;
+                    try
+                    {
+                        var pInfo = App.SwitchFormat.ParseNsp(filePath);
+                        string norm = MultiContentService.NormalizeSwitchBaseTid(pInfo.TitleId);
+                        if (!string.IsNullOrEmpty(norm)) return norm;
+                    }
+                    catch { }
+                    var m = Regex.Match(filePath, @"\[([0-9A-Fa-f]{16})\]");
+                    return m.Success ? MultiContentService.NormalizeSwitchBaseTid(m.Groups[1].Value) : string.Empty;
+                }
+
+                string detectedBaseTid = ResolveSwitchBaseTidFromPath(baseFile);
+                var dlcFiles = new List<string>();
+                var patchCandidates = new List<(string FilePath, string Tid, uint Ver)>();
+
                 if (string.IsNullOrEmpty(baseFile) || string.IsNullOrEmpty(updateFile))
                 {
                     App.RunOnUI(() => task.LogDetails += $"\nАнализ исходных файлов...");
-                    
-                    var dlcFiles = new List<string>();
 
                     foreach (var file in inputFiles)
                     {
                         if (System.IO.Directory.Exists(file)) continue;
-                        
-                        var info = App.SwitchFormat.ParseNsp(file);
-                        string tid = (info.TitleId ?? "").Trim().ToUpperInvariant();
-                        
-                        bool isDlc = info.ContentType == "AddOnContent" || 
+
+                        Models.SwitchFormatInfo? info = null;
+                        try { info = App.SwitchFormat.ParseNsp(file); } catch { }
+                        string tid = (info?.TitleId ?? "").Trim().ToUpperInvariant();
+                        if (string.IsNullOrEmpty(tid))
+                        {
+                            var tm = Regex.Match(file, @"\[([0-9A-Fa-f]{16})\]");
+                            if (tm.Success) tid = tm.Groups[1].Value.ToUpperInvariant();
+                        }
+
+                        uint verNum = 0;
+                        if (!string.IsNullOrEmpty(info?.Version))
+                            uint.TryParse(info.Version.TrimStart('v', 'V'), out verNum);
+                        if (verNum == 0)
+                        {
+                            var vm = Regex.Match(file, @"\[v(\d+)\]", RegexOptions.IgnoreCase);
+                            if (vm.Success) uint.TryParse(vm.Groups[1].Value, out verNum);
+                        }
+
+                        bool isDlc = info?.ContentType == "AddOnContent" ||
                                      (!string.IsNullOrEmpty(tid) && tid.Length == 16 && !tid.EndsWith("000") && !tid.EndsWith("800")) ||
                                      file.Contains("DLC", StringComparison.OrdinalIgnoreCase);
 
-                        bool isBase = info.ContentType == "Application" || 
-                                      (!string.IsNullOrEmpty(tid) && tid.Length == 16 && tid.EndsWith("000"));
+                        bool isBase = info?.ContentType == "Application" ||
+                                      (!string.IsNullOrEmpty(tid) && tid.Length == 16 && tid.EndsWith("000") && info?.ContentType != "Patch");
 
-                        bool isPatch = info.ContentType == "Patch" || 
+                        bool isPatch = info?.ContentType == "Patch" ||
                                        (!string.IsNullOrEmpty(tid) && tid.Length == 16 && tid.EndsWith("800"));
 
                         if (isBase && string.IsNullOrEmpty(baseFile))
                         {
                             baseFile = file;
+                            if (string.IsNullOrEmpty(detectedBaseTid) && tid.Length == 16)
+                                detectedBaseTid = MultiContentService.NormalizeSwitchBaseTid(tid);
                         }
-                        else if (isPatch && string.IsNullOrEmpty(updateFile))
+                        else if (isPatch)
                         {
-                            updateFile = file;
+                            patchCandidates.Add((file, tid, verNum));
                         }
                         else if (isDlc)
                         {
@@ -142,23 +175,59 @@ namespace StormSwitchBox.Services
 
                     if (string.IsNullOrEmpty(baseFile))
                     {
-                        baseFile = inputFiles.FirstOrDefault(f => !System.IO.Directory.Exists(f) && 
-                            !f.Contains("DLC", StringComparison.OrdinalIgnoreCase) && 
-                            (f.Contains("[v0]") || f.Contains("v0"))) ?? 
+                        baseFile = inputFiles.FirstOrDefault(f => !System.IO.Directory.Exists(f) &&
+                            !f.Contains("DLC", StringComparison.OrdinalIgnoreCase) &&
+                            (f.Contains("[v0]") || f.Contains("v0"))) ??
                             inputFiles.FirstOrDefault(f => !System.IO.Directory.Exists(f) && !f.Contains("DLC", StringComparison.OrdinalIgnoreCase)) ?? "";
+                    }
+
+                    if (string.IsNullOrEmpty(detectedBaseTid) && !string.IsNullOrEmpty(baseFile))
+                        detectedBaseTid = ResolveSwitchBaseTidFromPath(baseFile);
+
+                    if (string.IsNullOrEmpty(updateFile) && patchCandidates.Count > 0)
+                    {
+                        var (matchedUpd, mismatched) = MultiContentService.SelectMatchingPatchForBase(detectedBaseTid, patchCandidates);
+                        foreach (var mm in mismatched)
+                        {
+                            string mmTid = ResolveSwitchBaseTidFromPath(mm);
+                            App.Logger.Log($"[HardPatchEngine] Пропущено несовместимое обновление {System.IO.Path.GetFileName(mm)} ({mmTid} != {detectedBaseTid})", Models.LogLevel.Warning);
+                            App.RunOnUI(() => task.LogDetails += $"\n⚠️ [TitleID Guard] Пропущено несовместимое обновление {System.IO.Path.GetFileName(mm)} ({mmTid} != {detectedBaseTid}).");
+                        }
+                        updateFile = matchedUpd ?? string.Empty;
                     }
 
                     if (string.IsNullOrEmpty(updateFile))
                     {
-                        updateFile = inputFiles.FirstOrDefault(f => !System.IO.Directory.Exists(f) && 
-                            f != baseFile && 
-                            !f.Contains("DLC", StringComparison.OrdinalIgnoreCase) && 
-                            f.Contains("v") && !f.Contains("v0")) ?? "";
+                        updateFile = inputFiles.FirstOrDefault(f =>
+                        {
+                            if (System.IO.Directory.Exists(f) || string.Equals(f, baseFile, StringComparison.OrdinalIgnoreCase)) return false;
+                            if (f.Contains("DLC", StringComparison.OrdinalIgnoreCase)) return false;
+                            if (!f.Contains("v") || f.Contains("v0")) return false;
+                            string candBaseTid = ResolveSwitchBaseTidFromPath(f);
+                            if (!string.IsNullOrEmpty(detectedBaseTid) && !string.IsNullOrEmpty(candBaseTid) &&
+                                !string.Equals(candBaseTid, detectedBaseTid, StringComparison.OrdinalIgnoreCase))
+                                return false;
+                            return true;
+                        }) ?? "";
                     }
 
                     if (dlcFiles.Count > 0)
                     {
                         App.RunOnUI(() => task.LogDetails += $"\nℹ️ Найдено DLC файлов: {dlcFiles.Count} (пропущены для Hard Patch обновления).");
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(explicitUpdateFile) && !string.IsNullOrEmpty(baseFile))
+                {
+                    if (string.IsNullOrEmpty(detectedBaseTid))
+                        detectedBaseTid = ResolveSwitchBaseTidFromPath(baseFile);
+                    string updBaseTid = ResolveSwitchBaseTidFromPath(updateFile);
+                    if (!string.IsNullOrEmpty(detectedBaseTid) && !string.IsNullOrEmpty(updBaseTid) &&
+                        !string.Equals(detectedBaseTid, updBaseTid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string msg = $"Несовместимое обновление {System.IO.Path.GetFileName(updateFile)} (BaseTID={updBaseTid}) для базовой игры (BaseTID={detectedBaseTid}).";
+                        App.Logger.Log($"[HardPatchEngine] {msg}", Models.LogLevel.Error);
+                        throw new InvalidOperationException(msg);
                     }
                 }
 
@@ -1429,7 +1498,18 @@ namespace StormSwitchBox.Services
             if (string.IsNullOrEmpty(controlNca) || !File.Exists(controlNca) ||
                 (!string.IsNullOrEmpty(updateFile) && File.Exists(updateFile)))
             {
-                string extractedControl = ExtractControlNcaIfMissing(baseFile, updateFile, tempUnpack, keysService);
+                ulong ctrlExpectedBaseTid = maxTitleId > 0 ? (maxTitleId & ~0xFFFUL) : 0;
+                if (ctrlExpectedBaseTid == 0 && !string.IsNullOrEmpty(baseFile) && File.Exists(baseFile))
+                {
+                    try
+                    {
+                        string bTidHex = MultiContentService.NormalizeSwitchBaseTid(App.SwitchFormat.ParseNsp(baseFile).TitleId);
+                        if (bTidHex.Length == 16)
+                            ulong.TryParse(bTidHex, System.Globalization.NumberStyles.HexNumber, null, out ctrlExpectedBaseTid);
+                    }
+                    catch { }
+                }
+                string extractedControl = ExtractControlNcaIfMissing(baseFile, updateFile, tempUnpack, keysService, ctrlExpectedBaseTid);
                 if (!string.IsNullOrEmpty(extractedControl) && File.Exists(extractedControl))
                 {
                     controlNca = extractedControl;
@@ -1839,7 +1919,7 @@ namespace StormSwitchBox.Services
         /// распаковывает его RomFS (control.nacp v1.0.2 + icon_*.dat) и перепаковывает через hacpack
         /// в чистый StandardCrypto Control NCA с базовым TitleID (...000).
         /// </summary>
-        private static string ExtractControlNcaIfMissing(string baseFile, string? updateFile, string tempUnpack, KeysService keysService)
+        private static string ExtractControlNcaIfMissing(string baseFile, string? updateFile, string tempUnpack, KeysService keysService, ulong expectedBaseTid = 0)
         {
             string controlPath = System.IO.Path.Combine(tempUnpack, "control.nca");
             string[] sources = string.IsNullOrEmpty(updateFile) ? new[] { baseFile } : new[] { updateFile, baseFile };
@@ -1869,6 +1949,11 @@ namespace StormSwitchBox.Services
                                 {
                                     ulong rawTid = nca.Header.TitleId;
                                     ulong baseTid = rawTid & ~0xFFFUL;
+                                    if (expectedBaseTid != 0 && baseTid != expectedBaseTid)
+                                    {
+                                        App.Logger.Log($"[HardPatchEngine] Пропущен Control NCA из {System.IO.Path.GetFileName(file)}: BaseTID={baseTid:X16} не совпадает с ожидаемым {expectedBaseTid:X16}", Models.LogLevel.Warning);
+                                        continue;
+                                    }
                                     string baseTidHex = baseTid.ToString("x16");
 
                                     if (nca.Header.HasRightsId || (rawTid & 0xFFFUL) != 0)

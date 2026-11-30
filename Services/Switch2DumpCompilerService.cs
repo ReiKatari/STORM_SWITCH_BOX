@@ -192,6 +192,41 @@ namespace StormSwitchBox.Services
                     return false;
                 }
 
+                // Strong structural checks first: base/exefs/main.npdm + base/romfs (or basedata, or base/<sub>) is always a dump root,
+                // regardless of canonical tags in the folder name ([RUS], (1G+1U), Patch) and of neighbouring containers.
+                if ((File.Exists(Path.Combine(dirPath, "base", "exefs", "main.npdm")) && Directory.Exists(Path.Combine(dirPath, "base", "romfs"))) ||
+                    (File.Exists(Path.Combine(dirPath, "basedata", "exefs", "main.npdm")) && Directory.Exists(Path.Combine(dirPath, "basedata", "romfs"))))
+                {
+                    return true;
+                }
+                string strongBaseSubRoot = Path.Combine(dirPath, "base");
+                if (Directory.Exists(strongBaseSubRoot))
+                {
+                    foreach (var sub in Directory.GetDirectories(strongBaseSubRoot))
+                    {
+                        if (File.Exists(Path.Combine(sub, "exefs", "main.npdm")) && Directory.Exists(Path.Combine(sub, "romfs")))
+                            return true;
+                    }
+                }
+                if ((Directory.Exists(Path.Combine(dirPath, "base", "exefs")) && Directory.Exists(Path.Combine(dirPath, "base", "romfs"))) ||
+                    (Directory.Exists(Path.Combine(dirPath, "basedata", "exefs")) && Directory.Exists(Path.Combine(dirPath, "basedata", "romfs"))))
+                {
+                    return true;
+                }
+
+                // Version folders inside updates/update/patch (e.g. updates\327680) are update components, not standalone dumps
+                var selfParent = Directory.GetParent(dirPath);
+                string parentName = selfParent?.Name ?? string.Empty;
+                string grandParentName = selfParent?.Parent?.Name ?? string.Empty;
+                static bool IsUpdateContainerName(string n) =>
+                    n.Equals("updates", StringComparison.OrdinalIgnoreCase) || n.Equals("update", StringComparison.OrdinalIgnoreCase) ||
+                    n.Equals("patch", StringComparison.OrdinalIgnoreCase) || n.Equals("patches", StringComparison.OrdinalIgnoreCase);
+                if (IsUpdateContainerName(parentName) || IsUpdateContainerName(grandParentName) ||
+                    (dirName.Length > 0 && dirName.All(char.IsDigit) && File.Exists(Path.Combine(dirPath, "exefs", "main.npdm"))))
+                {
+                    return false;
+                }
+
                 // Guard: never treat a LayeredFS mod/cheat/translation folder or a subfolder next to .nsp/.nsz/.xci/.xcz as a standalone dump
                 string lowerDirName = dirName.ToLowerInvariant();
                 if (lowerDirName.Contains("mod") || lowerDirName.Contains("мод") ||
@@ -283,12 +318,12 @@ namespace StormSwitchBox.Services
             var results = new List<string>();
             if (string.IsNullOrWhiteSpace(inputPath)) return results;
 
-            // 1. If inputPath is a file: check ancestor directories up to 4 levels
+            // 1. If inputPath is a file: check ancestor directories up to 6 levels (updates\327680\romfs\.nrr\nrr.nrr needs 5)
             if (File.Exists(inputPath))
             {
                 var cur = Directory.GetParent(inputPath);
                 int depth = 0;
-                while (cur != null && depth < 4)
+                while (cur != null && depth < 6)
                 {
                     if (IsSwitch2OrExtractedGameDumpDirectory(cur.FullName))
                     {
@@ -304,13 +339,18 @@ namespace StormSwitchBox.Services
             // 2. If inputPath is a directory
             if (Directory.Exists(inputPath))
             {
-                // Check if inputPath is a subfolder inside a dump root (e.g. base, basedata, exefs, romfs, updates, update, dlc, dlcdata, 0)
-                string dName = Path.GetFileName(inputPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)).ToLowerInvariant();
-                if (dName is "base" or "basedata" or "exefs" or "romfs" or "dlc" or "dlcs" or "dlcdata" or "updates" or "update" or "patch" or "patches" or "0")
+                // If inputPath itself is a direct dump root
+                if (IsSwitch2OrExtractedGameDumpDirectory(inputPath))
+                {
+                    results.Add(inputPath);
+                    return results;
+                }
+
+                // Any subfolder inside a dump root (base, exefs, romfs, updates, updates\327680, dlc\..., 0) redirects to that root
                 {
                     var cur = Directory.GetParent(inputPath);
                     int depth = 0;
-                    while (cur != null && depth < 4)
+                    while (cur != null && depth < 6)
                     {
                         if (IsSwitch2OrExtractedGameDumpDirectory(cur.FullName))
                         {
@@ -320,13 +360,6 @@ namespace StormSwitchBox.Services
                         cur = cur.Parent;
                         depth++;
                     }
-                }
-
-                // If inputPath itself is a direct dump root
-                if (IsSwitch2OrExtractedGameDumpDirectory(inputPath))
-                {
-                    results.Add(inputPath);
-                    return results;
                 }
 
                 // Recursively traverse subdirectories up to maxDepth
@@ -374,13 +407,21 @@ namespace StormSwitchBox.Services
         public static string CleanGameTitle(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return "SWITCH 2 GAME";
-            string s = raw.Replace('_', ' ');
-            s = Regex.Replace(s, @"([a-zA-Z])(\d)", "$1 $2");
-            s = Regex.Replace(s, @"(\d)([a-zA-Z])", "$1 $2");
-            s = Regex.Replace(s, @"([a-z])([A-Z])", "$1 $2");
-            s = Regex.Replace(s, @"([A-Z]+)([A-Z][a-z])", "$1 $2");
+            // Strip canonical tags: [WW] [RUS] (1.1.1 - 327680 - 0400...) (1G+1U) and a trailing version token
+            string s = Regex.Replace(raw, @"\[[^\]]*\]", " ");
+            s = Regex.Replace(s, @"\([^)]*\)", " ");
+            s = s.Replace('_', ' ');
             s = Regex.Replace(s, @"\s+", " ").Trim();
-            return s;
+            s = Regex.Replace(s, @"\s+[vV]?\d+(?:\.\d+){1,3}$", "").Trim();
+            if (!s.Contains(' '))
+            {
+                s = Regex.Replace(s, @"([a-zA-Z])(\d)", "$1 $2");
+                s = Regex.Replace(s, @"(\d)([a-zA-Z])", "$1 $2");
+                s = Regex.Replace(s, @"([a-z])([A-Z])", "$1 $2");
+                s = Regex.Replace(s, @"([A-Z]+)([A-Z][a-z])", "$1 $2");
+                s = Regex.Replace(s, @"\s+", " ").Trim();
+            }
+            return string.IsNullOrWhiteSpace(s) ? "SWITCH 2 GAME" : s;
         }
 
         private static bool HasExefsOrRomfs(string dir) =>
@@ -587,6 +628,18 @@ namespace StormSwitchBox.Services
             compDesc += "]";
 
             string cleanName = CleanGameTitle(Path.GetFileName(targetDir));
+            if (cleanName == "SWITCH 2 GAME" || cleanName.All(c => char.IsDigit(c) || c == ' '))
+            {
+                try
+                {
+                    if (App.TitleDb != null && App.TitleDb.TryGetTitleInfo(titleId, out var dbEntry) &&
+                        dbEntry != null && !string.IsNullOrWhiteSpace(dbEntry.Name))
+                    {
+                        cleanName = dbEntry.Name.Trim();
+                    }
+                }
+                catch { }
+            }
             byte[]? cover = null;
             var iconDirs = new[]
             {

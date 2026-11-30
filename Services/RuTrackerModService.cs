@@ -2893,6 +2893,18 @@ namespace StormSwitchBox.Services
         public static bool IsStandaloneBonusFile(string? pathOrName)
         {
             if (string.IsNullOrWhiteSpace(pathOrName)) return false;
+
+            // Реальный DLC Switch (AddOnContent TitleID, не оканчивающийся на 000/800) никогда не является автономным бонусным приложением,
+            // даже если в названии дополнения есть слова Bonus / Digital Art / Soundtrack (напр. "Early Purchase Bonus Exploration Support Pack").
+            string rawTid = ExtractRawTitleId(pathOrName);
+            if (rawTid.Length == 16 &&
+                (rawTid.StartsWith("01", StringComparison.OrdinalIgnoreCase) || rawTid.StartsWith("04", StringComparison.OrdinalIgnoreCase)) &&
+                !rawTid.EndsWith("000", StringComparison.OrdinalIgnoreCase) &&
+                !rawTid.EndsWith("800", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
             return pathOrName.Contains("Standalone", StringComparison.OrdinalIgnoreCase) ||
                    pathOrName.Contains("Soundtrack", StringComparison.OrdinalIgnoreCase) ||
                    pathOrName.Contains("Artbook", StringComparison.OrdinalIgnoreCase) ||
