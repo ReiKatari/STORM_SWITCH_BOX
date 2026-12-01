@@ -100,9 +100,33 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
             }
         }
 
+        public static void SetTaskIconInMemoryOnly(ProcessingTask task, byte[]? iconBytes)
+        {
+            if (task == null || iconBytes == null || iconBytes.Length < 64) return;
+            task.IconBytes = iconBytes;
+
+            App.RunOnUI(async () =>
+            {
+                try
+                {
+                    using var ms = new MemoryStream(iconBytes);
+                    var bmp = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 96, DecodePixelType = Microsoft.UI.Xaml.Media.Imaging.DecodePixelType.Logical };
+                    await bmp.SetSourceAsync(ms.AsRandomAccessStream());
+                    task.GameIcon = bmp;
+                    task.IconBitmap = bmp;
+                }
+                catch { }
+            });
+        }
+
         public static void SaveTaskIconToCache(ProcessingTask task, byte[]? iconBytes)
         {
             if (task == null || iconBytes == null || iconBytes.Length < 64) return;
+            if (Switch2DumpHelper.IsDefaultGeneratedCover(iconBytes))
+            {
+                SetTaskIconInMemoryOnly(task, iconBytes);
+                return;
+            }
             task.IconBytes = iconBytes;
 
             // Set GameIcon and IconBitmap immediately on UI thread
@@ -281,10 +305,15 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
 
             // 1. Проверяем task.IconBytes или кастомные метаданные
             byte[]? directBytes = task.IconBytes ?? task.CustomMetadata?.CustomIconBytes ?? task.CustomMetadata?.OriginalIconBytes;
+            byte[]? directPlaceholder = null;
             if (directBytes != null && directBytes.Length > 64)
             {
-                SaveTaskIconToCache(task, directBytes);
-                return;
+                if (!Switch2DumpHelper.IsDefaultGeneratedCover(directBytes))
+                {
+                    SaveTaskIconToCache(task, directBytes);
+                    return;
+                }
+                directPlaceholder = directBytes;
             }
 
             string iconsDir = GetIconsDirectory();
@@ -329,11 +358,27 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
                 candidatePaths.Add(Path.Combine(iconsDir, $"{task.Id}.png"));
             }
 
-            // Проверяем наличие в локальном кэше
+            // Проверяем наличие в локальном кэше (игнорируя заглушки в пользу реального поиска)
+            string? cachedPlaceholderPath = null;
             foreach (var iconPath in candidatePaths)
             {
                 if (File.Exists(iconPath))
                 {
+                    try
+                    {
+                        long len = new FileInfo(iconPath).Length;
+                        if (len <= 25600)
+                        {
+                            byte[] cachedBytes = File.ReadAllBytes(iconPath);
+                            if (Switch2DumpHelper.IsDefaultGeneratedCover(cachedBytes))
+                            {
+                                cachedPlaceholderPath ??= iconPath;
+                                continue;
+                            }
+                        }
+                    }
+                    catch { }
+
                     LoadBitmapFromPath(task, iconPath);
                     return;
                 }
@@ -363,12 +408,14 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
                 }
             }
 
-            // Fallback: асинхронное извлечение из файлов, TitleDB или постера раздачи
+            // Fallback: асинхронное извлечение из файлов, TitleDB, постера раздачи или eShop
             Task.Run(async () =>
             {
                 try
                 {
                     byte[]? iconBytes = null;
+                    byte[]? placeholderFallback = directPlaceholder;
+                    string? discoveredTitleName = null;
 
                     // Fallback 1: Попытка извлечь из существующих локальных файлов задачи
                     var filesToProbe = new List<string>();
@@ -421,14 +468,40 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
                         {
                             if (f.EndsWith(".nup", StringComparison.OrdinalIgnoreCase) || NupContainerService.IsNupFile(f))
                             {
-                                if (NupContainerService.TryExtractIconAndMetadata(f, out var nupIcon, out _, out _, out _) && nupIcon != null && nupIcon.Length > 64)
+                                if (NupContainerService.TryExtractIconAndMetadata(f, out var nupIcon, out _, out var nupName, out _))
                                 {
-                                    iconBytes = nupIcon;
-                                    break;
+                                    if (!string.IsNullOrWhiteSpace(nupName) && string.IsNullOrWhiteSpace(discoveredTitleName))
+                                        discoveredTitleName = nupName;
+                                    if (nupIcon != null && nupIcon.Length > 64)
+                                    {
+                                        if (!Switch2DumpHelper.IsDefaultGeneratedCover(nupIcon))
+                                        {
+                                            iconBytes = nupIcon;
+                                            break;
+                                        }
+                                        placeholderFallback ??= nupIcon;
+                                    }
+                                }
+                                else
+                                {
+                                    var nupInfo = NupContainerService.InspectNupFile(f);
+                                    if (nupInfo != null)
+                                    {
+                                        if (!string.IsNullOrWhiteSpace(nupInfo.GameTitle) && string.IsNullOrWhiteSpace(discoveredTitleName))
+                                            discoveredTitleName = nupInfo.GameTitle;
+                                        if (nupInfo.IconBytes != null && nupInfo.IconBytes.Length > 64)
+                                        {
+                                            if (!Switch2DumpHelper.IsDefaultGeneratedCover(nupInfo.IconBytes))
+                                            {
+                                                iconBytes = nupInfo.IconBytes;
+                                                break;
+                                            }
+                                            placeholderFallback ??= nupInfo.IconBytes;
+                                        }
+                                    }
                                 }
                             }
-
-                            if (Nintendo3dsService.Is3dsExtension(Path.GetExtension(f)))
+                            else if (Nintendo3dsService.Is3dsExtension(Path.GetExtension(f)))
                             {
                                 var n3ds = App.Nintendo3ds.Parse3dsFile(f);
                                 if (n3ds?.IconBytes != null && n3ds.IconBytes.Length > 64)
@@ -471,7 +544,13 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
                             else
                             {
                                 var meta = App.SwitchFormat.ParseNsp(existingOut);
-                                if (meta?.IconBytes != null && meta.IconBytes.Length > 64) iconBytes = meta.IconBytes;
+                                if (meta?.IconBytes != null && meta.IconBytes.Length > 64)
+                                {
+                                    if (Switch2DumpHelper.IsDefaultGeneratedCover(meta.IconBytes))
+                                        placeholderFallback ??= meta.IconBytes;
+                                    else
+                                        iconBytes = meta.IconBytes;
+                                }
                             }
                         }
                     }
@@ -560,10 +639,53 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
                         }
                     }
 
-                    // Если иконка получена — сохраняем в кэш и отображаем в UI
+                    // Fallback 4: Nintendo eShop / Steam (актуально для игр Switch 2 / .nup без встроенной иконки)
+                    if (iconBytes == null && !task.Is3dsTask)
+                    {
+                        string? firstInputTitle = null;
+                        if (task.InputFiles != null)
+                        {
+                            string? firstInput = task.InputFiles.FirstOrDefault(f => !string.IsNullOrWhiteSpace(f));
+                            if (!string.IsNullOrWhiteSpace(firstInput))
+                            {
+                                firstInputTitle = Directory.Exists(firstInput)
+                                    ? Path.GetFileName(firstInput.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                                    : Path.GetFileNameWithoutExtension(firstInput);
+                            }
+                        }
+
+                        string? rawTitle = new[] { discoveredTitleName, task.GameName, task.OutputFileName, firstInputTitle }
+                            .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+                        if (!string.IsNullOrWhiteSpace(rawTitle))
+                        {
+                            string cleanTitle = Switch2DumpHelper.CleanGameTitle(rawTitle);
+                            if (!string.IsNullOrWhiteSpace(cleanTitle) &&
+                                !string.Equals(cleanTitle, "SWITCH 2 GAME", StringComparison.OrdinalIgnoreCase))
+                            {
+                                bool preferSwitch2 = task.IsSwitch2Task ||
+                                    (!string.IsNullOrEmpty(titleId) && titleId.StartsWith("0400", StringComparison.OrdinalIgnoreCase)) ||
+                                    (task.InputFiles?.Any(x => x.EndsWith(".nup", StringComparison.OrdinalIgnoreCase)) == true);
+                                var fetched = await Switch2DumpHelper.FetchCoverAsync(cleanTitle, preferSwitch2).ConfigureAwait(false);
+                                if (fetched != null && fetched.Length > 64 && !Switch2DumpHelper.IsDefaultGeneratedCover(fetched))
+                                {
+                                    iconBytes = fetched;
+                                }
+                            }
+                        }
+                    }
+
+                    // Если иконка получена - сохраняем в кэш и отображаем в UI
                     if (iconBytes != null && iconBytes.Length > 64)
                     {
                         SaveTaskIconToCache(task, iconBytes);
+                    }
+                    else if (placeholderFallback != null && placeholderFallback.Length > 64)
+                    {
+                        SetTaskIconInMemoryOnly(task, placeholderFallback);
+                    }
+                    else if (!string.IsNullOrEmpty(cachedPlaceholderPath) && File.Exists(cachedPlaceholderPath))
+                    {
+                        LoadBitmapFromPath(task, cachedPlaceholderPath);
                     }
                 }
                 catch { }
@@ -684,6 +806,11 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
                 if (HistoryTasks.Count > 100) // Храним только последние 100 записей
                 {
                     HistoryTasks.RemoveAt(HistoryTasks.Count - 1);
+                }
+
+                if (task.GameIcon == null)
+                {
+                    TryLoadIconForTask(task);
                 }
 
                 if (copy.GameIcon == null)

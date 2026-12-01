@@ -347,9 +347,10 @@ namespace StormSwitchBox.Services
                         byte codec = tocBytes[scanFileOffset + 64];
 
                         string fName = GetString(nameOff, nameLen);
-                        bool isIcon = (fName.StartsWith("icon_", StringComparison.OrdinalIgnoreCase) && fName.EndsWith(".dat", StringComparison.OrdinalIgnoreCase)) ||
-                                     fName.Equals("icon.jpg", StringComparison.OrdinalIgnoreCase) || fName.Equals("icon.png", StringComparison.OrdinalIgnoreCase) ||
-                                     fName.Equals("cover.jpg", StringComparison.OrdinalIgnoreCase) || fName.Equals("cover.png", StringComparison.OrdinalIgnoreCase);
+                        string baseName = Path.GetFileName(fName);
+                        bool isIcon = (baseName.StartsWith("icon_", StringComparison.OrdinalIgnoreCase) && baseName.EndsWith(".dat", StringComparison.OrdinalIgnoreCase)) ||
+                                     baseName.Equals("icon.jpg", StringComparison.OrdinalIgnoreCase) || baseName.Equals("icon.png", StringComparison.OrdinalIgnoreCase) ||
+                                     baseName.Equals("cover.jpg", StringComparison.OrdinalIgnoreCase) || baseName.Equals("cover.png", StringComparison.OrdinalIgnoreCase);
 
                         if (isIcon && extentSize > 64 && extentSize < 4 * 1024 * 1024)
                         {

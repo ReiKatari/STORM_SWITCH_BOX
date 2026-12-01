@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Buffers.Binary;
 using System.Threading;
@@ -677,7 +678,8 @@ namespace StormSwitchBox.Services
             }
             if (cover == null)
             {
-                cover = await FetchCoverAsync(cleanName);
+                bool preferSwitch2 = titleId.StartsWith("0400", StringComparison.OrdinalIgnoreCase);
+                cover = await FetchCoverAsync(cleanName, preferSwitch2);
             }
 
             return new Switch2DumpInfo
@@ -703,11 +705,207 @@ namespace StormSwitchBox.Services
             string outPath,
             CancellationToken ct) => CompileSwitch2DumpToContainerAsync(task, sw2Dir, inputFiles, outPath, ct);
 
-        public static async Task<byte[]?> FetchCoverAsync(string gameTitle)
+        public static bool IsDefaultGeneratedCover(byte[]? data)
+        {
+            if (data == null || data.Length < 64 || data.Length > 25600)
+                return false;
+
+            // Minimal 16x16 JFIF fallback inside GenerateDefaultSwitchCoverBytes
+            if (data.Length <= 1024 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF && data[3] == 0xE0)
+                return true;
+
+            try
+            {
+                using var ms = new MemoryStream(data, writable: false);
+                using var bmp = new System.Drawing.Bitmap(ms);
+                if (bmp.Width != 256 || bmp.Height != 256)
+                    return false;
+
+                static bool NearColor(System.Drawing.Color c, int r, int g, int b, int tol) =>
+                    Math.Abs(c.R - r) <= tol &&
+                    Math.Abs(c.G - g) <= tol &&
+                    Math.Abs(c.B - b) <= tol;
+
+                // Dark navy gradient corners: (14, 18, 32) at top-left, (26, 38, 68) at bottom-right
+                if (!NearColor(bmp.GetPixel(2, 2), 14, 18, 32, 25))
+                    return false;
+                if (!NearColor(bmp.GetPixel(253, 253), 26, 38, 68, 25))
+                    return false;
+
+                // Cyan frame DrawRectangle(pen 4px, 8, 8, 240, 240) at color (0, 210, 255)
+                if (!NearColor(bmp.GetPixel(128, 8), 0, 210, 255, 35))
+                    return false;
+                if (!NearColor(bmp.GetPixel(128, 248), 0, 210, 255, 35))
+                    return false;
+                if (!NearColor(bmp.GetPixel(8, 128), 0, 210, 255, 35))
+                    return false;
+                if (!NearColor(bmp.GetPixel(248, 128), 0, 210, 255, 35))
+                    return false;
+
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static string? SelectBestNintendoCoverUrl(string json, string queryTitle, bool preferSwitch2)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+                return null;
+
+            static string NormalizeTitleForCoverMatch(string value)
+            {
+                if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+                var sb = new StringBuilder(value.Length);
+                bool prevSpace = true;
+                foreach (char ch in value.ToLowerInvariant())
+                {
+                    if (char.IsLetterOrDigit(ch))
+                    {
+                        sb.Append(ch);
+                        prevSpace = false;
+                    }
+                    else if (!prevSpace)
+                    {
+                        sb.Append(' ');
+                        prevSpace = true;
+                    }
+                }
+                return sb.ToString().Trim();
+            }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (!doc.RootElement.TryGetProperty("response", out var responseElem) ||
+                    !responseElem.TryGetProperty("docs", out var docsElem) ||
+                    docsElem.ValueKind != JsonValueKind.Array)
+                {
+                    return null;
+                }
+
+                string normQuery = NormalizeTitleForCoverMatch(queryTitle);
+                string[] queryWords = normQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(w => w.Length >= 2)
+                    .ToArray();
+
+                string? bestUrl = null;
+                int bestScore = int.MinValue;
+
+                foreach (var item in docsElem.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+
+                    string? sqUrl = item.TryGetProperty("image_url_sq_s", out var sqProp) && sqProp.ValueKind == JsonValueKind.String
+                        ? sqProp.GetString()?.Trim()
+                        : null;
+                    string? wishUrl = item.TryGetProperty("wishlist_email_square_image_url_s", out var wishProp) && wishProp.ValueKind == JsonValueKind.String
+                        ? wishProp.GetString()?.Trim()
+                        : null;
+                    string? h2x1Url = item.TryGetProperty("image_url_h2x1_s", out var h2x1Prop) && h2x1Prop.ValueKind == JsonValueKind.String
+                        ? h2x1Prop.GetString()?.Trim()
+                        : null;
+
+                    string? candidateUrl = !string.IsNullOrWhiteSpace(sqUrl)
+                        ? sqUrl
+                        : (!string.IsNullOrWhiteSpace(wishUrl) ? wishUrl : h2x1Url);
+
+                    if (string.IsNullOrWhiteSpace(candidateUrl))
+                        continue;
+
+                    string docTitle = item.TryGetProperty("title", out var titleProp) && titleProp.ValueKind == JsonValueKind.String
+                        ? (titleProp.GetString() ?? string.Empty)
+                        : string.Empty;
+                    string normDocTitle = NormalizeTitleForCoverMatch(docTitle);
+
+                    int score = 0;
+                    if (!string.IsNullOrEmpty(normQuery) && !string.IsNullOrEmpty(normDocTitle))
+                    {
+                        if (string.Equals(normDocTitle, normQuery, StringComparison.Ordinal))
+                        {
+                            score += 100;
+                        }
+                        else if (normDocTitle.StartsWith(normQuery, StringComparison.Ordinal) ||
+                                 string.Equals(normDocTitle, normQuery + " nintendo switch 2 edition", StringComparison.Ordinal))
+                        {
+                            score += 80;
+                        }
+                        else if (queryWords.Length > 0 && queryWords.All(w => normDocTitle.Contains(w, StringComparison.Ordinal)))
+                        {
+                            score += 50;
+                        }
+                        else
+                        {
+                            score += 10;
+                        }
+                    }
+
+                    bool hasSwitch2 = false;
+                    bool hasSwitch1 = false;
+                    if (item.TryGetProperty("system_names_txt", out var sysProp) && sysProp.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var sysItem in sysProp.EnumerateArray())
+                        {
+                            if (sysItem.ValueKind != JsonValueKind.String) continue;
+                            string sysName = sysItem.GetString() ?? string.Empty;
+                            if (sysName.Equals("Nintendo Switch 2", StringComparison.OrdinalIgnoreCase))
+                                hasSwitch2 = true;
+                            else if (sysName.Equals("Nintendo Switch", StringComparison.OrdinalIgnoreCase))
+                                hasSwitch1 = true;
+                        }
+                    }
+
+                    if (preferSwitch2)
+                    {
+                        if (hasSwitch2) score += 60;
+                        else if (hasSwitch1) score += 25;
+                    }
+                    else
+                    {
+                        if (hasSwitch1) score += 50;
+                        else if (hasSwitch2) score += 40;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(sqUrl) || !string.IsNullOrWhiteSpace(wishUrl))
+                        score += 15;
+
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestUrl = candidateUrl;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(bestUrl))
+                    return null;
+
+                if (bestUrl.StartsWith("//", StringComparison.Ordinal))
+                    bestUrl = "https:" + bestUrl;
+                else if (!bestUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                         !bestUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    bestUrl = "https://" + bestUrl;
+
+                return bestUrl;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static async Task<byte[]?> FetchCoverAsync(string gameTitle, bool preferSwitch2 = true)
         {
             if (string.IsNullOrWhiteSpace(gameTitle)) return null;
-            string safeKey = Regex.Replace(gameTitle.ToLowerInvariant(), @"[^a-z0-9\u0430-\u044f\u0451]+", "_").Trim('_');
-            if (safeKey.Length > 48) safeKey = safeKey.Substring(0, 48);
+            string cleanedTitle = CleanGameTitle(gameTitle);
+            if (string.IsNullOrWhiteSpace(cleanedTitle) || string.Equals(cleanedTitle, "SWITCH 2 GAME", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            string baseKey = Regex.Replace(cleanedTitle.ToLowerInvariant(), @"[^a-z0-9\u0430-\u044f\u0451]+", "_").Trim('_');
+            if (string.IsNullOrEmpty(baseKey)) return null;
+            if (baseKey.Length > 44) baseKey = baseKey.Substring(0, 44);
+            string safeKey = preferSwitch2 ? $"{baseKey}_sw2" : baseKey;
 
             string cacheDir = Path.Combine(Path.GetTempPath(), "storm_switch_covers");
             Directory.CreateDirectory(cacheDir);
@@ -715,35 +913,57 @@ namespace StormSwitchBox.Services
 
             if (File.Exists(cachedPath) && new FileInfo(cachedPath).Length > 1024)
             {
-                try { return await File.ReadAllBytesAsync(cachedPath); } catch { }
+                try
+                {
+                    byte[] cachedBytes = await File.ReadAllBytesAsync(cachedPath).ConfigureAwait(false);
+                    if (StormHttpClientFactory.IsValidImageBytes(cachedBytes) && !IsDefaultGeneratedCover(cachedBytes))
+                        return cachedBytes;
+                }
+                catch { }
             }
 
             try
             {
                 var http = StormHttpClientFactory.Shared;
-                string encoded = Uri.EscapeDataString(gameTitle);
+                string encoded = Uri.EscapeDataString(cleanedTitle);
+                string eshopUrl = $"https://search.nintendo-europe.com/en/select?q={encoded}&fq=type:GAME&rows=10&wt=json";
 
-                string eshopUrl = $"https://search.nintendo-europe.com/en/select?q={encoded}&fq=type:GAME&rows=5&wt=json";
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                using var resp = await http.GetAsync(eshopUrl, cts.Token);
-                if (resp.IsSuccessStatusCode)
+                string? imgUrl = null;
+                for (int attempt = 0; attempt < 2 && string.IsNullOrWhiteSpace(imgUrl); attempt++)
                 {
-                    string json = await resp.Content.ReadAsStringAsync(cts.Token);
-                    var m = Regex.Match(json, @"""image_url_sq_s""\s*:\s*""([^""]+)""");
-                    if (!m.Success) m = Regex.Match(json, @"""wishlist_email_square_image_url_s""\s*:\s*""([^""]+)""");
-                    if (!m.Success) m = Regex.Match(json, @"""image_url_h2x1_s""\s*:\s*""([^""]+)""");
-
-                    if (m.Success)
+                    try
                     {
-                        string imgUrl = m.Groups[1].Value.Trim();
-                        if (imgUrl.StartsWith("//")) imgUrl = "https:" + imgUrl;
-                        else if (!imgUrl.StartsWith("http")) imgUrl = "https://" + imgUrl;
-
-                        var imgBytes = await http.GetByteArrayAsync(imgUrl, cts.Token);
-                        if (imgBytes.Length > 1024 && StormHttpClientFactory.IsValidImageBytes(imgBytes))
+                        using var searchCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                        using var resp = await http.GetAsync(eshopUrl, searchCts.Token).ConfigureAwait(false);
+                        if (resp.IsSuccessStatusCode)
                         {
-                            try { await File.WriteAllBytesAsync(cachedPath, imgBytes); } catch { }
-                            return imgBytes;
+                            string json = await resp.Content.ReadAsStringAsync(searchCts.Token).ConfigureAwait(false);
+                            imgUrl = SelectBestNintendoCoverUrl(json, cleanedTitle, preferSwitch2);
+                        }
+                    }
+                    catch when (attempt == 0) { }
+
+                    if (string.IsNullOrWhiteSpace(imgUrl) && attempt == 0)
+                        await Task.Delay(400).ConfigureAwait(false);
+                }
+
+                if (!string.IsNullOrWhiteSpace(imgUrl))
+                {
+                    for (int attempt = 0; attempt < 2; attempt++)
+                    {
+                        try
+                        {
+                            using var imgCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                            var imgBytes = await http.GetByteArrayAsync(imgUrl, imgCts.Token).ConfigureAwait(false);
+                            if (imgBytes.Length > 1024 && StormHttpClientFactory.IsValidImageBytes(imgBytes) && !IsDefaultGeneratedCover(imgBytes))
+                            {
+                                try { await File.WriteAllBytesAsync(cachedPath, imgBytes).ConfigureAwait(false); } catch { }
+                                return imgBytes;
+                            }
+                        }
+                        catch when (attempt == 0)
+                        {
+                            await Task.Delay(400).ConfigureAwait(false);
                         }
                     }
                 }
@@ -753,22 +973,23 @@ namespace StormSwitchBox.Services
             try
             {
                 var http = StormHttpClientFactory.Shared;
-                string encoded = Uri.EscapeDataString(gameTitle);
+                string encoded = Uri.EscapeDataString(cleanedTitle);
                 string steamUrl = $"https://store.steampowered.com/api/storesearch/?term={encoded}&l=russian&cc=RU";
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-                using var resp = await http.GetAsync(steamUrl, cts.Token);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                using var resp = await http.GetAsync(steamUrl, cts.Token).ConfigureAwait(false);
                 if (resp.IsSuccessStatusCode)
                 {
-                    string json = await resp.Content.ReadAsStringAsync(cts.Token);
+                    string json = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
                     var m = Regex.Match(json, @"""id""\s*:\s*(\d+)");
                     if (m.Success)
                     {
                         string appId = m.Groups[1].Value;
                         string bannerUrl = $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appId}/library_600x900.jpg";
-                        var imgBytes = await http.GetByteArrayAsync(bannerUrl, cts.Token);
-                        if (imgBytes.Length > 1024 && StormHttpClientFactory.IsValidImageBytes(imgBytes))
+                        using var imgCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                        var imgBytes = await http.GetByteArrayAsync(bannerUrl, imgCts.Token).ConfigureAwait(false);
+                        if (imgBytes.Length > 1024 && StormHttpClientFactory.IsValidImageBytes(imgBytes) && !IsDefaultGeneratedCover(imgBytes))
                         {
-                            try { await File.WriteAllBytesAsync(cachedPath, imgBytes); } catch { }
+                            try { await File.WriteAllBytesAsync(cachedPath, imgBytes).ConfigureAwait(false); } catch { }
                             return imgBytes;
                         }
                     }
@@ -924,18 +1145,37 @@ namespace StormSwitchBox.Services
                 });
 
                 var customMeta = task.CustomMetadata ?? task.RuTrackerPayload?.CustomMetadata;
-                byte[]? iconBytes = customMeta?.CustomIconBytes ?? customMeta?.OriginalIconBytes ?? sw2Info.CoverBytes ?? await FetchCoverAsync(sw2Info.GameName);
+                bool isSwitch2 = sw2Info.TitleId.StartsWith("0400", StringComparison.OrdinalIgnoreCase);
+                byte[]? nonPlaceholderTaskIcon = (task.IconBytes != null && task.IconBytes.Length > 64 && !IsDefaultGeneratedCover(task.IconBytes))
+                    ? task.IconBytes
+                    : null;
+                byte[]? sw2CoverBytes = (sw2Info.CoverBytes != null && sw2Info.CoverBytes.Length > 64 && !IsDefaultGeneratedCover(sw2Info.CoverBytes))
+                    ? sw2Info.CoverBytes
+                    : null;
+                byte[]? iconBytes = customMeta?.CustomIconBytes ?? customMeta?.OriginalIconBytes ?? sw2CoverBytes ?? nonPlaceholderTaskIcon ?? await FetchCoverAsync(sw2Info.GameName, isSwitch2);
+                bool usedGeneratedFallback = false;
                 if (iconBytes == null || iconBytes.Length == 0)
                 {
                     iconBytes = GenerateDefaultSwitchCoverBytes(sw2Info.GameName);
+                    usedGeneratedFallback = true;
                 }
                 iconBytes = SmartShrinkService.OptimizeSwitchIconJpeg(iconBytes);
+                if (!usedGeneratedFallback)
+                {
+                    if (task.GameIcon == null || task.IconBytes == null || IsDefaultGeneratedCover(task.IconBytes))
+                    {
+                        HistoryService.SaveTaskIconToCache(task, iconBytes);
+                    }
+                }
+                else if (task.GameIcon == null)
+                {
+                    HistoryService.SetTaskIconInMemoryOnly(task, iconBytes);
+                }
 
                 string engTitle = !string.IsNullOrWhiteSpace(customMeta?.TitleNameEnglish) ? customMeta.TitleNameEnglish : sw2Info.GameName;
                 string rusTitle = !string.IsNullOrWhiteSpace(customMeta?.TitleNameRussian) ? customMeta.TitleNameRussian : engTitle;
                 string pubName = !string.IsNullOrWhiteSpace(customMeta?.Publisher) ? customMeta.Publisher : "Nintendo";
 
-                bool isSwitch2 = sw2Info.TitleId.StartsWith("0400", StringComparison.OrdinalIgnoreCase);
                 string baseExeFs = Path.Combine(sw2Info.BaseDir, "exefs");
                 string? updExeFs = sw2Info.UpdateDir != null ? Path.Combine(sw2Info.UpdateDir, "exefs") : null;
                 uint sdkAddonVersion = DetectSdkAddonVersion(!string.IsNullOrEmpty(updExeFs) && Directory.Exists(updExeFs) ? updExeFs : baseExeFs, isSwitch2);
@@ -2925,6 +3165,34 @@ namespace StormSwitchBox.Services
                                 case 0x0007: pkgInfo.BuildId = Convert.ToHexString(val); break;
                             }
                         }
+
+                        if (pkgInfo.NacpBytes != null && pkgInfo.NacpBytes.Length >= 0x4000)
+                        {
+                            byte[] nacp = pkgInfo.NacpBytes;
+                            if (string.IsNullOrEmpty(pkgInfo.TitleName) || string.IsNullOrEmpty(pkgInfo.Publisher))
+                            {
+                                for (int lang = 0; lang < 16; lang++)
+                                {
+                                    int off = lang * 0x300;
+                                    if (string.IsNullOrEmpty(pkgInfo.TitleName))
+                                    {
+                                        string t = Encoding.UTF8.GetString(nacp, off, 0x200).TrimEnd('\0').Trim();
+                                        if (!string.IsNullOrEmpty(t)) pkgInfo.TitleName = t;
+                                    }
+                                    if (string.IsNullOrEmpty(pkgInfo.Publisher))
+                                    {
+                                        string pub = Encoding.UTF8.GetString(nacp, off + 0x200, 0x100).TrimEnd('\0').Trim();
+                                        if (!string.IsNullOrEmpty(pub)) pkgInfo.Publisher = pub;
+                                    }
+                                    if (!string.IsNullOrEmpty(pkgInfo.TitleName) && !string.IsNullOrEmpty(pkgInfo.Publisher)) break;
+                                }
+                            }
+                            if (string.IsNullOrEmpty(pkgInfo.DisplayVersion))
+                            {
+                                string ver = Encoding.UTF8.GetString(nacp, 0x3060, 0x10).TrimEnd('\0').Trim();
+                                if (!string.IsNullOrEmpty(ver)) pkgInfo.DisplayVersion = ver;
+                            }
+                        }
                     }
                 }
 
@@ -2978,12 +3246,48 @@ namespace StormSwitchBox.Services
                 });
 
                 var customMeta = task.CustomMetadata ?? task.RuTrackerPayload?.CustomMetadata;
-                byte[]? iconBytes = customMeta?.CustomIconBytes ?? customMeta?.OriginalIconBytes ?? basePkg.IconBytes ?? await FetchCoverAsync(basePkg.TitleName);
+                string coverSearchTitle = !string.IsNullOrWhiteSpace(basePkg.TitleName) ? basePkg.TitleName : canonicalName;
+                byte[]? pkgEmbeddedIcon = basePkg.IconBytes
+                    ?? packages.FirstOrDefault(p => p.IconBytes != null && p.IconBytes.Length > 64)?.IconBytes;
+                if (pkgEmbeddedIcon != null && IsDefaultGeneratedCover(pkgEmbeddedIcon))
+                    pkgEmbeddedIcon = null;
+                byte[]? nonPlaceholderTaskIcon = (task.IconBytes != null && task.IconBytes.Length > 64 && !IsDefaultGeneratedCover(task.IconBytes))
+                    ? task.IconBytes
+                    : null;
+
+                byte[]? iconBytes = customMeta?.CustomIconBytes
+                    ?? customMeta?.OriginalIconBytes
+                    ?? pkgEmbeddedIcon
+                    ?? nonPlaceholderTaskIcon
+                    ?? await FetchCoverAsync(coverSearchTitle, isSwitch2);
+
+                bool usedGeneratedFallback = false;
                 if (iconBytes == null || iconBytes.Length == 0)
                 {
-                    iconBytes = GenerateDefaultSwitchCoverBytes(basePkg.TitleName);
+                    iconBytes = GenerateDefaultSwitchCoverBytes(coverSearchTitle);
+                    usedGeneratedFallback = true;
                 }
                 iconBytes = SmartShrinkService.OptimizeSwitchIconJpeg(iconBytes);
+
+                App.RunOnUI(() =>
+                {
+                    if (string.IsNullOrWhiteSpace(task.TitleId))
+                        task.TitleId = titleId;
+                    if (string.IsNullOrWhiteSpace(task.GameName) && !string.IsNullOrWhiteSpace(coverSearchTitle))
+                        task.GameName = coverSearchTitle;
+                });
+
+                if (!usedGeneratedFallback)
+                {
+                    if (task.GameIcon == null || task.IconBytes == null || IsDefaultGeneratedCover(task.IconBytes))
+                    {
+                        HistoryService.SaveTaskIconToCache(task, iconBytes);
+                    }
+                }
+                else if (task.GameIcon == null)
+                {
+                    HistoryService.SetTaskIconInMemoryOnly(task, iconBytes);
+                }
 
                 string engTitle = !string.IsNullOrWhiteSpace(customMeta?.TitleNameEnglish) ? customMeta.TitleNameEnglish : (!string.IsNullOrEmpty(basePkg.TitleName) ? basePkg.TitleName : "Nintendo Switch Game");
                 string rusTitle = !string.IsNullOrWhiteSpace(customMeta?.TitleNameRussian) ? customMeta.TitleNameRussian : engTitle;

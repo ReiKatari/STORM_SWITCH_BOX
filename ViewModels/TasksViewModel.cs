@@ -1481,6 +1481,8 @@ public partial class TasksViewModel : ObservableObject
 			bool eFs = false;
 			long totalBytes = 0;
 			int fileOnlyCount = 0;
+			string detectedTitleId = string.Empty;
+			string detectedGameName = string.Empty;
 
 			foreach (var f in files)
 			{
@@ -1509,18 +1511,28 @@ public partial class TasksViewModel : ObservableObject
 						if (is3ds)
 						{
 							var n3ds = App.Nintendo3ds.Parse3dsFile(f);
-							if (n3ds.ContentType == "Application" || (!string.IsNullOrEmpty(n3ds.TitleId) && n3ds.TitleId.StartsWith("00040000", StringComparison.OrdinalIgnoreCase)))
+							bool isApp = n3ds.ContentType == "Application" || (!string.IsNullOrEmpty(n3ds.TitleId) && n3ds.TitleId.StartsWith("00040000", StringComparison.OrdinalIgnoreCase));
+							if (isApp)
 								sortOrd = 0;
+							if (!string.IsNullOrWhiteSpace(n3ds.TitleId) && (string.IsNullOrEmpty(detectedTitleId) || isApp))
+								detectedTitleId = n3ds.TitleId.Trim().ToUpperInvariant();
+							if (!string.IsNullOrWhiteSpace(n3ds.GameName) && (string.IsNullOrEmpty(detectedGameName) || isApp))
+								detectedGameName = n3ds.GameName.Trim();
 						}
 						else
 						{
 							var swInfo = App.SwitchFormat.ParseNsp(f);
-							if (string.Equals(swInfo.ContentType, "Application", StringComparison.OrdinalIgnoreCase) ||
-								(!string.IsNullOrEmpty(swInfo.TitleId) && swInfo.TitleId.EndsWith("000", StringComparison.OrdinalIgnoreCase)))
+							bool isApp = string.Equals(swInfo.ContentType, "Application", StringComparison.OrdinalIgnoreCase) ||
+								(!string.IsNullOrEmpty(swInfo.TitleId) && swInfo.TitleId.EndsWith("000", StringComparison.OrdinalIgnoreCase));
+							if (isApp)
 								sortOrd = 0;
 							else if (string.Equals(swInfo.ContentType, "Patch", StringComparison.OrdinalIgnoreCase) ||
 								(!string.IsNullOrEmpty(swInfo.TitleId) && swInfo.TitleId.EndsWith("800", StringComparison.OrdinalIgnoreCase)))
 								sortOrd = 1;
+							if (!string.IsNullOrWhiteSpace(swInfo.TitleId) && (string.IsNullOrEmpty(detectedTitleId) || isApp))
+								detectedTitleId = swInfo.TitleId.Trim().ToUpperInvariant();
+							if (!string.IsNullOrWhiteSpace(swInfo.GameName) && (string.IsNullOrEmpty(detectedGameName) || isApp))
+								detectedGameName = swInfo.GameName.Trim();
 						}
 					}
 					catch { }
@@ -1579,6 +1591,8 @@ public partial class TasksViewModel : ObservableObject
 				{
 					if (!string.IsNullOrEmpty(entry.Name))
 					{
+						if (string.IsNullOrWhiteSpace(detectedGameName))
+							detectedGameName = entry.Name.Trim();
 						string safeName = string.Join("_", entry.Name.Split(Path.GetInvalidFileNameChars())).Replace(" ", "_");
 						safeName = StormSwitchBox.Services.NszCompressionService.SanitizeFileName(safeName);
 						outputName = safeName;
@@ -1626,7 +1640,16 @@ public partial class TasksViewModel : ObservableObject
 			if (string.IsNullOrEmpty(outFolder) && inputFiles.Count > 0)
 				outFolder = Path.GetDirectoryName(inputFiles[0]) ?? string.Empty;
 
-			return (is3ds, targetFmt, fileStats, totalBytes, fileOnlyCount, ext, outputName, dbLogInfo, inputFiles, filesList, rFs, eFs, isSwitch2, outFolder);
+			if (string.IsNullOrEmpty(detectedTitleId) && !string.IsNullOrWhiteSpace(groupId))
+			{
+				var mTid16 = Regex.Match(groupId, @"(?i)(?<![0-9a-f])([0-9a-f]{16})(?![0-9a-f])");
+				if (mTid16.Success)
+					detectedTitleId = mTid16.Groups[1].Value.ToUpperInvariant();
+				else if (!is3ds && groupId.Length >= 12 && Regex.IsMatch(groupId.Substring(0, 12), "^[0-9a-fA-F]{12}$"))
+					detectedTitleId = groupId.Substring(0, 12).ToUpperInvariant() + "000";
+			}
+
+			return (is3ds, targetFmt, fileStats, totalBytes, fileOnlyCount, ext, outputName, dbLogInfo, inputFiles, filesList, rFs, eFs, isSwitch2, outFolder, detectedTitleId, detectedGameName);
 		}).ConfigureAwait(false);
 
 		var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1676,6 +1699,10 @@ public partial class TasksViewModel : ObservableObject
 
 				if (existingTask != null)
 				{
+					if (string.IsNullOrWhiteSpace(existingTask.TitleId) && !string.IsNullOrWhiteSpace(prepared.detectedTitleId))
+						existingTask.TitleId = prepared.detectedTitleId;
+					if (string.IsNullOrWhiteSpace(existingTask.GameName) && !string.IsNullOrWhiteSpace(prepared.detectedGameName))
+						existingTask.GameName = prepared.detectedGameName;
 					if (existingTask.GameIcon == null && iconBytes != null && iconBytes.Length > 64)
 					{
 						existingTask.IconBytes = iconBytes;
@@ -1741,6 +1768,8 @@ public partial class TasksViewModel : ObservableObject
 					{
 						Id = $"T{targetList.Count + 1:D3}",
 						GroupId = (groupId ?? ""),
+						TitleId = prepared.detectedTitleId,
+						GameName = prepared.detectedGameName,
 						Operation = effectiveOp,
 						SourceFormat = effectiveSrcFmt,
 						IsSwitch2Task = prepared.isSwitch2,

@@ -1,3 +1,43 @@
+## **8.2.15** (01.12.2026)
+
+> 💡 **Релиз 8.2.15** - *Онлайн-загрузка обложек Switch 2 для .nup без встроенной иконки, ранжирование Switch 2 в eShop и защита кэша от заглушек*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.15)
+
+- 🌟 **[Онлайн-обложки для `.nup` и задач Switch 2 (`HistoryService.cs`, `Switch2DumpCompilerService.cs`)]**:
+  - В `HistoryService.TryLoadIconForTask` добавлен четвёртый уровень резервного поиска обложек через Nintendo eShop / Steam (`Switch2DumpHelper.FetchCoverAsync`), а в `AddToHistory` - обновление иконки и у активной задачи в очереди. Контейнеры `.nup` без встроенной иконки (например, `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`) теперь автоматически получают официальную обложку в списке задач и при сборке в `.nsz`/`.nsp`.
+  - В `Switch2DumpHelper.FetchCoverAsync` добавлено ранжирование результатов Nintendo Europe (`SelectBestNintendoCoverUrl`) с приоритетом платформы `Nintendo Switch 2` (для `0400...`) и квадратных обложек, очистка имени через `CleanGameTitle`, отдельные 10-секундные таймауты с повтором и ключ кэша `_sw2`.
+- 🌟 **[Защита от заглушек и улучшение метаданных NUP (`Switch2DumpCompilerService.cs`, `HistoryService.cs`, `NupContainerService.cs`, `TasksViewModel.cs`)]**:
+  - Добавлен детектор синтетических текстовых заглушек `IsDefaultGeneratedCover` и сохранение заглушек только в памяти (`SetTaskIconInMemoryOnly`): сгенерированная синяя заглушка больше не записывается в `%LOCALAPPDATA%\StormSwitchBox\icons\`, а ранее закэшированные заглушки автоматически заменяются реальной обложкой при наличии сети.
+  - В `CompileNupToSwitch2ContainerAsync` добавлен fallback чтения метаданных из `NacpBytes` и поиск иконки во всех пакетах `.nup`; в `NupContainerService.ParseTocBytes` сканирование иконок учитывает `Path.GetFileName` для вложенных путей (`control/icon_*.dat`); в `TasksViewModel.AddOrUpdateTask` у задач заполняются `TitleId` и `GameName`.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Services/Switch2DumpCompilerService.cs]**: Добавлены `IsDefaultGeneratedCover` и `SelectBestNintendoCoverUrl`, обновлён `FetchCoverAsync(string gameTitle, bool preferSwitch2 = true)` (таймауты 10 с, повтор, ключ `_sw2`), в `CompileSwitch2DumpToContainerAsync` и `CompileNupToSwitch2ContainerAsync` добавлен NACP fallback и разделение кэширования реальных обложек и заглушек в памяти.
+- 🔹 **[Services/HistoryService.cs]**: Добавлен `SetTaskIconInMemoryOnly`, фильтрация заглушек в `SaveTaskIconToCache` и при чтении локального кэша, Fallback 4 (`FetchCoverAsync`), разделение ветки `.nup` без провала в `ParseNsp`, обновление `task.GameIcon` в `AddToHistory`.
+- 🔹 **[Services/NupContainerService.cs]**: Проверка `Path.GetFileName(fName)` в `ParseTocBytes` для вложенных файлов иконок.
+- 🔹 **[ViewModels/TasksViewModel.cs]**: Заполнение `TitleId` и `GameName` при создании и обновлении задач в `AddOrUpdateTask`.
+- 🔹 **[Релиз 8.2.15]**: Обновлены версии Windows (`8.2.15`) и Android (`versionCode = 8215`, `versionName = "8.2.15"`).
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Added Nintendo eShop / Steam online cover fallback (`Switch2DumpHelper.FetchCoverAsync`) in `HistoryService.TryLoadIconForTask` and live task icon refresh in `AddToHistory` so `.nup` packages without embedded artwork (such as `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`) display their official cover automatically.
+- 🔸 Added `SelectBestNintendoCoverUrl` with Switch 2 platform & square art scoring, separate 10s timeouts with retry, `CleanGameTitle` normalization, and `_sw2` cover cache keys.
+- 🔸 Added synthetic placeholder detection (`IsDefaultGeneratedCover`) and in-memory-only display (`SetTaskIconInMemoryOnly`) so generated blue text placeholders never pollute `%LOCALAPPDATA%\StormSwitchBox\icons\` and cached placeholders are automatically superseded by real artwork.
+- 🔸 Added NACP metadata fallback & multi-package icon lookup in `CompileNupToSwitch2ContainerAsync`, nested icon path matching in `NupContainerService.ParseTocBytes`, `TitleId`/`GameName` population in `TasksViewModel.AddOrUpdateTask`, and bumped versions to `8.2.15` / `versionCode = 8215`.
+
+</details>
+
+---
+
 ## **8.2.14** (30.11.2026)
 
 > 💡 **Релиз 8.2.14** - *Защита от смешивания обновлений разных игр по TitleID, сохранение Switch 2 Control RomFS и точный подсчёт тегов дополнений*
