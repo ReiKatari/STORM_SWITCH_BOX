@@ -88,6 +88,7 @@ namespace StormSwitchBox.Views.Dialogs
         private int _activeBatchesCount = 0;
 
         private Action? _langHandler;
+        private Action? _titleDbLoadedHandler;
         private readonly string? _initialSearchQuery;
 
         public RuTrackerModDownloaderDialog(TasksViewModel viewModel, ProcessingTask? targetTask = null, string? initialSearchQuery = null)
@@ -104,6 +105,15 @@ namespace StormSwitchBox.Views.Dialogs
                 });
             };
 
+            _titleDbLoadedHandler = () =>
+            {
+                App.RunOnUI(() =>
+                {
+                    if (_isUiInitialized && _gameSlots.Count > 0)
+                        EnrichGameSlotsFromFilesAndTitleDb();
+                });
+            };
+
             this.Loaded += (_, _) =>
             {
                 App.Localization.RegisterRoot(this);
@@ -111,12 +121,18 @@ namespace StormSwitchBox.Views.Dialogs
                 App.Localization.TranslateRoot(this);
                 App.Localization.LanguageChanged -= _langHandler;
                 App.Localization.LanguageChanged += _langHandler;
+                if (App.TitleDb != null && _titleDbLoadedHandler != null)
+                {
+                    App.TitleDb.DatabaseLoaded -= _titleDbLoadedHandler;
+                    App.TitleDb.DatabaseLoaded += _titleDbLoadedHandler;
+                }
             };
 
             this.Unloaded += (_, _) =>
             {
                 App.Localization.UnregisterRoot(this);
                 if (_langHandler != null) App.Localization.LanguageChanged -= _langHandler;
+                if (App.TitleDb != null && _titleDbLoadedHandler != null) App.TitleDb.DatabaseLoaded -= _titleDbLoadedHandler;
             };
             this.XamlRoot = App.MainWindow?.Content?.XamlRoot;
             this.RequestedTheme = (App.MainWindow?.Content as FrameworkElement)?.RequestedTheme ?? ElementTheme.Dark;
@@ -1026,6 +1042,11 @@ namespace StormSwitchBox.Views.Dialogs
                 if (file != null)
                 {
                     _localTorrentPath = file.Path;
+                    _activeLoadedTopicId = string.Empty;
+                    _currentTopicUrl = string.Empty;
+                    _currentTopicPosterUrl = string.Empty;
+                    _currentTopicParsedGameVersion = string.Empty;
+                    _currentTopicParsedTitleVersions.Clear();
                     _currentTopicTitle = Path.GetFileNameWithoutExtension(file.Name);
 
                     var dummyTopic = new RuTrackerTopicItem { Title = _currentTopicTitle };
@@ -1073,6 +1094,11 @@ namespace StormSwitchBox.Views.Dialogs
                 try
                 {
                     _localTorrentPath = null;
+                    _activeLoadedTopicId = string.Empty;
+                    _currentTopicUrl = string.Empty;
+                    _currentTopicPosterUrl = string.Empty;
+                    _currentTopicParsedGameVersion = string.Empty;
+                    _currentTopicParsedTitleVersions.Clear();
                     _currentTopicTitle = "Magnet_Release";
                     var magnetTopic = new RuTrackerTopicItem
                     {
@@ -1207,7 +1233,9 @@ namespace StormSwitchBox.Views.Dialogs
             }
             _currentTopicTitle = topic.Title;
             _currentTopicUrl = topic.TopicUrl;
-            _currentTopicPosterUrl = topic.PosterUrl ?? string.Empty;
+            _currentTopicPosterUrl = !RuTrackerModService.IsLikelyScreenshotThumbnailUrl(topic.PosterUrl)
+                ? (topic.PosterUrl ?? string.Empty)
+                : string.Empty;
             _currentTopicParsedGameVersion = topic.ParsedGameVersion ?? string.Empty;
             _currentTopicParsedTitleVersions = topic.ParsedTitleVersions != null
                 ? new Dictionary<string, string>(topic.ParsedTitleVersions, StringComparer.OrdinalIgnoreCase)
@@ -1466,8 +1494,16 @@ namespace StormSwitchBox.Views.Dialogs
                     }
                     if (!string.IsNullOrEmpty(detailed.PosterUrl))
                     {
-                        topic.PosterUrl = detailed.PosterUrl;
-                        _currentTopicPosterUrl = detailed.PosterUrl;
+                        if (!RuTrackerModService.IsLikelyScreenshotThumbnailUrl(detailed.PosterUrl))
+                        {
+                            topic.PosterUrl = detailed.PosterUrl;
+                            _currentTopicPosterUrl = detailed.PosterUrl;
+                        }
+                        else
+                        {
+                            topic.PosterUrl = string.Empty;
+                            _currentTopicPosterUrl = string.Empty;
+                        }
                     }
                     _service.PrimeQuickTopicState(topic);
 
@@ -2808,15 +2844,21 @@ namespace StormSwitchBox.Views.Dialogs
                     iconUrl = dbEntry.IconUrl;
                 }
 
+                string? officialTitleDbIconUrl = (!string.IsNullOrWhiteSpace(dbEntry?.IconUrl) &&
+                                                  !RuTrackerModService.IsLikelyScreenshotThumbnailUrl(dbEntry.IconUrl))
+                    ? dbEntry.IconUrl
+                    : null;
+
                 if (IsGenericPlaceholderSlotTitle(slot.GameTitle) && !string.IsNullOrWhiteSpace(engTitle) && !IsGenericPlaceholderSlotTitle(engTitle))
                 {
                     slot.GameTitle = engTitle;
                 }
 
-                if (string.IsNullOrWhiteSpace(iconUrl) && _gameSlots.Count == 1 && !string.IsNullOrWhiteSpace(_currentTopicPosterUrl))
-                    iconUrl = _currentTopicPosterUrl;
-
-                byte[]? cachedIcon = TryLoadCachedIconBytes(bestTid, cleanTitleFromFile);
+                byte[]? officialCachedIcon = !string.IsNullOrEmpty(bestTid) ? TryLoadOfficialEshopCachedIconBytes(bestTid) : null;
+                byte[]? cachedIcon = officialCachedIcon ?? TryLoadCachedIconBytes(
+                    bestTid,
+                    cleanTitleFromFile,
+                    allow12CharPrefix: string.IsNullOrEmpty(officialTitleDbIconUrl));
                 slot.Is3ds = is3ds;
                 slot.SetEnrichedMetadataSilently(bestTid, displayVer, internalVerStr, engTitle, rusTitle, publisher, cachedIcon);
 
@@ -2891,9 +2933,42 @@ namespace StormSwitchBox.Views.Dialogs
                     }, CancellationToken.None);
                 }
 
-                if ((cachedIcon == null || cachedIcon.Length == 0) && !string.IsNullOrWhiteSpace(iconUrl))
+                long iconExpectedSeq = System.Threading.Interlocked.Read(ref _topicSelectionSeq);
+                if (officialCachedIcon == null && !string.IsNullOrWhiteSpace(officialTitleDbIconUrl))
                 {
-                    _ = FetchAndCacheSlotIconFromUrlAsync(slot, bestTid, iconUrl);
+                    _ = FetchAndCacheSlotIconFromUrlAsync(
+                        slot,
+                        bestTid,
+                        officialTitleDbIconUrl,
+                        isOfficialTitleDbIcon: true,
+                        expectedSeq: iconExpectedSeq,
+                        getCurrentSeq: () => System.Threading.Interlocked.Read(ref _topicSelectionSeq));
+                }
+                else if ((cachedIcon == null || cachedIcon.Length == 0) && string.IsNullOrWhiteSpace(officialTitleDbIconUrl))
+                {
+                    if (_gameSlots.Count == 1 &&
+                        !string.IsNullOrWhiteSpace(_currentTopicPosterUrl) &&
+                        !RuTrackerModService.IsLikelyScreenshotThumbnailUrl(_currentTopicPosterUrl))
+                    {
+                        _ = FetchAndCacheSlotIconFromUrlAsync(
+                            slot,
+                            bestTid,
+                            _currentTopicPosterUrl,
+                            isOfficialTitleDbIcon: false,
+                            expectedSeq: iconExpectedSeq,
+                            getCurrentSeq: () => System.Threading.Interlocked.Read(ref _topicSelectionSeq));
+                    }
+                    else if (!is3ds &&
+                             !string.IsNullOrWhiteSpace(cleanTitleFromFile) &&
+                             !IsGenericPlaceholderSlotTitle(cleanTitleFromFile))
+                    {
+                        _ = FetchAndCacheSlotEshopCoverByTitleAsync(
+                            slot,
+                            bestTid,
+                            cleanTitleFromFile,
+                            expectedSeq: iconExpectedSeq,
+                            getCurrentSeq: () => System.Threading.Interlocked.Read(ref _topicSelectionSeq));
+                    }
                 }
             }
             }
@@ -2904,36 +2979,84 @@ namespace StormSwitchBox.Views.Dialogs
         }
 
         private static readonly ConcurrentDictionary<string, byte[]?> _cachedIconBytesMap = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, byte> _inFlightSlotIconFetches = new(StringComparer.OrdinalIgnoreCase);
 
-        private static byte[]? TryLoadCachedIconBytes(string? titleId, string? cleanGameName)
+        private static string GetBaseTitleId16(string? titleId)
         {
-            string cacheKey = $"{titleId ?? ""}|{cleanGameName ?? ""}";
-            if (_cachedIconBytesMap.TryGetValue(cacheKey, out var cachedBytes))
+            if (string.IsNullOrWhiteSpace(titleId)) return string.Empty;
+            string tid = titleId.Trim().ToUpperInvariant();
+            if (tid.Length == 16 && (tid.StartsWith("01", StringComparison.Ordinal) || tid.StartsWith("04", StringComparison.Ordinal)))
+                return tid.Substring(0, 13) + "000";
+            return tid;
+        }
+
+        private static bool IsValidCachedCoverBytes(byte[]? bytes)
+        {
+            return bytes != null &&
+                   bytes.Length >= 64 &&
+                   StormHttpClientFactory.IsValidImageBytes(bytes) &&
+                   !Switch2DumpHelper.IsDefaultGeneratedCover(bytes);
+        }
+
+        private static byte[]? TryLoadOfficialEshopCachedIconBytes(string? titleId)
+        {
+            string baseTid = GetBaseTitleId16(titleId);
+            if (string.IsNullOrEmpty(baseTid)) return null;
+
+            string eshopKey = $"eshop|{baseTid}";
+            if (_cachedIconBytesMap.TryGetValue(eshopKey, out var memBytes) && IsValidCachedCoverBytes(memBytes))
+                return memBytes;
+
+            try
+            {
+                string iconsDir = HistoryService.GetIconsDirectory();
+                string eshopPath = Path.Combine(iconsDir, $"eshop_{baseTid}.jpg");
+                if (File.Exists(eshopPath))
+                {
+                    byte[] bytes = File.ReadAllBytes(eshopPath);
+                    if (IsValidCachedCoverBytes(bytes))
+                    {
+                        _cachedIconBytesMap[eshopKey] = bytes;
+                        return bytes;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static byte[]? TryLoadCachedIconBytes(string? titleId, string? cleanGameName, bool allow12CharPrefix = true)
+        {
+            string cacheKey = $"{titleId ?? ""}|{cleanGameName ?? ""}|{(allow12CharPrefix ? "1" : "0")}";
+            if (_cachedIconBytesMap.TryGetValue(cacheKey, out var cachedBytes) && IsValidCachedCoverBytes(cachedBytes))
                 return cachedBytes;
 
             try
             {
                 string iconsDir = HistoryService.GetIconsDirectory();
                 if (!Directory.Exists(iconsDir))
-                {
-                    _cachedIconBytesMap.TryAdd(cacheKey, null);
                     return null;
-                }
 
+                string baseTid = GetBaseTitleId16(titleId);
                 var candidates = new List<string>();
+                if (!string.IsNullOrWhiteSpace(baseTid))
+                {
+                    candidates.Add(Path.Combine(iconsDir, $"eshop_{baseTid}.jpg"));
+                }
                 if (!string.IsNullOrWhiteSpace(titleId))
                 {
                     candidates.Add(Path.Combine(iconsDir, $"{titleId}.png"));
-                    if (titleId.Length >= 13)
-                    {
-                        candidates.Add(Path.Combine(iconsDir, $"{titleId.Substring(0, 13)}000.png"));
-                        candidates.Add(Path.Combine(iconsDir, $"{TasksViewModel.GetTitleGroupPrefix(titleId)}.png"));
-                    }
+                    if (!string.IsNullOrWhiteSpace(baseTid))
+                        candidates.Add(Path.Combine(iconsDir, $"{baseTid}.png"));
                 }
                 if (!string.IsNullOrWhiteSpace(cleanGameName))
                 {
                     string safe = string.Join("_", cleanGameName.Split(Path.GetInvalidFileNameChars()));
                     candidates.Add(Path.Combine(iconsDir, $"{safe}.png"));
+                }
+                if (allow12CharPrefix && !string.IsNullOrWhiteSpace(titleId) && titleId.Length >= 13)
+                {
+                    candidates.Add(Path.Combine(iconsDir, $"{TasksViewModel.GetTitleGroupPrefix(titleId)}.png"));
                 }
 
                 foreach (var c in candidates)
@@ -2941,7 +3064,7 @@ namespace StormSwitchBox.Views.Dialogs
                     if (File.Exists(c))
                     {
                         byte[] bytes = File.ReadAllBytes(c);
-                        if (bytes.Length > 0)
+                        if (IsValidCachedCoverBytes(bytes))
                         {
                             _cachedIconBytesMap[cacheKey] = bytes;
                             return bytes;
@@ -2950,36 +3073,169 @@ namespace StormSwitchBox.Views.Dialogs
                 }
             }
             catch { }
-            _cachedIconBytesMap.TryAdd(cacheKey, null);
             return null;
         }
 
-        private static async Task FetchAndCacheSlotIconFromUrlAsync(RuTrackerGameSlotItem slot, string titleId, string iconUrl)
+        private static void InvalidateCachedIconMapForTitleId(string? titleId)
+        {
+            if (string.IsNullOrWhiteSpace(titleId)) return;
+            string tidPrefix = titleId.Trim() + "|";
+            string basePrefix = GetBaseTitleId16(titleId) + "|";
+            foreach (var key in _cachedIconBytesMap.Keys)
+            {
+                if (key.StartsWith(tidPrefix, StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    _cachedIconBytesMap.TryRemove(key, out _);
+                }
+            }
+        }
+
+        private static async Task FetchAndCacheSlotIconFromUrlAsync(
+            RuTrackerGameSlotItem slot,
+            string titleId,
+            string iconUrl,
+            bool isOfficialTitleDbIcon,
+            long expectedSeq,
+            Func<long> getCurrentSeq)
+        {
+            if (string.IsNullOrWhiteSpace(iconUrl)) return;
+            if (!isOfficialTitleDbIcon && RuTrackerModService.IsLikelyScreenshotThumbnailUrl(iconUrl)) return;
+
+            string fetchKey = $"{titleId}|{iconUrl}";
+            if (!_inFlightSlotIconFetches.TryAdd(fetchKey, 0))
+                return;
+
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                byte[] bytes = await StormHttpClientFactory.Shared.GetByteArrayAsync(iconUrl, cts.Token).ConfigureAwait(false);
+                if (!IsValidCachedCoverBytes(bytes))
+                    return;
+
+                string baseTid = GetBaseTitleId16(titleId);
+                try
+                {
+                    string iconsDir = HistoryService.GetIconsDirectory();
+                    Directory.CreateDirectory(iconsDir);
+                    if (isOfficialTitleDbIcon && !string.IsNullOrEmpty(baseTid))
+                    {
+                        string eshopPath = Path.Combine(iconsDir, $"eshop_{baseTid}.jpg");
+                        await File.WriteAllBytesAsync(eshopPath, bytes).ConfigureAwait(false);
+                        _cachedIconBytesMap[$"eshop|{baseTid}"] = bytes;
+
+                        string basePngPath = Path.Combine(iconsDir, $"{baseTid}.png");
+                        if (!File.Exists(basePngPath) || IsPlaceholderOnDisk(basePngPath))
+                            await File.WriteAllBytesAsync(basePngPath, bytes).ConfigureAwait(false);
+
+                        if (!string.IsNullOrWhiteSpace(titleId) && !string.Equals(titleId, baseTid, StringComparison.OrdinalIgnoreCase))
+                        {
+                            string tidPngPath = Path.Combine(iconsDir, $"{titleId}.png");
+                            if (!File.Exists(tidPngPath) || IsPlaceholderOnDisk(tidPngPath))
+                                await File.WriteAllBytesAsync(tidPngPath, bytes).ConfigureAwait(false);
+                        }
+                        InvalidateCachedIconMapForTitleId(titleId);
+                    }
+                    else if (!string.IsNullOrEmpty(baseTid))
+                    {
+                        string basePngPath = Path.Combine(iconsDir, $"{baseTid}.png");
+                        if (!File.Exists(basePngPath) || IsPlaceholderOnDisk(basePngPath))
+                            await File.WriteAllBytesAsync(basePngPath, bytes).ConfigureAwait(false);
+                        InvalidateCachedIconMapForTitleId(titleId);
+                    }
+                }
+                catch { }
+
+                App.RunOnUI(() =>
+                {
+                    if (getCurrentSeq() != expectedSeq) return;
+                    if (!string.IsNullOrWhiteSpace(titleId) &&
+                        !string.IsNullOrWhiteSpace(slot.TitleId) &&
+                        !string.Equals(slot.TitleId, titleId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+                    if (isOfficialTitleDbIcon || slot.OriginalIconBytes == null || slot.OriginalIconBytes.Length == 0)
+                    {
+                        slot.OriginalIconBytes = bytes;
+                    }
+                });
+            }
+            catch { }
+            finally
+            {
+                _inFlightSlotIconFetches.TryRemove(fetchKey, out _);
+            }
+        }
+
+        private static bool IsPlaceholderOnDisk(string path)
         {
             try
             {
-                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-                byte[] bytes = await http.GetByteArrayAsync(iconUrl).ConfigureAwait(false);
-                if (bytes != null && bytes.Length > 256)
+                long len = new FileInfo(path).Length;
+                if (len <= 25600)
+                {
+                    byte[] existing = File.ReadAllBytes(path);
+                    return !StormHttpClientFactory.IsValidImageBytes(existing) || Switch2DumpHelper.IsDefaultGeneratedCover(existing);
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static async Task FetchAndCacheSlotEshopCoverByTitleAsync(
+            RuTrackerGameSlotItem slot,
+            string titleId,
+            string gameTitle,
+            long expectedSeq,
+            Func<long> getCurrentSeq)
+        {
+            if (string.IsNullOrWhiteSpace(gameTitle)) return;
+            string fetchKey = $"title|{titleId}|{gameTitle}";
+            if (!_inFlightSlotIconFetches.TryAdd(fetchKey, 0))
+                return;
+
+            try
+            {
+                bool preferSwitch2 = !string.IsNullOrWhiteSpace(titleId) && titleId.StartsWith("04", StringComparison.OrdinalIgnoreCase);
+                byte[]? bytes = await Switch2DumpHelper.FetchCoverAsync(gameTitle, preferSwitch2: preferSwitch2).ConfigureAwait(false);
+                if (!IsValidCachedCoverBytes(bytes))
+                    return;
+
+                string baseTid = GetBaseTitleId16(titleId);
+                if (!string.IsNullOrEmpty(baseTid))
                 {
                     try
                     {
                         string iconsDir = HistoryService.GetIconsDirectory();
-                        if (!string.IsNullOrWhiteSpace(titleId))
-                            File.WriteAllBytes(Path.Combine(iconsDir, $"{titleId}.png"), bytes);
+                        Directory.CreateDirectory(iconsDir);
+                        await File.WriteAllBytesAsync(Path.Combine(iconsDir, $"eshop_{baseTid}.jpg"), bytes!).ConfigureAwait(false);
+                        _cachedIconBytesMap[$"eshop|{baseTid}"] = bytes;
+                        InvalidateCachedIconMapForTitleId(titleId);
                     }
                     catch { }
-
-                    App.RunOnUI(() =>
-                    {
-                        if (slot.OriginalIconBytes == null || slot.OriginalIconBytes.Length == 0)
-                        {
-                            slot.OriginalIconBytes = bytes;
-                        }
-                    });
                 }
+
+                App.RunOnUI(() =>
+                {
+                    if (getCurrentSeq() != expectedSeq) return;
+                    if (!string.IsNullOrWhiteSpace(titleId) &&
+                        !string.IsNullOrWhiteSpace(slot.TitleId) &&
+                        !string.Equals(slot.TitleId, titleId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+                    if (slot.OriginalIconBytes == null || slot.OriginalIconBytes.Length == 0)
+                    {
+                        slot.OriginalIconBytes = bytes;
+                    }
+                });
             }
             catch { }
+            finally
+            {
+                _inFlightSlotIconFetches.TryRemove(fetchKey, out _);
+            }
         }
 
         private void SlotInlineMetadata_TextChanged(object sender, TextChangedEventArgs e)
@@ -4718,7 +4974,12 @@ namespace StormSwitchBox.Views.Dialogs
 
                 ProcessingTask task;
                 string effectiveTid = slot.TitleId ?? string.Empty;
-                payload.PosterUrl = !string.IsNullOrWhiteSpace(_currentTopicPosterUrl) ? _currentTopicPosterUrl : (payload.Topic?.PosterUrl ?? string.Empty);
+                string rawPoster = !string.IsNullOrWhiteSpace(_currentTopicPosterUrl)
+                    ? _currentTopicPosterUrl
+                    : (payload.Topic?.PosterUrl ?? string.Empty);
+                payload.PosterUrl = (activeSlots.Count == 1 && !RuTrackerModService.IsLikelyScreenshotThumbnailUrl(rawPoster))
+                    ? rawPoster
+                    : string.Empty;
                 var slotIconBytes = slot.CustomIconBytes ?? slot.OriginalIconBytes;
 
                 long initBytes = slotFiles.Where(f => f.IsSelected && f.Length > 0).Sum(f => f.Length)
@@ -5553,27 +5814,56 @@ namespace StormSwitchBox.Views.Dialogs
                     ? initialGroupId
                     : TasksViewModel.GetTitleGroupPrefix(bestTitleId);
 
-                if (bestIconBytes != null && bestIconBytes.Length > 0 && !string.IsNullOrEmpty(bestGroupId))
+                if (bestIconBytes != null && bestIconBytes.Length > 0 && IsValidCachedCoverBytes(bestIconBytes))
                 {
                     try
                     {
-                        string safeGroupId = string.Join("_", bestGroupId.Split(Path.GetInvalidFileNameChars()));
-                        if (!string.IsNullOrEmpty(safeGroupId))
+                        string iconsDir = HistoryService.GetIconsDirectory();
+                        Directory.CreateDirectory(iconsDir);
+                        if (!string.IsNullOrEmpty(bestTitleId) && bestTitleId.Length == 16)
                         {
-                            string iconCachePath = Path.Combine(HistoryService.GetIconsDirectory(), $"{safeGroupId}.png");
-                            File.WriteAllBytes(iconCachePath, bestIconBytes);
+                            File.WriteAllBytes(Path.Combine(iconsDir, $"{bestTitleId}.png"), bestIconBytes);
+                            string baseTid16 = GetBaseTitleId16(bestTitleId);
+                            if (!string.IsNullOrEmpty(baseTid16) && !string.Equals(baseTid16, bestTitleId, StringComparison.OrdinalIgnoreCase))
+                                File.WriteAllBytes(Path.Combine(iconsDir, $"{baseTid16}.png"), bestIconBytes);
+                        }
+                        else if (!string.IsNullOrEmpty(bestGroupId))
+                        {
+                            string safeGroupId = string.Join("_", bestGroupId.Split(Path.GetInvalidFileNameChars()));
+                            if (!string.IsNullOrEmpty(safeGroupId))
+                            {
+                                string iconCachePath = Path.Combine(iconsDir, $"{safeGroupId}.png");
+                                File.WriteAllBytes(iconCachePath, bestIconBytes);
+                            }
                         }
                     }
                     catch { }
                 }
-                else if ((bestIconBytes == null || bestIconBytes.Length == 0) && !string.IsNullOrEmpty(bestGroupId))
+                else if (bestIconBytes == null || bestIconBytes.Length == 0)
                 {
                     try
                     {
-                        string safeGroupId = string.Join("_", bestGroupId.Split(Path.GetInvalidFileNameChars()));
-                        string iconCachePath = Path.Combine(HistoryService.GetIconsDirectory(), $"{safeGroupId}.png");
-                        if (File.Exists(iconCachePath))
-                            bestIconBytes = File.ReadAllBytes(iconCachePath);
+                        string iconsDir = HistoryService.GetIconsDirectory();
+                        string? fallbackPath = null;
+                        if (!string.IsNullOrEmpty(bestTitleId) && bestTitleId.Length == 16)
+                        {
+                            string p16 = Path.Combine(iconsDir, $"{bestTitleId}.png");
+                            string pBase = Path.Combine(iconsDir, $"{GetBaseTitleId16(bestTitleId)}.png");
+                            if (File.Exists(p16)) fallbackPath = p16;
+                            else if (File.Exists(pBase)) fallbackPath = pBase;
+                        }
+                        else if (!string.IsNullOrEmpty(bestGroupId))
+                        {
+                            string safeGroupId = string.Join("_", bestGroupId.Split(Path.GetInvalidFileNameChars()));
+                            string pGrp = Path.Combine(iconsDir, $"{safeGroupId}.png");
+                            if (File.Exists(pGrp)) fallbackPath = pGrp;
+                        }
+                        if (!string.IsNullOrEmpty(fallbackPath))
+                        {
+                            byte[] diskBytes = File.ReadAllBytes(fallbackPath);
+                            if (IsValidCachedCoverBytes(diskBytes))
+                                bestIconBytes = diskBytes;
+                        }
                     }
                     catch { }
                 }
@@ -5915,27 +6205,56 @@ namespace StormSwitchBox.Views.Dialogs
                     task.IconBytes = bestIconBytes;
                     HistoryService.SaveTaskIconToCache(task, bestIconBytes);
                 }
-                if (bestIconBytes != null && bestIconBytes.Length > 0 && !string.IsNullOrEmpty(groupId))
+                if (bestIconBytes != null && bestIconBytes.Length > 0 && IsValidCachedCoverBytes(bestIconBytes))
                 {
                     try
                     {
-                        string safeGroupId = string.Join("_", groupId.Split(Path.GetInvalidFileNameChars()));
-                        if (!string.IsNullOrEmpty(safeGroupId))
+                        string iconsDir = HistoryService.GetIconsDirectory();
+                        Directory.CreateDirectory(iconsDir);
+                        if (!string.IsNullOrEmpty(bestTitleId) && bestTitleId.Length == 16)
                         {
-                            string iconCachePath = Path.Combine(HistoryService.GetIconsDirectory(), $"{safeGroupId}.png");
-                            File.WriteAllBytes(iconCachePath, bestIconBytes);
+                            File.WriteAllBytes(Path.Combine(iconsDir, $"{bestTitleId}.png"), bestIconBytes);
+                            string baseTid16 = GetBaseTitleId16(bestTitleId);
+                            if (!string.IsNullOrEmpty(baseTid16) && !string.Equals(baseTid16, bestTitleId, StringComparison.OrdinalIgnoreCase))
+                                File.WriteAllBytes(Path.Combine(iconsDir, $"{baseTid16}.png"), bestIconBytes);
+                        }
+                        else if (!string.IsNullOrEmpty(groupId))
+                        {
+                            string safeGroupId = string.Join("_", groupId.Split(Path.GetInvalidFileNameChars()));
+                            if (!string.IsNullOrEmpty(safeGroupId))
+                            {
+                                string iconCachePath = Path.Combine(iconsDir, $"{safeGroupId}.png");
+                                File.WriteAllBytes(iconCachePath, bestIconBytes);
+                            }
                         }
                     }
                     catch { }
                 }
-                else if ((bestIconBytes == null || bestIconBytes.Length == 0) && !string.IsNullOrEmpty(groupId))
+                else if (bestIconBytes == null || bestIconBytes.Length == 0)
                 {
                     try
                     {
-                        string safeGroupId = string.Join("_", groupId.Split(Path.GetInvalidFileNameChars()));
-                        string iconCachePath = Path.Combine(HistoryService.GetIconsDirectory(), $"{safeGroupId}.png");
-                        if (File.Exists(iconCachePath))
-                            bestIconBytes = File.ReadAllBytes(iconCachePath);
+                        string iconsDir = HistoryService.GetIconsDirectory();
+                        string? fallbackPath = null;
+                        if (!string.IsNullOrEmpty(bestTitleId) && bestTitleId.Length == 16)
+                        {
+                            string p16 = Path.Combine(iconsDir, $"{bestTitleId}.png");
+                            string pBase = Path.Combine(iconsDir, $"{GetBaseTitleId16(bestTitleId)}.png");
+                            if (File.Exists(p16)) fallbackPath = p16;
+                            else if (File.Exists(pBase)) fallbackPath = pBase;
+                        }
+                        else if (!string.IsNullOrEmpty(groupId))
+                        {
+                            string safeGroupId = string.Join("_", groupId.Split(Path.GetInvalidFileNameChars()));
+                            string pGrp = Path.Combine(iconsDir, $"{safeGroupId}.png");
+                            if (File.Exists(pGrp)) fallbackPath = pGrp;
+                        }
+                        if (!string.IsNullOrEmpty(fallbackPath))
+                        {
+                            byte[] diskBytes = File.ReadAllBytes(fallbackPath);
+                            if (IsValidCachedCoverBytes(diskBytes))
+                                bestIconBytes = diskBytes;
+                        }
                     }
                     catch { }
                 }

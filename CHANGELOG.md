@@ -1,3 +1,45 @@
+## **8.2.16** (03.12.2026)
+
+> 💡 **Релиз 8.2.16** - *Исправление загрузки официальных обложек в окне RuTracker и автоочистка временных папок STORM_TMP в корне дисков*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.16)
+
+- 🌟 **[Точный подбор обложек в загрузчике RuTracker (`RuTrackerModService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`, `HistoryService.cs`)]**:
+  - Исправлен парсер постера `ExtractPosterUrlFromTopicHtml` (ранее regex `[^" ]*` пропускал `class="postImg postImgAligned img-right"` с пробелами и подхватывал миниатюры скриншотов `/thumb/` с FastPic/ImageBan), добавлен фильтр `IsLikelyScreenshotThumbnailUrl` и схема кэша `SchemaVersion = 4` со сбросом старых URL.
+  - Исправлена утечка `_currentTopicPosterUrl` между локальными `.torrent`, Magnet-ссылками и многоигровыми сборниками (`The Coma 1-2-3`), добавлено наследование базового названия серии (`DetectMultiGameTitlesFromRelease`) и подписка на `TitleDb.DatabaseLoaded`.
+  - Официальные обложки из `TitleDB` (`eshop_<baseTid>.jpg`) теперь приоритетно заменяют устаревшие закэшированные иконки, убраны 12-символьные коллизии префиксов TitleID, негативное кэширование `null` и широкие `StartsWith`-совпадения в `HistoryService`.
+- 🌟 **[Устранение накопления временных папок `STORM_TMP` и `StormSwitch2_*` (`TempCleanupService.cs`, `Switch2DumpCompilerService.cs`)]**:
+  - В `TempCleanupService.PurgeStaleTempDirectoriesCore` добавлена безопасная очистка верхнего уровня корней локальных дисков (включая `Q:\`) строго по STORM-префиксам (`STORM_TMP_*`, `StormSwitch2_*`, `StormDecomp_*` и др.), а также очистка `<DriveRoot>\STORM_TMP` с удалением пустой родительской папки и сохранением активных задач.
+  - В `Switch2DumpCompilerService` оба `finally`-блока переведены на `CleanupSwitch2TempWorkDir` (`ForceDeleteDirectory` с повторами, снятием регистрации и отложенной доочисткой через 2.5 с), а `BuildStreamedRomFs` в `BuildProgramNca` / `BuildDlcDataNca` перенесён внутрь `try/finally` с `ForceDeleteFile` для `tmp_rfs_*.bin`.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Services/RuTrackerModService.cs]**: Добавлены `IsLikelyScreenshotThumbnailUrl` и `ExtractPosterUrlFromTopicHtml` (сканирование шапки `post_body` до `sp-wrap`), `SchemaVersion = 4` в `_topicParsedCache`, улучшенное разбиение сборников вида `The Coma Recut / 2: Vicious Sisters / 2B: Catacomb / 3: Bloodlines` в `DetectMultiGameTitlesFromRelease`.
+- 🔹 **[Views/Dialogs/RuTrackerModDownloaderDialog.xaml.cs]**: Подписка на `App.TitleDb.DatabaseLoaded`, сброс `_currentTopicPosterUrl` на локальных `.torrent`/Magnet, запрет одного постера для мульти-слотов, приоритет `eshop_<baseTid>.jpg`, дедупликация загрузки обложек через `StormHttpClientFactory.Shared` с проверкой magic bytes и `_topicSelectionSeq`, удаление 12-символьных записей `groupId.png`.
+- 🔹 **[Services/HistoryService.cs]**: Приоритет `eshop_<baseTid>.jpg` в локальном кэше, замена `StartsWith`-перебора на `TryFindTitleByName`, отключение `PosterUrl` Fallback 3 для многоигровых раздач и URL-миниатюр.
+- 🔹 **[Services/TempCleanupService.cs]**: Добавлено сканирование корней дисков и `<DriveRoot>\STORM_TMP`, расширены списки паттернов (`StormSwitch2_*`, `StormArchives_*`, `StormNup_*`, `StormUnpack_*`, `SD_*`, `SC_*`, `tmp_rfs_*.bin`, `inter_*.nsp`), добавлены `TryDeleteEmptyStormTmpParent`, префиксная защита в `HasActiveLockFile` и обработка `DirectoryNotFoundException`.
+- 🔹 **[Services/Switch2DumpCompilerService.cs]**: Внедрён `CleanupSwitch2TempWorkDir` в `CompileSwitch2DumpToContainerAsync` и `CompileNupToSwitch2ContainerAsync`, потоковая сборка `BuildStreamedRomFs` защищена `try/finally` с `TempCleanupService.ForceDeleteFile`.
+- 🔹 **[Релиз 8.2.16]**: Обновлены версии Windows (`8.2.16`) и Android (`versionCode = 8216`, `versionName = "8.2.16"`).
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Fixed wrong cover artwork in the RuTracker downloader by replacing the broken `postImgAligned` regex (which rejected multi-class attributes containing spaces and grabbed FastPic `/thumb/` gameplay screenshots), filtering thumbnail hosts (`IsLikelyScreenshotThumbnailUrl`), bumping topic cache `SchemaVersion` to `4`, clearing stale `_currentTopicPosterUrl` across `.torrent`/magnet/multi-game topics, and prioritizing official TitleDB eShop covers (`eshop_<baseTid>.jpg`) over poisoned legacy icon cache entries.
+- 🔸 Improved multi-game slash title splitting (`DetectMultiGameTitlesFromRelease`), subscribed RuTracker slots to `TitleDb.DatabaseLoaded`, removed negative `null` caching and 12-char TitleID prefix icon collisions, and tightened `HistoryService.TryLoadIconForTask` fallbacks.
+- 🔸 Eliminated leftover `Q:\STORM_TMP` / `StormSwitch2_*` / `STORM_TMP_*` temp folders by scanning local drive roots (top-level strict STORM prefixes) and `<DriveRoot>\STORM_TMP` in `TempCleanupService.PurgeStaleTempDirectoriesCore`, hardening `ForceDeleteDirectory`/`HasActiveLockFile`, and upgrading `Switch2DumpCompilerService` cleanup with `CleanupSwitch2TempWorkDir` and `ForceDeleteFile` inside `try/finally`.
+- 🔸 Bumped Windows and Android versions to `8.2.16` / `versionCode = 8216`.
+
+</details>
+
+---
+
 ## **8.2.15** (01.12.2026)
 
 > 💡 **Релиз 8.2.15** - *Онлайн-загрузка обложек Switch 2 для .nup без встроенной иконки, ранжирование Switch 2 в eShop и защита кэша от заглушек*

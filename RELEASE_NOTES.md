@@ -1,24 +1,23 @@
 ## Русский
 
-> 💡 **Релиз 8.2.15** - *Онлайн-загрузка обложек Switch 2 для .nup без встроенной иконки, ранжирование Switch 2 в eShop и защита кэша от заглушек*
+> 💡 **Релиз 8.2.16** - *Исправление загрузки официальных обложек в окне RuTracker и автоочистка временных папок STORM_TMP в корне дисков*
 
 ---
 
 ### 🚀 Ключевые изменения и улучшения
-- 🌟 **[Онлайн-обложки для `.nup` и задач Switch 2 (`HistoryService.cs`, `Switch2DumpCompilerService.cs`)]**: Контейнеры `.nup`, в которых физически нет встроенной иконки и каталога `control` (например, `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`), теперь автоматически загружают официальную обложку из Nintendo eShop / Steam (Fallback 4) и обновляют карточку прямо в очереди задач и при финальной сборке `.nsz`/`.nsp`.
-- 🌟 **[Приоритет Switch 2 при поиске в Nintendo Europe (`Switch2DumpCompilerService.cs`)]**: `FetchCoverAsync` очищает название игры через `CleanGameTitle`, использует раздельные 10-секундные таймауты на поиск и загрузку с повтором, разделяет кэш по ключу `_sw2`, а новый `SelectBestNintendoCoverUrl` выбирает официальную квадратную обложку Nintendo Switch 2 вместо карточек прошлых консолей.
-- 🌟 **[Защита кэша от текстовых заглушек (`IsDefaultGeneratedCover`, `HistoryService.cs`)]**: Синтетические синие заглушки с текстом больше не сохраняются на диск в `%LOCALAPPDATA%\StormSwitchBox\icons\`, отображаются только в памяти (`SetTaskIconInMemoryOnly`) и автоматически заменяются реальной обложкой, если ранее в кэш попала заглушка.
-- 🌟 **[Метаданные `.nup` и сканирование иконок (`NupContainerService.cs`, `TasksViewModel.cs`)]**: Добавлен fallback чтения NACP и поиск иконки во всех пакетах `.nup` при потоковой компиляции, проверка `Path.GetFileName` в `ParseTocBytes` для вложенных иконок (`control/icon_*.dat`), а также автоматическое заполнение `TitleId` и `GameName` при добавлении задач в очередь.
+- 🌟 **[Исправление обложек в загрузчике RuTracker (`RuTrackerModService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`)]**: Исправлен regex парсера шапки темы RuTracker (`postImgAligned` с пробелами в `class` больше не пропускается ради скриншотов `/thumb/` с FastPic), добавлен фильтр миниатюр `IsLikelyScreenshotThumbnailUrl` и поднята версия кэша раздач до `SchemaVersion = 4`.
+- 🌟 **[Защита от утечки постеров и приоритет eShop (`RuTrackerModDownloaderDialog.xaml.cs`, `HistoryService.cs`)]**: Старый `_currentTopicPosterUrl` сбрасывается при смене источника (`.torrent` / Magnet / сборник из нескольких игр), официальные обложки из `TitleDB` (`eshop_<baseTid>.jpg`) автоматически заменяют старые кэшированные иконки, добавлена подписка на `TitleDb.DatabaseLoaded`, убраны 12-символьные коллизии TitleID и расширено разбиение серий со слэшами (`DetectMultiGameTitlesFromRelease`).
+- 🌟 **[Автоочистка `STORM_TMP` на всех дисках и надёжное удаление (`TempCleanupService.cs`, `Switch2DumpCompilerService.cs`)]**: `PurgeStaleTempDirectoriesCore` теперь очищает `STORM_TMP_*` в корне локальных дисков (включая `Q:\`) и подпапки в `<DriveRoot>\STORM_TMP` с удалением пустой папки `STORM_TMP`; `Switch2DumpCompilerService` использует `ForceDeleteDirectory`, отложенную доочистку заблокированных папок `StormSwitch2_*` и `ForceDeleteFile` для `tmp_rfs_*.bin`.
 
 <details>
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[Switch2DumpCompilerService.cs]**: Добавлены `IsDefaultGeneratedCover`, `SelectBestNintendoCoverUrl`, обновлённый `FetchCoverAsync(string gameTitle, bool preferSwitch2 = true)` (таймауты 10 с + 1 повтор + ключ `_sw2`), чтение NACP-метаданных при компиляции `.nup` и обновление иконки живой задачи без записи заглушки в дисковый кэш.
-- 🔹 **[HistoryService.cs]**: Добавлен `SetTaskIconInMemoryOnly`, фильтрация заглушек в `SaveTaskIconToCache` и при проверке локального кэша, Fallback 4 через `FetchCoverAsync`, исправленное ветвление `.nup` без провала в `ParseNsp`, обновление `task.GameIcon` в `AddToHistory`.
-- 🔹 **[NupContainerService.cs]**: Поддержка вложенных путей иконок (`Path.GetFileName`) в `ParseTocBytes`.
-- 🔹 **[TasksViewModel.cs]**: Заполнение `TitleId` и `GameName` в `AddOrUpdateTask` при добавлении файлов.
-- 🔹 **[Релиз 8.2.15]**: Windows `8.2.15`, Android `versionCode = 8215`, `versionName = "8.2.15"`, без Legacy APK.
+- 🔹 **[RuTrackerModService.cs]**: Добавлены `IsLikelyScreenshotThumbnailUrl`, `ExtractPosterUrlFromTopicHtml`, `SchemaVersion = 4` и корректное наследование префикса серии в `DetectMultiGameTitlesFromRelease`.
+- 🔹 **[RuTrackerModDownloaderDialog.xaml.cs]**: Сброс `_currentTopicPosterUrl`, приоритет официальных обложек `eshop_<baseTid>.jpg`, дедупликация загрузки через `StormHttpClientFactory.Shared`, проверка magic bytes и `_topicSelectionSeq`, подписка на `TitleDb.DatabaseLoaded`, отказ от коллизий 12-символьных `groupId.png`.
+- 🔹 **[HistoryService.cs]**: Поддержка `eshop_<baseTid>.jpg`, точный поиск `TryFindTitleByName` и блокировка `PosterUrl`-миниатюр в Fallback 3.
+- 🔹 **[TempCleanupService.cs & Switch2DumpCompilerService.cs]**: Очистка корней дисков и `<DriveRoot>\STORM_TMP`, `TryDeleteEmptyStormTmpParent`, `CleanupSwitch2TempWorkDir` и `ForceDeleteFile` для `tmp_rfs_*.bin`.
+- 🔹 **[Релиз 8.2.16]**: Windows `8.2.16`, Android `versionCode = 8216`, `versionName = "8.2.16"`, без Legacy APK.
 
 </details>
 
@@ -26,63 +25,64 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-- 🔸 Added Nintendo eShop / Steam online cover fallback (`FetchCoverAsync`) to `HistoryService.TryLoadIconForTask` and live task icon refresh in `AddToHistory` so `.nup` files without an embedded icon (e.g. `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`) automatically receive official cover art in the task list and compiled containers.
-- 🔸 Added `SelectBestNintendoCoverUrl` with Switch 2 platform and square artwork ranking, separate 10s timeouts with retry, `CleanGameTitle` normalization, and `_sw2` cache keys; added `IsDefaultGeneratedCover` and `SetTaskIconInMemoryOnly` so generated text placeholders never pollute `%LOCALAPPDATA%\StormSwitchBox\icons\` (`8.2.15`, `versionCode = 8215`).
+- 🔸 Fixed wrong cover artwork in the RuTracker downloader (`ExtractPosterUrlFromTopicHtml` now matches multi-class `postImgAligned` tags before spoilers, `IsLikelyScreenshotThumbnailUrl` blocks FastPic/ImageBan `/thumb/` screenshots, cache bumped to `SchemaVersion = 4`, stale `_currentTopicPosterUrl` cleared across local `.torrent`/magnet/multi-slot topics, and official Nintendo eShop covers `eshop_<baseTid>.jpg` take precedence over legacy cached icons).
+- 🔸 Fixed multi-game slash collection title inheritance (`DetectMultiGameTitlesFromRelease`), added `TitleDb.DatabaseLoaded` subscription, removed negative null caching and 12-char TitleID prefix collisions, and hardened `HistoryService` fallbacks.
+- 🔸 Fixed leftover `Q:\STORM_TMP` and `StormSwitch2_*` temp folders by scanning drive roots and `<DriveRoot>\STORM_TMP` in `TempCleanupService`, hardening `ForceDeleteDirectory`, and switching `Switch2DumpCompilerService` to `CleanupSwitch2TempWorkDir` + `ForceDeleteFile` (`8.2.16`, `versionCode = 8216`).
 
 </details>
 
 ## English
 
-- Online cover fallback for `.nup` and Switch 2 tasks: packages without an embedded icon (such as `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`) automatically fetch official artwork from Nintendo eShop / Steam and update the live task row as well as the compiled Control NCA.
-- Smart Switch 2 cover ranking (`SelectBestNintendoCoverUrl`) selects official Nintendo Switch 2 square covers over legacy console entries, with 10-second timeouts, retry support, and synthetic placeholder detection (`IsDefaultGeneratedCover`) so text placeholders never overwrite the persistent icon cache (`8.2.15`, `versionCode = 8215`).
+- Fixed wrong cover art in the RuTracker downloader: fixed the topic poster regex (stopping FastPic/ImageBan `/thumb/` screenshots from being picked instead of covers), cleared stale topic posters across `.torrent`/magnet/multi-game packs, prioritized official TitleDB eShop covers (`eshop_<baseTid>.jpg`) over legacy cached icons, and improved multi-game slash collection naming (`DetectMultiGameTitlesFromRelease`).
+- Fixed temporary folder accumulation (`Q:\STORM_TMP`, `StormSwitch2_*`, `tmp_rfs_*.bin`): `TempCleanupService` now scans fixed drive roots and `<DriveRoot>\STORM_TMP` safely while preserving active jobs, and `Switch2DumpCompilerService` uses `ForceDeleteDirectory` with delayed retry and `ForceDeleteFile` cleanup (`8.2.16`, `versionCode = 8216`).
 
 ## Deutsch
 
-- Online-Cover-Fallback fur `.nup`- und Switch-2-Aufgaben: Pakete ohne eingebettetes Symbol (z. B. `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`) laden automatisch offizielle Cover aus dem Nintendo eShop / Steam herunter und aktualisieren sowohl die laufende Aufgabenzeile als auch die erstellte Control NCA.
-- Intelligente Switch-2-Cover-Auswahl (`SelectBestNintendoCoverUrl`) bevorzugt offizielle quadratische Nintendo-Switch-2-Cover gegenuber alteren Konsolen-Eintragen, mit 10-Sekunden-Timeouts, Wiederholungsversuch und Erkennung generierter Platzhalter (`IsDefaultGeneratedCover`), damit Textplatzhalter nicht im lokalen Icon-Cache landen (`8.2.15`, `versionCode = 8215`).
+- Falsche Cover im RuTracker-Downloader behoben: Der Topic-Poster-Parser erkennt mehrklassige `postImgAligned`-Tags korrekt und blockiert `/thumb/`-Screenshot-Vorschaubilder, veraltete Poster werden beim Quellenwechsel geloscht, offizielle eShop-Cover aus der TitleDB (`eshop_<baseTid>.jpg`) haben Vorrang vor altem Cache und Sammel-Releases werden sauber benannt.
+- Ansammlung temporarer Ordner (`Q:\STORM_TMP`, `StormSwitch2_*`, `tmp_rfs_*.bin`) behoben: `TempCleanupService` bereinigt Laufwerkswurzeln und `<DriveRoot>\STORM_TMP` sicher ohne laufende Aufgaben zu storen, und `Switch2DumpCompilerService` nutzt `ForceDeleteDirectory` sowie `ForceDeleteFile` (`8.2.16`, `versionCode = 8216`).
 
 ## Español
 
-- Descarga de caratulas en linea para `.nup` y tareas de Switch 2: los paquetes sin icono incrustado (como `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`) obtienen automaticamente la portada oficial desde Nintendo eShop / Steam y actualizan la fila de la tarea y el Control NCA compilado.
-- La seleccion inteligente de portadas Switch 2 (`SelectBestNintendoCoverUrl`) prioriza las caratulas cuadradas oficiales de Nintendo Switch 2 sobre versiones de consolas anteriores, con tiempos de espera de 10 segundos, reintentos y deteccion de marcadores sinteticos (`IsDefaultGeneratedCover`) para no contaminar la cache de iconos (`8.2.15`, `versionCode = 8215`).
+- Corregidas las caratulas incorrectas en el descargador de RuTracker: el analizador del cartel ya reconoce etiquetas `postImgAligned` con multiples clases y bloquea miniaturas `/thumb/` de capturas, limpia carteles obsoletos al cambiar de fuente, prioriza portadas oficiales de eShop (`eshop_<baseTid>.jpg`) frente a la cache antigua y mejora el desglose de colecciones con barra (`/`).
+- Eliminada la acumulacion de carpetas temporales (`Q:\STORM_TMP`, `StormSwitch2_*`, `tmp_rfs_*.bin`): `TempCleanupService` limpia de forma segura raices de disco y `<DriveRoot>\STORM_TMP`, y `Switch2DumpCompilerService` usa `ForceDeleteDirectory` con reintento diferido y `ForceDeleteFile` (`8.2.16`, `versionCode = 8216`).
 
 ## Français
 
-- Recuperation de jaquettes en ligne pour `.nup` et Switch 2 : les paquets sans icone integree (comme `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`) telechargent automatiquement la couverture officielle depuis Nintendo eShop / Steam et mettent a jour la ligne de tache ainsi que le Control NCA compile.
-- Le classement intelligent Switch 2 (`SelectBestNintendoCoverUrl`) privilegie les jaquettes carrees officielles Nintendo Switch 2 face aux anciennes consoles, avec delais de 10 s, nouvelle tentative et detection des images generiques (`IsDefaultGeneratedCover`) pour ne jamais polluer le cache local d'icones (`8.2.15`, `versionCode = 8215`).
+- Correction des jaquettes erronees dans le telechargeur RuTracker : l'extracteur reconnaît desormais `postImgAligned` multi-classes et bloque les vignettes de captures `/thumb/`, reinitialise les anciens posters lors du changement de source, donne la priorite aux jaquettes officielles eShop (`eshop_<baseTid>.jpg`) et ameliore le decoupage des compilations avec `/`.
+- Suppression de l'accumulation des dossiers temporaires (`Q:\STORM_TMP`, `StormSwitch2_*`, `tmp_rfs_*.bin`) : `TempCleanupService` nettoie les racines de disques et `<DriveRoot>\STORM_TMP` tout en protegeant les taches actives, et `Switch2DumpCompilerService` utilise `ForceDeleteDirectory` et `ForceDeleteFile` (`8.2.16`, `versionCode = 8216`).
 
 ## Bahasa Indonesia
 
-- Pencarian sampul daring untuk `.nup` dan tugas Switch 2: paket tanpa ikon tertanam (seperti `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`) otomatis mengunduh sampul resmi dari Nintendo eShop / Steam dan memperbarui baris tugas serta Control NCA hasil kompilasi.
-- Pemeringkatan sampul Switch 2 (`SelectBestNintendoCoverUrl`) mengutamakan sampul persegi resmi Nintendo Switch 2 dibanding konsol lama, dilengkapi batas waktu 10 detik, percobaan ulang, dan deteksi gambar placeholder teks (`IsDefaultGeneratedCover`) agar tidak merusak cache ikon lokal (`8.2.15`, `versionCode = 8215`).
+- Perbaikan sampul yang salah di pengunduh RuTracker: parser poster kini membaca tag `postImgAligned` multi-kelas dengan benar dan memblokir gambar cuplikan `/thumb/`, menghapus poster lama saat berpindah sumber, memprioritaskan sampul resmi eShop (`eshop_<baseTid>.jpg`) di atas cache lama, serta memperbaiki pemisahan judul koleksi `/`.
+- Perbaikan penumpukan folder sementara (`Q:\STORM_TMP`, `StormSwitch2_*`, `tmp_rfs_*.bin`): `TempCleanupService` kini membersihkan akar drive dan `<DriveRoot>\STORM_TMP` secara aman tanpa mengganggu tugas aktif, dan `Switch2DumpCompilerService` memakai `ForceDeleteDirectory` serta `ForceDeleteFile` (`8.2.16`, `versionCode = 8216`).
 
 ## Italiano
 
-- Recupero copertine online per `.nup` e Switch 2: i pacchetti privi di icona incorporata (come `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`) scaricano automaticamente la copertina ufficiale da Nintendo eShop / Steam, aggiornando la riga dell'attivita e il Control NCA compilato.
-- La selezione intelligente Switch 2 (`SelectBestNintendoCoverUrl`) da priorita alle copertine quadrate ufficiali di Nintendo Switch 2 rispetto alle console precedenti, con timeout di 10 secondi, nuovo tentativo e rilevamento dei segnaposto testuali (`IsDefaultGeneratedCover`) per proteggere la cache delle icone (`8.2.15`, `versionCode = 8215`).
+- Corrette le copertine errate nel downloader di RuTracker: il parser riconosce correttamente `postImgAligned` multiclasse e blocca le miniature degli screenshot `/thumb/`, azzera i poster obsoleti al cambio sorgente, da priorita alle copertine ufficiali eShop (`eshop_<baseTid>.jpg`) rispetto alla cache precedente e migliora la suddivisione delle raccolte con `/`.
+- Eliminato l'accumulo di cartelle temporanee (`Q:\STORM_TMP`, `StormSwitch2_*`, `tmp_rfs_*.bin`): `TempCleanupService` ripulisce in sicurezza le directory radice e `<DriveRoot>\STORM_TMP` preservando i processi attivi, e `Switch2DumpCompilerService` utilizza `ForceDeleteDirectory` e `ForceDeleteFile` (`8.2.16`, `versionCode = 8216`).
 
 ## 日本語
 
-- `.nup` および Switch 2 タスク向けのオンラインカバー自動取得を強化: アイコンが埋め込まれていないパッケージ（例: `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`）でも Nintendo eShop / Steam から公式カバーを自動取得し、タスクリスト表示と生成される Control NCA の両方に反映します。
-- `SelectBestNintendoCoverUrl` により従来機ではなく Nintendo Switch 2 の公式スクエアカバーを優先選択し、10 秒タイムアウトとリトライ、テキスト代替画像の判定（`IsDefaultGeneratedCover`）でローカルアイコンキャッシュの汚染を防ぎます (`8.2.15`, `versionCode = 8215`)。
+- RuTracker ダウンローダーで誤ったカバー画像が取得される問題を修正: 複数クラスを持つ `postImgAligned` タグの解析を修正し FastPic/ImageBan の `/thumb/` スクリーンショットを除外、古いポスター URL の持ち越し防止、TitleDB の公式 eShop カバー (`eshop_<baseTid>.jpg`) の優先表示、およびスラッシュ区切りコレクションのタイトル分割を改善しました。
+- 一時フォルダ (`Q:\STORM_TMP`, `StormSwitch2_*`, `tmp_rfs_*.bin`) の蓄積を解消: `TempCleanupService` が各ドライブのルートおよび `<DriveRoot>\STORM_TMP` を安全に清掃し、`Switch2DumpCompilerService` でも `ForceDeleteDirectory` と `ForceDeleteFile` を使用するよう修正しました (`8.2.16`, `versionCode = 8216`)。
 
 ## Português
 
-- Busca de capas online para `.nup` e tarefas Switch 2: pacotes sem icone embutido (como `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`) baixam automaticamente a arte oficial da Nintendo eShop / Steam e atualizam a tarefa em andamento e o Control NCA gerado.
-- A selecao inteligente Switch 2 (`SelectBestNintendoCoverUrl`) prioriza capas quadradas oficiais do Nintendo Switch 2 em relacao a consoles antigos, com timeout de 10 segundos, nova tentativa e deteccao de imagens genericas de texto (`IsDefaultGeneratedCover`) para preservar o cache local de icones (`8.2.15`, `versionCode = 8215`).
+- Corrigidas as capas incorretas no downloader do RuTracker: o parser agora reconhece `postImgAligned` com varias classes e bloqueia miniaturas de capturas `/thumb/`, limpa posters antigos ao trocar de fonte, prioriza capas oficiais da eShop (`eshop_<baseTid>.jpg`) sobre o cache antigo e aprimora a divisao de coletaneas com `/`.
+- Eliminado o acumulo de pastas temporarias (`Q:\STORM_TMP`, `StormSwitch2_*`, `tmp_rfs_*.bin`): `TempCleanupService` limpa com seguranca as raizes das unidades e `<DriveRoot>\STORM_TMP` sem afetar tarefas ativas, e `Switch2DumpCompilerService` passa a usar `ForceDeleteDirectory` e `ForceDeleteFile` (`8.2.16`, `versionCode = 8216`).
 
 ## 简体中文
 
-- 新增 `.nup` 与 Switch 2 任务的在线封面回退获取：即使容器内未嵌入图标（例如 `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`），也会自动从 Nintendo eShop / Steam 获取官方封面并同步刷新任务列表与编译后的 Control NCA。
-- `SelectBestNintendoCoverUrl` 会优先匹配 Nintendo Switch 2 官方方形封面而非旧主机版本，提供独立 10 秒超时与重试机制，并通过 `IsDefaultGeneratedCover` 防止文字占位图写入本地图标缓存 (`8.2.15`, `versionCode = 8215`)。
+- 修复 RuTracker 下载器拉取错误封面的问题：修复 `postImgAligned` 多类名匹配以过滤 FastPic/ImageBan 的 `/thumb/` 游戏截图缩略图，切换来源或加载多游戏合集时重置旧海报，优先使用 TitleDB 官方 eShop 封面 (`eshop_<baseTid>.jpg`) 覆盖旧缓存，并完善斜杠合集的标题拆分逻辑。
+- 修复临时目录 (`Q:\STORM_TMP`、`StormSwitch2_*`、`tmp_rfs_*.bin`) 累积问题：`TempCleanupService` 现安全清理各磁盘根目录及 `<DriveRoot>\STORM_TMP` 残留，同时保护运行中任务，`Switch2DumpCompilerService` 改用 `ForceDeleteDirectory` 延迟重试与 `ForceDeleteFile` (`8.2.16`, `versionCode = 8216`)。
 
 <details>
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 🖥️ **`STORM_SWITCH_BOX_8.2.15_Setup.exe`** (`219,91 МБ`, SHA-256: `90B777E5190E2B99D033A7B33E702840EE9E4C7E7C84315DDEA2162B0993B91E`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
-- 📦 **`STORM_SWITCH_BOX_8.2.15_win-x64.zip`** (`151,46 МБ`, SHA-256: `1D765F737A1D3A9DAFAAAC15A07859734BC13FC69C90914998349E62B054F194`) - портативная автономная сборка Windows x64 без установки.
-- 📱 **`STORM_SWITCH_BOX_8.2.15.apk`** (`14,48 МБ`, SHA-256: `DDCF66BDADB1D6B6CE3A43BF694C91998D6A2F7E232F3742EA1F81978E0EF7D9`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
+- 🖥️ **`STORM_SWITCH_BOX_8.2.16_Setup.exe`** (`219,91 МБ`, SHA-256: `9AE6FEA68C64A460003B309B928CDF75779305E65D7BE7E0C5E6CD1B4F83A153`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
+- 📦 **`STORM_SWITCH_BOX_8.2.16_win-x64.zip`** (`151,47 МБ`, SHA-256: `DD250A7D87F7107C1945AA1F2B8742C46AA34175A53AD6BBDC3EA15D1690F00C`) - портативная автономная сборка Windows x64 без установки.
+- 📱 **`STORM_SWITCH_BOX_8.2.16.apk`** (`14,48 МБ`, SHA-256: `210FDEC247058E00695A2263536B75C76627A110C988DF959D093370669F2360`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
 - 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны сертификатами проекта и проверены перед публикацией.
 
 </details>

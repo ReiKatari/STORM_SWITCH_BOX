@@ -1491,7 +1491,34 @@ namespace StormSwitchBox.Services
             }
             finally
             {
-                try { Directory.Delete(tempWorkDir, true); } catch { }
+                CleanupSwitch2TempWorkDir(tempWorkDir);
+            }
+        }
+
+        private static void CleanupSwitch2TempWorkDir(string tempWorkDir)
+        {
+            if (string.IsNullOrWhiteSpace(tempWorkDir)) return;
+            bool deleted = TempCleanupService.ForceDeleteDirectory(tempWorkDir, maxRetries: 6, delayMs: 250);
+            TempCleanupService.UnregisterActiveTempDirectory(tempWorkDir);
+            if (deleted)
+            {
+                TempCleanupService.TryDeleteEmptyStormTmpParent(tempWorkDir);
+            }
+            else
+            {
+                string delayedDir = tempWorkDir;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(2500).ConfigureAwait(false);
+                        if (TempCleanupService.ForceDeleteDirectory(delayedDir, maxRetries: 4, delayMs: 500))
+                        {
+                            TempCleanupService.TryDeleteEmptyStormTmpParent(delayedDir);
+                        }
+                    }
+                    catch { }
+                });
             }
         }
 
@@ -1861,10 +1888,9 @@ namespace StormSwitchBox.Services
                 throw new IOException($"Недостаточно свободного места на диске {drive.Name} для создания Program RomFS: доступно {drive.AvailableFreeSpace / (1024 * 1024)} МБ, требуется {requiredSpace / (1024 * 1024)} МБ.");
             }
 
-            long romfsLv6Len = BuildStreamedRomFs(romfsMap, tempRomfsFile, onProgress, ct, nupStream);
-
             try
             {
+                long romfsLv6Len = BuildStreamedRomFs(romfsMap, tempRomfsFile, onProgress, ct, nupStream);
                 var (fsHeader1, ivfcPrefixBytes) = BuildIvfcPrefixForStreamedRomfs(tempRomfsFile, romfsLv6Len);
 
                 long sec0Offset = 0x4000L;
@@ -1929,7 +1955,7 @@ namespace StormSwitchBox.Services
             }
             finally
             {
-                try { File.Delete(tempRomfsFile); } catch { }
+                TempCleanupService.ForceDeleteFile(tempRomfsFile, maxRetries: 5);
             }
         }
 
@@ -2069,10 +2095,9 @@ namespace StormSwitchBox.Services
                 throw new IOException($"Недостаточно свободного места на диске {drive.Name} для создания DLC RomFS: доступно {drive.AvailableFreeSpace / (1024 * 1024)} МБ, требуется {requiredSpace / (1024 * 1024)} МБ.");
             }
 
-            long romfsLv6Len = BuildStreamedRomFs(romfsMap, tempRomfsFile, onProgress, ct, nupStream);
-
             try
             {
+                long romfsLv6Len = BuildStreamedRomFs(romfsMap, tempRomfsFile, onProgress, ct, nupStream);
                 var (fsHeader0, ivfcPrefixBytes) = BuildIvfcPrefixForStreamedRomfs(tempRomfsFile, romfsLv6Len);
 
                 long sec0Offset = 0x4000L;
@@ -2115,7 +2140,7 @@ namespace StormSwitchBox.Services
             }
             finally
             {
-                try { if (File.Exists(tempRomfsFile)) File.Delete(tempRomfsFile); } catch { }
+                TempCleanupService.ForceDeleteFile(tempRomfsFile, maxRetries: 5);
             }
         }
 
@@ -3520,7 +3545,7 @@ namespace StormSwitchBox.Services
             }
             finally
             {
-                try { Directory.Delete(tempWorkDir, true); } catch { }
+                CleanupSwitch2TempWorkDir(tempWorkDir);
             }
             }
             catch (OperationCanceledException)

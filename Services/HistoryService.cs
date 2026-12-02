@@ -337,6 +337,7 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
                 if (titleId.Length == 16)
                 {
                     string baseTid = titleId.Substring(0, 13) + "000";
+                    candidatePaths.Add(Path.Combine(iconsDir, $"eshop_{baseTid}.jpg"));
                     candidatePaths.Add(Path.Combine(iconsDir, $"{baseTid}.png"));
                     candidatePaths.Add(Path.Combine(iconsDir, $"{titleId.Substring(0, 12)}.png"));
                 }
@@ -575,11 +576,7 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
 
                             if (cleanName.Length >= 3)
                             {
-                                entry = App.TitleDb.GetAllEntries().FirstOrDefault(e =>
-                                    !string.IsNullOrEmpty(e.Name) &&
-                                    (string.Equals(e.Name.Trim(), cleanName, StringComparison.OrdinalIgnoreCase) ||
-                                     e.Name.Trim().StartsWith(cleanName, StringComparison.OrdinalIgnoreCase) ||
-                                     cleanName.StartsWith(e.Name.Trim(), StringComparison.OrdinalIgnoreCase)));
+                                App.TitleDb.TryFindTitleByName(cleanName, out entry);
                             }
                         }
 
@@ -596,13 +593,19 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
                         }
                     }
 
-                    // Fallback 3: PosterUrl из раздачи RuTracker
-                    if (iconBytes == null)
+                    // Fallback 3: PosterUrl из раздачи RuTracker (только для одиночных раздач и не скриншотов)
+                    if (iconBytes == null && (task.RuTrackerPayload?.TotalSlots ?? 1) <= 1)
                     {
                         string posterUrl = task.RuTrackerPayload?.PosterUrl ?? "";
+                        if (!string.IsNullOrWhiteSpace(posterUrl) && RuTrackerModService.IsLikelyScreenshotThumbnailUrl(posterUrl))
+                            posterUrl = string.Empty;
+
                         if (string.IsNullOrWhiteSpace(posterUrl) && task.RuTrackerPayload?.Topic != null)
                         {
                             posterUrl = task.RuTrackerPayload.Topic.PosterUrl;
+                            if (!string.IsNullOrWhiteSpace(posterUrl) && RuTrackerModService.IsLikelyScreenshotThumbnailUrl(posterUrl))
+                                posterUrl = string.Empty;
+
                             if (string.IsNullOrWhiteSpace(posterUrl))
                             {
                                 string topicRef = !string.IsNullOrWhiteSpace(task.RuTrackerPayload.Topic.TopicUrl)
@@ -615,7 +618,9 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
                                         using var ctsTopic = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(8));
                                         var rtSvc = new RuTrackerModService();
                                         var details = await rtSvc.FetchTopicDetailsAsync(topicRef, ctsTopic.Token);
-                                        if (details != null && !string.IsNullOrWhiteSpace(details.PosterUrl))
+                                        if (details != null &&
+                                            !string.IsNullOrWhiteSpace(details.PosterUrl) &&
+                                            !RuTrackerModService.IsLikelyScreenshotThumbnailUrl(details.PosterUrl))
                                         {
                                             posterUrl = details.PosterUrl;
                                             task.RuTrackerPayload.PosterUrl = posterUrl;
@@ -626,7 +631,7 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
                                 }
                             }
                         }
-                        if (!string.IsNullOrWhiteSpace(posterUrl))
+                        if (!string.IsNullOrWhiteSpace(posterUrl) && !RuTrackerModService.IsLikelyScreenshotThumbnailUrl(posterUrl))
                         {
                             try
                             {

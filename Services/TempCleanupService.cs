@@ -54,6 +54,12 @@ namespace StormSwitchBox.Services
                 {
                     try
                     {
+                        if (!Directory.Exists(dirPath))
+                        {
+                            UnregisterActiveTempDirectory(dirPath);
+                            return true;
+                        }
+
                         // Рекурсивно сбрасываем атрибуты файлов
                         var dirInfo = new DirectoryInfo(dirPath);
                         if (dirInfo.Exists)
@@ -79,7 +85,15 @@ namespace StormSwitchBox.Services
                             }
                         }
 
-                        Directory.Delete(dirPath, true);
+                        if (Directory.Exists(dirPath))
+                        {
+                            Directory.Delete(dirPath, true);
+                        }
+                        UnregisterActiveTempDirectory(dirPath);
+                        return true;
+                    }
+                    catch (DirectoryNotFoundException)
+                    {
                         UnregisterActiveTempDirectory(dirPath);
                         return true;
                     }
@@ -105,11 +119,50 @@ namespace StormSwitchBox.Services
                 UnregisterActiveTempDirectory(dirPath);
                 return true;
             }
+            catch (DirectoryNotFoundException)
+            {
+                UnregisterActiveTempDirectory(dirPath);
+                return true;
+            }
             catch (Exception ex)
             {
                 App.Logger?.Log($"[TempCleanup] Не удалось удалить временную папку '{dirPath}': {ex.Message}", Models.LogLevel.Warning);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Удаляет пустую родительскую папку STORM_TMP, если в ней не осталось ни файлов, ни активных временных папок.
+        /// </summary>
+        public static void TryDeleteEmptyStormTmpParent(string? childDirPath)
+        {
+            if (string.IsNullOrWhiteSpace(childDirPath)) return;
+            try
+            {
+                string fullChild = Path.GetFullPath(childDirPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string? parent = Path.GetDirectoryName(fullChild);
+                if (string.IsNullOrWhiteSpace(parent)) return;
+
+                string normalizedParent = parent.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (!string.Equals(Path.GetFileName(normalizedParent), "STORM_TMP", StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                if (!Directory.Exists(normalizedParent))
+                    return;
+
+                string prefix = normalizedParent + Path.DirectorySeparatorChar;
+                if (_activeTempDirs.Keys.Any(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                                                 string.Equals(k.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), normalizedParent, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return;
+                }
+
+                if (!Directory.EnumerateFileSystemEntries(normalizedParent).Any())
+                {
+                    Directory.Delete(normalizedParent, false);
+                }
+            }
+            catch { }
         }
 
         /// <summary>
@@ -160,9 +213,18 @@ namespace StormSwitchBox.Services
         {
             try
             {
-                string fullPath = Path.GetFullPath(dirPath);
-                if (_activeTempDirs.ContainsKey(fullPath))
-                    return true;
+                string fullPath = Path.GetFullPath(dirPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string dirPrefix = fullPath + Path.DirectorySeparatorChar;
+                foreach (var activeRaw in _activeTempDirs.Keys)
+                {
+                    string active = activeRaw.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    if (string.Equals(active, fullPath, StringComparison.OrdinalIgnoreCase) ||
+                        active.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase) ||
+                        fullPath.StartsWith(active + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
 
                 foreach (var lockFile in Directory.EnumerateFiles(dirPath, "*.lock", SearchOption.AllDirectories))
                 {
@@ -207,84 +269,146 @@ namespace StormSwitchBox.Services
         /// </summary>
         public static void PurgeStaleTempDirectories(int maxAgeHours = 0)
         {
-            Task.Run(() =>
+            Task.Run(() => PurgeStaleTempDirectoriesCore(maxAgeHours));
+        }
+
+        internal static void PurgeStaleTempDirectoriesCore(
+            int maxAgeHours = 0,
+            IEnumerable<string>? extraDriveRoots = null,
+            bool scanFixedDrives = true)
+        {
+            try
             {
+                string[] tempDirPatterns = new[]
+                {
+                    "STORM_TMP_*",
+                    "S3D_*",
+                    "StormDecomp_*",
+                    "Storm3DS_*",
+                    "StormControl_*",
+                    "StormCompress_*",
+                    "StormHactool_*",
+                    "StormPack_*",
+                    "StormHB*",
+                    "StormHomebrew_*",
+                    "StormSwitch2_*",
+                    "StormArchives_*",
+                    "StormNup_*",
+                    "StormUnpack_*",
+                    "SD_*",
+                    "SC_*"
+                };
+
+                // В корне дисков допускаем только строгие STORM-префиксы (никогда короткие вроде SD_* / SC_*)
+                string[] driveRootDirPatterns = new[]
+                {
+                    "STORM_TMP_*",
+                    "StormSwitch2_*",
+                    "StormDecomp_*",
+                    "StormControl_*",
+                    "StormCompress_*",
+                    "StormHactool_*",
+                    "StormPack_*",
+                    "Storm3DS_*",
+                    "StormHomebrew_*",
+                    "StormArchives_*"
+                };
+
+                string[] tempFilePatterns = new[]
+                {
+                    "list_conv_*.txt",
+                    "multi_out_*.nsp",
+                    "aes_keys_temp_*.txt",
+                    "tmp_rfs_*.bin",
+                    "inter_*.nsp"
+                };
+
+                void TryDeleteTempDirIfEligible(string dir)
+                {
+                    if (HasActiveLockFile(dir)) return;
+                    if (!IsOlderThanMaxAge(dir, isDirectory: true, maxAgeHours)) return;
+                    ForceDeleteDirectory(dir);
+                }
+
+                void TryDeleteTempFileIfEligible(string file)
+                {
+                    if (!IsOlderThanMaxAge(file, isDirectory: false, maxAgeHours)) return;
+                    ForceDeleteFile(file);
+                }
+
+                // 1. Сканирование папки temp внутри директории приложения
                 try
                 {
-                    if (maxAgeHours <= 0)
+                    string appTemp = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "temp");
+                    if (Directory.Exists(appTemp))
                     {
-                        PurgeActiveTempDirectories();
-                    }
-
-                    string[] tempDirPatterns = new[]
-                    {
-                        "STORM_TMP_*",
-                        "S3D_*",
-                        "StormDecomp_*",
-                        "Storm3DS_*",
-                        "StormControl_*",
-                        "StormCompress_*",
-                        "StormHactool_*",
-                        "StormPack_*",
-                        "StormHB*",
-                        "StormHomebrew_*"
-                    };
-
-                    string[] tempFilePatterns = new[]
-                    {
-                        "list_conv_*.txt",
-                        "multi_out_*.nsp",
-                        "aes_keys_temp_*.txt"
-                    };
-
-                    void TryDeleteTempDirIfEligible(string dir)
-                    {
-                        if (HasActiveLockFile(dir)) return;
-                        if (!IsOlderThanMaxAge(dir, isDirectory: true, maxAgeHours)) return;
-                        ForceDeleteDirectory(dir);
-                    }
-
-                    void TryDeleteTempFileIfEligible(string file)
-                    {
-                        if (!IsOlderThanMaxAge(file, isDirectory: false, maxAgeHours)) return;
-                        ForceDeleteFile(file);
-                    }
-
-                    // 1. Сканирование папки temp внутри директории приложения
-                    try
-                    {
-                        string appTemp = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "temp");
-                        if (Directory.Exists(appTemp))
+                        foreach (var pattern in tempDirPatterns)
                         {
-                            foreach (var pattern in tempDirPatterns)
+                            foreach (var dir in Directory.GetDirectories(appTemp, pattern, SearchOption.AllDirectories))
                             {
-                                foreach (var dir in Directory.GetDirectories(appTemp, pattern, SearchOption.AllDirectories))
-                                {
-                                    TryDeleteTempDirIfEligible(dir);
-                                }
+                                TryDeleteTempDirIfEligible(dir);
                             }
+                        }
 
-                            string archivesTemp = Path.Combine(appTemp, "archives");
-                            if (Directory.Exists(archivesTemp))
+                        string archivesTemp = Path.Combine(appTemp, "archives");
+                        if (Directory.Exists(archivesTemp))
+                        {
+                            foreach (var dir in Directory.GetDirectories(archivesTemp))
                             {
-                                foreach (var dir in Directory.GetDirectories(archivesTemp))
-                                {
-                                    TryDeleteTempDirIfEligible(dir);
-                                }
+                                TryDeleteTempDirIfEligible(dir);
                             }
                         }
                     }
-                    catch { }
+                }
+                catch { }
 
-                    // 2. Сканирование системной папки временных файлов %TEMP%
-                    try
+                // 2. Сканирование системной папки временных файлов %TEMP%
+                try
+                {
+                    string sysTemp = Path.GetTempPath();
+                    if (Directory.Exists(sysTemp))
                     {
-                        string sysTemp = Path.GetTempPath();
-                        if (Directory.Exists(sysTemp))
+                        foreach (var pattern in tempDirPatterns)
+                        {
+                            foreach (var dir in Directory.GetDirectories(sysTemp, pattern))
+                            {
+                                TryDeleteTempDirIfEligible(dir);
+                            }
+                        }
+
+                        foreach (var pattern in tempFilePatterns)
+                        {
+                            foreach (var file in Directory.GetFiles(sysTemp, pattern))
+                            {
+                                TryDeleteTempFileIfEligible(file);
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                // 3. Сканирование настроенных пользователем рабочих и выходных папок
+                var customFolders = new List<string>();
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(App.Settings?.Current?.OutputFolder))
+                        customFolders.Add(App.Settings.Current.OutputFolder);
+                    if (!string.IsNullOrWhiteSpace(App.Settings?.Current?.OutputFolder3ds))
+                        customFolders.Add(App.Settings.Current.OutputFolder3ds);
+                    if (!string.IsNullOrWhiteSpace(App.Settings?.Current?.Switch2DownloadsFolder))
+                        customFolders.Add(App.Settings.Current.Switch2DownloadsFolder);
+                    if (!string.IsNullOrWhiteSpace(App.Settings?.Current?.RuTrackerDownloadFolder))
+                        customFolders.Add(App.Settings.Current.RuTrackerDownloadFolder);
+                    if (App.Settings?.Current?.CatalogFolders != null)
+                        customFolders.AddRange(App.Settings.Current.CatalogFolders);
+
+                    foreach (var folder in customFolders.Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (Directory.Exists(folder))
                         {
                             foreach (var pattern in tempDirPatterns)
                             {
-                                foreach (var dir in Directory.GetDirectories(sysTemp, pattern))
+                                foreach (var dir in Directory.GetDirectories(folder, pattern))
                                 {
                                     TryDeleteTempDirIfEligible(dir);
                                 }
@@ -292,55 +416,126 @@ namespace StormSwitchBox.Services
 
                             foreach (var pattern in tempFilePatterns)
                             {
-                                foreach (var file in Directory.GetFiles(sysTemp, pattern))
+                                foreach (var file in Directory.GetFiles(folder, pattern))
                                 {
                                     TryDeleteTempFileIfEligible(file);
                                 }
                             }
                         }
                     }
-                    catch { }
+                }
+                catch { }
 
-                    // 3. Сканирование настроенных пользователем выходных папок
-                    try
+                // 4. Сканирование корней дисков и папок <DriveRoot>\STORM_TMP (например Q:\ и Q:\STORM_TMP)
+                try
+                {
+                    var driveRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    void AddRootFromPath(string? candidatePath)
                     {
-                        var customFolders = new List<string>();
-                        if (!string.IsNullOrWhiteSpace(App.Settings?.Current?.OutputFolder))
-                            customFolders.Add(App.Settings.Current.OutputFolder);
-                        if (!string.IsNullOrWhiteSpace(App.Settings?.Current?.OutputFolder3ds))
-                            customFolders.Add(App.Settings.Current.OutputFolder3ds);
-                        if (App.Settings?.Current?.CatalogFolders != null)
-                            customFolders.AddRange(App.Settings.Current.CatalogFolders);
-
-                        foreach (var folder in customFolders.Distinct(StringComparer.OrdinalIgnoreCase))
+                        if (string.IsNullOrWhiteSpace(candidatePath)) return;
+                        try
                         {
-                            if (Directory.Exists(folder))
+                            string full = Path.GetFullPath(candidatePath);
+                            if (Directory.Exists(full) && !full.Contains(Path.DirectorySeparatorChar + "STORM_TMP", StringComparison.OrdinalIgnoreCase))
                             {
-                                foreach (var pattern in tempDirPatterns)
-                                {
-                                    foreach (var dir in Directory.GetDirectories(folder, pattern))
-                                    {
-                                        TryDeleteTempDirIfEligible(dir);
-                                    }
-                                }
-
-                                foreach (var pattern in tempFilePatterns)
-                                {
-                                    foreach (var file in Directory.GetFiles(folder, pattern))
-                                    {
-                                        TryDeleteTempFileIfEligible(file);
-                                    }
-                                }
+                                // Для extraDriveRoots допустим как сам корневой путь (в т.ч. тестовый каталог), так и Path.GetPathRoot
+                                string? root = Path.GetPathRoot(full);
+                                if (!string.IsNullOrWhiteSpace(root))
+                                    driveRoots.Add(root);
                             }
                         }
+                        catch { }
                     }
-                    catch { }
+
+                    AddRootFromPath(AppDomain.CurrentDomain.BaseDirectory);
+                    foreach (var folder in customFolders)
+                    {
+                        AddRootFromPath(folder);
+                    }
+
+                    if (extraDriveRoots != null)
+                    {
+                        foreach (var extra in extraDriveRoots)
+                        {
+                            if (!string.IsNullOrWhiteSpace(extra))
+                                driveRoots.Add(extra);
+                        }
+                    }
+
+                    if (scanFixedDrives)
+                    {
+                        try
+                        {
+                            foreach (var drive in DriveInfo.GetDrives())
+                            {
+                                try
+                                {
+                                    if (drive.DriveType == DriveType.Fixed && drive.IsReady)
+                                        driveRoots.Add(drive.RootDirectory.FullName);
+                                }
+                                catch { }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    foreach (var root in driveRoots)
+                    {
+                        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+                            continue;
+
+                        // Только верхний уровень корня диска и строго STORM-префиксы
+                        foreach (var pattern in driveRootDirPatterns)
+                        {
+                            try
+                            {
+                                foreach (var dir in Directory.GetDirectories(root, pattern, SearchOption.TopDirectoryOnly))
+                                {
+                                    TryDeleteTempDirIfEligible(dir);
+                                }
+                            }
+                            catch { }
+                        }
+
+                        string stormTmpDir = Path.Combine(root, "STORM_TMP");
+                        if (Directory.Exists(stormTmpDir))
+                        {
+                            try
+                            {
+                                foreach (var subDir in Directory.GetDirectories(stormTmpDir, "*", SearchOption.TopDirectoryOnly))
+                                {
+                                    TryDeleteTempDirIfEligible(subDir);
+                                }
+                            }
+                            catch { }
+
+                            try
+                            {
+                                foreach (var file in Directory.GetFiles(stormTmpDir, "*", SearchOption.TopDirectoryOnly))
+                                {
+                                    TryDeleteTempFileIfEligible(file);
+                                }
+                            }
+                            catch { }
+
+                            try
+                            {
+                                if (!HasActiveLockFile(stormTmpDir) && !Directory.EnumerateFileSystemEntries(stormTmpDir).Any())
+                                {
+                                    Directory.Delete(stormTmpDir, false);
+                                }
+                            }
+                            catch { }
+                        }
+                    }
                 }
-                catch (Exception ex)
-                {
-                    App.Logger?.Log($"[TempCleanup] Ошибка общей очистки временных папок: {ex.Message}", Models.LogLevel.Warning);
-                }
-            });
+                catch { }
+            }
+            catch (Exception ex)
+            {
+                App.Logger?.Log($"[TempCleanup] Ошибка общей очистки временных папок: {ex.Message}", Models.LogLevel.Warning);
+            }
         }
     }
 }

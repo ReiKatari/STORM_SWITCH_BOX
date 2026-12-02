@@ -1493,7 +1493,10 @@ namespace StormSwitchBox.Services
                 hydrated = true;
             }
 
-            if (string.IsNullOrWhiteSpace(topic.PosterUrl) && !string.IsNullOrWhiteSpace(cached.PosterUrl))
+            if (string.IsNullOrWhiteSpace(topic.PosterUrl) &&
+                cached.SchemaVersion >= 4 &&
+                !string.IsNullOrWhiteSpace(cached.PosterUrl) &&
+                !IsLikelyScreenshotThumbnailUrl(cached.PosterUrl))
             {
                 topic.PosterUrl = cached.PosterUrl;
                 hydrated = true;
@@ -3131,6 +3134,68 @@ namespace StormSwitchBox.Services
             return (bestMainVersion, perTitleVersions);
         }
         #endregion
+        private static readonly Regex ScreenshotThumbnailUrlRegex = new(
+            @"fastpic\.(?:org|ru)/thumb/|imageban\.ru/thumbs/|/(?:thumb|thumbs|thumbnail|thumbnails)/|radikal\.ru/[^""'\s]*t\.(?:jpg|jpeg|png|webp)|/smiles/|/avatars/|static\.rutracker\.(?:cc|org|net)|rutracker\.org/forum/images/",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex PostImgAlignedTitleRegex = new(
+            @"<var[^>]+(?:class=""[^""]*\bpostImgAligned\b[^""]*""[^>]+title=""(https?://[^""]+\.(?:jpg|jpeg|png|webp)(?:\?[^""]*)?)""|title=""(https?://[^""]+\.(?:jpg|jpeg|png|webp)(?:\?[^""]*)?)""[^>]+class=""[^""]*\bpostImgAligned\b[^""]*"")",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex PostImgTitleRegex = new(
+            @"<var[^>]+(?:class=""[^""]*\bpostImg\b[^""]*""[^>]+title=""(https?://[^""]+\.(?:jpg|jpeg|png|webp)(?:\?[^""]*)?)""|title=""(https?://[^""]+\.(?:jpg|jpeg|png|webp)(?:\?[^""]*)?)""[^>]+class=""[^""]*\bpostImg\b[^""]*"")",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        public static bool IsLikelyScreenshotThumbnailUrl(string? url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return true;
+            return ScreenshotThumbnailUrlRegex.IsMatch(url.Trim());
+        }
+
+        public static string ExtractPosterUrlFromTopicHtml(string? topicHtml)
+        {
+            if (string.IsNullOrWhiteSpace(topicHtml))
+                return string.Empty;
+
+            string scanRegion = topicHtml;
+            var postBodyMatch = Regex.Match(topicHtml, @"<div[^>]+class=""[^""]*\bpost_body\b[^""]*""[^>]*>", RegexOptions.IgnoreCase);
+            if (postBodyMatch.Success)
+            {
+                int start = postBodyMatch.Index;
+                int maxLen = Math.Min(32768, topicHtml.Length - start);
+                int tdEnd = topicHtml.IndexOf("</td>", start, maxLen, StringComparison.OrdinalIgnoreCase);
+                scanRegion = tdEnd > start
+                    ? topicHtml.Substring(start, tdEnd - start)
+                    : topicHtml.Substring(start, maxLen);
+            }
+
+            // Обложка раздачи на RuTracker всегда находится в шапке поста до первого спойлера со скриншотами
+            var spoilerMatch = Regex.Match(scanRegion, @"<div[^>]+class=""[^""]*\bsp-wrap\b[^""]*""", RegexOptions.IgnoreCase);
+            if (spoilerMatch.Success && spoilerMatch.Index > 0)
+            {
+                scanRegion = scanRegion.Substring(0, spoilerMatch.Index);
+            }
+
+            foreach (Match pm in PostImgAlignedTitleRegex.Matches(scanRegion))
+            {
+                string raw = !string.IsNullOrEmpty(pm.Groups[1].Value) ? pm.Groups[1].Value : pm.Groups[2].Value;
+                string url = WebUtility.HtmlDecode(raw).Trim();
+                if (!IsLikelyScreenshotThumbnailUrl(url))
+                    return url;
+            }
+
+            foreach (Match pm in PostImgTitleRegex.Matches(scanRegion))
+            {
+                string raw = !string.IsNullOrEmpty(pm.Groups[1].Value) ? pm.Groups[1].Value : pm.Groups[2].Value;
+                string url = WebUtility.HtmlDecode(raw).Trim();
+                if (!IsLikelyScreenshotThumbnailUrl(url))
+                    return url;
+            }
+
+            return string.Empty;
+        }
+
         public async Task<RuTrackerTopicItem?> FetchTopicDetailsAsync(string topicIdOrUrl, CancellationToken ct, bool includeCommentPages = true)
         {
             string tid = topicIdOrUrl.Trim();
@@ -3172,7 +3237,16 @@ namespace StormSwitchBox.Services
                 if (!string.IsNullOrWhiteSpace(cachedParsed.Title)) item.Title = cachedParsed.Title;
                 if (!string.IsNullOrWhiteSpace(cachedParsed.MagnetUri)) item.MagnetUri = cachedParsed.MagnetUri;
                 if (!string.IsNullOrWhiteSpace(cachedParsed.InfoHash)) item.InfoHash = cachedParsed.InfoHash;
-                if (!string.IsNullOrWhiteSpace(cachedParsed.PosterUrl)) item.PosterUrl = cachedParsed.PosterUrl;
+                if (cachedParsed.SchemaVersion >= 4 &&
+                    !string.IsNullOrWhiteSpace(cachedParsed.PosterUrl) &&
+                    !IsLikelyScreenshotThumbnailUrl(cachedParsed.PosterUrl))
+                {
+                    item.PosterUrl = cachedParsed.PosterUrl;
+                }
+                else
+                {
+                    item.PosterUrl = string.Empty;
+                }
                 if (!string.IsNullOrWhiteSpace(cachedParsed.ParsedGameVersion)) item.ParsedGameVersion = cachedParsed.ParsedGameVersion;
                 if (cachedParsed.ParsedTitleVersions != null && cachedParsed.ParsedTitleVersions.Count > 0)
                     item.ParsedTitleVersions = new Dictionary<string, string>(cachedParsed.ParsedTitleVersions, StringComparer.OrdinalIgnoreCase);
@@ -3219,14 +3293,22 @@ namespace StormSwitchBox.Services
                     item.InfoHash = (!string.IsNullOrEmpty(hashMatch.Groups[1].Value) ? hashMatch.Groups[1].Value : hashMatch.Groups[2].Value).ToUpperInvariant();
                 }
 
-                var posterMatch = Regex.Match(topicHtml, @"<var[^>]+class=""[^"" ]*postImgAligned[^"" ]*""[^>]+title=""(https?://[^"" ]+\.(?:jpg|jpeg|png|webp))""|<var[^>]+class=""[^"" ]*postImg[^"" ]*""[^>]+title=""(https?://[^"" ]+\.(?:jpg|jpeg|png|webp))""", RegexOptions.IgnoreCase);
-                if (posterMatch.Success)
+                string extractedPoster = ExtractPosterUrlFromTopicHtml(topicHtml);
+                if (!string.IsNullOrWhiteSpace(extractedPoster))
                 {
-                    item.PosterUrl = WebUtility.HtmlDecode(!string.IsNullOrEmpty(posterMatch.Groups[1].Value) ? posterMatch.Groups[1].Value : posterMatch.Groups[2].Value);
+                    item.PosterUrl = extractedPoster;
                 }
-                else if (string.IsNullOrWhiteSpace(item.PosterUrl) && cachedParsed != null && cachedParsed.SchemaVersion >= 3 && !string.IsNullOrWhiteSpace(cachedParsed.PosterUrl))
+                else if (string.IsNullOrWhiteSpace(item.PosterUrl) &&
+                         cachedParsed != null &&
+                         cachedParsed.SchemaVersion >= 4 &&
+                         !string.IsNullOrWhiteSpace(cachedParsed.PosterUrl) &&
+                         !IsLikelyScreenshotThumbnailUrl(cachedParsed.PosterUrl))
                 {
                     item.PosterUrl = cachedParsed.PosterUrl;
+                }
+                else
+                {
+                    item.PosterUrl = string.Empty;
                 }
 
                 var allLinks = new List<CloudModLinkItem>();
@@ -3251,7 +3333,7 @@ namespace StormSwitchBox.Services
 
                 _topicParsedCache[tid] = new TopicParsedCacheEntry
                 {
-                    SchemaVersion = 3,
+                    SchemaVersion = 4,
                     Title = item.Title,
                     MagnetUri = item.MagnetUri,
                     InfoHash = item.InfoHash,
@@ -3276,8 +3358,13 @@ namespace StormSwitchBox.Services
                     item.MagnetUri = cachedParsed.MagnetUri;
                 if (string.IsNullOrWhiteSpace(item.InfoHash) && !string.IsNullOrWhiteSpace(cachedParsed.InfoHash))
                     item.InfoHash = cachedParsed.InfoHash;
-                if (string.IsNullOrWhiteSpace(item.PosterUrl) && !string.IsNullOrWhiteSpace(cachedParsed.PosterUrl))
+                if (string.IsNullOrWhiteSpace(item.PosterUrl) &&
+                    cachedParsed.SchemaVersion >= 4 &&
+                    !string.IsNullOrWhiteSpace(cachedParsed.PosterUrl) &&
+                    !IsLikelyScreenshotThumbnailUrl(cachedParsed.PosterUrl))
+                {
                     item.PosterUrl = cachedParsed.PosterUrl;
+                }
                 if (string.IsNullOrWhiteSpace(item.ParsedGameVersion) && !string.IsNullOrWhiteSpace(cachedParsed.ParsedGameVersion))
                     item.ParsedGameVersion = cachedParsed.ParsedGameVersion;
                 if ((item.ParsedTitleVersions == null || item.ParsedTitleVersions.Count == 0) &&
@@ -4987,6 +5074,12 @@ namespace StormSwitchBox.Services
             return false;
         }
 
+        private static bool IsNumberedSubtitlePart(string part)
+        {
+            if (string.IsNullOrWhiteSpace(part)) return false;
+            return Regex.IsMatch(part.Trim(), @"^\d+[A-Za-z]?(?:\s*[:\-]\s*|\s+)\S+");
+        }
+
         private static bool IsShortSeriesPartToken(string part)
         {
             if (string.IsNullOrWhiteSpace(part)) return false;
@@ -5083,13 +5176,33 @@ namespace StormSwitchBox.Services
                 else if (slashParts.Count >= 2 && slashParts.Count <= 15)
                 {
                     bool hasShortPart = slashParts.Skip(1).Any(IsShortSeriesPartToken);
+                    bool hasNumberedSubPart = slashParts.Skip(1).Any(IsNumberedSubtitlePart);
                     string prefixBase;
-                    if (hasShortPart)
+                    if (hasShortPart || hasNumberedSubPart)
                     {
-                        var prefixMatch = Regex.Match(slashParts[0], @"^(?<base>.+?)\s+(?:[A-Z0-9]{1,3}|[IVX]{1,4}|\d+)$");
-                        prefixBase = (prefixMatch.Success && prefixMatch.Groups["base"].Value.Trim().Length >= 3)
-                            ? prefixMatch.Groups["base"].Value.Trim()
-                            : Regex.Replace(slashParts[0], @"\s+\d+$", "").Trim();
+                        var colonIdx = slashParts[0].IndexOf(':');
+                        if (hasNumberedSubPart && colonIdx > 2)
+                        {
+                            prefixBase = slashParts[0].Substring(0, colonIdx).Trim();
+                        }
+                        else
+                        {
+                            var prefixMatch = Regex.Match(slashParts[0], @"^(?<base>.+?)\s+(?:[A-Z0-9]{1,3}|[IVX]{1,4}|\d+)$");
+                            if (prefixMatch.Success && prefixMatch.Groups["base"].Value.Trim().Length >= 3)
+                            {
+                                prefixBase = prefixMatch.Groups["base"].Value.Trim();
+                            }
+                            else if (hasNumberedSubPart && slashParts.Skip(1).All(sp => IsShortSeriesPartToken(sp) || IsNumberedSubtitlePart(sp)))
+                            {
+                                var words = slashParts[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                                string candidate = words.Length >= 3 ? string.Join(" ", words.Take(words.Length - 1)) : string.Empty;
+                                prefixBase = candidate.Length >= 4 ? candidate : Regex.Replace(slashParts[0], @"\s+\d+$", "").Trim();
+                            }
+                            else
+                            {
+                                prefixBase = Regex.Replace(slashParts[0], @"\s+\d+$", "").Trim();
+                            }
+                        }
                     }
                     else
                     {
@@ -5099,7 +5212,10 @@ namespace StormSwitchBox.Services
                     result.Add(slashParts[0]);
                     foreach (var sp in slashParts.Skip(1))
                     {
-                        if ((IsShortSeriesPartToken(sp) || Regex.IsMatch(sp, @"^\d+\s*-\s*\d+")) && !string.IsNullOrEmpty(prefixBase))
+                        bool shouldPrefix = (IsShortSeriesPartToken(sp) || IsNumberedSubtitlePart(sp) || Regex.IsMatch(sp, @"^\d+\s*-\s*\d+"))
+                                            && !string.IsNullOrEmpty(prefixBase)
+                                            && !sp.StartsWith(prefixBase, StringComparison.OrdinalIgnoreCase);
+                        if (shouldPrefix)
                             result.Add($"{prefixBase} {sp}");
                         else
                             result.Add(sp);
