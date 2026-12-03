@@ -1,3 +1,46 @@
+## **8.2.17** (03.12.2026)
+
+> 💡 **Релиз 8.2.17** - *Полная поддержка фонового режима Android через Foreground-сервис, управление уведомлением, защита от оптимизации батареи и бесшовное восстановление UI*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.17)
+
+- 🌟 **[Фоновый Foreground-сервис Android (`StormBackgroundService.kt`, `AndroidManifest.xml`)]**:
+  - Создан выделенный сервис `StormBackgroundService` (`specialUse|dataSync`, `android:stopWithTask="false"`) с процесс-глобальным хранением очереди (`queuedFiles`), состояния конвейера, логов (`appLogLines`), HTTP-сервера DBI/Tinfoil и загрузки обновлений APK.
+  - Реализована совместимость с API 26-36: выбор типов Foreground-сервиса, защита от 6-часового таймаута `dataSync` в Android 15/16 (`onTimeout`), сохранение прогресса задач и BitTorrent-раздач в `onTaskRemoved`, а также автоматическое удержание `PARTIAL_WAKE_LOCK` и `WifiLock` (`WIFI_MODE_FULL_LOW_LATENCY` / `HIGH_PERF`).
+  - Добавлено постоянное уведомление о прогрессе с троттлингом 450 мс и кнопками быстрого управления (`Пауза`, `Продолжить`, `Отмена`, `Остановить службы`), плюс отдельные уведомления о завершении или ошибке при свернутом приложении.
+- 🌟 **[Жизненный цикл `MainActivity`, настройки батареи и локализация (`MainActivity.kt`, `StormLocalization.kt`, `StormBackgroundStateTest.kt`)]**:
+  - Для `.MainActivity` включены `android:launchMode="singleTask"` и расширенные `android:configChanges`; `onBackPressed()` при активных задачах сворачивает приложение в фон (`moveTaskToBack(true)`) вместо закрытия, а `onDestroy()` не останавливает загрузки и DBI-сервер.
+  - Потоки `executeQueueBatch` и `launchOrResumePipelineWorker` переведены в режим не-daemon и отвязаны от View-ссылок `Activity` (защита от `BadTokenException`), с живой привязкой UI в `onResume()`.
+  - В раздел настроек добавлена карточка **"3. Фоновый режим и оптимизация батареи"** со статусами Foreground-сервиса, уведомлений и батареи и кнопками запроса исключения (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`) и разрешений уведомлений, а также 21 локализованная строка для всех 11 языков и модульные тесты `StormBackgroundStateTest.kt` (14/14).
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[android/app/src/main/java/com/storm/switchbox/StormBackgroundService.kt]**: Новый Foreground-сервис с `WorkSnapshot`, `NotificationSummary`, блокировками `PARTIAL_WAKE_LOCK` и `WifiLock`, действиями уведомления `ACTION_PAUSE_ALL`/`ACTION_RESUME_ALL`/`ACTION_CANCEL_ALL`/`ACTION_STOP_SERVERS`, троттлингом 450 мс и уведомлениями о завершении задач.
+- 🔹 **[android/app/src/main/AndroidManifest.xml]**: Добавлены `FOREGROUND_SERVICE_SPECIAL_USE`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, описание `.StormBackgroundService` (`stopWithTask="false"`, `specialUse|dataSync`, `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`), `singleTask` и расширенный `configChanges` на `.MainActivity`.
+- 🔹 **[android/app/src/main/java/com/storm/switchbox/MainActivity.kt]**: Делегирование очередей/логов/DBI-сервера в `StormBackgroundService`, безопасное сворачивание по кнопке "Назад", неблокирующий `onDestroy()`, повторная привязка прогресс-баров при возврате на экран и карточка настроек фонового режима и батареи.
+- 🔹 **[android/app/src/main/java/com/storm/switchbox/StormLocalization.kt]**: Добавлена 21 строка интерфейса для всех 11 языков приложения (`ru`, `en`, `de`, `fr`, `zh`, `ko`, `ja`, `es`, `it`, `pt`, `hi`).
+- 🔹 **[android/app/src/test/java/com/storm/switchbox/StormBackgroundStateTest.kt]**: Добавлены 3 юнит-теста состояний активности, блокировок, сводок уведомлений и троттлинга (итого 14/14 тестов Android пройдено).
+- 🔹 **[Релиз 8.2.17]**: Обновлены версии Windows (`8.2.17`) и Android (`versionCode = 8217`, `versionName = "8.2.17"`).
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Added full Android background execution via a dedicated `StormBackgroundService` (`specialUse|dataSync`, `android:stopWithTask="false"`), moving queue state, logs, DBI HTTP server, and APK update tracking into process-scoped storage with `PARTIAL_WAKE_LOCK` and `WifiLock` management.
+- 🔸 Added API 26-36 lifecycle safeguards (`onTimeout`, `onTaskRemoved` state flush), throttled persistent progress notification (`450 ms`) with `Pause`/`Resume`/`Cancel`/`Stop servers` actions, and dismissible completion/error alerts while backgrounded.
+- 🔸 Hardened `MainActivity` (`singleTask`, expanded `configChanges`, `onBackPressed` calling `moveTaskToBack(true)` when tasks are active, non-interrupting `onDestroy`, live progress rebinding in `onResume`, and non-daemon queue/pipeline threads), and added Settings Card "3. Фоновый режим и оптимизация батареи" with 1-tap `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` and notification controls.
+- 🔸 Added 21 11-language localization entries in `StormLocalization.kt`, unit tests in `StormBackgroundStateTest.kt` (14/14 passing), and bumped Windows/Android versions to `8.2.17` / `versionCode = 8217`.
+
+</details>
+
+---
+
 ## **8.2.16** (03.12.2026)
 
 > 💡 **Релиз 8.2.16** - *Исправление загрузки официальных обложек в окне RuTracker и автоочистка временных папок STORM_TMP в корне дисков*

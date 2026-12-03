@@ -103,8 +103,8 @@ class MainActivity : Activity() {
     private var pendingRuTrackerSearchQuery: String = ""
     private var navScrollX = 0
 
-    // Параметры движка и пакетной очереди (сохраняются локально)
-    private val queuedFiles = java.util.concurrent.CopyOnWriteArrayList<File>()
+    // Параметры движка и пакетной очереди (процесс-глобальные в StormBackgroundService, переживают пересоздание Activity)
+    private val queuedFiles get() = StormBackgroundService.queuedFiles
     private val metadataCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, StormNczEngine.ContainerMetadataInfo?>>()
     private val metadataLoadingKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val containerEntriesCache = java.util.concurrent.ConcurrentHashMap<String, List<Pfs0Entry>>()
@@ -154,9 +154,17 @@ class MainActivity : Activity() {
     private var includeSubfoldersWhenScanning = false
     private var lastBrowseDirPath = "/storage/emulated/0"
 
-    @Volatile private var isTaskRunning = false
-    @Volatile private var cancelCurrentTaskRequested = false
-    @Volatile private var activeQueueThread: Thread? = null
+    private var isTaskRunning: Boolean
+        get() = StormBackgroundService.isQueueRunning
+        set(value) { StormBackgroundService.isQueueRunning = value }
+    private var cancelCurrentTaskRequested: Boolean
+        get() = StormBackgroundService.cancelQueueRequested
+        set(value) { StormBackgroundService.cancelQueueRequested = value }
+    private var activeQueueThread: Thread?
+        get() = StormBackgroundService.activeQueueThread
+        set(value) { StormBackgroundService.activeQueueThread = value }
+    private var activeQueueProgressBar: ProgressBar? = null
+    private var activeQueueStatusTxt: TextView? = null
 
     enum class BgTaskState {
         RUNNING,
@@ -209,195 +217,25 @@ class MainActivity : Activity() {
     private var taskManagerContainerView: LinearLayout? = null
     private var activeTasksBadgeView: TextView? = null
 
-    private var wakeLock: android.os.PowerManager.WakeLock? = null
-    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
-
     private fun acquireBgLocks() {
-        try {
-            if (wakeLock == null) {
-                val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-                wakeLock = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "StormSwitchBox:BgTaskManager")?.apply {
-                    setReferenceCounted(false)
-                }
-            }
-            if (wakeLock?.isHeld != true) {
-                wakeLock?.acquire(12 * 3600 * 1000L)
-            }
-        } catch (_: Throwable) {}
-
-        try {
-            if (wifiLock == null) {
-                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
-                @Suppress("DEPRECATION")
-                val mode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
-                wifiLock = wm?.createWifiLock(mode, "StormSwitchBox:BgWifiLock")?.apply {
-                    setReferenceCounted(false)
-                }
-            }
-            if (wifiLock?.isHeld != true) {
-                wifiLock?.acquire()
-            }
-        } catch (_: Throwable) {}
+        StormBackgroundService.syncService(applicationContext, forceUpdate = true)
     }
 
     private fun releaseBgLocksIfIdle() {
-        val anyActive = bgPipelineTasks.any { it.state == BgTaskState.RUNNING }
-        if (!anyActive) {
-            try {
-                if (wakeLock?.isHeld == true) wakeLock?.release()
-            } catch (_: Throwable) {}
-            try {
-                if (wifiLock?.isHeld == true) wifiLock?.release()
-            } catch (_: Throwable) {}
-        }
+        StormBackgroundService.syncService(applicationContext, forceUpdate = true)
     }
 
-    private val NOTIF_CHANNEL_ID = "storm_bg_tasks"
-    private val NOTIF_ID = 7001
-
     private fun updateBgTaskNotification() {
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                val channel = android.app.NotificationChannel(
-                    NOTIF_CHANNEL_ID,
-                    "Фоновые задачи STORM SWITCH BOX",
-                    android.app.NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = "Фоновая загрузка и сборка мульти-контента"
-                    setShowBadge(false)
-                }
-                nm.createNotificationChannel(channel)
-            }
+        StormBackgroundService.syncService(applicationContext, forceUpdate = false)
+    }
 
-            val activeTasks = bgPipelineTasks.filter { it.state == BgTaskState.RUNNING || it.state == BgTaskState.PAUSED }
-            if (activeTasks.isEmpty()) {
-                nm.cancel(NOTIF_ID)
-                return
-            }
-
-            val first = activeTasks.first()
-            val runningCount = activeTasks.count { it.state == BgTaskState.RUNNING }
-            val title = if (activeTasks.size > 1) {
-                "Фоновые задачи (${activeTasks.size}): ${first.title.take(30)}…"
-            } else {
-                "${if (first.state == BgTaskState.PAUSED) "⏸ Пауза: " else "⬇️ "}${first.title.take(40)}"
-            }
-            val content = "${first.stageTitle} • ${first.detailText}"
-
-            val intent = android.content.Intent(this, MainActivity::class.java).apply {
-                flags = android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val pi = android.app.PendingIntent.getActivity(
-                this,
-                0,
-                intent,
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT else android.app.PendingIntent.FLAG_UPDATE_CURRENT
-            )
-
-            val notifBuilder = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                android.app.Notification.Builder(this, NOTIF_CHANNEL_ID)
-            } else {
-                @Suppress("DEPRECATION")
-                android.app.Notification.Builder(this)
-            }
-
-            notifBuilder
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(title)
-                .setContentText(content)
-                .setContentIntent(pi)
-                .setOngoing(runningCount > 0)
-                .setProgress(100, first.progressPct.coerceIn(0, 100), false)
-                .setOnlyAlertOnce(true)
-
-            nm.notify(NOTIF_ID, notifBuilder.build())
-        } catch (_: Throwable) {}
+    internal fun resumePausedTaskFromService(task: BgPipelineTask) {
+        val th = themes.getOrElse(currentThemeIndex) { themes[0] }
+        launchOrResumePipelineWorker(task, th)
     }
 
     fun persistBgTasksToDisk() {
-        try {
-            val file = File(filesDir, "bg_tasks_state.json")
-            val jsonArray = org.json.JSONArray()
-            for (task in bgPipelineTasks) {
-                val obj = org.json.JSONObject()
-                obj.put("id", task.id)
-                obj.put("title", task.title)
-                obj.put("titleId", task.titleId)
-                obj.put("targetFormat", task.targetFormat)
-                val savedState = if (task.state == BgTaskState.RUNNING) BgTaskState.PAUSED.name else task.state.name
-                obj.put("state", savedState)
-                obj.put("stageTitle", if (task.state == BgTaskState.RUNNING) "⏸ Сохранено на паузе - нажмите ▶️ Продолжить" else task.stageTitle)
-                obj.put("progressPct", task.progressPct)
-                obj.put("detailText", task.detailText)
-                obj.put("resultFilePath", task.resultFile?.absolutePath ?: "")
-                obj.put("failureReason", task.failureReason ?: "")
-                obj.put("dialogFormatMode", task.dialogFormatMode)
-                obj.put("embedDlcUnlocker", task.embedDlcUnlocker)
-                obj.put("deleteSourceAfterVerify", task.deleteSourceAfterVerify)
-
-                val tObj = org.json.JSONObject().apply {
-                    put("topicId", task.topicItem.topicId)
-                    put("title", task.topicItem.title)
-                    put("sizeText", task.topicItem.sizeText)
-                    put("seeds", task.topicItem.seeds)
-                    put("leechers", task.topicItem.leechers)
-                    put("magnetUri", task.topicItem.magnetUri)
-                    put("infoHash", task.topicItem.infoHash)
-                    put("category", task.topicItem.category)
-                    put("topicUrl", task.topicItem.topicUrl)
-                }
-                obj.put("topicItem", tObj)
-
-                val logsArr = org.json.JSONArray()
-                synchronized(task.stepLogs) {
-                    task.stepLogs.takeLast(10).forEach { logsArr.put(it) }
-                }
-                obj.put("stepLogs", logsArr)
-
-                val rfArr = org.json.JSONArray()
-                for (rf in task.selectedReleaseFiles) {
-                    val rfObj = org.json.JSONObject().apply {
-                        put("fileName", rf.fileName)
-                        put("sizeBytes", rf.sizeBytes)
-                        put("titleId", rf.titleId)
-                        put("roleBadge", rf.roleBadge)
-                        put("selected", rf.selected)
-                        put("isRealTorrentFile", rf.isRealTorrentFile)
-                        put("targetGameSlot", rf.targetGameSlot)
-                        put("relativePath", rf.relativePath)
-                    }
-                    rfArr.put(rfObj)
-                }
-                obj.put("selectedReleaseFiles", rfArr)
-
-                obj.put("collectedModUrls", org.json.JSONArray(task.collectedModUrls))
-                obj.put("collectedUpdateUrls", org.json.JSONArray(task.collectedUpdateUrls))
-                obj.put("collectedDlcUrls", org.json.JSONArray(task.collectedDlcUrls))
-
-                val pbObj = org.json.JSONObject().apply {
-                    put("enabled", task.preBuildCustomization.enabled)
-                    put("customInternalTitle", task.preBuildCustomization.customInternalTitle)
-                    put("customPublisher", task.preBuildCustomization.customPublisher)
-                    put("customDisplayVersion", task.preBuildCustomization.customDisplayVersion)
-                    put("customOutputFileName", task.preBuildCustomization.customOutputFileName)
-                    put("customIconPath", task.preBuildCustomization.customIconPath)
-                    put("iconBadgeText", task.preBuildCustomization.iconBadgeText)
-                }
-                obj.put("preBuildCustomization", pbObj)
-
-                jsonArray.put(obj)
-            }
-            val tmp = File(filesDir, "bg_tasks_state.json.tmp")
-            tmp.writeText(jsonArray.toString(2), Charsets.UTF_8)
-            if (tmp.exists() && tmp.length() > 0) {
-                tmp.renameTo(file)
-            }
-        } catch (_: Throwable) {}
+        persistBgTasksToDiskStatic(applicationContext)
     }
 
     private fun loadPersistedBgTasks(context: Context) {
@@ -613,35 +451,45 @@ class MainActivity : Activity() {
     }
 
     private fun launchOrResumePipelineWorker(task: BgPipelineTask, th: StormTheme) {
+        val appCtx = applicationContext
+        val lang = currentLangCode
+        val outDirSw1 = customOutputDir
+        val outDirSw2 = customSwitch2OutputDir
+        val localRomsDir = romsDir
+        val localModsDir = modsDir
+        val level = zstdLevel
+        val bExpo = blockSizeExpo
+        val threads = cpuThreads
+
         task.isThreadAlive = true
         task.state = BgTaskState.RUNNING
         task.controller.resume()
-        acquireBgLocks()
-        updateBgTaskNotification()
-        persistBgTasksToDisk()
+        StormBackgroundService.currentLangCode = lang
+        persistBgTasksToDiskStatic(appCtx)
+        StormBackgroundService.syncService(appCtx, forceUpdate = true)
 
-        thread(name = "bg-pipeline-${task.topicItem.topicId}", isDaemon = true) {
+        thread(name = "bg-pipeline-${task.topicItem.topicId}", isDaemon = false) {
             try {
                 val useBlock = (task.dialogFormatMode == 0 || task.dialogFormatMode == 1)
                 val isSwitch2Target = task.titleId.startsWith("04", ignoreCase = true) ||
                     task.title.contains("Switch 2", ignoreCase = true)
                 val targetOutDir = if (isSwitch2Target) {
-                    customSwitch2OutputDir.mkdirs()
-                    customSwitch2OutputDir
+                    outDirSw2.mkdirs()
+                    outDirSw2
                 } else {
-                    customOutputDir.mkdirs()
-                    customOutputDir
+                    outDirSw1.mkdirs()
+                    outDirSw1
                 }
                 val res = RuTrackerCloudEngine.downloadTopicAndBuildMultiContent(
                     topic = task.topicItem,
                     modUrls = task.collectedModUrls,
                     targetFormatMode = task.dialogFormatMode,
                     useBlockNcz = useBlock,
-                    zstdLevel = zstdLevel,
-                    blockSizeExponent = blockSizeExpo,
-                    threads = cpuThreads,
-                    romsDir = romsDir,
-                    modsRootDir = modsDir,
+                    zstdLevel = level,
+                    blockSizeExponent = bExpo,
+                    threads = threads,
+                    romsDir = localRomsDir,
+                    modsRootDir = localModsDir,
                     outputDir = targetOutDir,
                     isCancelled = { task.controller.isCancelled },
                     onProgress = { _, _ -> },
@@ -659,13 +507,13 @@ class MainActivity : Activity() {
                             detail = detailText,
                             log = stepLines.lastOrNull()
                         )
-                        updateBgTaskNotification()
+                        StormBackgroundService.syncService(appCtx, forceUpdate = false)
                     }
                 )
                 val outFile = File(res.outputPath)
-                if (outFile.exists() && queuedFiles.none { it.absolutePath == outFile.absolutePath }) {
-                    queuedFiles.add(outFile)
-                    selectedInputFile = outFile
+                if (outFile.exists() && StormBackgroundService.queuedFiles.none { it.absolutePath == outFile.absolutePath }) {
+                    StormBackgroundService.queuedFiles.add(outFile)
+                    activeMainActivity?.selectedInputFile = outFile
                 }
                 task.state = BgTaskState.COMPLETED
                 task.resultFile = outFile
@@ -687,8 +535,13 @@ class MainActivity : Activity() {
                     // при deleteSourceAfterVerify=true очищается полностью, при false переносится в блок «Раздачи».
                     bgPipelineTasks.remove(task)
                 }
-                mainHandler.post {
-                    Toast.makeText(this@MainActivity, StormLocalization.tr("Готово: ${outFile.name} (${StormNczEngine.formatSize(res.compressedBytes)})".toString(), currentLangCode), Toast.LENGTH_LONG).show()
+                val doneMsg = StormLocalization.tr("Готово: ${outFile.name} (${StormNczEngine.formatSize(res.compressedBytes)})", lang)
+                if (StormBackgroundService.isAppInForeground) {
+                    mainHandler.post {
+                        Toast.makeText(appCtx, doneMsg, Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    StormBackgroundService.notifyTaskFinished(appCtx, "✅ ${task.title.take(50)}", doneMsg, isError = false)
                 }
             } catch (e: Exception) {
                 if (task.controller.isCancelled) {
@@ -700,13 +553,22 @@ class MainActivity : Activity() {
                     task.failureReason = e.message
                     task.update(stage = "❌ Ошибка", detail = "Ошибка: ${e.message}")
                     appendLog("❌ Ошибка авто-сборки: ${e.message}")
+                    StormBackgroundService.notifyTaskFinished(
+                        appCtx,
+                        "❌ ${task.title.take(50)}",
+                        StormLocalization.tr("Ошибка: ${e.message}", lang),
+                        isError = true
+                    )
                 }
             } finally {
                 task.isThreadAlive = false
-                releaseBgLocksIfIdle()
-                updateBgTaskNotification()
-                persistBgTasksToDisk()
-                refreshTaskManagerUI(th)
+                persistBgTasksToDiskStatic(appCtx)
+                StormBackgroundService.syncService(appCtx, forceUpdate = true)
+                activeMainActivity?.let { act ->
+                    if (!act.isDestroyed && !act.isFinishing) {
+                        act.refreshTaskManagerUI(act.themes.getOrElse(act.currentThemeIndex) { act.themes[0] })
+                    }
+                }
             }
         }
     }
@@ -985,6 +847,7 @@ class MainActivity : Activity() {
                 val globalSeedBtns = makeUniformButtonRow(bottomMarginDp = 2)
                 globalSeedBtns.addView(makeButton("▶ Запустить все", Color.parseColor("#10B981")) {
                     RuTrackerCloudEngine.resumeAllSeeding()
+                    StormBackgroundService.syncService(applicationContext, forceUpdate = true)
                     refreshTaskManagerUI(th)
                     startSeedingRefreshTickerIfNeeded()
                 }.apply {
@@ -992,6 +855,7 @@ class MainActivity : Activity() {
                 })
                 globalSeedBtns.addView(makeButton("⏸ Пауза все", Color.parseColor("#D97706")) {
                     RuTrackerCloudEngine.pauseAllSeeding()
+                    StormBackgroundService.syncService(applicationContext, forceUpdate = true)
                     refreshTaskManagerUI(th)
                 }.apply {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1041,6 +905,7 @@ class MainActivity : Activity() {
                     val sBtns = makeUniformButtonRow(bottomMarginDp = 0)
                     sBtns.addView(makeButton(if (se.isPaused) "▶ Продолжить" else "⏸ Пауза", if (se.isPaused) Color.parseColor("#10B981") else Color.parseColor("#D97706")) {
                         RuTrackerCloudEngine.toggleSeedingPause(se.infoHash)
+                        StormBackgroundService.syncService(applicationContext, forceUpdate = true)
                         refreshTaskManagerUI(th)
                         startSeedingRefreshTickerIfNeeded()
                     }.apply {
@@ -1054,6 +919,7 @@ class MainActivity : Activity() {
                     })
                     sBtns.addView(makeButton("🗑 Убрать", Color.parseColor("#DC2626")) {
                         RuTrackerCloudEngine.removeSeeding(se.infoHash)
+                        StormBackgroundService.syncService(applicationContext, forceUpdate = true)
                         refreshTaskManagerUI(th)
                     }.apply {
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1073,14 +939,18 @@ class MainActivity : Activity() {
     // Ожидающий установки APK (если запрашивалось разрешение REQUEST_INSTALL_PACKAGES)
     private var pendingInstallApkFile: File? = null
 
-    private var dbiServer: RuTrackerCloudEngine.DbiHttpServer? = null
-    private var dbiServerRunning = false
+    private var dbiServer: RuTrackerCloudEngine.DbiHttpServer?
+        get() = StormBackgroundService.dbiServer
+        set(value) { StormBackgroundService.dbiServer = value }
+    private var dbiServerRunning: Boolean
+        get() = StormBackgroundService.dbiServerRunning
+        set(value) { StormBackgroundService.dbiServerRunning = value }
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var rootLayout: LinearLayout
     private lateinit var contentContainer: LinearLayout
     private lateinit var logTextView: TextView
-    private val logLines = mutableListOf<String>()
+    private val logLines get() = StormBackgroundService.appLogLines
 
     // Предварительное переименование внутри (control.nacp / SMDH), смена иконки 256x256 и имя итогового файла (как на ПК)
     private var preBuildCustomizeEnabled = false
@@ -1121,6 +991,88 @@ class MainActivity : Activity() {
         private const val REQ_INSTALL_UNKNOWN_APPS = 1004
         private const val REQ_PICK_OUTPUT_FOLDER_TREE = 1005
         private const val REQ_PICK_CUSTOM_ICON = 1006
+
+        fun persistBgTasksToDiskStatic(context: Context) {
+            try {
+                val appCtx = context.applicationContext
+                val file = File(appCtx.filesDir, "bg_tasks_state.json")
+                val jsonArray = org.json.JSONArray()
+                for (task in bgPipelineTasks) {
+                    val obj = org.json.JSONObject()
+                    obj.put("id", task.id)
+                    obj.put("title", task.title)
+                    obj.put("titleId", task.titleId)
+                    obj.put("targetFormat", task.targetFormat)
+                    val savedState = if (task.state == BgTaskState.RUNNING) BgTaskState.PAUSED.name else task.state.name
+                    obj.put("state", savedState)
+                    obj.put("stageTitle", if (task.state == BgTaskState.RUNNING) "⏸ Сохранено на паузе - нажмите ▶️ Продолжить" else task.stageTitle)
+                    obj.put("progressPct", task.progressPct)
+                    obj.put("detailText", task.detailText)
+                    obj.put("resultFilePath", task.resultFile?.absolutePath ?: "")
+                    obj.put("failureReason", task.failureReason ?: "")
+                    obj.put("dialogFormatMode", task.dialogFormatMode)
+                    obj.put("embedDlcUnlocker", task.embedDlcUnlocker)
+                    obj.put("deleteSourceAfterVerify", task.deleteSourceAfterVerify)
+
+                    val tObj = org.json.JSONObject().apply {
+                        put("topicId", task.topicItem.topicId)
+                        put("title", task.topicItem.title)
+                        put("sizeText", task.topicItem.sizeText)
+                        put("seeds", task.topicItem.seeds)
+                        put("leechers", task.topicItem.leechers)
+                        put("magnetUri", task.topicItem.magnetUri)
+                        put("infoHash", task.topicItem.infoHash)
+                        put("category", task.topicItem.category)
+                        put("topicUrl", task.topicItem.topicUrl)
+                    }
+                    obj.put("topicItem", tObj)
+
+                    val logsArr = org.json.JSONArray()
+                    synchronized(task.stepLogs) {
+                        task.stepLogs.takeLast(10).forEach { logsArr.put(it) }
+                    }
+                    obj.put("stepLogs", logsArr)
+
+                    val rfArr = org.json.JSONArray()
+                    for (rf in task.selectedReleaseFiles) {
+                        val rfObj = org.json.JSONObject().apply {
+                            put("fileName", rf.fileName)
+                            put("sizeBytes", rf.sizeBytes)
+                            put("titleId", rf.titleId)
+                            put("roleBadge", rf.roleBadge)
+                            put("selected", rf.selected)
+                            put("isRealTorrentFile", rf.isRealTorrentFile)
+                            put("targetGameSlot", rf.targetGameSlot)
+                            put("relativePath", rf.relativePath)
+                        }
+                        rfArr.put(rfObj)
+                    }
+                    obj.put("selectedReleaseFiles", rfArr)
+
+                    obj.put("collectedModUrls", org.json.JSONArray(task.collectedModUrls))
+                    obj.put("collectedUpdateUrls", org.json.JSONArray(task.collectedUpdateUrls))
+                    obj.put("collectedDlcUrls", org.json.JSONArray(task.collectedDlcUrls))
+
+                    val pbObj = org.json.JSONObject().apply {
+                        put("enabled", task.preBuildCustomization.enabled)
+                        put("customInternalTitle", task.preBuildCustomization.customInternalTitle)
+                        put("customPublisher", task.preBuildCustomization.customPublisher)
+                        put("customDisplayVersion", task.preBuildCustomization.customDisplayVersion)
+                        put("customOutputFileName", task.preBuildCustomization.customOutputFileName)
+                        put("customIconPath", task.preBuildCustomization.customIconPath)
+                        put("iconBadgeText", task.preBuildCustomization.iconBadgeText)
+                    }
+                    obj.put("preBuildCustomization", pbObj)
+
+                    jsonArray.put(obj)
+                }
+                val tmp = File(appCtx.filesDir, "bg_tasks_state.json.tmp")
+                tmp.writeText(jsonArray.toString(2), Charsets.UTF_8)
+                if (tmp.exists() && tmp.length() > 0) {
+                    tmp.renameTo(file)
+                }
+            } catch (_: Throwable) {}
+        }
     }
 
     private val uiSearchExecutor: java.util.concurrent.ExecutorService =
@@ -1134,53 +1086,64 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         stopSeedingRefreshTicker()
-        persistBgTasksToDisk()
+        persistBgTasksToDiskStatic(applicationContext)
         RuTrackerCloudEngine.flushSeedingStateSync()
     }
 
     override fun onStop() {
         super.onStop()
-        val anyRunning = bgPipelineTasks.any { it.state == BgTaskState.RUNNING }
-        if (anyRunning) {
-            acquireBgLocks()
-            updateBgTaskNotification()
+        StormBackgroundService.isAppInForeground = false
+        StormBackgroundService.syncService(applicationContext, forceUpdate = true)
+        persistBgTasksToDiskStatic(applicationContext)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (StormBackgroundService.hasAnyActiveWork()) {
+            StormBackgroundService.syncService(applicationContext, forceUpdate = true)
+            Toast.makeText(
+                applicationContext,
+                StormLocalization.tr("Обработка продолжается в фоне", currentLangCode),
+                Toast.LENGTH_SHORT
+            ).show()
+            moveTaskToBack(true)
+            return
         }
-        persistBgTasksToDisk()
+        super.onBackPressed()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         stopSeedingRefreshTicker()
+        activeQueueProgressBar = null
+        activeQueueStatusTxt = null
+        taskManagerContainerView = null
+        activeTasksBadgeView = null
+        for (t in bgPipelineTasks) {
+            t.onUpdateListener = null
+        }
         try { uiSearchExecutor.shutdownNow() } catch (_: Throwable) {}
         RuTrackerCloudEngine.flushSeedingStateSync()
         RuTrackerCloudEngine.detachHostActivity(this)
-        if (isFinishing) {
+        persistBgTasksToDiskStatic(applicationContext)
+
+        // При наличии активных фоновых задач, раздач или DBI-сервера сохраняем работу через Foreground-сервис
+        val keepAlive = StormBackgroundService.hasAnyActiveWork()
+        if (!keepAlive && isFinishing) {
             try { dbiServer?.stop() } catch (_: Throwable) {}
             dbiServer = null
             dbiServerRunning = false
-            for (t in bgPipelineTasks) {
-                if (t.state == BgTaskState.RUNNING) {
-                    t.controller.pause()
-                    t.state = BgTaskState.PAUSED
-                    t.stageTitle = "⏸ Сохранено на паузе"
-                }
-            }
-            persistBgTasksToDisk()
-            try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Throwable) {}
-            try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Throwable) {}
-            try {
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
-                nm?.cancel(NOTIF_ID)
-            } catch (_: Throwable) {}
-        } else {
-            persistBgTasksToDisk()
+            StormBackgroundService.syncService(applicationContext, forceUpdate = true)
+        } else if (keepAlive) {
+            StormBackgroundService.syncService(applicationContext, forceUpdate = true)
         }
-        if (activeMainActivity == this) activeMainActivity = null
+        if (activeMainActivity === this) activeMainActivity = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         activeMainActivity = this
+        StormBackgroundService.isAppInForeground = true
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         hideSystemBars(window)
 
@@ -1194,15 +1157,20 @@ class MainActivity : Activity() {
         RuTrackerCloudEngine.warmupCloudflareSessionAsync()
         ensureStormDirectories()
         loadSettings()
-        loadPersistedBgTasks(this)
-        RuTrackerCloudEngine.loadAndResumePersistedSeeding()
-
         if (!settingsFile.exists()) {
             currentLangCode = detectDefaultLanguage()
         }
+        StormBackgroundService.currentLangCode = currentLangCode
+        loadPersistedBgTasks(this)
+        RuTrackerCloudEngine.loadAndResumePersistedSeeding()
+        if (StormBackgroundService.hasAnyActiveWork()) {
+            StormBackgroundService.syncService(applicationContext, forceUpdate = true)
+        }
 
         buildUserInterface()
-        appendLog("STORM SWITCH BOX ${BuildConfig.VERSION_NAME} (${(if (android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()) "legacy" else "modern").uppercase()}) готов к работе.")
+        if (StormBackgroundService.appLogLines.isEmpty()) {
+            appendLog("STORM SWITCH BOX ${BuildConfig.VERSION_NAME} (${(if (android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty()) "legacy" else "modern").uppercase()}) готов к работе.")
+        }
         if (pendingStartupRestartTasks.isNotEmpty()) {
             val toRestart = pendingStartupRestartTasks.toList()
             pendingStartupRestartTasks.clear()
@@ -1225,8 +1193,23 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        activeMainActivity = this
+        StormBackgroundService.isAppInForeground = true
+        StormBackgroundService.currentLangCode = currentLangCode
         RuTrackerCloudEngine.attachHostActivity(this)
         hideSystemBars(window)
+
+        if (isTaskRunning) {
+            activeQueueProgressBar?.let { setProgressSmooth(it, StormBackgroundService.queueProgressPct) }
+            activeQueueStatusTxt?.text = StormBackgroundService.queueStatusText.ifBlank {
+                StormLocalization.tr("Обработка выполняется в фоновом режиме...", currentLangCode)
+            }
+        }
+        if (StormBackgroundService.hasAnyActiveWork()) {
+            StormBackgroundService.syncService(applicationContext, forceUpdate = false)
+        }
+        refreshTaskManagerUI()
+        startSeedingRefreshTickerIfNeeded()
 
         // Если пользователь только что выдал разрешение на установку APK из неизвестных источников
         val pendingApk = pendingInstallApkFile
@@ -1768,18 +1751,22 @@ class MainActivity : Activity() {
 
     private fun appendLog(msg: String) {
         val stamp = SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date())
-        val trMsg = StormLocalization.tr(msg, currentLangCode)
+        val trMsg = StormLocalization.tr(msg, StormBackgroundService.currentLangCode)
         val line = "[$stamp] $trMsg"
+        StormBackgroundService.appLogLines.add(line)
+        while (StormBackgroundService.appLogLines.size > 150) {
+            try { StormBackgroundService.appLogLines.removeAt(0) } catch (_: Throwable) { break }
+        }
+        try {
+            val logFile = File(stormRoot, "logs/storm_switch_box.log")
+            logFile.parentFile?.mkdirs()
+            logFile.appendText("$line\n")
+        } catch (_: Exception) {}
         mainHandler.post {
-            logLines.add(line)
-            if (logLines.size > 150) logLines.removeAt(0)
-            if (::logTextView.isInitialized) {
-                logTextView.text = logLines.joinToString("\n")
+            val act = activeMainActivity
+            if (act != null && !act.isDestroyed && !act.isFinishing && act::logTextView.isInitialized) {
+                act.logTextView.text = StormBackgroundService.appLogLines.joinToString("\n")
             }
-            try {
-                val logFile = File(stormRoot, "logs/storm_switch_box.log")
-                logFile.appendText("$line\n")
-            } catch (_: Exception) {}
         }
     }
 
@@ -2947,18 +2934,25 @@ class MainActivity : Activity() {
 
         val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
-            progress = 0
+            progress = if (isTaskRunning) StormBackgroundService.queueProgressPct else 0
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(16))
         }
         runCard.addView(progressBar)
 
         val statusTxt = TextView(this).apply {
-            text = "Готов к обработке (Игр в очереди: ${gameGroups.size}, файлов: ${queuedFiles.size})"
+            text = if (isTaskRunning) {
+                StormBackgroundService.queueStatusText.ifBlank { "Обработка выполняется в фоновом режиме..." }
+            } else {
+                "Готов к обработке (Игр в очереди: ${gameGroups.size}, файлов: ${queuedFiles.size})"
+            }
             setTextColor(th.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(0, dp(6), 0, dp(8))
         }
         runCard.addView(statusTxt)
+
+        activeQueueProgressBar = progressBar
+        activeQueueStatusTxt = statusTxt
 
         val actionBtnsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2979,6 +2973,7 @@ class MainActivity : Activity() {
             cancelCurrentTaskRequested = true
             StormNczEngine.cancelRequested = true
             activeQueueThread?.interrupt()
+            StormBackgroundService.syncService(applicationContext, forceUpdate = true)
             if (isTaskRunning) {
                 statusTxt.text = "⏹ Задача отменена пользователем (остановка конвейера...)"
                 Toast.makeText(this@MainActivity, StormLocalization.tr("⏹ Задача отменена пользователем".toString(), currentLangCode), Toast.LENGTH_SHORT).show()
@@ -3013,29 +3008,96 @@ class MainActivity : Activity() {
     }
 
     private fun executeQueueBatch(progressBar: ProgressBar, statusTxt: TextView) {
+        val appCtx = applicationContext
+        val snapshot = queuedFiles.toList()
+        if (snapshot.isEmpty()) return
+
+        val opMode = selectedOperationMode
+        val outFormat = selectedOutputFormat
+        val mergeDedup = smartMergeDedup
+        val zLevel = zstdLevel
+        val bExpo = blockSizeExpo
+        val threads = cpuThreads
+        val deleteSource = deleteSourceAfterSuccess
+        val embedModsFlag = autoEmbedMods
+        val lang = currentLangCode
+        val outDirSw1 = customOutputDir
+        val outDirSw2 = customSwitch2OutputDir
+        val outDir3ds = custom3dsOutputDir
+        val preEnabled = preBuildCustomizeEnabled
+        val preTitle = customInternalGameTitle
+        val prePub = customGamePublisher
+        val preVer = customDisplayVer
+        val preOutName = customOutputFileName
+        val preIconPath = customIconImagePath
+        val preBadgeIdx = selectedIconBadgeIndex
+        val badgeOpts = iconBadgeOptions
+        val extRomfs = extractRomfsEnabled
+        val extExefs = extractExefsEnabled
+        val extControl = extractControlEnabled
+        val extRawPfs0 = extractRawPfs0Enabled
+        val locFwdTitleId = fwdTitleId
+        val locFwdSdmcNro = fwdSdmcNroPath
+
+        fun resolveOutDir(file: File): File {
+            val name = file.name
+            val path = file.absolutePath.replace('\\', '/')
+            val isSwitch2 = name.contains(Regex("""\[04[0-9a-fA-F]{14}\]""")) ||
+                path.contains("/roms_switch2/", ignoreCase = true) ||
+                file.nameWithoutExtension.startsWith("04")
+            if (isSwitch2) {
+                outDirSw2.mkdirs()
+                return outDirSw2
+            }
+            val ext = file.extension.lowercase()
+            val is3ds = StormNczEngine.is3dsExtension(ext) || path.contains("/roms_3ds/", ignoreCase = true)
+            if (is3ds) {
+                outDir3ds.mkdirs()
+                return outDir3ds
+            }
+            outDirSw1.mkdirs()
+            return outDirSw1
+        }
+
+        fun publishQueueProgress(pct: Int, title: String, status: String, forceNotif: Boolean = false) {
+            val clamped = pct.coerceIn(0, 100)
+            StormBackgroundService.queueProgressPct = clamped
+            if (title.isNotBlank()) StormBackgroundService.queueCurrentTitle = title
+            StormBackgroundService.queueStatusText = status
+            StormBackgroundService.syncService(appCtx, forceUpdate = forceNotif)
+            mainHandler.post {
+                val act = activeMainActivity
+                if (act != null && !act.isDestroyed && !act.isFinishing) {
+                    act.activeQueueProgressBar?.let { act.setProgressSmooth(it, clamped) }
+                    act.activeQueueStatusTxt?.text = status
+                }
+            }
+        }
+
         isTaskRunning = true
         cancelCurrentTaskRequested = false
         StormNczEngine.cancelRequested = false
-        val snapshot = queuedFiles.toList()
-        customOutputDir.mkdirs()
+        StormBackgroundService.currentLangCode = lang
+        outDirSw1.mkdirs()
+        publishQueueProgress(0, snapshot.first().nameWithoutExtension, StormLocalization.tr("Запуск обработки...", lang), forceNotif = true)
 
-        activeQueueThread = thread {
+        activeQueueThread = thread(name = "storm-queue-batch", isDaemon = false) {
             try {
-                val useBlockForFormat = (selectedOutputFormat == 0 || selectedOutputFormat == 1)
-                val effectiveLevel = when (selectedOperationMode) {
+                val useBlockForFormat = (outFormat == 0 || outFormat == 1)
+                val effectiveLevel = when (opMode) {
                     0 -> 18
                     1 -> 22
-                    else -> zstdLevel
+                    else -> zLevel
                 }
-                val effectiveBlockExpo = when (selectedOperationMode) {
+                val effectiveBlockExpo = when (opMode) {
                     0 -> 20
                     1 -> 21
-                    else -> blockSizeExpo
+                    else -> bExpo
                 }
 
                 // Если выбран профиль сжатия/сборки (0=Умный авто, 1=Макс. сжатие, 2=Ручной) и включена авто-сшивка по играм:
                 // группируем очередь по играм (как на ПК!) и собираем отдельный мульти-контент для каждой игры.
-                if (selectedOperationMode in 0..2 && smartMergeDedup) {
+                if (opMode in 0..2 && mergeDedup) {
                     val gameGroups = StormNczEngine.groupFilesByGameFamily(snapshot)
                     var totalOrigAll = 0L
                     var totalOutAll = 0L
@@ -3054,11 +3116,8 @@ class MainActivity : Activity() {
                             val nowMs = android.os.SystemClock.uptimeMillis()
                             if (p.percent == 0 || p.percent == 100 || nowMs - lastProgressUiPostMs >= 40L) {
                                 lastProgressUiPostMs = nowMs
-                                mainHandler.post {
-                                    if (!cancelCurrentTaskRequested && !StormNczEngine.cancelRequested) {
-                                        setProgressSmooth(progressBar, p.percent)
-                                        statusTxt.text = "$prefix ${p.stageText} (${p.percent}%)"
-                                    }
+                                if (!cancelCurrentTaskRequested && !StormNczEngine.cancelRequested) {
+                                    publishQueueProgress(p.percent, grp.displayTitle, "$prefix ${p.stageText} (${p.percent}%)")
                                 }
                             }
                         }
@@ -3067,7 +3126,7 @@ class MainActivity : Activity() {
                             val inFile = qItem.file
                             if (!inFile.exists()) continue
                             if (inFile.extension.equals("xci", ignoreCase = true)) {
-                                val targetOutDir = getEffectiveOutputDirForFile(inFile)
+                                val targetOutDir = resolveOutDir(inFile)
                                 val trimmedCandidate = File(targetOutDir, "${inFile.nameWithoutExtension}.trimmed_tmp.xci")
                                 val trimRes = StormNczEngine.smartShrinkRom(inFile, trimmedCandidate, cb)
                                 if (trimRes.compressedBytes in 1 until inFile.length()) {
@@ -3086,30 +3145,30 @@ class MainActivity : Activity() {
                         if (preparedInputs.isEmpty()) continue
 
                         val preCustom = StormNczEngine.PreBuildCustomization(
-                            enabled = preBuildCustomizeEnabled,
-                            customInternalTitle = customInternalGameTitle,
-                            customPublisher = customGamePublisher,
-                            customDisplayVersion = customDisplayVer,
-                            customOutputFileName = if (gameGroups.size == 1) customOutputFileName else "",
-                            customIconPath = customIconImagePath,
-                            iconBadgeText = if (selectedIconBadgeIndex > 0) iconBadgeOptions.getOrElse(selectedIconBadgeIndex) { "" } else ""
+                            enabled = preEnabled,
+                            customInternalTitle = preTitle,
+                            customPublisher = prePub,
+                            customDisplayVersion = preVer,
+                            customOutputFileName = if (gameGroups.size == 1) preOutName else "",
+                            customIconPath = preIconPath,
+                            iconBadgeText = if (preBadgeIdx > 0) badgeOpts.getOrElse(preBadgeIdx) { "" } else ""
                         )
-                        val effectiveMultiOutDir = preparedInputs.firstOrNull()?.let { getEffectiveOutputDirForFile(it) } ?: customOutputDir
-                        val res = if (selectedOutputFormat == 7) {
-                            val targetNup = File(effectiveMultiOutDir, (if (customOutputFileName.isNotBlank()) customOutputFileName else (grp.items.firstOrNull()?.file?.nameWithoutExtension ?: "Game")) + ".nup")
+                        val effectiveMultiOutDir = preparedInputs.firstOrNull()?.let { resolveOutDir(it) } ?: outDirSw1
+                        val res = if (outFormat == 7) {
+                            val targetNup = File(effectiveMultiOutDir, (if (preOutName.isNotBlank()) preOutName else (grp.items.firstOrNull()?.file?.nameWithoutExtension ?: "Game")) + ".nup")
                             StormNczEngine.packToNupContainer(preparedInputs, targetNup, effectiveLevel) { p ->
                                 cb(p)
                             }
                         } else StormNczEngine.buildSmartMultiContentPackage(
                             inputFiles = preparedInputs,
                             outputDir = effectiveMultiOutDir,
-                            targetFormatMode = selectedOutputFormat,
+                            targetFormatMode = outFormat,
                             useBlockNcz = useBlockForFormat,
                             smartDedup = true,
                             embedMods = true,
                             zstdLevel = effectiveLevel,
                             blockSizeExponent = effectiveBlockExpo,
-                            threads = cpuThreads,
+                            threads = threads,
                             smartSizeGuard = true,
                             preBuildCustomization = preCustom,
                             onProgress = cb
@@ -3123,7 +3182,7 @@ class MainActivity : Activity() {
                             totalOutAll += res.compressedBytes
                             val outFile = File(res.outputPath)
                             appendLog("✅ $prefix -> ${outFile.name} (${StormNczEngine.formatSize(res.compressedBytes)})")
-                            if (deleteSourceAfterSuccess && outFile.exists() && outFile.length() > 0) {
+                            if (deleteSource && outFile.exists() && outFile.length() > 0) {
                                 for (qItem in grp.items) {
                                     if (qItem.file.isFile && qItem.file.canonicalPath != outFile.canonicalPath) {
                                         qItem.file.delete()
@@ -3134,10 +3193,9 @@ class MainActivity : Activity() {
                     }
 
                     val savedAll = (totalOrigAll - totalOutAll).coerceAtLeast(0L)
-                    mainHandler.post {
-                        setProgressSmooth(progressBar, 100)
-                        statusTxt.text = "✅ Готово! Собрано игр: $builtGamesCount/${gameGroups.size} • Экономия: ${StormNczEngine.formatSize(savedAll)}"
-                    }
+                    val doneText = "✅ Готово! Собрано игр: $builtGamesCount/${gameGroups.size} • Экономия: ${StormNczEngine.formatSize(savedAll)}"
+                    publishQueueProgress(100, snapshot.lastOrNull()?.nameWithoutExtension.orEmpty(), doneText, forceNotif = true)
+                    StormBackgroundService.notifyTaskFinished(appCtx, "✅ STORM SWITCH BOX", StormLocalization.tr(doneText, lang), isError = false)
                 } else {
                     // Пофайловая обработка (или распаковка NSZ/XCZ [3], или SmartShrink 0xFF [4])
                     var totalOrig = 0L
@@ -3159,48 +3217,48 @@ class MainActivity : Activity() {
                             val nowMs = android.os.SystemClock.uptimeMillis()
                             if (p.percent == 0 || p.percent == 100 || nowMs - lastProgressUiPostMs >= 40L) {
                                 lastProgressUiPostMs = nowMs
-                                mainHandler.post {
-                                    if (!cancelCurrentTaskRequested && !StormNczEngine.cancelRequested) {
-                                        setProgressSmooth(progressBar, p.percent)
-                                        statusTxt.text = "$prefix ${p.stageText} (${p.percent}%)"
-                                    }
+                                if (!cancelCurrentTaskRequested && !StormNczEngine.cancelRequested) {
+                                    publishQueueProgress(p.percent, baseName, "$prefix ${p.stageText} (${p.percent}%)")
                                 }
                             }
                         }
 
-                        val res = when (selectedOperationMode) {
+                        val res = when (opMode) {
                             3 -> {
                                 if (StormNczEngine.is3dsBundleFile(inFile)) {
-                                    val bundleOutDir = File(getEffectiveOutputDirForFile(inFile), "${baseName}_bundle")
+                                    val bundleOutDir = File(resolveOutDir(inFile), "${baseName}_bundle")
                                     val extractedFiles = StormNczEngine.extract3dsTarBundle(inFile, bundleOutDir, cb)
                                     StormNczEngine.CompressionResult(true, inFile.absolutePath, bundleOutDir.absolutePath, inFile.length(), extractedFiles.sumOf { it.length() }, 1L, extractedFiles.size, extractedFiles.size, 18, 0, "Извлечён бандл (${extractedFiles.size} ф.) -> ${bundleOutDir.name}/")
                                 } else if (StormNczEngine.isZ3dsFile(inFile)) {
                                     val plainExt = try { StormNczEngine.Z3dsReadHandle(inFile).use { it.header.recommendedPlainExt } } catch (_: Throwable) { "cci" }
-                                    val outFile = File(getEffectiveOutputDirForFile(inFile), "${baseName}.$plainExt")
+                                    val outFile = File(resolveOutDir(inFile), "${baseName}.$plainExt")
                                     StormNczEngine.decompressZ3ds(inFile, outFile, cb)
                                 } else {
                                     val outExt = if (ext == "xcz" || ext == "xci") "xci" else "nsp"
-                                    val outFile = File(getEffectiveOutputDirForFile(inFile), "${baseName}_unpacked.$outExt")
+                                    val outFile = File(resolveOutDir(inFile), "${baseName}_unpacked.$outExt")
                                     StormNczEngine.decompressNszOrXczToNsp(inFile, outFile, cb)
                                 }
                             }
                             4 -> {
-                                val outFile = File(getEffectiveOutputDirForFile(inFile), "${baseName}_trimmed.$ext")
+                                val outFile = File(resolveOutDir(inFile), "${baseName}_trimmed.$ext")
                                 StormNczEngine.smartShrinkRom(inFile, outFile, cb)
                             }
                             5 -> {
                                 val rep = StormNczEngine.extractGameRomfsAndExefs(
                                     inputFile = inFile,
-                                    targetBaseDir = getEffectiveOutputDirForFile(inFile),
-                                    extractRomfs = extractRomfsEnabled,
-                                    extractExefs = extractExefsEnabled,
-                                    extractControl = extractControlEnabled,
-                                    extractRawPartitions = extractRawPfs0Enabled,
+                                    targetBaseDir = resolveOutDir(inFile),
+                                    extractRomfs = extRomfs,
+                                    extractExefs = extExefs,
+                                    extractControl = extControl,
+                                    extractRawPartitions = extRawPfs0,
                                     onProgress = cb
                                 )
                                 if (rep.success && snapshot.size == 1) {
                                     mainHandler.post {
-                                        showUnpackSummaryDialog(inFile.name, rep, themes[currentThemeIndex])
+                                        val act = activeMainActivity
+                                        if (act != null && !act.isFinishing && !act.isDestroyed && StormBackgroundService.isAppInForeground) {
+                                            act.showUnpackSummaryDialog(inFile.name, rep, act.themes[act.currentThemeIndex])
+                                        }
                                     }
                                 }
                                 StormNczEngine.CompressionResult(
@@ -3222,11 +3280,11 @@ class MainActivity : Activity() {
                                 )
                             }
                             6 -> {
-                                val targetFolder = if (inFile.isDirectory) inFile else inFile.parentFile ?: customOutputDir
+                                val targetFolder = if (inFile.isDirectory) inFile else inFile.parentFile ?: outDirSw1
                                 StormNczEngine.packFolderToSwitchContainer(
                                     inputFolder = targetFolder,
-                                    outputDir = getEffectiveOutputDirForFile(targetFolder),
-                                    targetFormatMode = selectedOutputFormat,
+                                    outputDir = resolveOutDir(targetFolder),
+                                    targetFormatMode = outFormat,
                                     useBlockNcz = useBlockForFormat,
                                     zstdLevel = effectiveLevel,
                                     blockSizeExponent = effectiveBlockExpo,
@@ -3235,14 +3293,14 @@ class MainActivity : Activity() {
                             }
                             7 -> {
                                 val fwdOut = StormNczEngine.buildHomebrewForwarderNsp(
-                                    appTitle = customInternalGameTitle.ifBlank { baseName },
-                                    appAuthor = customGamePublisher.ifBlank { "Nintendo" },
-                                    appVersion = customDisplayVer.ifBlank { "1.0.0" },
-                                    titleIdHex = fwdTitleId,
-                                    sdmcNroPath = if (ext == "nro") "sdmc:/switch/${inFile.name}" else fwdSdmcNroPath,
+                                    appTitle = preTitle.ifBlank { baseName },
+                                    appAuthor = prePub.ifBlank { "Nintendo" },
+                                    appVersion = preVer.ifBlank { "1.0.0" },
+                                    titleIdHex = locFwdTitleId,
+                                    sdmcNroPath = if (ext == "nro") "sdmc:/switch/${inFile.name}" else locFwdSdmcNro,
                                     localNroFile = if (ext == "nro") inFile else null,
-                                    customIconPath = customIconImagePath,
-                                    outputDir = customOutputDir,
+                                    customIconPath = preIconPath,
+                                    outputDir = outDirSw1,
                                     onProgress = cb
                                 )
                                 StormNczEngine.CompressionResult(
@@ -3261,24 +3319,24 @@ class MainActivity : Activity() {
                             }
                             else -> {
                                 val preCustomSingle = StormNczEngine.PreBuildCustomization(
-                                    enabled = preBuildCustomizeEnabled,
-                                    customInternalTitle = customInternalGameTitle,
-                                    customPublisher = customGamePublisher,
-                                    customDisplayVersion = customDisplayVer,
-                                    customOutputFileName = if (snapshot.size == 1) customOutputFileName else "",
-                                    customIconPath = customIconImagePath,
-                                    iconBadgeText = if (selectedIconBadgeIndex > 0) iconBadgeOptions.getOrElse(selectedIconBadgeIndex) { "" } else ""
+                                    enabled = preEnabled,
+                                    customInternalTitle = preTitle,
+                                    customPublisher = prePub,
+                                    customDisplayVersion = preVer,
+                                    customOutputFileName = if (snapshot.size == 1) preOutName else "",
+                                    customIconPath = preIconPath,
+                                    iconBadgeText = if (preBadgeIdx > 0) badgeOpts.getOrElse(preBadgeIdx) { "" } else ""
                                 )
                                 StormNczEngine.buildSmartMultiContentPackage(
                                     inputFiles = listOf(inFile),
-                                    outputDir = getEffectiveOutputDirForFile(inFile),
-                                    targetFormatMode = selectedOutputFormat,
+                                    outputDir = resolveOutDir(inFile),
+                                    targetFormatMode = outFormat,
                                     useBlockNcz = useBlockForFormat,
                                     smartDedup = true,
-                                    embedMods = autoEmbedMods,
+                                    embedMods = embedModsFlag,
                                     zstdLevel = effectiveLevel,
                                     blockSizeExponent = effectiveBlockExpo,
-                                    threads = cpuThreads,
+                                    threads = threads,
                                     smartSizeGuard = true,
                                     preBuildCustomization = preCustomSingle,
                                     onProgress = cb
@@ -3291,40 +3349,42 @@ class MainActivity : Activity() {
                             totalOrig += inFile.length()
                             totalOut += res.compressedBytes
                             appendLog("✅ $prefix ${inFile.name} -> ${File(res.outputPath).name} (${StormNczEngine.formatSize(res.compressedBytes)})")
-                            if (deleteSourceAfterSuccess && File(res.outputPath).exists() && File(res.outputPath).length() > 0 && inFile.canonicalPath != File(res.outputPath).canonicalPath) {
+                            if (deleteSource && File(res.outputPath).exists() && File(res.outputPath).length() > 0 && inFile.canonicalPath != File(res.outputPath).canonicalPath) {
                                 inFile.delete()
                             }
                         } else {
                             val errMsg = res.message.ifBlank { "Произошла ошибка при обработке файла" }
                             appendLog("❌ $prefix ${inFile.name}: $errMsg")
                             mainHandler.post {
-                                showErrorDialog("❌ Ошибка обработки: ${inFile.name}", errMsg, themes[currentThemeIndex])
+                                val act = activeMainActivity
+                                if (act != null && !act.isFinishing && !act.isDestroyed && StormBackgroundService.isAppInForeground) {
+                                    act.showErrorDialog("❌ Ошибка обработки: ${inFile.name}", errMsg, act.themes[act.currentThemeIndex])
+                                } else {
+                                    StormBackgroundService.notifyTaskFinished(appCtx, "❌ ${inFile.name}", errMsg, isError = true)
+                                }
                             }
                         }
                     }
 
                     val saved = (totalOrig - totalOut).coerceAtLeast(0L)
-                    mainHandler.post {
-                        setProgressSmooth(progressBar, 100)
-                        statusTxt.text = "✅ Обработано файлов: $successCount/${snapshot.size} • Сэкономлено: ${StormNczEngine.formatSize(saved)}"
-                    }
+                    val doneText = "✅ Обработано файлов: $successCount/${snapshot.size} • Сэкономлено: ${StormNczEngine.formatSize(saved)}"
+                    publishQueueProgress(100, snapshot.lastOrNull()?.nameWithoutExtension.orEmpty(), doneText, forceNotif = true)
+                    StormBackgroundService.notifyTaskFinished(appCtx, "✅ STORM SWITCH BOX", StormLocalization.tr(doneText, lang), isError = false)
                 }
             } catch (e: java.util.concurrent.CancellationException) {
                 appendLog("⏹ Задача отменена пользователем")
-                mainHandler.post {
-                    setProgressSmooth(progressBar, 0)
-                    statusTxt.text = "⏹ Задача отменена пользователем"
-                }
+                publishQueueProgress(0, "", "⏹ Задача отменена пользователем", forceNotif = true)
             } catch (e: Exception) {
+                val errText = "❌ Ошибка: ${e.message}"
                 appendLog("❌ Ошибка пакетной очереди: ${e.message}")
-                mainHandler.post {
-                    statusTxt.text = "❌ Ошибка: ${e.message}"
-                }
+                publishQueueProgress(0, "", errText, forceNotif = true)
+                StormBackgroundService.notifyTaskFinished(appCtx, "❌ STORM SWITCH BOX", errText, isError = true)
             } finally {
                 isTaskRunning = false
                 cancelCurrentTaskRequested = false
                 StormNczEngine.cancelRequested = false
                 activeQueueThread = null
+                StormBackgroundService.syncService(appCtx, forceUpdate = true)
             }
         }
     }
@@ -6273,7 +6333,9 @@ class MainActivity : Activity() {
         ) {
             if (dbiServerRunning) {
                 dbiServer?.stop()
+                dbiServer = null
                 dbiServerRunning = false
+                StormBackgroundService.syncService(applicationContext, forceUpdate = true)
                 appendLog("HTTP сервер DBI/Tinfoil остановлен.")
             } else {
                 dbiServer = RuTrackerCloudEngine.DbiHttpServer(
@@ -6283,6 +6345,7 @@ class MainActivity : Activity() {
                 )
                 dbiServer?.start()
                 dbiServerRunning = true
+                StormBackgroundService.syncService(applicationContext, forceUpdate = true)
             }
             buildUserInterface()
         })
@@ -6484,13 +6547,92 @@ class MainActivity : Activity() {
         updCard.addView(updLinksRow)
         parent.addView(updCard)
 
-        // ГРУППА 3: Темы оформления и язык интерфейса
+        // ГРУППА 3: Фоновый режим и оптимизация батареи
+        val bgCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeCardDrawable(th.bgCard, th.border)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        bgCard.addView(makeSectionHeader(
+            "3. Фоновый режим и оптимизация батареи",
+            "Непрерывная обработка при переключении на другие приложения",
+            th
+        ))
+
+        val isIgnoringBattery = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isIgnoringBatteryOptimizations(packageName) == true
+            } catch (_: Throwable) { false }
+        } else true
+
+        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else true
+
+        bgCard.addView(TextView(this).apply {
+            text = buildString {
+                appendLine("• Ограничения батареи Android: ${if (isIgnoringBattery) "🟢 Отключены (Без ограничений)" else "🟡 Включена оптимизация (система может замедлять фон)"}")
+                appendLine("• Фоновые уведомления прогресса: ${if (notifGranted) "🟢 Разрешены" else "🟡 Нет разрешения"}")
+                append("• Служба Foreground Service: ${if (StormBackgroundService.isServiceRunning) "🟢 Активна" else "⚪ Запускается автоматически при старте задачи"}")
+            }
+            setTextColor(th.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, dp(4), 0, dp(8))
+        })
+
+        val bgBtnsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        bgBtnsRow.addView(makeButton(
+            if (isIgnoringBattery) "🔋 Настройки батареи (Без ограничений)" else "🔋 Отключить оптимизацию батареи",
+            if (isIgnoringBattery) th.bgElevated else th.accent,
+            if (isIgnoringBattery) th.textPrimary else Color.WHITE
+        ) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !isIgnoringBattery) {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+            } catch (_: Exception) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }
+                } catch (_: Exception) {}
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f).apply { marginEnd = dp(6) }
+        })
+
+        bgBtnsRow.addView(makeButton("🔔 Разрешить уведомления", th.bgElevated, th.textPrimary) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 102)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val i = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    startActivity(i)
+                }
+            } catch (_: Exception) {}
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        bgCard.addView(bgBtnsRow)
+        parent.addView(bgCard)
+
+        // ГРУППА 4: Темы оформления и язык интерфейса
         val uiCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = makeCardDrawable(th.bgCard, th.border)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
-        uiCard.addView(makeSectionHeader("3. Визуальная тема (9 эталонных стилей STORM) и язык", null, th))
+        uiCard.addView(makeSectionHeader("4. Визуальная тема (9 эталонных стилей STORM) и язык", null, th))
 
         uiCard.addView(TextView(this).apply {
             text = "Тема оформления интерфейса:"
@@ -6523,7 +6665,9 @@ class MainActivity : Activity() {
             val code = languages[pos].first
             if (code != currentLangCode) {
                 currentLangCode = code
+                StormBackgroundService.currentLangCode = code
                 saveSettings()
+                StormBackgroundService.syncService(applicationContext, forceUpdate = true)
                 buildUserInterface()
             }
         }
@@ -7376,30 +7520,64 @@ class MainActivity : Activity() {
         })
         box.addView(btnRow)
 
+        val appCtx = applicationContext
+        val lang = currentLangCode
         val destDir = externalCacheDir ?: cacheDir
         val apkFile = File(destDir, "STORM_SWITCH_BOX_${release.version}_update.apk")
 
-        thread {
-            val ok = RuTrackerCloudEngine.downloadApkUpdateFile(
-                release = release,
-                destFile = apkFile,
-                isCancelled = { cancelled.get() },
-                onProgress = { pct, dlBytes, totalBytes, speedMb ->
-                    mainHandler.post {
-                        pb.progress = pct
-                        val speedStr = String.format(Locale("ru", "RU"), "%.2f МБ/с", speedMb)
-                        statusLabel.text = "Скачано: ${StormNczEngine.formatSize(dlBytes)} / ${StormNczEngine.formatSize(totalBytes)} ($pct% • $speedStr)"
+        StormBackgroundService.isApkUpdateDownloading = true
+        StormBackgroundService.apkUpdateProgressPct = 0
+        StormBackgroundService.apkUpdateTitle = release.version
+        StormBackgroundService.syncService(appCtx, forceUpdate = true)
+
+        thread(name = "storm-apk-update", isDaemon = false) {
+            try {
+                val ok = RuTrackerCloudEngine.downloadApkUpdateFile(
+                    release = release,
+                    destFile = apkFile,
+                    isCancelled = { cancelled.get() },
+                    onProgress = { pct, dlBytes, totalBytes, speedMb ->
+                        StormBackgroundService.apkUpdateProgressPct = pct.coerceIn(0, 100)
+                        StormBackgroundService.syncService(appCtx, forceUpdate = false)
+                        mainHandler.post {
+                            val act = activeMainActivity
+                            if (act != null && !act.isDestroyed && !act.isFinishing) {
+                                pb.progress = pct
+                                val speedStr = String.format(Locale("ru", "RU"), "%.2f МБ/с", speedMb)
+                                statusLabel.text = "Скачано: ${StormNczEngine.formatSize(dlBytes)} / ${StormNczEngine.formatSize(totalBytes)} ($pct% • $speedStr)"
+                            }
+                        }
+                    }
+                )
+                mainHandler.post {
+                    try { dlg.dismiss() } catch (_: Exception) {}
+                    if (cancelled.get()) return@post
+                    val act = activeMainActivity
+                    if (ok && apkFile.exists()) {
+                        if (act != null && !act.isDestroyed && !act.isFinishing && StormBackgroundService.isAppInForeground) {
+                            act.promptInstallDownloadedApk(apkFile)
+                        } else {
+                            StormBackgroundService.notifyTaskFinished(
+                                appCtx,
+                                "✅ Обновление ${release.version}",
+                                StormLocalization.tr("Готово: ${apkFile.name}", lang),
+                                isError = false
+                            )
+                        }
+                    } else {
+                        val failMsg = StormLocalization.tr("❌ Не удалось скачать APK обновление с GitHub.", lang)
+                        if (act != null && !act.isDestroyed && !act.isFinishing && StormBackgroundService.isAppInForeground) {
+                            Toast.makeText(act, failMsg, Toast.LENGTH_LONG).show()
+                        } else {
+                            StormBackgroundService.notifyTaskFinished(appCtx, "❌ ${release.version}", failMsg, isError = true)
+                        }
                     }
                 }
-            )
-            mainHandler.post {
-                try { dlg.dismiss() } catch (_: Exception) {}
-                if (cancelled.get()) return@post
-                if (ok && apkFile.exists()) {
-                    promptInstallDownloadedApk(apkFile)
-                } else {
-                    Toast.makeText(this@MainActivity, StormLocalization.tr("❌ Не удалось скачать APK обновление с GitHub.".toString(), currentLangCode), Toast.LENGTH_LONG).show()
-                }
+            } finally {
+                StormBackgroundService.isApkUpdateDownloading = false
+                StormBackgroundService.apkUpdateProgressPct = 0
+                StormBackgroundService.apkUpdateTitle = ""
+                StormBackgroundService.syncService(appCtx, forceUpdate = true)
             }
         }
     }
@@ -8217,6 +8395,7 @@ class MainActivity : Activity() {
                 )
                 dbiServer?.start()
                 dbiServerRunning = true
+                StormBackgroundService.syncService(applicationContext, forceUpdate = true)
             }
             val encodedName = java.net.URLEncoder.encode(chosenFile.name, "UTF-8").replace("+", "%20")
             val directUrl = "http://$localIp:8080/files/$encodedName"
