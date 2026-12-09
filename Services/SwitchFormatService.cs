@@ -192,6 +192,12 @@ namespace StormSwitchBox.Services
                 var programNcas = new List<(string NcaName, ulong Tid)>();
                 var allContainedTids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+                var controlInfos = new List<(string BaseTid, bool IsUpdate, byte[]? IconBytes, string? GameName, string? Publisher)>();
+                string rawFnTid = RuTrackerModService.ExtractTitleId(System.IO.Path.GetFileName(filePath));
+                string fnBaseTid = (!string.IsNullOrWhiteSpace(rawFnTid) && rawFnTid.Length == 16)
+                    ? TitleIdHelper.NormalizeBaseTitleIdHex(rawFnTid)
+                    : string.Empty;
+
                 var targetEntries = fileSystem.EnumerateEntries()
                     .Where(e => e.Name.EndsWith(".nca", StringComparison.OrdinalIgnoreCase) ||
                                 e.Name.EndsWith(".ncz", StringComparison.OrdinalIgnoreCase))
@@ -273,9 +279,10 @@ namespace StormSwitchBox.Services
                             programNcas.Add((entry.Name, nca.Header.TitleId));
                             allContainedTids.Add(nca.Header.TitleId.ToString("X16"));
                         }
-                        else if (nca.Header.ContentType == NcaContentType.Control && string.IsNullOrEmpty(info.GameName))
+                        else if (nca.Header.ContentType == NcaContentType.Control)
                         {
-                            allContainedTids.Add(nca.Header.TitleId.ToString("X16"));
+                            string ctrlTidHex = nca.Header.TitleId.ToString("X16");
+                            allContainedTids.Add(ctrlTidHex);
                             IFileSystem? fs = null;
                             try { fs = nca.OpenFileSystem(0, IntegrityCheckLevel.None); } catch { }
                             if (fs == null)
@@ -285,7 +292,10 @@ namespace StormSwitchBox.Services
 
                             if (fs != null)
                             {
-                                var iconEntry = fs.EnumerateEntries("/", "icon_*.dat").FirstOrDefault();
+                                byte[]? ctrlIcon = null;
+                                var iconEntry = fs.EnumerateEntries("/", "icon_Russian.dat").FirstOrDefault()
+                                    ?? fs.EnumerateEntries("/", "icon_AmericanEnglish.dat").FirstOrDefault()
+                                    ?? fs.EnumerateEntries("/", "icon_*.dat").FirstOrDefault();
                                 if (iconEntry != null)
                                 {
                                     using var iconFileRef = new UniqueRef<IFile>();
@@ -296,10 +306,12 @@ namespace StormSwitchBox.Services
                                         using var iconFile = iconFileRef.Release();
                                         using var iconStream = new MemoryStream();
                                         iconFile.AsStream().CopyTo(iconStream);
-                                        info.IconBytes = iconStream.ToArray();
+                                        ctrlIcon = iconStream.ToArray();
                                     }
                                 }
 
+                                string? ctrlName = null;
+                                string? ctrlPub = null;
                                 var nacpEntry = fs.EnumerateEntries("/", "control.nacp").FirstOrDefault();
                                 if (nacpEntry != null)
                                 {
@@ -316,36 +328,23 @@ namespace StormSwitchBox.Services
                                             byte[] nacpData = nacpStream.ToArray();
                                             if (nacpData.Length >= 0x3080)
                                             {
-                                                string ReadNacpString(int offset, int maxLen)
-                                                {
-                                                    if (offset >= nacpData.Length) return "";
-                                                    int len = 0;
-                                                    while (len < maxLen && offset + len < nacpData.Length && nacpData[offset + len] != 0) len++;
-                                                    return len > 0 ? System.Text.Encoding.UTF8.GetString(nacpData, offset, len).Trim() : "";
-                                                }
-
-                                                string ruTitle = ReadNacpString(11 * 0x300, 0x200);
-                                                string enTitle = ReadNacpString(0, 0x200);
-                                                string title = !string.IsNullOrEmpty(ruTitle) ? ruTitle : (!string.IsNullOrEmpty(enTitle) ? enTitle : "");
-                                                if (string.IsNullOrEmpty(title))
-                                                {
-                                                    for (int i = 0; i < 16; i++)
-                                                    {
-                                                        title = ReadNacpString(i * 0x300, 0x200);
-                                                        if (!string.IsNullOrEmpty(title)) break;
-                                                    }
-                                                }
-                                                if (!string.IsNullOrEmpty(title)) info.GameName = title;
-
-                                                string ruPub = ReadNacpString(11 * 0x300 + 0x200, 0x100);
-                                                string enPub = ReadNacpString(0x200, 0x100);
-                                                string pub = !string.IsNullOrEmpty(ruPub) ? ruPub : (!string.IsNullOrEmpty(enPub) ? enPub : "");
-                                                if (!string.IsNullOrEmpty(pub)) info.Publisher = pub;
+                                                var parsed = NacpTitleHelper.Parse(nacpData);
+                                                ctrlName = !string.IsNullOrEmpty(parsed.RuTitle) ? parsed.RuTitle
+                                                    : (!string.IsNullOrEmpty(parsed.EnTitle) ? parsed.EnTitle : parsed.AnyTitle);
+                                                ctrlPub = !string.IsNullOrEmpty(parsed.RuPublisher) ? parsed.RuPublisher
+                                                    : (!string.IsNullOrEmpty(parsed.EnPublisher) ? parsed.EnPublisher : parsed.AnyPublisher);
                                             }
                                         }
                                     }
                                     catch { }
                                 }
+
+                                controlInfos.Add((
+                                    TitleIdHelper.NormalizeBaseTitleIdHex(ctrlTidHex),
+                                    ctrlTidHex.EndsWith("800", StringComparison.OrdinalIgnoreCase),
+                                    ctrlIcon,
+                                    string.IsNullOrWhiteSpace(ctrlName) ? null : ctrlName,
+                                    string.IsNullOrWhiteSpace(ctrlPub) ? null : ctrlPub));
                             }
                         }
                     }
@@ -354,6 +353,33 @@ namespace StormSwitchBox.Services
                     {
                         nczDisposable?.Dispose();
                     }
+                }
+
+                if (controlInfos.Count > 0)
+                {
+                    string preferredBaseTid = !string.IsNullOrEmpty(fnBaseTid) ? fnBaseTid
+                        : (baseCnmts.Count > 0 ? TitleIdHelper.NormalizeBaseTitleIdHex(baseCnmts[0].Tid)
+                        : (patchCnmts.Count > 0 ? TitleIdHelper.NormalizeBaseTitleIdHex(patchCnmts[0].Tid)
+                        : (programNcas.Count > 0 ? TitleIdHelper.NormalizeBaseTitleIdHex(programNcas[0].Tid.ToString("X16"))
+                        : controlInfos[0].BaseTid)));
+
+                    var matchedCtrls = controlInfos
+                        .Where(c => string.Equals(c.BaseTid, preferredBaseTid, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (matchedCtrls.Count == 0) matchedCtrls = controlInfos;
+
+                    var selectedCtrl = matchedCtrls.LastOrDefault(c => c.IsUpdate && (!string.IsNullOrEmpty(c.GameName) || c.IconBytes != null));
+                    if (selectedCtrl == default)
+                        selectedCtrl = matchedCtrls.FirstOrDefault(c => !string.IsNullOrEmpty(c.GameName) || c.IconBytes != null);
+                    if (selectedCtrl == default)
+                        selectedCtrl = matchedCtrls[0];
+
+                    if (selectedCtrl.IconBytes != null && selectedCtrl.IconBytes.Length > 0)
+                        info.IconBytes = selectedCtrl.IconBytes;
+                    if (!string.IsNullOrEmpty(selectedCtrl.GameName))
+                        info.GameName = selectedCtrl.GameName!;
+                    if (!string.IsNullOrEmpty(selectedCtrl.Publisher))
+                        info.Publisher = selectedCtrl.Publisher!;
                 }
 
                 info.ContainedTitleIds = allContainedTids.ToList();
@@ -831,36 +857,19 @@ namespace StormSwitchBox.Services
 
         private static void ParseNacpStrings(byte[] nacpData, ref string? titleName, ref string? displayVersion)
         {
-            if (nacpData.Length < 0x3080) return;
+            if (nacpData == null || nacpData.Length < 0x3080) return;
 
-            string ReadNacpString(int offset, int maxLen)
-            {
-                if (offset >= nacpData.Length) return "";
-                int len = 0;
-                while (len < maxLen && offset + len < nacpData.Length && nacpData[offset + len] != 0) len++;
-                return len > 0 ? System.Text.Encoding.UTF8.GetString(nacpData, offset, len).Trim() : "";
-            }
-
-            string ruTitle = ReadNacpString(11 * 0x300, 0x200);
-            string enTitle = ReadNacpString(0, 0x200);
-            string t = !string.IsNullOrEmpty(ruTitle) ? ruTitle : (!string.IsNullOrEmpty(enTitle) ? enTitle : "");
-            if (string.IsNullOrEmpty(t))
-            {
-                for (int i = 0; i < 16; i++)
-                {
-                    t = ReadNacpString(i * 0x300, 0x200);
-                    if (!string.IsNullOrEmpty(t)) break;
-                }
-            }
+            var parsed = NacpTitleHelper.Parse(nacpData);
+            string t = !string.IsNullOrEmpty(parsed.RuTitle) ? parsed.RuTitle
+                : (!string.IsNullOrEmpty(parsed.EnTitle) ? parsed.EnTitle : parsed.AnyTitle);
             if (!string.IsNullOrEmpty(t) && string.IsNullOrEmpty(titleName))
             {
                 titleName = t;
             }
 
-            string ver = ReadNacpString(0x3060, 0x10);
-            if (!string.IsNullOrEmpty(ver) && string.IsNullOrEmpty(displayVersion))
+            if (!string.IsNullOrEmpty(parsed.DisplayVersion) && string.IsNullOrEmpty(displayVersion))
             {
-                displayVersion = ver;
+                displayVersion = parsed.DisplayVersion;
             }
         }
 

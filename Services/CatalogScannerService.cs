@@ -307,6 +307,20 @@ namespace StormSwitchBox.Services
                             tikStorage.GetSize(out long tikSize).ThrowIfFailure();
                             byte[] tikData = new byte[tikSize];
                             tikStorage.Read(0, tikData).ThrowIfFailure();
+                            var rawTicketInfo = TicketHarvesterService.ExtractTicketInfo(tikData, (int)tikSize);
+                            if (rawTicketInfo.HasValue && !string.IsNullOrWhiteSpace(rawTicketInfo.Value.RightsId) && !string.IsNullOrWhiteSpace(rawTicketInfo.Value.TitleKey))
+                            {
+                                try
+                                {
+                                    byte[] ridRaw = Convert.FromHexString(rawTicketInfo.Value.RightsId.Trim());
+                                    byte[] keyRaw = Convert.FromHexString(rawTicketInfo.Value.TitleKey.Trim());
+                                    if (ridRaw.Length == 16 && keyRaw.Length == 16)
+                                    {
+                                        KeysService.TryAddExternalKey(_keysService.CurrentKeyset, new LibHac.Fs.RightsId(ridRaw), new LibHac.Spl.AccessKey(keyRaw));
+                                    }
+                                }
+                                catch { }
+                            }
                             var ticketInfo = TicketHarvesterService.ExtractDecryptedTicket(tikData, (int)tikSize, _keysService.CurrentKeyset);
                             if (ticketInfo.HasValue && !string.IsNullOrEmpty(ticketInfo.Value.RightsId) && ticketInfo.Value.TitleKey != null && ticketInfo.Value.TitleKey.Length == 16)
                             {
@@ -349,6 +363,9 @@ namespace StormSwitchBox.Services
                 }
             }
 
+            bool preferRu = string.IsNullOrEmpty(App.Localization.CurrentLanguage) ||
+                          App.Localization.CurrentLanguage.StartsWith("ru", StringComparison.OrdinalIgnoreCase);
+
             // Локальные переменные вместо гонки потоков с App.RunOnUI
             string localTitleId = item.TitleId;
             string localTitleName = item.TitleName;
@@ -369,6 +386,14 @@ namespace StormSwitchBox.Services
             bool hasControlMeta = false;
             bool metaError = false;
             string fileNameOnly = System.IO.Path.GetFileName(filePath);
+            string rawFnTid = RuTrackerModService.ExtractTitleId(fileNameOnly);
+            string fnBaseTid = (!string.IsNullOrWhiteSpace(rawFnTid) && rawFnTid.Length == 16)
+                ? TitleIdHelper.NormalizeBaseTitleIdHex(rawFnTid)
+                : string.Empty;
+            var appCnmtBaseTids = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var patchCnmtBaseTids = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var programBaseTids = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var controlCandidates = new System.Collections.Generic.List<ControlNcaCandidate>();
 
             try
             {
@@ -404,7 +429,12 @@ namespace StormSwitchBox.Services
 
                         if (nca.Header.TitleId != 0)
                         {
-                            localContainedTids.Add(nca.Header.TitleId.ToString("X16"));
+                            string headerTidHex = nca.Header.TitleId.ToString("X16");
+                            localContainedTids.Add(headerTidHex);
+                            if (nca.Header.ContentType == NcaContentType.Program)
+                            {
+                                programBaseTids.Add(TitleIdHelper.NormalizeBaseTitleIdHex(headerTidHex));
+                            }
                         }
 
                         // Оптимизация: сканеру каталога нужны ТОЛЬКО Control, Manual и Meta.
@@ -439,73 +469,68 @@ namespace StormSwitchBox.Services
                                 var romfs = nca.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.None);
                                 try
                                 {
-                                    // Parse NACP
-                                    using var nacpFileRef = new LibHac.Common.UniqueRef<IFile>();
-                                    using var nacpPath = new LibHac.Fs.Path();
-                                    nacpPath.Initialize(new LibHac.Common.U8Span(System.Text.Encoding.UTF8.GetBytes("/control.nacp"))).ThrowIfFailure();
+                                    string rawTitleIdHex = nca.Header.TitleId.ToString("X16");
+                                    string normalizedTitleId = TitleIdHelper.NormalizeBaseTitleIdHex(rawTitleIdHex);
+                                    bool isCurrentUpdate = rawTitleIdHex.EndsWith("800", StringComparison.OrdinalIgnoreCase);
 
-                                    if (romfs.OpenFile(ref nacpFileRef.Ref, in nacpPath, LibHac.Fs.OpenMode.Read).IsSuccess())
+                                    NacpParsedTitles? parsedNacp = null;
+                                    string supportedLangs = string.Empty;
+                                    string rating = "Нет данных";
+                                    string videoCap = "Неизвестно";
+                                    string saveSize = "Неизвестно";
+                                    string fileRegion = string.Empty;
+                                    string dispVer = "1.0.0";
+
+                                    byte[]? ReadRomfsBytes(string romfsRelPath)
                                     {
-                                        using var nacpFile = nacpFileRef.Release();
-                                        using var nacpStream = nacpFile.AsStream();
-                                        byte[] nacpBytes = new byte[0x4000];
-                                        int bytesRead = ReadStreamFull(nacpStream, nacpBytes);
+                                        try
+                                        {
+                                            using var fRef = new LibHac.Common.UniqueRef<IFile>();
+                                            using var p = new LibHac.Fs.Path();
+                                            p.Initialize(new LibHac.Common.U8Span(System.Text.Encoding.UTF8.GetBytes(romfsRelPath))).ThrowIfFailure();
+                                            if (romfs.OpenFile(ref fRef.Ref, in p, LibHac.Fs.OpenMode.Read).IsSuccess())
+                                            {
+                                                using var f = fRef.Release();
+                                                using var ms = new MemoryStream();
+                                                f.AsStream().CopyTo(ms);
+                                                return ms.ToArray();
+                                            }
+                                        }
+                                        catch { }
+                                        return null;
+                                    }
+
+                                    byte[]? nacpBytes = ReadRomfsBytes("/control.nacp");
+                                    if (nacpBytes != null && nacpBytes.Length > 0)
+                                    {
+                                        parsedNacp = NacpTitleHelper.Parse(nacpBytes);
+
+                                        if (string.IsNullOrEmpty(parsedNacp.RuTitle) || string.IsNullOrEmpty(parsedNacp.EnTitle))
+                                        {
+                                            byte[]? acdNacpBytes = ReadRomfsBytes("/Acd_1/control.nacp");
+                                            if (acdNacpBytes != null && acdNacpBytes.Length > 0)
+                                            {
+                                                var acdParsed = NacpTitleHelper.Parse(acdNacpBytes);
+                                                parsedNacp = new NacpParsedTitles
+                                                {
+                                                    RuTitle = !string.IsNullOrEmpty(parsedNacp.RuTitle) ? parsedNacp.RuTitle : acdParsed.RuTitle,
+                                                    EnTitle = !string.IsNullOrEmpty(parsedNacp.EnTitle) ? parsedNacp.EnTitle : acdParsed.EnTitle,
+                                                    AnyTitle = !string.IsNullOrEmpty(parsedNacp.AnyTitle) ? parsedNacp.AnyTitle : acdParsed.AnyTitle,
+                                                    RuPublisher = !string.IsNullOrEmpty(parsedNacp.RuPublisher) ? parsedNacp.RuPublisher : acdParsed.RuPublisher,
+                                                    EnPublisher = !string.IsNullOrEmpty(parsedNacp.EnPublisher) ? parsedNacp.EnPublisher : acdParsed.EnPublisher,
+                                                    AnyPublisher = !string.IsNullOrEmpty(parsedNacp.AnyPublisher) ? parsedNacp.AnyPublisher : acdParsed.AnyPublisher,
+                                                    DisplayVersion = !string.IsNullOrEmpty(parsedNacp.DisplayVersion) ? parsedNacp.DisplayVersion : acdParsed.DisplayVersion,
+                                                    WasCompressed = parsedNacp.WasCompressed || acdParsed.WasCompressed,
+                                                    Titles = parsedNacp.Titles,
+                                                    Publishers = parsedNacp.Publishers
+                                                };
+                                            }
+                                        }
+
                                         var nacp = new LibHac.Ns.ApplicationControlProperty();
                                         var nacpSpan = System.Runtime.InteropServices.MemoryMarshal.AsBytes(new Span<LibHac.Ns.ApplicationControlProperty>(ref nacp));
-                                        nacpBytes.AsSpan(0, Math.Min(bytesRead, nacpSpan.Length)).CopyTo(nacpSpan);
+                                        nacpBytes.AsSpan(0, Math.Min(nacpBytes.Length, nacpSpan.Length)).CopyTo(nacpSpan);
 
-                                        string ruTitle = CleanNacpString(nacp.Title[11].NameString.ToString());
-                                        string enTitle = CleanNacpString(nacp.Title[0].NameString.ToString());
-                                        if (string.IsNullOrEmpty(enTitle))
-                                            enTitle = CleanNacpString(nacp.Title[1].NameString.ToString());
-
-                                        string anyTitle = string.Empty;
-                                        int[] slotOrder = { 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15 };
-                                        foreach (int slotIdx in slotOrder)
-                                        {
-                                            string candidate = CleanNacpString(nacp.Title[slotIdx].NameString.ToString());
-                                            if (!string.IsNullOrEmpty(candidate)) { anyTitle = candidate; break; }
-                                        }
-
-                                        string ruPub = CleanNacpString(nacp.Title[11].PublisherString.ToString());
-                                        string enPub = CleanNacpString(nacp.Title[0].PublisherString.ToString());
-                                        if (string.IsNullOrEmpty(enPub))
-                                            enPub = CleanNacpString(nacp.Title[1].PublisherString.ToString());
-
-                                        string anyPub = string.Empty;
-                                        foreach (int slotIdx in slotOrder)
-                                        {
-                                            string candidate = CleanNacpString(nacp.Title[slotIdx].PublisherString.ToString());
-                                            if (!string.IsNullOrEmpty(candidate)) { anyPub = candidate; break; }
-                                        }
-
-                                        string title = !string.IsNullOrEmpty(ruTitle) ? ruTitle : (!string.IsNullOrEmpty(enTitle) ? enTitle : anyTitle);
-                                        string pub = !string.IsNullOrEmpty(ruPub) ? ruPub : (!string.IsNullOrEmpty(enPub) ? enPub : anyPub);
-
-                                        string rawTitleIdHex = nca.Header.TitleId.ToString("X16");
-                                        bool isCurrentUpdate = rawTitleIdHex.EndsWith("800", StringComparison.OrdinalIgnoreCase);
-                                        string normalizedTitleId = TitleIdHelper.NormalizeBaseTitleIdHex(rawTitleIdHex);
-
-                                        if (isCurrentUpdate)
-                                        {
-                                            if (!string.IsNullOrEmpty(ruTitle)) updRuTitle = ruTitle;
-                                            if (!string.IsNullOrEmpty(enTitle)) updEnTitle = enTitle;
-                                            if (!string.IsNullOrEmpty(anyTitle)) updAnyTitle = anyTitle;
-                                            if (!string.IsNullOrEmpty(ruPub)) updRuPub = ruPub;
-                                            if (!string.IsNullOrEmpty(enPub)) updEnPub = enPub;
-                                            if (!string.IsNullOrEmpty(anyPub)) updAnyPub = anyPub;
-                                        }
-                                        else
-                                        {
-                                            if (!string.IsNullOrEmpty(ruTitle)) baseRuTitle = ruTitle;
-                                            if (!string.IsNullOrEmpty(enTitle)) baseEnTitle = enTitle;
-                                            if (!string.IsNullOrEmpty(anyTitle)) baseAnyTitle = anyTitle;
-                                            if (!string.IsNullOrEmpty(ruPub)) baseRuPub = ruPub;
-                                            if (!string.IsNullOrEmpty(enPub)) baseEnPub = enPub;
-                                            if (!string.IsNullOrEmpty(anyPub)) baseAnyPub = anyPub;
-                                        }
-
-                                        string supportedLangs = "";
                                         try
                                         {
                                             var langs = new System.Collections.Generic.List<string>();
@@ -519,7 +544,6 @@ namespace StormSwitchBox.Services
                                         }
                                         catch { }
 
-                                        string rating = "Нет данных";
                                         try
                                         {
                                             if (nacp.RatingAge[2] >= 0 && nacp.RatingAge[2] < 31)
@@ -529,80 +553,63 @@ namespace StormSwitchBox.Services
                                         }
                                         catch { }
 
-                                        string videoCap = "Неизвестно";
                                         try { videoCap = ((int)nacp.VideoCapture == 2) ? "Да" : "Нет"; } catch { }
-
-                                        string saveSize = "Неизвестно";
                                         try { saveSize = Models.ProcessingTask.FormatSize(nacp.UserAccountSaveDataSize); } catch { }
 
-                                        if (!isCurrentUpdate && localDispVer != "v0" && localDispVer != "0" && !IsBaseVersion(localDispVer))
+                                        string rawDispVer = !string.IsNullOrEmpty(parsedNacp.DisplayVersion)
+                                            ? parsedNacp.DisplayVersion
+                                            : nacp.DisplayVersionString.ToString();
+                                        dispVer = CleanVersion(rawDispVer);
+
+                                        if (!string.IsNullOrEmpty(supportedLangs))
                                         {
-                                            if (localTitleId == "0000000000000000") localTitleId = normalizedTitleId;
-                                            if (localTitleName == "Unknown Game" && !string.IsNullOrWhiteSpace(title)) localTitleName = title;
-                                        }
-                                        else
-                                        {
-                                            localTitleName = string.IsNullOrWhiteSpace(title) ? "Unknown" : title;
-                                            localPublisher = string.IsNullOrWhiteSpace(pub) ? "Unknown" : pub;
-                                            string nacpVer = nacp.DisplayVersionString.ToString();
-                                            if (!IsBaseVersion(nacpVer) || IsBaseVersion(localDispVer))
-                                            {
-                                                localDispVer = CleanVersion(nacpVer);
-                                            }
-                                            localTitleId = normalizedTitleId;
+                                            bool hasUs = supportedLangs.Contains("English");
+                                            bool hasEu = supportedLangs.Contains("French") || supportedLangs.Contains("German") || supportedLangs.Contains("Italian") || supportedLangs.Contains("Spanish") || supportedLangs.Contains("Dutch");
+                                            bool hasJp = supportedLangs.Contains("Japanese");
+                                            bool hasKr = supportedLangs.Contains("Korean");
+                                            bool hasCn = supportedLangs.Contains("Chinese");
 
-                                            localSupportedLangs = string.IsNullOrEmpty(supportedLangs) ? "Неизвестно" : supportedLangs;
-                                            localRatingAge = rating;
-                                            localVideoCapture = videoCap;
-                                            localSaveDataSize = saveSize;
-
-                                            string fileRegion = "";
-                                            if (!string.IsNullOrEmpty(supportedLangs))
-                                            {
-                                                bool hasUs = supportedLangs.Contains("English");
-                                                bool hasEu = supportedLangs.Contains("French") || supportedLangs.Contains("German") || supportedLangs.Contains("Italian") || supportedLangs.Contains("Spanish") || supportedLangs.Contains("Dutch");
-                                                bool hasJp = supportedLangs.Contains("Japanese");
-                                                bool hasKr = supportedLangs.Contains("Korean");
-                                                bool hasCn = supportedLangs.Contains("Chinese");
-
-                                                if (hasUs && hasEu && hasJp) fileRegion = "WW";
-                                                else if (hasUs && hasEu) fileRegion = "US/EU";
-                                                else if (hasUs && !hasEu && !hasJp) fileRegion = "US";
-                                                else if (!hasUs && hasEu) fileRegion = "EU";
-                                                else if (hasJp && !hasUs && !hasEu) fileRegion = "JP";
-                                                else if (hasKr && !hasUs && !hasEu && !hasJp) fileRegion = "KR";
-                                                else if (hasCn && !hasUs && !hasEu && !hasJp) fileRegion = "AS";
-                                            }
-
-                                            localRegions = string.IsNullOrEmpty(fileRegion) ? "UNKNOWN" : fileRegion;
-                                            hasControlMeta = true;
+                                            if (hasUs && hasEu && hasJp) fileRegion = "WW";
+                                            else if (hasUs && hasEu) fileRegion = "US/EU";
+                                            else if (hasUs && !hasEu && !hasJp) fileRegion = "US";
+                                            else if (!hasUs && hasEu) fileRegion = "EU";
+                                            else if (hasJp && !hasUs && !hasEu) fileRegion = "JP";
+                                            else if (hasKr && !hasUs && !hasEu && !hasJp) fileRegion = "KR";
+                                            else if (hasCn && !hasUs && !hasEu && !hasJp) fileRegion = "AS";
                                         }
                                     }
 
-                                    // Try to get icon (только если ещё не извлекли локальную иконку)
-                                    if (localCoverBytes == null)
-                                    {
-                                        bool preferRuIcon = App.Localization.CurrentLanguage.StartsWith("ru", StringComparison.OrdinalIgnoreCase);
-                                        var iconLangs = preferRuIcon
-                                            ? new[] { "Russian", "AmericanEnglish", "BritishEnglish", "Japanese", "French", "German", "LatinAmericanSpanish", "Spanish", "Italian", "Dutch", "CanadianFrench", "Portuguese", "Korean", "TraditionalChinese", "SimplifiedChinese" }
-                                            : new[] { "AmericanEnglish", "BritishEnglish", "Russian", "Japanese", "French", "German", "LatinAmericanSpanish", "Spanish", "Italian", "Dutch", "CanadianFrench", "Portuguese", "Korean", "TraditionalChinese", "SimplifiedChinese" };
+                                    byte[]? candidateCoverBytes = null;
+                                    var iconLangs = preferRu
+                                        ? new[] { "Russian", "AmericanEnglish", "BritishEnglish", "Japanese", "French", "German", "LatinAmericanSpanish", "Spanish", "Italian", "Dutch", "CanadianFrench", "Portuguese", "Korean", "TraditionalChinese", "SimplifiedChinese" }
+                                        : new[] { "AmericanEnglish", "BritishEnglish", "Russian", "Japanese", "French", "German", "LatinAmericanSpanish", "Spanish", "Italian", "Dutch", "CanadianFrench", "Portuguese", "Korean", "TraditionalChinese", "SimplifiedChinese" };
 
+                                    foreach (var prefix in new[] { "/", "/Acd_1/" })
+                                    {
                                         foreach (var lang in iconLangs)
                                         {
-                                            using var iconFileRef = new LibHac.Common.UniqueRef<IFile>();
-                                            using var iconPath = new LibHac.Fs.Path();
-                                            iconPath.Initialize(new LibHac.Common.U8Span(System.Text.Encoding.UTF8.GetBytes($"/icon_{lang}.dat"))).ThrowIfFailure();
-
-                                            if (romfs.OpenFile(ref iconFileRef.Ref, in iconPath, LibHac.Fs.OpenMode.Read).IsSuccess())
-                                            {
-                                                using var iconFile = iconFileRef.Release();
-                                                using var memStream = new MemoryStream();
-                                                iconFile.AsStream().CopyTo(memStream);
-                                                localCoverBytes = memStream.ToArray();
+                                            candidateCoverBytes = ReadRomfsBytes($"{prefix}icon_{lang}.dat");
+                                            if (candidateCoverBytes != null && candidateCoverBytes.Length > 0)
                                                 break;
-                                            }
                                         }
+                                        if (candidateCoverBytes != null && candidateCoverBytes.Length > 0)
+                                            break;
                                     }
+
+                                    controlCandidates.Add(new ControlNcaCandidate
+                                    {
+                                        RawTitleId = rawTitleIdHex,
+                                        BaseTitleId = normalizedTitleId,
+                                        IsUpdate = isCurrentUpdate,
+                                        Parsed = parsedNacp,
+                                        DisplayVersion = dispVer,
+                                        SupportedLanguages = string.IsNullOrEmpty(supportedLangs) ? "Неизвестно" : supportedLangs,
+                                        RatingAge = rating,
+                                        VideoCapture = videoCap,
+                                        SaveDataSize = saveSize,
+                                        Regions = string.IsNullOrEmpty(fileRegion) ? "UNKNOWN" : fileRegion,
+                                        CoverBytes = candidateCoverBytes
+                                    });
                                 }
                                 finally
                                 {
@@ -677,8 +684,13 @@ namespace StormSwitchBox.Services
                                             if (cnmtTid != 0)
                                             {
                                                 string cnmtTidHex = cnmtTid.ToString("X16");
+                                                string cnmtBaseHex = TitleIdHelper.NormalizeBaseTitleIdHex(cnmtTidHex);
                                                 localContainedTids.Add(cnmtTidHex);
-                                                if (cnmtType == 0x82)
+                                                if (cnmtType == 0x80)
+                                                    appCnmtBaseTids.Add(cnmtBaseHex);
+                                                else if (cnmtType == 0x81)
+                                                    patchCnmtBaseTids.Add(cnmtBaseHex);
+                                                else if (cnmtType == 0x82)
                                                     localExplicitAocTids.Add(cnmtTidHex);
                                             }
 
@@ -744,6 +756,101 @@ namespace StormSwitchBox.Services
                 }
             }
 
+            string primaryBaseTid = string.Empty;
+            if (!string.IsNullOrEmpty(fnBaseTid) &&
+                (appCnmtBaseTids.Contains(fnBaseTid) ||
+                 patchCnmtBaseTids.Contains(fnBaseTid) ||
+                 programBaseTids.Contains(fnBaseTid) ||
+                 controlCandidates.Any(c => string.Equals(c.BaseTitleId, fnBaseTid, StringComparison.OrdinalIgnoreCase))))
+            {
+                primaryBaseTid = fnBaseTid;
+            }
+            else if (appCnmtBaseTids.Count > 0)
+            {
+                primaryBaseTid = appCnmtBaseTids.FirstOrDefault(t =>
+                    programBaseTids.Contains(t) ||
+                    controlCandidates.Any(c => string.Equals(c.BaseTitleId, t, StringComparison.OrdinalIgnoreCase)))
+                    ?? appCnmtBaseTids.First();
+            }
+            else if (patchCnmtBaseTids.Count > 0)
+            {
+                primaryBaseTid = patchCnmtBaseTids.FirstOrDefault(t =>
+                    programBaseTids.Contains(t) ||
+                    controlCandidates.Any(c => string.Equals(c.BaseTitleId, t, StringComparison.OrdinalIgnoreCase)))
+                    ?? patchCnmtBaseTids.First();
+            }
+            else if (programBaseTids.Count > 0)
+            {
+                primaryBaseTid = programBaseTids.FirstOrDefault(t =>
+                    controlCandidates.Any(c => string.Equals(c.BaseTitleId, t, StringComparison.OrdinalIgnoreCase)))
+                    ?? programBaseTids.First();
+            }
+            else if (!string.IsNullOrEmpty(fnBaseTid))
+            {
+                primaryBaseTid = fnBaseTid;
+            }
+            else if (controlCandidates.Count > 0)
+            {
+                primaryBaseTid = controlCandidates[0].BaseTitleId;
+            }
+
+            var matchedControls = !string.IsNullOrEmpty(primaryBaseTid)
+                ? controlCandidates.Where(c => string.Equals(c.BaseTitleId, primaryBaseTid, StringComparison.OrdinalIgnoreCase)).ToList()
+                : controlCandidates;
+            if (matchedControls.Count == 0 && controlCandidates.Count > 0)
+            {
+                matchedControls = controlCandidates;
+            }
+
+            var updCandidate = matchedControls.LastOrDefault(c => c.IsUpdate && c.Parsed != null)
+                            ?? matchedControls.LastOrDefault(c => c.IsUpdate);
+            var baseCandidate = matchedControls.LastOrDefault(c => !c.IsUpdate && c.Parsed != null)
+                             ?? matchedControls.LastOrDefault(c => !c.IsUpdate);
+
+            if (baseCandidate?.Parsed != null)
+            {
+                baseRuTitle = baseCandidate.Parsed.RuTitle;
+                baseEnTitle = baseCandidate.Parsed.EnTitle;
+                baseAnyTitle = baseCandidate.Parsed.AnyTitle;
+                baseRuPub = baseCandidate.Parsed.RuPublisher;
+                baseEnPub = baseCandidate.Parsed.EnPublisher;
+                baseAnyPub = baseCandidate.Parsed.AnyPublisher;
+            }
+            if (updCandidate?.Parsed != null)
+            {
+                updRuTitle = updCandidate.Parsed.RuTitle;
+                updEnTitle = updCandidate.Parsed.EnTitle;
+                updAnyTitle = updCandidate.Parsed.AnyTitle;
+                updRuPub = updCandidate.Parsed.RuPublisher;
+                updEnPub = updCandidate.Parsed.EnPublisher;
+                updAnyPub = updCandidate.Parsed.AnyPublisher;
+            }
+
+            var metaSource = (updCandidate != null && (updCandidate.Parsed != null || !IsBaseVersion(updCandidate.DisplayVersion)))
+                ? updCandidate
+                : (baseCandidate ?? updCandidate);
+
+            if (!string.IsNullOrWhiteSpace(primaryBaseTid))
+            {
+                localTitleId = primaryBaseTid;
+            }
+
+            if (metaSource != null)
+            {
+                if (IsBaseVersion(localDispVer) || (!IsBaseVersion(metaSource.DisplayVersion) && metaSource.IsUpdate))
+                    localDispVer = metaSource.DisplayVersion;
+                localSupportedLangs = metaSource.SupportedLanguages;
+                localRatingAge = metaSource.RatingAge;
+                localVideoCapture = metaSource.VideoCapture;
+                localSaveDataSize = metaSource.SaveDataSize;
+                localRegions = metaSource.Regions;
+                hasControlMeta = true;
+            }
+
+            localCoverBytes = updCandidate?.CoverBytes
+                           ?? baseCandidate?.CoverBytes
+                           ?? matchedControls.FirstOrDefault(c => c.CoverBytes != null && c.CoverBytes.Length > 0)?.CoverBytes;
+
             if (metaError && localVersionCode == "0")
                 localVersionCode = "ERR_META";
 
@@ -770,19 +877,27 @@ namespace StormSwitchBox.Services
             if (fnDlcMatch.Success && int.TryParse(fnDlcMatch.Groups[1].Value, out int fnDlc) && fnDlc > localDlcCount)
                 localDlcCount = fnDlc;
 
-            string finalRuTitle = (!string.IsNullOrEmpty(updRuTitle) && ContainsCyrillic(updRuTitle)) ? updRuTitle
-                                : (!string.IsNullOrEmpty(baseRuTitle) && ContainsCyrillic(baseRuTitle)) ? baseRuTitle
-                                : (!string.IsNullOrEmpty(updRuTitle) ? updRuTitle : baseRuTitle);
+            bool baseHasCustomRu = !string.IsNullOrEmpty(baseRuTitle) && !string.Equals(baseRuTitle, baseEnTitle, StringComparison.OrdinalIgnoreCase);
+            bool updHasCustomRu = !string.IsNullOrEmpty(updRuTitle) && !string.Equals(updRuTitle, updEnTitle, StringComparison.OrdinalIgnoreCase);
+
+            string finalRuTitle = (!string.IsNullOrEmpty(updRuTitle) && NacpTitleHelper.ContainsCyrillic(updRuTitle)) ? updRuTitle
+                                : (!string.IsNullOrEmpty(baseRuTitle) && NacpTitleHelper.ContainsCyrillic(baseRuTitle)) ? baseRuTitle
+                                : (updHasCustomRu ? updRuTitle
+                                : (baseHasCustomRu ? baseRuTitle
+                                : (!string.IsNullOrEmpty(updRuTitle) ? updRuTitle : baseRuTitle)));
             string finalEnTitle = !string.IsNullOrEmpty(updEnTitle) ? updEnTitle : baseEnTitle;
             string finalAnyTitle = !string.IsNullOrEmpty(updAnyTitle) ? updAnyTitle : baseAnyTitle;
             bool hasEmbeddedTitle = !string.IsNullOrEmpty(finalRuTitle) || !string.IsNullOrEmpty(finalEnTitle) || !string.IsNullOrEmpty(finalAnyTitle);
-            bool preferRu = App.Localization.CurrentLanguage.StartsWith("ru", StringComparison.OrdinalIgnoreCase);
 
             if (hasEmbeddedTitle)
             {
                 localTitleName = preferRu
                     ? (!string.IsNullOrEmpty(finalRuTitle) ? finalRuTitle : (!string.IsNullOrEmpty(finalEnTitle) ? finalEnTitle : finalAnyTitle))
                     : (!string.IsNullOrEmpty(finalEnTitle) ? finalEnTitle : (!string.IsNullOrEmpty(finalRuTitle) ? finalRuTitle : finalAnyTitle));
+            }
+            else if (metaSource != null && string.Equals(localTitleName, "Unknown Game", StringComparison.Ordinal))
+            {
+                localTitleName = "Unknown";
             }
 
             string resolvedPublisher = preferRu
@@ -870,36 +985,19 @@ namespace StormSwitchBox.Services
             });
         }
 
-        private static int ReadStreamFull(Stream stream, byte[] buffer)
+        private sealed class ControlNcaCandidate
         {
-            int totalRead = 0;
-            while (totalRead < buffer.Length)
-            {
-                int n = stream.Read(buffer, totalRead, buffer.Length - totalRead);
-                if (n <= 0) break;
-                totalRead += n;
-            }
-            return totalRead;
-        }
-
-        private static string CleanNacpString(string? raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
-            string trimmed = raw.Trim('\0', ' ', '\r', '\n', '\t');
-            if (string.IsNullOrWhiteSpace(trimmed) || HasGarbageCharacters(trimmed))
-                return string.Empty;
-            return trimmed;
-        }
-
-        private static bool ContainsCyrillic(string? s)
-        {
-            if (string.IsNullOrEmpty(s)) return false;
-            foreach (char c in s)
-            {
-                if ((c >= 'А' && c <= 'я') || c == 'Ё' || c == 'ё')
-                    return true;
-            }
-            return false;
+            public string RawTitleId { get; init; } = string.Empty;
+            public string BaseTitleId { get; init; } = string.Empty;
+            public bool IsUpdate { get; init; }
+            public NacpParsedTitles? Parsed { get; init; }
+            public string DisplayVersion { get; init; } = "1.0.0";
+            public string SupportedLanguages { get; init; } = "Неизвестно";
+            public string RatingAge { get; init; } = "Нет данных";
+            public string VideoCapture { get; init; } = "Неизвестно";
+            public string SaveDataSize { get; init; } = "Неизвестно";
+            public string Regions { get; init; } = "UNKNOWN";
+            public byte[]? CoverBytes { get; init; }
         }
 
         private static string FirstNonEmpty(params string[] values)
@@ -909,17 +1007,6 @@ namespace StormSwitchBox.Services
                 if (!string.IsNullOrWhiteSpace(v)) return v;
             }
             return string.Empty;
-        }
-
-        private static bool HasGarbageCharacters(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return false;
-            foreach (char c in s)
-            {
-                if (c == '\uFFFD' || c == '✦' || char.IsControl(c))
-                    return true;
-            }
-            return false;
         }
 
         #region Version Resolution (Ported from E:\STORM EDEN 3)

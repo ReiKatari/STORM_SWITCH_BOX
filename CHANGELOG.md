@@ -1,3 +1,43 @@
+## **8.2.20** (09.12.2026)
+
+> 💡 **Релиз 8.2.20** - *Корректное определение и обложка Dave the Diver (фильтрация companion Control NCA), поддержка сжатых таблиц NACP v2 и гарантированный вывод заданных русских имен во вкладке «Информация»*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.20)
+
+- 🌟 **[Точное определение основной игры и обложки при нескольких Control NCA (`CatalogScannerService.cs`, `SwitchFormatService.cs`, `ControlEditorService.cs`)]**:
+  - Устранена ошибка, из-за которой образы с дополнительным companion-приложением в одном контейнере (например, `Dave the Diver` с встроенным `control.nca` от `The Art of DAVE THE DIVER` / `01005EC01E6A4000`) жадно подхватывали первый попавшийся Control NCA вместо основного TitleID игры (`010097F018538000`).
+  - Теперь выбор `Control NCA`, названия, издателя и обложки выполняется после разбора всех записей контейнера строго по приоритетному основному Base TitleID (`имя файла` -> `Application CNMT` -> `Patch CNMT` -> `Program NCA`), а ключи тикетов контейнера сразу регистрируются в `ExternalKeySet` для чтения защищенных TitleKey-разделов.
+- 🌟 **[Декомпрессия сжатых заголовков NACP v2 и вывод русских имен в «Информации» (`NacpTitleHelper.cs`, `CatalogScannerService.cs`, `ControlEditorService.cs`, `SwitchFormatService.cs`)]**:
+  - Добавлен общий парсер `NacpTitleHelper` с автоматической распаковкой сжатой deflate-таблицы названий NACP v2 (SDK 19+/20+, включая `Dave the Diver` и `Little Nightmares III`), проверкой резервного каталога `Acd_1/control.nacp` и безопасной нормализацией `EnsureUncompressedNacp` перед редактированием в Студии метаданных NACP.
+  - Заданные в NACP (официальные и пользовательские) русские названия в слоте `[11]` теперь корректно извлекаются даже у сжатых/TitleKey-защищенных игр и приоритетно выводятся на карточках и в деталях раздела «Информация» (не затираясь английскими вариантами из обновления или TitleDB).
+- 🌟 **[Исправление контейнера `Dave the Diver` на диске без пересжатия NCZ]**:
+  - Удалены посторонние файлы артбука `01005ec01e6a4...`, пересобран канонический базовый Control NCA (`010097F018538000`, `DAVE THE DIVER`, `Mintrocket`, официальная обложка) с обновлением базового `Application CNMT` и полной проверкой `nsz --verify`.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Services/NacpTitleHelper.cs]**: Новый общий класс `NacpTitleHelper` (`Parse`, `TryDecompressCompressedTitleTable`, `EnsureUncompressedNacp`, `ContainsCyrillic`, `HasGarbageCharacters`) с поддержкой до 32 слотов названий и издателей из raw-deflate таблицы NACP v2.
+- 🔹 **[Services/CatalogScannerService.cs]**: Регистрация сырых ключей `.tik` в `_keysService.CurrentKeyset.ExternalKeySet`; сбор кандидатов `ControlNcaCandidate` с извлечением `Acd_1/control.nacp` и `Acd_1/icon_*.dat`; выбор основного Base TitleID по имени файла / Application CNMT / Patch CNMT / Program NCA; сохранение пользовательских и кириллических русских имен поверх нелокализованных обновлений.
+- 🔹 **[Services/ControlEditorService.cs]**: Регистрация тикетов контейнера, фильтрация Control NCA по Base TitleID контейнера, чтение и распаковка сжатых NACP v2 через `NacpTitleHelper`, а также зеркальное обновление `Acd_1/control.nacp` при редактировании метаданных.
+- 🔹 **[Services/SwitchFormatService.cs]**: Обновлены `ParseNsp` (выбор основного Control NCA и приоритет русской/английской локализации) и `ParseNacpStrings` через `NacpTitleHelper.Parse`.
+- 🔹 **[Релиз 8.2.20]**: Обновлены версии Windows (`8.2.20`) и Android (`versionCode = 8220`, `versionName = "8.2.20"`).
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Fixed wrong title/cover detection when a container embeds multiple Control NCAs from companion apps (e.g., `Dave the Diver` picking `The Art of DAVE THE DIVER` / `01005EC01E6A4000` ahead of `010097F018538000`) by ranking Control NCAs against the container's primary Base TitleID (`filename`, `Application CNMT`, `Patch CNMT`, and `Program NCA`) and registering raw container `.tik` keys in `ExternalKeySet` (`CatalogScannerService.cs`, `ControlEditorService.cs`, `SwitchFormatService.cs`).
+- 🔸 Added `NacpTitleHelper` to decompress HOS 19+/20+ NACP v2 raw-deflate title tables (fixing `Dave the Diver`, `Little Nightmares III`, and NACP Studio editing via `EnsureUncompressedNacp`), added `Acd_1/control.nacp` fallback + patching, and ensured official and custom Russian titles (`Title[11]`) reliably display in Info without being overwritten (`8.2.20`, `versionCode = 8220`).
+
+</details>
+
+---
+
 ## **8.2.19** (09.12.2026)
 
 > 💡 **Релиз 8.2.19** - *Совместимость Block NSZ с модами (`romfs`/`exefs`) в официальных ночных сборках Eden, канонизация имен NCA и усиленная проверка целостности*

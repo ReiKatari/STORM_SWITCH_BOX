@@ -68,7 +68,43 @@ namespace StormSwitchBox.Services
                     using var container = SwitchContainerHandle.Open(filePath);
                     IFileSystem pfs = container.FileSystem;
 
-                    // Ищем Control NCA (.nca или .ncz)
+                    string rawFnTid = RuTrackerModService.ExtractTitleId(Path.GetFileName(filePath));
+                    string fnBaseTid = (!string.IsNullOrWhiteSpace(rawFnTid) && rawFnTid.Length == 16)
+                        ? TitleIdHelper.NormalizeBaseTitleIdHex(rawFnTid)
+                        : string.Empty;
+
+                    // Регистрируем тикеты контейнера до чтения NCAs (чтобы TitleKey-зашифрованные Control NCAs открывались без title.keys)
+                    foreach (var tikEntry in pfs.EnumerateEntries().Where(e => e.Type != DirectoryEntryType.Directory && e.Name.EndsWith(".tik", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        try
+                        {
+                            using var tf = OpenFileSafe(pfs, "/" + tikEntry.Name);
+                            IStorage ts = tf.AsStorage();
+                            ts.GetSize(out long tsz).ThrowIfFailure();
+                            byte[] td = new byte[tsz];
+                            ts.Read(0, td).ThrowIfFailure();
+                            var rawInfo = TicketHarvesterService.ExtractTicketInfo(td, (int)tsz);
+                            if (rawInfo.HasValue && !string.IsNullOrWhiteSpace(rawInfo.Value.RightsId) && !string.IsNullOrWhiteSpace(rawInfo.Value.TitleKey))
+                            {
+                                byte[] ridB = Convert.FromHexString(rawInfo.Value.RightsId.Trim());
+                                byte[] keyB = Convert.FromHexString(rawInfo.Value.TitleKey.Trim());
+                                if (ridB.Length == 16 && keyB.Length == 16)
+                                    KeysService.TryAddExternalKey(App.Keys.CurrentKeyset, new LibHac.Fs.RightsId(ridB), new LibHac.Spl.AccessKey(keyB));
+                            }
+                            var decInfo = TicketHarvesterService.ExtractDecryptedTicket(td, (int)tsz, App.Keys.CurrentKeyset);
+                            if (decInfo.HasValue && !string.IsNullOrEmpty(decInfo.Value.RightsId) && decInfo.Value.TitleKey != null && decInfo.Value.TitleKey.Length == 16)
+                            {
+                                lock (Core.NSZ.StormNczCompressor.TitleKeysCache)
+                                {
+                                    Core.NSZ.StormNczCompressor.TitleKeysCache[decInfo.Value.RightsId] = decInfo.Value.TitleKey;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    // Собираем Control NCA кандидатов и выбираем соответствующий основному TitleID (не companion-приложения)
+                    GameMetadataEditModel? fallbackModel = null;
                     foreach (var entry in pfs.EnumerateEntries())
                     {
                         if (entry.Type == DirectoryEntryType.Directory) continue;
@@ -88,51 +124,40 @@ namespace StormSwitchBox.Services
 
                             if (nca.Header.ContentType == NcaContentType.Control)
                             {
-                                model.TitleId = nca.Header.TitleId.ToString("X16");
+                                string ncaTid = nca.Header.TitleId.ToString("X16");
+                                string ncaBaseTid = TitleIdHelper.NormalizeBaseTitleIdHex(ncaTid);
+                                bool matchesFilenameTid = string.IsNullOrEmpty(fnBaseTid) ||
+                                    string.Equals(ncaBaseTid, fnBaseTid, StringComparison.OrdinalIgnoreCase);
+
+                                var candidate = new GameMetadataEditModel
+                                {
+                                    SourceFilePath = filePath,
+                                    TitleId = ncaTid
+                                };
 
                                 var controlFs = nca.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.None);
                                 using var controlFsDisp = controlFs as IDisposable;
 
-                                // Чтение control.nacp
                                 try
                                 {
                                     using var nacpFile = OpenFileSafe(controlFs, "/control.nacp");
                                     using var nacpStream = nacpFile.AsStream();
                                     byte[] nacpBytes = new byte[0x4000];
-                                    nacpStream.Read(nacpBytes, 0, nacpBytes.Length);
-                                    model.RawNacpBytes = nacpBytes;
+                                    int readBytes = nacpStream.Read(nacpBytes, 0, nacpBytes.Length);
+                                    byte[] normalizedNacp = NacpTitleHelper.EnsureUncompressedNacp(nacpBytes);
+                                    candidate.RawNacpBytes = normalizedNacp;
 
-                                    var nacp = new ApplicationControlProperty();
-                                    var span = System.Runtime.InteropServices.MemoryMarshal.AsBytes(new Span<ApplicationControlProperty>(ref nacp));
-                                    nacpBytes.AsSpan(0, Math.Min(nacpBytes.Length, span.Length)).CopyTo(span);
-
-                                    model.Version = nacp.DisplayVersionString.ToString();
-                                    model.TitleNameEnglish = nacp.Title[0].NameString.ToString(); // AmericanEnglish
-                                    model.TitleNameRussian = nacp.Title[11].NameString.ToString(); // Russian
-                                    model.Publisher = nacp.Title[0].PublisherString.ToString();
-
-                                    if (string.IsNullOrEmpty(model.TitleNameEnglish))
-                                    {
-                                        for (int i = 0; i < 16; i++)
-                                        {
-                                            string t = nacp.Title[i].NameString.ToString();
-                                            if (!string.IsNullOrEmpty(t)) { model.TitleNameEnglish = t; break; }
-                                        }
-                                    }
-
-                                    if (string.IsNullOrEmpty(model.Publisher))
-                                    {
-                                        for (int i = 0; i < 16; i++)
-                                        {
-                                            string p = nacp.Title[i].PublisherString.ToString();
-                                            if (!string.IsNullOrEmpty(p)) { model.Publisher = p; break; }
-                                        }
-                                    }
+                                    var parsed = NacpTitleHelper.Parse(nacpBytes);
+                                    candidate.Version = !string.IsNullOrEmpty(parsed.DisplayVersion) ? parsed.DisplayVersion : "1.0.0";
+                                    candidate.TitleNameEnglish = !string.IsNullOrEmpty(parsed.EnTitle) ? parsed.EnTitle : parsed.AnyTitle;
+                                    candidate.TitleNameRussian = !string.IsNullOrEmpty(parsed.RuTitle) ? parsed.RuTitle : candidate.TitleNameEnglish;
+                                    candidate.Publisher = !string.IsNullOrEmpty(parsed.EnPublisher)
+                                        ? parsed.EnPublisher
+                                        : (!string.IsNullOrEmpty(parsed.RuPublisher) ? parsed.RuPublisher : parsed.AnyPublisher);
                                 }
                                 catch { }
 
-                                // Чтение иконки
-                                string[] iconNames = { "/icon_AmericanEnglish.dat", "/icon_Russian.dat", "/icon_Default.dat" };
+                                string[] iconNames = { "/icon_Russian.dat", "/icon_AmericanEnglish.dat", "/icon_BritishEnglish.dat", "/icon_Default.dat" };
                                 foreach (var iconName in iconNames)
                                 {
                                     try
@@ -141,19 +166,23 @@ namespace StormSwitchBox.Services
                                         using var iconStream = iconFile.AsStream();
                                         using var ms = new MemoryStream();
                                         iconStream.CopyTo(ms);
-                                        model.OriginalIconBytes = ms.ToArray();
+                                        candidate.OriginalIconBytes = ms.ToArray();
                                         break;
                                     }
                                     catch { }
                                 }
 
-                                return model;
+                                if (matchesFilenameTid)
+                                {
+                                    return candidate;
+                                }
+                                fallbackModel ??= candidate;
                             }
                         }
                         catch { }
                     }
 
-                    return model;
+                    return fallbackModel ?? model;
                 }
                 catch (Exception ex)
                 {
@@ -300,6 +329,16 @@ namespace StormSwitchBox.Services
                 }
 
                 File.WriteAllBytes(Path.Combine(romfsDir, "control.nacp"), nacpData);
+                string acdNacpPath = Path.Combine(romfsDir, "Acd_1", "control.nacp");
+                if (File.Exists(acdNacpPath))
+                {
+                    try
+                    {
+                        byte[] acdRaw = File.ReadAllBytes(acdNacpPath);
+                        File.WriteAllBytes(acdNacpPath, PatchNacpBytes(acdRaw.Length >= 0x4000 ? acdRaw : nacpData, model));
+                    }
+                    catch { }
+                }
 
                 // 2. Подготовка иконки (256x256 JPEG со сжатием без метаданных EXIF)
                 // Не перезаписываем существующие иконки, если пользователь не менял иконку и не добавлял бейджи
@@ -774,7 +813,7 @@ namespace StormSwitchBox.Services
         {
             bool hasExistingNacp = existingNacp != null && existingNacp.Length >= 0x4000;
             byte[] nacpData = hasExistingNacp
-                ? (byte[])existingNacp!.Clone()
+                ? NacpTitleHelper.EnsureUncompressedNacp(existingNacp!)
                 : new byte[0x4000];
 
             string origEng = Encoding.UTF8.GetString(nacpData, 0, 0x200).TrimEnd('\0');

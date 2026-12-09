@@ -1,22 +1,23 @@
-> 💡 **Релиз 8.2.19** - *Совместимость Block NSZ с модами (`romfs`/`exefs`) в официальных ночных сборках Eden, канонизация имен NCA и усиленная проверка целостности*
+> 💡 **Релиз 8.2.20** - *Корректное определение и обложка Dave the Diver (фильтрация companion Control NCA), поддержка сжатых таблиц NACP v2 и гарантированный вывод заданных русских имен во вкладке «Информация»*
 
 ---
 
 ## Русский
 
-### 🚀 Ключевые исправления и улучшения (STORM SWITCH BOX 8.2.19)
-- 🌟 **[Исправление чтения Block NSZ с `romfs`/`exefs` в ночных сборках Eden (`HardPatchEngine.cs`, `SwitchFormatService.cs`)]**: Устранено несовпадение имен файлов в PFS0 и записей `ContentRecord.nca_id` в `Application_*.cnmt` (ранее `yanu-cli pack --controlnca` оставлял литеральное имя `control.nca` вместо `{sha256[0..16]}.nca`, из-за чего официальные ночные сборки Eden без fallback-патчей не могли найти Control NCA и не отображали/не открывали образ). Добавлены `EnsureCanonicalNcaFileName` и полная канонизация имен NCA в `NormalizeMergedNspSectionOffsetsTo0x4000`.
-- 🌟 **[Пересборка Control NCA при модах только к базовой игре (`HardPatchEngine.cs`)]**: `ResolveUnpackedStructure` теперь пересобирает Control NCA с `HasRightsId` или суффиксом `!= 000` в чистый `StandardCrypto` без необходимости файла обновления (например, для `Undertale` + русификатор), а `SwitchFormatService.PackFolderToNspAsync` нормализует секции на `0x4000` и канонизирует имена NCA.
-- 🌟 **[Усиление валидации и учета модов (`MultiContentService.cs`)]**: Режим `BuildMode = 2` (Быстрый) больше не пропускает `HardPatch` при наличии `romfs`/`exefs` модов (`hasMods == true`). В `ValidateHardPatchedNspIntegrity` добавлены проверки на отсутствие `control.nca`, наличие тикетов при `HasRightsId`, выравнивание секций Program NCA `>= 0x4000` и совпадение всех записей CNMT с файлами в PFS0.
+### 🚀 Ключевые исправления и улучшения (STORM SWITCH BOX 8.2.20)
+- 🌟 **[Точное определение основной игры и обложки при нескольких Control NCA (`CatalogScannerService.cs`, `SwitchFormatService.cs`, `ControlEditorService.cs`)]**: Устранена ошибка, из-за которой образы с companion-приложением в одном контейнере (например, `Dave the Diver` с `control.nca` от `The Art of DAVE THE DIVER` / `01005EC01E6A4000`) жадно подхватывали первый Control NCA вместо основного TitleID игры (`010097F018538000`). Выбор `Control NCA`, названия, издателя и обложки теперь опирается на приоритетный Base TitleID (`имя файла` -> `Application CNMT` -> `Patch CNMT` -> `Program NCA`), а ключи тикетов контейнера сразу регистрируются в `ExternalKeySet`.
+- 🌟 **[Декомпрессия NACP v2 и отображение русских имен в «Информации» (`NacpTitleHelper.cs`, `CatalogScannerService.cs`, `ControlEditorService.cs`, `SwitchFormatService.cs`)]**: Добавлен общий модуль `NacpTitleHelper` с поддержкой raw-deflate таблиц названий HOS 19+/20+ (включая `Dave the Diver` и `Little Nightmares III`), резервным чтением `Acd_1/control.nacp` и безопасной декомпрессией `EnsureUncompressedNacp` перед правкой в Студии NACP. Заданные (официальные и кастомные) русские названия в слоте `[11]` теперь гарантированно считываются и отображаются в разделе «Информация».
+- 🌟 **[Исправление образа `Dave the Diver` на диске без пересжатия NCZ]**: Исключены посторонние записи артбука `01005ec01e6a4...`, пересобран канонический базовый Control NCA (`010097F018538000`, `DAVE THE DIVER`, `Mintrocket`, официальная обложка) с обновлением `Application CNMT` и полной проверкой `nsz --verify`.
 
 <details>
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[Services/HardPatchEngine.cs]**: Добавлен `EnsureCanonicalNcaFileName`; обновлены `ExtractControlNcaIfMissing`, `ResolveUnpackedStructure`, `PatchUpdateAsync` и `NormalizeMergedNspSectionOffsetsTo0x4000` (канонизация Program NCA, Control NCA и вспомогательных NCA с синхронизацией записей CNMT).
-- 🔹 **[Services/SwitchFormatService.cs]**: Канонизация Control NCA во временном каталоге перед `yanu-cli pack` и вызов `HardPatchEngine.NormalizeMergedNspSectionOffsetsTo0x4000` после сборки NSP из распакованных папок.
-- 🔹 **[Services/MultiContentService.cs]**: Исправлено условие `skipHardPatch` для `BuildMode = 2 && !hasMods`; расширена проверка `ValidateHardPatchedNspIntegrity` (CNMT -> PFS0, отсутствие `control.nca`, Control NCA `HasRightsId`, Program NCA `>= 0x4000`).
-- 🔹 **[Релиз 8.2.19]**: Обновлены версии Windows (`8.2.19`) и Android (`versionCode = 8219`, `versionName = "8.2.19"`).
+- 🔹 **[Services/NacpTitleHelper.cs]**: Новый общий класс `NacpTitleHelper` (`Parse`, `TryDecompressCompressedTitleTable`, `EnsureUncompressedNacp`, `ContainsCyrillic`, `HasGarbageCharacters`) с поддержкой до 32 слотов названий и издателей из raw-deflate таблицы NACP v2.
+- 🔹 **[Services/CatalogScannerService.cs]**: Регистрация сырых ключей `.tik` в `ExternalKeySet`; отбор `ControlNcaCandidate` по приоритетному Base TitleID контейнера; поддержка `Acd_1/control.nacp` и `Acd_1/icon_*.dat`; приоритетное сохранение заданных русских и кириллических названий для раздела «Информация».
+- 🔹 **[Services/ControlEditorService.cs]**: Регистрация тикетов контейнера при открытии в Студии NACP, фильтрация Control NCA по Base TitleID, распаковка NACP v2 через `NacpTitleHelper` и синхронное обновление `Acd_1/control.nacp`.
+- 🔹 **[Services/SwitchFormatService.cs]**: Обновлены `ParseNsp` и `ParseNacpStrings` для фильтрации companion Control NCA и поддержки сжатых таблиц NACP v2.
+- 🔹 **[Релиз 8.2.20]**: Обновлены версии Windows (`8.2.20`) и Android (`versionCode = 8220`, `versionName = "8.2.20"`).
 
 </details>
 
@@ -26,12 +27,10 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.2.19)
+### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.2.20)
 
-- 🔸 Fixed an issue where Block NSZ images built with `romfs` or `exefs` mods failed to load or appear in official Eden nightly builds because `yanu-cli pack` kept a literal `control.nca` filename that did not match the Control `nca_id` inside `Application_*.cnmt` (`HardPatchEngine.cs`, `SwitchFormatService.cs`).
-- 🔸 Added `HardPatchEngine.EnsureCanonicalNcaFileName` and full NCA filename canonicalization (Program, Control, and auxiliary NCAs) inside `NormalizeMergedNspSectionOffsetsTo0x4000`.
-- 🔸 Ensured Base-only Control NCAs with `HasRightsId` are repacked into ticketless StandardCrypto when applying `romfs`/`exefs` mods without an update package (e.g., Undertale + Russian translation), and applied `NormalizeMergedNspSectionOffsetsTo0x4000` to folder repacking (`SwitchFormatService.PackFolderToNspAsync`).
-- 🔸 Prevented `BuildMode = 2` from bypassing HardPatch when `hasMods` is active and strengthened `ValidateHardPatchedNspIntegrity` (`MultiContentService.cs`) to verify CNMT-to-PFS0 entries, ticketless Control NCAs, absence of `control.nca`, and `>= 0x4000` Program section alignment (`8.2.19`, `versionCode = 8219`).
+- 🔸 Fixed wrong title and cover detection when a container contains multiple Control NCAs from companion apps (e.g., `Dave the Diver` picking `The Art of DAVE THE DIVER` / `01005EC01E6A4000` ahead of `010097F018538000`) by ranking Control NCAs against the primary Base TitleID (`filename`, `Application CNMT`, `Patch CNMT`, `Program NCA`) and registering container `.tik` keys in `ExternalKeySet` (`CatalogScannerService.cs`, `ControlEditorService.cs`, `SwitchFormatService.cs`).
+- 🔸 Added `NacpTitleHelper` to decompress HOS 19+/20+ NACP v2 raw-deflate title tables (fixing `Dave the Diver`, `Little Nightmares III`, and NACP metadata editing via `EnsureUncompressedNacp`), added `Acd_1/control.nacp` fallback + patching, and ensured official and custom Russian titles (`Title[11]`) reliably display in Info (`8.2.20`, `versionCode = 8220`).
 
 </details>
 
@@ -39,43 +38,43 @@
 
 ## English
 
-- Fixed Block NSZ compatibility with `romfs`/`exefs` mods in official Eden nightly builds by canonicalizing `control.nca` and all NCA filenames to match CNMT `nca_id`, repacking Base-only `HasRightsId` Control NCAs without tickets, normalizing folder-packed NSPs to `0x4000`, and enforcing CNMT-to-PFS0 integrity checks (`8.2.19`, `versionCode = 8219`).
+- Fixed companion Control NCA misdetection (such as `Dave the Diver` showing `The Art of DAVE THE DIVER`), added HOS 19+/20+ NACP v2 title table decompression across scanner, parser, and NACP Studio, and ensured official and custom Russian titles reliably display in Info (`8.2.20`, `versionCode = 8220`).
 
 ## Deutsch
 
-- Kompatibilitat von Block NSZ mit `romfs`/`exefs`-Mods in offiziellen Eden-Nightly-Builds durch Kanonisierung von `control.nca` und allen NCA-Dateinamen passend zur CNMT-`nca_id`, Neuverpackung von Base-only-Control-NCAs ohne Ticket sowie `0x4000`-Ausrichtung und CNMT-PFS0-Prüfung wiederhergestellt (`8.2.19`, `versionCode = 8219`).
+- Fehlerhafte Erkennung durch Companion-Control-NCAs (z. B. `Dave the Diver` als `The Art of DAVE THE DIVER`) behoben, NACP-v2-Titelkompression (HOS 19+/20+) im Scanner und NACP-Studio unterstutzt und die Anzeige russischer Spieletitel in den Informationen sichergestellt (`8.2.20`, `versionCode = 8220`).
 
 ## Français
 
-- Correction de la compatibilite Block NSZ avec les mods `romfs`/`exefs` sur les versions nightly officielles d'Eden via la canonisation de `control.nca` et des noms NCA selon l'`nca_id` du CNMT, le reconditionnement des Control NCA sans ticket et la validation CNMT-PFS0 (`8.2.19`, `versionCode = 8219`).
+- Correction de la detection erronee via des Control NCA compagnons (comme `Dave the Diver` identifie comme `The Art of DAVE THE DIVER`), prise en charge de la decompression des tables NACP v2 (HOS 19+/20+) et affichage garanti des titres russes definis dans l'onglet Informations (`8.2.20`, `versionCode = 8220`).
 
 ## 简体中文
 
-- 修复带有 `romfs`/`exefs` 模组的 Block NSZ 在官方 Eden nightly 版本中无法读取的问题：将 `control.nca` 及所有 NCA 文件名规范化以匹配 CNMT 的 `nca_id`，对仅基础版带 `RightsId` 的 Control NCA 进行无票据重打包，并强化 `0x4000` 对齐与 CNMT-PFS0 校验 (`8.2.19`, `versionCode = 8219`)。
+- 修复多 Control NCA 容器被伴侣应用误识别的问题（如《潜水员戴夫》被识别为《The Art of DAVE THE DIVER》），新增 HOS 19+/20+ NACP v2 压缩标题表解压支持，并确保“信息”页面准确显示预设与内置的俄语游戏名称 (`8.2.20`, `versionCode = 8220`)。
 
 ## 한국어
 
-- 공식 Eden 나이틀리 빌드에서 `romfs`/`exefs` 모드가 포함된 Block NSZ가 읽히지 않던 문제를 수정했습니다. `control.nca` 및 모든 NCA 파일명을 CNMT `nca_id`에 맞게 정규화하고, 업데이트 없는 기본 게임의 `HasRightsId` Control NCA를 무티켓 StandardCrypto로 재패키징하며, `0x4000` 정렬 및 CNMT-PFS0 무결성 검증을 강화했습니다 (`8.2.19`, `versionCode = 8219`).
+- 동봉 컴패니언 앱의 Control NCA로 인해 게임 이름과 커버가 잘못 인식되던 문제(예: `Dave the Diver`가 `The Art of DAVE THE DIVER`로 표시)를 수정하고, HOS 19+/20+ NACP v2 압축 제목 테이블 해제 및 정보 탭의 러시아어 제목 표시를 보장했습니다 (`8.2.20`, `versionCode = 8220`).
 
 ## 日本語
 
-- 公式 Eden ナイトリービルドで `romfs`/`exefs` MOD 入りの Block NSZ が読み込めない不具合を修正しました。`control.nca` および全 NCA ファイル名を CNMT の `nca_id` と一致するよう正規化し、アップデート無しのベースゲームでも `HasRightsId` 付き Control NCA をチケット不要の StandardCrypto へ再パックし、`0x4000` 整列と CNMT-PFS0 整合性検証を強化しました (`8.2.19`, `versionCode = 8219`)。
+- 同梱アプリ側の Control NCA を誤検出する不具合（例: `Dave the Diver` が `The Art of DAVE THE DIVER` と判定される問題）を修正し、HOS 19+/20+ の NACP v2 圧縮タイトル展開に対応して「情報」タブでのロシア語タイトル表示を確実化しました (`8.2.20`, `versionCode = 8220`)。
 
 ## Español
 
-- Corregida la compatibilidad de Block NSZ con mods `romfs`/`exefs` en compilaciones nightly oficiales de Eden mediante la canonizacion de `control.nca` y nombres NCA respecto al `nca_id` de CNMT, reempaquetado de Control NCA con `HasRightsId` sin ticket, alineacion `0x4000` y validacion CNMT-PFS0 (`8.2.19`, `versionCode = 8219`).
+- Corregida la deteccion incorrecta por Control NCA secundarios (como `Dave the Diver` detectado como `The Art of DAVE THE DIVER`), anadido soporte de descompresion para tablas de titulos NACP v2 (HOS 19+/20+) y garantizada la visualizacion de nombres rusos configurados en Informacion (`8.2.20`, `versionCode = 8220`).
 
 ## Italiano
 
-- Risolta la compatibilita Block NSZ con mod `romfs`/`exefs` nelle build nightly ufficiali di Eden canonizzando `control.nca` e tutti i nomi NCA con `nca_id` CNMT, reimpacchettando i Control NCA solo base con `HasRightsId` senza ticket e rafforzando allineamento `0x4000` e verifica CNMT-PFS0 (`8.2.19`, `versionCode = 8219`).
+- Risolto il rilevamento errato dovuto ai Control NCA secondari (come `Dave the Diver` riconosciuto come `The Art of DAVE THE DIVER`), aggiunto il supporto alla decompressione delle tabelle NACP v2 (HOS 19+/20+) e garantita la visualizzazione dei titoli russi impostati nella sezione Informazioni (`8.2.20`, `versionCode = 8220`).
 
 ## Português
 
-- Corrigida a compatibilidade de Block NSZ com mods `romfs`/`exefs` em builds nightly oficiais do Eden canonizando `control.nca` e os nomes NCA com o `nca_id` do CNMT, reempacotando Control NCA apenas base com `HasRightsId` sem ticket e reforçando o alinhamento `0x4000` e validacao CNMT-PFS0 (`8.2.19`, `versionCode = 8219`).
+- Corrigida a deteccao incorreta causada por Control NCA secundarios (como `Dave the Diver` identificado como `The Art of DAVE THE DIVER`), adicionado suporte a descompressao das tabelas NACP v2 (HOS 19+/20+) e garantida a exibicao dos titulos em russo definidos na aba Informacoes (`8.2.20`, `versionCode = 8220`).
 
 ## हिन्दी
 
-- आधिकारिक Eden नाइटली बिल्ड में `romfs`/`exefs` मॉड्स के साथ Block NSZ के लोड न होने की समस्या ठीक की गई: `control.nca` और सभी NCA फाइल नामों को CNMT `nca_id` के अनुरूप मानकीकृत किया गया, बिना अपडेट वाले बेस गेम Control NCA को बिना टिकट StandardCrypto में रीपैक किया गया, और `0x4000` संरेखण व CNMT-PFS0 जांच को सुदृढ़ किया गया (`8.2.19`, `versionCode = 8219`)।
+- कम्पेनियन ऐप Control NCA के कारण गलत पहचान (जैसे `Dave the Diver` का `The Art of DAVE THE DIVER` दिखना) ठीक की गई, HOS 19+/20+ NACP v2 संपीड़ित शीर्षक तालिका डीकंप्रेशन जोड़ा गया और Info टैब में निर्धारित रूसी नामों का सही प्रदर्शन सुनिश्चित किया गया (`8.2.20`, `versionCode = 8220`)।
 
 ---
 
@@ -83,9 +82,9 @@
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 🖥️ **`STORM_SWITCH_BOX_8.2.19_Setup.exe`** (`220,00 МБ`, SHA-256: `CC1BD5C2B18A9B1319D68458E98478D619C2D7F3B13B5585289C7A68036610FB`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
-- 📦 **`STORM_SWITCH_BOX_8.2.19_win-x64.zip`** (`151,52 МБ`, SHA-256: `258C8097B764DAF38697F2AFDD554B8F79CE8474A2D37FB1178E7EEF256AA00D`) - портативная автономная сборка Windows x64 без установки.
-- 📱 **`STORM_SWITCH_BOX_8.2.19.apk`** (`14,50 МБ`, SHA-256: `F62043C463AEC6C74408C3ADD481DFEC931216C3180D3A1C0796EA3EC13AF5B1`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
+- 🖥️ **`STORM_SWITCH_BOX_8.2.20_Setup.exe`** (`220,00 МБ`, SHA-256: `4D0AAD4020D971F26288B36E9F83359FB9DF3D8A3A09A0E20B0E3648E47AB139`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
+- 📦 **`STORM_SWITCH_BOX_8.2.20_win-x64.zip`** (`151,52 МБ`, SHA-256: `4C267B9B9812B5E1F0F7618C1E17B241B7CA80BABDFC197046C98AFDDBD5652F`) - портативная автономная сборка Windows x64 без установки.
+- 📱 **`STORM_SWITCH_BOX_8.2.20.apk`** (`14,50 МБ`, SHA-256: `E897A1880988A93AF383FC9DEC78C9B0E0324326752AFF5ADF0D81C4A3F832B8`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
 - 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны сертификатами проекта и проверены перед публикацией.
 
 </details>
