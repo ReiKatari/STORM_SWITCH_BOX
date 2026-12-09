@@ -214,7 +214,8 @@ namespace StormSwitchBox.Services
             string shortTitle,
             string longTitle,
             string publisher,
-            byte[]? iconImageBytes)
+            byte[]? iconImageBytes,
+            string? russianTitle = null)
         {
             byte[] smdh = (existingSmdh != null && existingSmdh.Length >= 0x36C0)
                 ? (byte[])existingSmdh.Clone()
@@ -235,18 +236,22 @@ namespace StormSwitchBox.Services
 
             string sTitle = string.IsNullOrWhiteSpace(shortTitle) ? "3DS Game" : shortTitle.Trim();
             string lTitle = string.IsNullOrWhiteSpace(longTitle) ? sTitle : longTitle.Trim();
+            string rTitle = !string.IsNullOrWhiteSpace(russianTitle) ? russianTitle.Trim() : sTitle;
             string pub = string.IsNullOrWhiteSpace(publisher) ? "Nintendo" : publisher.Trim();
 
             byte[] shortBytes = Encoding.Unicode.GetBytes(sTitle);
             byte[] longBytes = Encoding.Unicode.GetBytes(lTitle);
+            byte[] rusBytes = Encoding.Unicode.GetBytes(rTitle);
             byte[] pubBytes = Encoding.Unicode.GetBytes(pub);
 
             for (int slot = 0; slot < 16; slot++)
             {
                 int slotOffset = 0x08 + slot * 0x200;
                 Array.Clear(smdh, slotOffset, 0x200);
-                Array.Copy(shortBytes, 0, smdh, slotOffset, Math.Min(shortBytes.Length, 0x7E));
-                Array.Copy(longBytes, 0, smdh, slotOffset + 0x80, Math.Min(longBytes.Length, 0xFE));
+                byte[] slotShort = slot == 10 ? rusBytes : shortBytes;
+                byte[] slotLong = slot == 10 ? rusBytes : longBytes;
+                Array.Copy(slotShort, 0, smdh, slotOffset, Math.Min(slotShort.Length, 0x7E));
+                Array.Copy(slotLong, 0, smdh, slotOffset + 0x80, Math.Min(slotLong.Length, 0xFE));
                 Array.Copy(pubBytes, 0, smdh, slotOffset + 0x180, Math.Min(pubBytes.Length, 0x7E));
             }
 
@@ -565,13 +570,14 @@ namespace StormSwitchBox.Services
                         outputPng: true);
                 }
 
-                string title = !string.IsNullOrWhiteSpace(model.TitleNameRussian) ? model.TitleNameRussian : model.TitleNameEnglish;
-                byte[] newSmdh = BuildSmdhBytes(existingSmdh, title, title, model.Publisher, iconBytes);
+                string engTitle = !string.IsNullOrWhiteSpace(model.TitleNameEnglish) ? model.TitleNameEnglish : model.TitleNameRussian;
+                string rusTitle = !string.IsNullOrWhiteSpace(model.TitleNameRussian) ? model.TitleNameRussian : engTitle;
+                byte[] newSmdh = BuildSmdhBytes(existingSmdh, engTitle, engTitle, model.Publisher, iconBytes, rusTitle);
                 File.WriteAllBytes(iconBinPath, newSmdh);
 
                 if (task != null)
                 {
-                    App.RunOnUI(() => task.LogDetails += $"\n🎨 [3DS Banner Studio] Обновлён SMDH паспорт и иконки 48x48/24x24: «{title}»");
+                    App.RunOnUI(() => task.LogDetails += $"\n🎨 [3DS Banner Studio] Обновлён SMDH паспорт и иконки 48x48/24x24: «{rusTitle}»");
                 }
 
                 if (!string.IsNullOrWhiteSpace(model.CustomAudioWavPath) && File.Exists(model.CustomAudioWavPath))
@@ -635,8 +641,9 @@ namespace StormSwitchBox.Services
                     iconBytes = RenderIconWithBadges(iconBytes, 48, model.BadgeRus, model.Badge60Fps, model.BadgeMod, model.BadgeAllDlc, model.CustomBadgeText, model.BadgePosition, true);
                 }
 
-                string title = !string.IsNullOrWhiteSpace(model.TitleNameRussian) ? model.TitleNameRussian : model.TitleNameEnglish;
-                byte[] newSmdh = BuildSmdhBytes(existingSmdh, title, title, model.Publisher, iconBytes);
+                string engTitle = !string.IsNullOrWhiteSpace(model.TitleNameEnglish) ? model.TitleNameEnglish : model.TitleNameRussian;
+                string rusTitle = !string.IsNullOrWhiteSpace(model.TitleNameRussian) ? model.TitleNameRussian : engTitle;
+                byte[] newSmdh = BuildSmdhBytes(existingSmdh, engTitle, engTitle, model.Publisher, iconBytes, rusTitle);
 
                 fs.Position = smdhOffset;
                 fs.Write(newSmdh, 0, 0x36C0);

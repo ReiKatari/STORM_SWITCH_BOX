@@ -1047,6 +1047,13 @@ namespace StormSwitchBox.Views
 
                 UpdateDetailUpdateBanners(item);
 
+                if (DetailRenameGameButton != null)
+                {
+                    DetailRenameGameButton.Visibility = (!item.IsOnlineOnly && !string.IsNullOrWhiteSpace(item.FilePath) && System.IO.File.Exists(item.FilePath))
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+                }
+
                 DetailTitleId.Text = item.TitleId ?? "0000000000000000";
                 DetailSize.Text = item.FileSize ?? "0 MB";
                 if (item.CoverImage != null)
@@ -1544,6 +1551,234 @@ namespace StormSwitchBox.Views
         private void CloseFullscreen_Click(object sender, RoutedEventArgs e)
         {
             FullscreenImageOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private async void CardRenameGame_Click(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is CatalogItem item)
+            {
+                await RenameCatalogItemAsync(item);
+            }
+        }
+
+        private async void DetailRenameGameButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedCatalogItem != null)
+            {
+                await RenameCatalogItemAsync(_selectedCatalogItem);
+            }
+        }
+
+        private async System.Threading.Tasks.Task RenameCatalogItemAsync(CatalogItem item)
+        {
+            if (item == null || item.IsOnlineOnly || string.IsNullOrWhiteSpace(item.FilePath) || !System.IO.File.Exists(item.FilePath))
+            {
+                var missingDlg = new ContentDialog
+                {
+                    Title = App.Localization.TranslateText("Переименовать игру"),
+                    Content = App.Localization.TranslateText("Файл игры не найден на диске."),
+                    CloseButtonText = App.Localization.TranslateText("ОК"),
+                    XamlRoot = this.XamlRoot
+                };
+                await missingDlg.ShowAsync();
+                return;
+            }
+
+            try
+            {
+                bool is3ds = item.Is3ds || Nintendo3dsService.Is3dsExtension(System.IO.Path.GetExtension(item.FilePath));
+                GameMetadataEditModel? model = null;
+
+                ScanProgress.IsActive = true;
+                ScanStatusText.Text = $"Чтение метаданных {item.FileName}...";
+                try
+                {
+                    if (is3ds)
+                    {
+                        var info3ds = await System.Threading.Tasks.Task.Run(() => App.Nintendo3ds.Parse3dsFile(item.FilePath));
+                        model = new GameMetadataEditModel
+                        {
+                            SourceFilePath = item.FilePath,
+                            Is3ds = true,
+                            TitleId = !string.IsNullOrWhiteSpace(info3ds?.TitleId) ? info3ds.TitleId : (item.TitleId ?? string.Empty),
+                            Version = !string.IsNullOrWhiteSpace(info3ds?.Version) ? info3ds.Version : (item.Version ?? "1.0.0"),
+                            TitleNameEnglish = !string.IsNullOrWhiteSpace(info3ds?.GameNameEnglish) ? info3ds.GameNameEnglish : (!string.IsNullOrWhiteSpace(item.InternalTitleEnglish) ? item.InternalTitleEnglish : (item.TitleName ?? string.Empty)),
+                            TitleNameRussian = !string.IsNullOrWhiteSpace(info3ds?.GameNameRussian) ? info3ds.GameNameRussian : (!string.IsNullOrWhiteSpace(item.InternalTitleRussian) ? item.InternalTitleRussian : (item.TitleName ?? string.Empty)),
+                            Publisher = !string.IsNullOrWhiteSpace(info3ds?.Publisher) ? info3ds.Publisher : (item.Publisher ?? "Nintendo"),
+                            OriginalIconBytes = null
+                        };
+                    }
+                    else
+                    {
+                        model = await App.ControlEditor.ExtractMetadataAsync(item.FilePath);
+                    }
+                }
+                finally
+                {
+                    ScanProgress.IsActive = false;
+                    ScanStatusText.Text = $"Найдено игр: {_allCatalogItems.Count}";
+                }
+
+                if (model == null)
+                {
+                    model = new GameMetadataEditModel
+                    {
+                        SourceFilePath = item.FilePath,
+                        Is3ds = is3ds,
+                        TitleId = !string.IsNullOrWhiteSpace(item.TitleId) ? item.TitleId : "0100000000000000",
+                        Version = !string.IsNullOrWhiteSpace(item.Version) ? item.Version : "1.0.0",
+                        Publisher = !string.IsNullOrWhiteSpace(item.Publisher) ? item.Publisher : "Nintendo",
+                        TitleNameEnglish = !string.IsNullOrWhiteSpace(item.InternalTitleEnglish) ? item.InternalTitleEnglish : (item.TitleName ?? string.Empty),
+                        TitleNameRussian = !string.IsNullOrWhiteSpace(item.InternalTitleRussian) ? item.InternalTitleRussian : (item.TitleName ?? string.Empty)
+                    };
+                }
+
+                model.CustomIconBytes = null;
+                model.CustomIconPath = null;
+                if (is3ds)
+                    model.OriginalIconBytes = null;
+
+                string initialEng = !string.IsNullOrWhiteSpace(model.TitleNameEnglish)
+                    ? model.TitleNameEnglish
+                    : (!string.IsNullOrWhiteSpace(item.InternalTitleEnglish) ? item.InternalTitleEnglish : (item.TitleName ?? string.Empty));
+                string initialRus = !string.IsNullOrWhiteSpace(model.TitleNameRussian)
+                    ? model.TitleNameRussian
+                    : (!string.IsNullOrWhiteSpace(item.InternalTitleRussian) ? item.InternalTitleRussian : initialEng);
+
+                var panel = new StackPanel { Spacing = 10, MinWidth = 440 };
+                panel.Children.Add(new TextBlock
+                {
+                    Text = $"{item.FileName} (Title ID: {item.TitleId})",
+                    FontSize = 12,
+                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                    TextWrapping = TextWrapping.Wrap
+                });
+
+                panel.Children.Add(new TextBlock
+                {
+                    Text = App.Localization.TranslateText("Название игры (English / основное)"),
+                    FontSize = 12,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                });
+                var engBox = new TextBox
+                {
+                    Text = initialEng,
+                    MaxLength = 255,
+                    CornerRadius = new CornerRadius(4)
+                };
+                panel.Children.Add(engBox);
+
+                panel.Children.Add(new TextBlock
+                {
+                    Text = App.Localization.TranslateText("Название игры (Русское)"),
+                    FontSize = 12,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                });
+                var rusBox = new TextBox
+                {
+                    Text = initialRus,
+                    MaxLength = 255,
+                    CornerRadius = new CornerRadius(4)
+                };
+                panel.Children.Add(rusBox);
+
+                panel.Children.Add(new TextBlock
+                {
+                    Text = App.Localization.TranslateText("Изменения записываются напрямую в Control NCA (NACP) / 3DS SMDH без пересжатия игры."),
+                    FontSize = 11,
+                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
+                    TextWrapping = TextWrapping.Wrap
+                });
+
+                var dlg = new ContentDialog
+                {
+                    Title = App.Localization.TranslateText("Переименовать игру"),
+                    Content = panel,
+                    PrimaryButtonText = App.Localization.TranslateText("Сохранить"),
+                    CloseButtonText = App.Localization.TranslateText("Отмена"),
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = this.XamlRoot
+                };
+
+                var result = await dlg.ShowAsync();
+                if (result != ContentDialogResult.Primary)
+                    return;
+
+                string newEng = engBox.Text.Trim();
+                string newRus = rusBox.Text.Trim();
+                if (string.IsNullOrEmpty(newEng) && string.IsNullOrEmpty(newRus))
+                    return;
+                if (string.IsNullOrEmpty(newEng)) newEng = newRus;
+                if (string.IsNullOrEmpty(newRus)) newRus = newEng;
+
+                model.TitleNameEnglish = newEng;
+                model.TitleNameRussian = newRus;
+
+                item.IsLoading = true;
+                if (DetailRenameGameButton != null) DetailRenameGameButton.IsEnabled = false;
+                ScanProgress.IsActive = true;
+                ScanStatusText.Text = $"Сохранение названий в {item.FileName}...";
+
+                bool patched = false;
+                try
+                {
+                    if (is3ds)
+                    {
+                        patched = await System.Threading.Tasks.Task.Run(() => IconBadgeStudioService.Patch3dsSmdhInPlace(item.FilePath, model));
+                    }
+                    else
+                    {
+                        var dummyTask = new ProcessingTask
+                        {
+                            GameName = item.TitleName ?? item.FileName,
+                            TitleId = item.TitleId ?? string.Empty
+                        };
+                        patched = await App.ControlEditor.ApplyCustomMetadataAsync(model, item.FilePath, dummyTask, CancellationToken.None);
+                    }
+                }
+                finally
+                {
+                    item.IsLoading = false;
+                    if (DetailRenameGameButton != null) DetailRenameGameButton.IsEnabled = true;
+                    ScanProgress.IsActive = false;
+                }
+
+                if (patched)
+                {
+                    item.InternalTitleEnglish = newEng;
+                    item.InternalTitleRussian = newRus;
+                    item.InternalTitleFallback = newEng;
+                    item.HasEmbeddedInternalTitle = true;
+                    item.TitleName = item.ResolvePreferredInternalTitle(App.Localization.CurrentLanguage);
+
+                    if (_selectedCatalogItem == item && DetailsOverlay.Visibility == Visibility.Visible)
+                    {
+                        UpdateDetailHeaderTitles(item);
+                    }
+
+                    ScanStatusText.Text = $"Название обновлено: {item.TitleName}";
+                    App.Logger?.Log($"[Catalog] Переименована игра {item.FileName}: EN=\"{newEng}\", RU=\"{newRus}\"", LogLevel.Success);
+                }
+                else
+                {
+                    ScanStatusText.Text = $"Не удалось обновить название: {item.FileName}";
+                    var errDlg = new ContentDialog
+                    {
+                        Title = App.Localization.TranslateText("Ошибка сохранения"),
+                        Content = App.Localization.TranslateText("Не удалось вшить название в файл. Убедитесь, что файл не открыт в другой программе и ключи prod.keys загружены."),
+                        CloseButtonText = App.Localization.TranslateText("ОК"),
+                        XamlRoot = this.XamlRoot
+                    };
+                    await errDlg.ShowAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Logger?.Log($"[Catalog] Ошибка переименования игры: {ex.Message}", LogLevel.Warning);
+                ScanProgress.IsActive = false;
+                item.IsLoading = false;
+                if (DetailRenameGameButton != null) DetailRenameGameButton.IsEnabled = true;
+            }
         }
 
         private void AcceptUpdate_Click(object sender, RoutedEventArgs e)

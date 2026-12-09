@@ -1,24 +1,21 @@
-> 💡 **Релиз 8.2.21** - *Синхронное обновление русских названий NACP во всех Control NCA (Base + Update), живое обновление раздела «Информация» и иконка очистки в контекстном меню задач*
+> 💡 **Релиз 8.2.22** - *Прямое переименование игр (English и Русское названия) во вкладке «Информация», однотомное быстрое обновление NACP/SMDH без пересжатия и раздельные RU-слоты для Nintendo 3DS*
 
 ---
 
 ## Русский
 
-### 🚀 Ключевые исправления и улучшения (STORM SWITCH BOX 8.2.21)
-- 🌟 **[Точное отображение поля «Название игры (Русское)» в «Информации» (`ControlEditorService.cs`, `CatalogScannerService.cs`, `MultiContentService.cs`)]**: При редактировании метаданных в `ControlEditorService.ApplyCustomMetadataAsync` теперь обновляются ВСЕ пары `Control NCA` + `Meta CNMT` целевой игры - как Base (`...000`), так и Update (`...800`), чтобы нетронутое обновление не перекрывало заданное название. В `CatalogScannerService.cs` включена регистрочувствительная проверка `Title[11]` (`StringComparison.Ordinal`), а одиночные `.nsz` с измененными метаданными патчатся напрямую через `FastPassthrough` без пересжатия `.ncz`.
-- 🌟 **[Мгновенное сохранение на диск и автообновление раздела «Информация» (`TasksPage.xaml.cs`, `CatalogPage.xaml.cs`, `App.xaml.cs`)]**: При сохранении изменений в Студии метаданных NACP сразу вшивается в готовый контейнер (включая одиночный файл в выходной папке) и немедленно обновляет карточку игры во вкладке «Информация» через событие `CatalogFileUpdated`.
-- 🌟 **[Иконка пункта очистки исходников в контекстном меню (`TasksPage.xaml`, `RuTrackerModDownloaderDialog.xaml`)]**: Добавлена иконка `FontIcon` к пункту «Удалять исходные файлы после успешной проверки контейнера» в контекстном меню задач и очереди RuTracker.
+### 🚀 Ключевые исправления и улучшения (STORM SWITCH BOX 8.2.22)
+- 🌟 **[Прямое переименование игр в «Информации» (`CatalogPage.xaml`, `CatalogPage.xaml.cs`)]**: Добавлены пункт контекстного меню карточки игры **«Переименовать игру (English / Русское)...»** и кнопка **«Переименовать игру (EN / RU)»** в карточке подробной информации. Поля **«Название игры (English / основное)»** и **«Название игры (Русское)»** записываются напрямую в `control.nacp` / 3DS `SMDH` без пересжатия игры и сразу обновляются на карточке.
+- 🌟 **[Однотомный быстрый патч метаданных (`ControlEditorService.cs`) и 3DS RU SMDH (`IconBadgeStudioService.cs`)]**: Временная пересборка контейнера при патче метаданных теперь выполняется на том же диске, что и целевой образ, исключая лишнее кросс-дисковое копирование крупных `.nsz` файлов; в `BuildSmdhBytes` добавлена раздельная запись английского и русского (`slot 10`) заголовков для Nintendo 3DS.
 
 <details>
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[Services/ControlEditorService.cs]**: Общая регистрация `.tik` (`RegisterContainerTickets`); чтение пары Base/Update в `ExtractMetadataAsync`; патч всех Control NCA (`...000` и `...800`) + Meta CNMT за один проход в `ApplyCustomMetadataAsync`.
-- 🔹 **[Services/CatalogScannerService.cs]**: Регистрочувствительная проверка кастомного `Title[11]` (`StringComparison.Ordinal`) для точного отображения заданного русского названия в «Информации».
-- 🔹 **[Services/MultiContentService.cs]**: Поддержка `CustomMetadata` в `FastPassthrough` для одиночных `.nsz` без декомпрессии и повторного сжатия `.ncz`.
-- 🔹 **[Views/TasksPage.xaml.cs & Views/CatalogPage.xaml.cs & App.xaml.cs]**: Немедленный патч единственного контейнера в выходной папке и живое обновление карточки в разделе «Информация» через `App.CatalogFileUpdated`.
-- 🔹 **[Views/TasksPage.xaml & Views/Dialogs/RuTrackerModDownloaderDialog.xaml]**: Добавлена векторная иконка `FontIcon` для пункта «Удалять исходные файлы после успешной проверки контейнера».
-- 🔹 **[Релиз 8.2.21]**: Обновлены версии Windows (`8.2.21`) и Android (`versionCode = 8221`, `versionName = "8.2.21"`).
+- 🔹 **[Views/CatalogPage.xaml & Views/CatalogPage.xaml.cs]**: Контекстное меню карточки `CardRenameGame_Click`, кнопка `DetailRenameGameButton` и `RenameCatalogItemAsync` для быстрого переименования Switch / Switch 2 / 3DS игр прямо из раздела «Информация».
+- 🔹 **[Services/ControlEditorService.cs]**: Размещение `.storm_ctrl_patch_*.tmp` на том же томе для быстрого обновления крупных контейнеров.
+- 🔹 **[Services/IconBadgeStudioService.cs]**: Раздельная запись `TitleNameEnglish` и `TitleNameRussian` (слот `10`) в 3DS SMDH.
+- 🔹 **[Релиз 8.2.22]**: Обновлены версии Windows (`8.2.22`) и Android (`versionCode = 8222`, `versionName = "8.2.22"`).
 
 </details>
 
@@ -28,10 +25,10 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.2.21)
+### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.2.22)
 
-- 🔸 Updated `ControlEditorService.ApplyCustomMetadataAsync` to patch BOTH Base (`...000`) and Update (`...800`) Control NCAs and Meta CNMTs in a single container pass so unpatched update metadata no longer overrides edited Russian titles; updated `CatalogScannerService.cs` to compare `Title[11]` case-sensitively (`StringComparison.Ordinal`) and enabled in-place `FastPassthrough` NACP patching for single `.nsz` tasks (`MultiContentService.cs`).
-- 🔸 Added immediate container patching when editing metadata for a task whose single source resides in the output directory (`TasksPage.xaml.cs`), live `App.CatalogFileUpdated` card refresh in Info (`CatalogPage.xaml.cs`), and added missing `FontIcon` glyphs to the delete-source-after-verify context menu items (`TasksPage.xaml`, `RuTrackerModDownloaderDialog.xaml`) (`8.2.21`, `versionCode = 8221`).
+- 🔸 Added direct in-place renaming of **English / Primary** and **Russian** titles directly inside **Info (`CatalogPage`)** via card context menu and the detail view button, updating `control.nacp` (Base + Update Control NCA) or 3DS `SMDH` without recompression (`CatalogPage.xaml`, `CatalogPage.xaml.cs`).
+- 🔸 Staged rebuilt temporary `.tmp` containers on the same volume in `ControlEditorService.ApplyCustomMetadataAsync` to eliminate cross-volume transfers on large `.nsz` files, and added separate Russian (`slot 10`) title writing in `IconBadgeStudioService.BuildSmdhBytes` (`8.2.22`, `versionCode = 8222`).
 
 </details>
 
@@ -39,43 +36,43 @@
 
 ## English
 
-- Patched both Base and Update Control NCAs so edited Russian titles (`Title[11]`) consistently apply and display in Info with live catalog refresh, plus added the missing icon to the delete-source context menu item (`8.2.21`, `versionCode = 8221`).
+- Added direct in-place game renaming (English and Russian titles) directly inside the Info tab via card context menu and details panel, faster same-volume NACP container patching, and separate Russian SMDH title slot support (`8.2.22`, `versionCode = 8222`).
 
 ## Deutsch
 
-- Basis- und Update-Control-NCAs werden nun gemeinsam gepatcht, damit benutzerdefinierte russische Spieletitel (`Title[11]`) zuverlassig in den Informationen erscheinen und sich live aktualisieren; fehlendes Kontextmenu-Symbol fur die Quelldateiloschung erganzt (`8.2.21`, `versionCode = 8221`).
+- Direkte Umbenennung von Spielen (Englisch und Russisch) direkt im Tab Informationen per Kontextmenu und Detailansicht, schnelleres Same-Volume-Patching von NACP-Containern sowie getrennte russische SMDH-Titelslots hinzugefugt (`8.2.22`, `versionCode = 8222`).
 
 ## Français
 
-- Mise a jour simultanee des Control NCA Base et Update afin que le titre russe saisi (`Title[11]`) s'affiche de facon fiable avec actualisation en direct dans Informations, et ajout de l'icone manquante dans le menu contextuel de suppression des sources (`8.2.21`, `versionCode = 8221`).
+- Renommage direct des jeux (titres anglais et russe) dans l'onglet Informations via le menu contextuel et le panneau de details, patch plus rapide sur le meme volume et prise en charge separee du slot russe SMDH 3DS (`8.2.22`, `versionCode = 8222`).
 
 ## 简体中文
 
-- 同步修补游戏本体与更新的 Control NCA 及 Meta CNMT，确保自定义俄语名称（`Title[11]`）在“信息”页面准确实时显示，并补全右键菜单中“验证后删除源文件”选项的图标 (`8.2.21`, `versionCode = 8221`)。
+- 在“信息”页面新增直接重命名游戏（英语和俄语名称）功能（支持右键菜单与详情页按钮），优化同卷临时文件写入以加速大型镜像更新，并支持 3DS SMDH 独立俄语槽位 (`8.2.22`, `versionCode = 8222`)。
 
 ## 한국어
 
-- 게임 본편 및 업데이트 Control NCA를 함께 패치하여 설정한 러시아어 제목(`Title[11]`)이 정보 탭에 즉시 정확히 표시되도록 수정하고, 원본 삭제 컨텍스트 메뉴 아이콘을 추가했습니다 (`8.2.21`, `versionCode = 8221`).
+- 정보 탭 카드 우클릭 메뉴 및 상세 창에서 게임의 영어 및 러시아어 제목을 직접 수정하는 기능을 추가하고, 동일 볼륨 임시 파일 패치 최적화 및 3DS SMDH 러시아어 슬롯 분리를 지원했습니다 (`8.2.22`, `versionCode = 8222`).
 
 ## 日本語
 
-- Base と Update の両方の Control NCA を同時にパッチすることで指定したロシア語タイトル（`Title[11]`）が「情報」タブへ即座に反映されるよう修正し、ソース削除メニュー項目のアイコンを追加しました (`8.2.21`, `versionCode = 8221`)。
+- 「情報」タブのカード右クリックメニューおよび詳細パネルから英語・ロシア語タイトルを直接変更する機能を追加し、同一ボリュームでの高速 NACP パッチと 3DS SMDH のロシア語スロット個別保存に対応しました (`8.2.22`, `versionCode = 8222`)。
 
 ## Español
 
-- Parcheo conjunto de los Control NCA Base y Update para que el titulo ruso personalizado (`Title[11]`) se muestre con actualizacion en vivo en Informacion, y anadido el icono faltante en el menu contextual de eliminacion de origen (`8.2.21`, `versionCode = 8221`).
+- Anadido renombrado directo de juegos (titulo en ingles y ruso) en la pestana Informacion mediante menu contextual y panel de detalles, parcheo NACP mas rapido en el mismo volumen y soporte separado de ranura rusa en SMDH (`8.2.22`, `versionCode = 8222`).
 
 ## Italiano
 
-- Aggiornamento combinato dei Control NCA Base e Update per garantire la visualizzazione e il refresh immediato del titolo russo impostato (`Title[11]`) nella scheda Informazioni, oltre all'aggiunta dell'icona mancante nel menu contestuale (`8.2.21`, `versionCode = 8221`).
+- Aggiunta la rinomina diretta dei giochi (titolo inglese e russo) nella scheda Informazioni dal menu contestuale e dai dettagli, patching NACP piu rapido sullo stesso volume e supporto separato per lo slot russo SMDH 3DS (`8.2.22`, `versionCode = 8222`).
 
 ## Português
 
-- Correcao para aplicar o titulo em russo (`Title[11]`) em ambos os Control NCAs Base e Update com atualizacao ao vivo na aba Informacoes, alem da adicao do icone ausente no menu de contexto (`8.2.21`, `versionCode = 8221`).
+- Adicionada renomeacao direta de jogos (titulo em ingles e russo) na aba Informacoes via menu de contexto e painel de detalhes, patch NACP mais rapido no mesmo volume e suporte separado ao slot russo SMDH 3DS (`8.2.22`, `versionCode = 8222`).
 
 ## हिन्दी
 
-- बेस और अपडेट दोनों Control NCA को पैच कर दिया गया है ताकि सेट किया गया रूसी शीर्षक (`Title[11]`) Info टैब में तुरंत और सटीक दिखे, साथ ही कॉन्टेक्स्ट मेनू में अनुपस्थित आइकन भी जोड़ा गया (`8.2.21`, `versionCode = 8221`)।
+- Info टैब के कार्ड कॉन्टेक्स्ट मेनू और विवरण पैनल से सीधे अंग्रेजी और रूसी गेम शीर्षक बदलने की सुविधा, तेज़ सेम-वॉल्यूम NACP पैचिंग और 3DS SMDH अलग रूसी स्लॉट समर्थन जोड़ा गया (`8.2.22`, `versionCode = 8222`)।
 
 ---
 
@@ -83,9 +80,9 @@
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 🖥️ **`STORM_SWITCH_BOX_8.2.21_Setup.exe`** (`220,01 МБ`, SHA-256: `837379B25F0CBB3137D241AEB74311527816FF285F45BB9158237F49622AB30E`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
-- 📦 **`STORM_SWITCH_BOX_8.2.21_win-x64.zip`** (`151,52 МБ`, SHA-256: `0C80DADDCB1B962F603CD2B3602AD0E49B7C997D6E20BA8E66CE17A7BB6D004E`) - портативная автономная сборка Windows x64 без установки.
-- 📱 **`STORM_SWITCH_BOX_8.2.21.apk`** (`14,50 МБ`, SHA-256: `15DF8259793D0906F33C4038AD444612CF75227082AC96649321AD54CCDE7DA2`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
+- 🖥️ **`STORM_SWITCH_BOX_8.2.22_Setup.exe`** (`220,01 МБ`, SHA-256: `10C62C474E2D65FD923380E996CC878C79EE50C7071A2B1F1ADB19C67EFAB45B`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
+- 📦 **`STORM_SWITCH_BOX_8.2.22_win-x64.zip`** (`151,53 МБ`, SHA-256: `E2B6688FBE3DFCCAC1E330B7B20B66444505018114D08A6F4EC9BB288C980D40`) - портативная автономная сборка Windows x64 без установки.
+- 📱 **`STORM_SWITCH_BOX_8.2.22.apk`** (`14,50 МБ`, SHA-256: `484E43DFA3255B3C5B0318A0059BC94420C33FCD624CA2EEFCE77E92696B298A`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
 - 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны сертификатами проекта и проверены перед публикацией.
 
 </details>

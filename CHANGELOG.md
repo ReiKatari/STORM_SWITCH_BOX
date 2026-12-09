@@ -1,3 +1,40 @@
+## **8.2.22** (09.12.2026)
+
+> 💡 **Релиз 8.2.22** - *Прямое переименование игр (English и Русское названия) во вкладке «Информация», однотомное быстрое обновление NACP/SMDH без пересжатия и раздельные RU-слоты для Nintendo 3DS*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.22)
+
+- 🌟 **[Прямое переименование игр прямо из раздела «Информация» (`CatalogPage.xaml`, `CatalogPage.xaml.cs`)]**:
+  - Добавлен пункт **«Переименовать игру (English / Русское)...»** в контекстное меню каждой карточки игры (правый клик) и кнопка **«Переименовать игру (EN / RU)»** в окне подробной информации об игре.
+  - Диалог позволяет сразу отредактировать поля **«Название игры (English / основное)»** и **«Название игры (Русское)»**, моментально вшить их в `control.nacp` (Switch / Switch 2, Base + Update Control NCA) или `SMDH` (`3DS`) без пересжатия и без потери обложки, и сразу же обновить название на карточке и в заголовке деталей.
+- 🌟 **[Однотомная запись при пересборке Control NCA (`ControlEditorService.cs`) и 3DS RU SMDH (`IconBadgeStudioService.cs`)]**:
+  - Временно собираемый контейнер при патче метаданных в `ApplyCustomMetadataAsync` теперь пишется в ту же папку на том же диске, что и целевой образ, заменяя его атомарным перемещением без двойного копирования гигабайтных `.nsz` через `C:\Temp`.
+  - В `BuildSmdhBytes` / `Patch3dsSmdhInPlace` добавлена раздельная запись английского и русского (`slot 10`) названий для контейнеров Nintendo 3DS.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Views/CatalogPage.xaml & Views/CatalogPage.xaml.cs]**: Контекстное меню карточек `CardRenameGame_Click`, кнопка `DetailRenameGameButton` и метод `RenameCatalogItemAsync` с немедленным патчем NACP / 3DS SMDH и обновлением UI без повторного полного сканирования.
+- 🔹 **[Services/ControlEditorService.cs]**: Однотомное размещение временного файла `.storm_ctrl_patch_*.tmp` рядом с целевым контейнером для мгновенного `SafeMoveOrReplaceFileAsync` без кросс-дискового копирования.
+- 🔹 **[Services/IconBadgeStudioService.cs]**: Параметр `russianTitle` в `BuildSmdhBytes` для раздельного хранения русского названия в слоте `10` Nintendo 3DS SMDH.
+- 🔹 **[Релиз 8.2.22]**: Обновлены версии Windows (`8.2.22`) и Android (`versionCode = 8222`, `versionName = "8.2.22"`).
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Added direct in-place renaming of **English / Primary** and **Russian** titles directly inside the **Info (`CatalogPage`)** tab via card context menu and the game details button, patching `control.nacp` (Base + Update Control NCA) or 3DS `SMDH` without recompression (`CatalogPage.xaml`, `CatalogPage.xaml.cs`).
+- 🔸 Optimized `ControlEditorService.ApplyCustomMetadataAsync` to stage temporary rebuilt containers on the same volume as the target file (eliminating cross-volume copies for multi-GB `.nsz` files) and updated `IconBadgeStudioService.BuildSmdhBytes` to preserve separate English and Russian (`slot 10`) titles (`8.2.22`, `versionCode = 8222`).
+
+</details>
+
+---
+
 ## **8.2.21** (09.12.2026)
 
 > 💡 **Релиз 8.2.21** - *Синхронное обновление русских названий NACP во всех Control NCA (Base + Update), живое обновление раздела «Информация» и иконка очистки в контекстном меню задач*

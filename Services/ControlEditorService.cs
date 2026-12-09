@@ -803,107 +803,131 @@ namespace StormSwitchBox.Services
                     await Task.Run(async () =>
                     {
                         bool isTargetXci = targetNspPath.EndsWith(".xci", StringComparison.OrdinalIgnoreCase);
-                        string tempPatchedNsp = Path.Combine(tempDir, "patched_target.nsp");
-                        var pfsBuilder = new PartitionFileSystemBuilder();
+                        string? targetDir = Path.GetDirectoryName(targetNspPath);
+                        string patchWorkDir = (!string.IsNullOrWhiteSpace(targetDir) && Directory.Exists(targetDir)) ? targetDir : tempDir;
+                        string patchSuffix = Guid.NewGuid().ToString("N").Substring(0, 8);
+                        string tempPatchedNsp = Path.Combine(patchWorkDir, $".storm_ctrl_patch_{patchSuffix}.tmp");
+                        string? tempPatchedXci = null;
 
-                        using (var srcContainer = SwitchContainerHandle.Open(targetNspPath))
+                        try
                         {
-                            IFileSystem srcPfs = srcContainer.FileSystem;
-                            var openedFiles = new List<IFile>();
-                            var openedStreams = new List<FileStream>();
-                            var entryDict = new Dictionary<string, IStorage>(StringComparer.OrdinalIgnoreCase);
-
                             try
                             {
-                                foreach (var entry in srcPfs.EnumerateEntries())
-                                {
-                                    if (entry.Type == DirectoryEntryType.Directory) continue;
-                                    string name = entry.Name;
+                                using (File.Create(tempPatchedNsp)) { }
+                            }
+                            catch
+                            {
+                                patchWorkDir = tempDir;
+                                tempPatchedNsp = Path.Combine(tempDir, "patched_target.nsp");
+                            }
 
-                                    bool isRemoved = removedEntryNames.Contains(name);
-                                    if (!isRemoved && name.EndsWith(".cnmt.xml", StringComparison.OrdinalIgnoreCase))
+                            var pfsBuilder = new PartitionFileSystemBuilder();
+
+                            using (var srcContainer = SwitchContainerHandle.Open(targetNspPath))
+                            {
+                                IFileSystem srcPfs = srcContainer.FileSystem;
+                                var openedFiles = new List<IFile>();
+                                var openedStreams = new List<FileStream>();
+                                var entryDict = new Dictionary<string, IStorage>(StringComparer.OrdinalIgnoreCase);
+
+                                try
+                                {
+                                    foreach (var entry in srcPfs.EnumerateEntries())
                                     {
-                                        isRemoved = patchedTidList.Any(tid => name.Contains(tid, StringComparison.OrdinalIgnoreCase));
-                                    }
+                                        if (entry.Type == DirectoryEntryType.Directory) continue;
+                                        string name = entry.Name;
 
-                                    if (isRemoved) continue;
-
-                                    var oldFile = OpenFileSafe(srcPfs, "/" + name);
-                                    openedFiles.Add(oldFile);
-                                    entryDict[name] = oldFile.AsStorage();
-                                }
-
-                                foreach (var br in builtResults)
-                                {
-                                    if (!string.IsNullOrEmpty(br.NewMetaNcaPath) && !string.IsNullOrEmpty(br.NewMetaNcaName) && File.Exists(br.NewMetaNcaPath))
-                                    {
-                                        var metaStream = new FileStream(br.NewMetaNcaPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                                        openedStreams.Add(metaStream);
-                                        entryDict[br.NewMetaNcaName] = metaStream.AsStorage();
-                                    }
-
-                                    var controlStream = new FileStream(br.NewControlNcaPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                                    openedStreams.Add(controlStream);
-                                    entryDict[br.NewControlNcaName] = controlStream.AsStorage();
-                                }
-
-                                // Сортируем файлы в строгом порядке Nintendo Switch PFS0:
-                                // 0: Meta (CNMT) -> 1: Control -> 2: Program -> 3: Manual -> 50: DLC -> 90: Tickets/Certs
-                                var ordered = entryDict.OrderBy(kvp =>
-                                {
-                                    string lower = kvp.Key.ToLowerInvariant();
-                                    if (lower.EndsWith(".tik")) return 90;
-                                    if (lower.EndsWith(".cert")) return 91;
-                                    if (lower.EndsWith(".cnmt.nca") || lower.EndsWith(".cnmt.xml")) return 0;
-                                    if (newControlNames.Contains(kvp.Key) || lower.Contains("control")) return 1;
-                                    if (lower.Contains("program") || lower.EndsWith(".ncz")) return 2;
-                                    if (lower.Contains("manual")) return 3;
-                                    return 5;
-                                }).ThenBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase);
-
-                                foreach (var kvp in ordered)
-                                {
-                                    pfsBuilder.AddFile(kvp.Key, new StorageFile(new SafeStorageWrapper(kvp.Value), OpenMode.Read));
-                                }
-
-                                using (var builtPfs = pfsBuilder.Build(PartitionFileSystemType.Standard))
-                                {
-                                    builtPfs.GetSize(out long totalSize).ThrowIfFailure();
-
-                                    using (var destStream = new FileStream(tempPatchedNsp, FileMode.Create, FileAccess.Write, FileShare.None, 32 * 1024 * 1024, FileOptions.SequentialScan))
-                                    {
-                                        long remaining = totalSize;
-                                        long offset = 0;
-                                        byte[] buffer = new byte[32 * 1024 * 1024];
-
-                                        while (remaining > 0)
+                                        bool isRemoved = removedEntryNames.Contains(name);
+                                        if (!isRemoved && name.EndsWith(".cnmt.xml", StringComparison.OrdinalIgnoreCase))
                                         {
-                                            ct.ThrowIfCancellationRequested();
-                                            int toRead = (int)Math.Min(buffer.Length, remaining);
-                                            builtPfs.Read(offset, buffer.AsSpan(0, toRead)).ThrowIfFailure();
-                                            destStream.Write(buffer, 0, toRead);
-                                            offset += toRead;
-                                            remaining -= toRead;
+                                            isRemoved = patchedTidList.Any(tid => name.Contains(tid, StringComparison.OrdinalIgnoreCase));
+                                        }
+
+                                        if (isRemoved) continue;
+
+                                        var oldFile = OpenFileSafe(srcPfs, "/" + name);
+                                        openedFiles.Add(oldFile);
+                                        entryDict[name] = oldFile.AsStorage();
+                                    }
+
+                                    foreach (var br in builtResults)
+                                    {
+                                        if (!string.IsNullOrEmpty(br.NewMetaNcaPath) && !string.IsNullOrEmpty(br.NewMetaNcaName) && File.Exists(br.NewMetaNcaPath))
+                                        {
+                                            var metaStream = new FileStream(br.NewMetaNcaPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                                            openedStreams.Add(metaStream);
+                                            entryDict[br.NewMetaNcaName] = metaStream.AsStorage();
+                                        }
+
+                                        var controlStream = new FileStream(br.NewControlNcaPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                                        openedStreams.Add(controlStream);
+                                        entryDict[br.NewControlNcaName] = controlStream.AsStorage();
+                                    }
+
+                                    // Сортируем файлы в строгом порядке Nintendo Switch PFS0:
+                                    // 0: Meta (CNMT) -> 1: Control -> 2: Program -> 3: Manual -> 50: DLC -> 90: Tickets/Certs
+                                    var ordered = entryDict.OrderBy(kvp =>
+                                    {
+                                        string lower = kvp.Key.ToLowerInvariant();
+                                        if (lower.EndsWith(".tik")) return 90;
+                                        if (lower.EndsWith(".cert")) return 91;
+                                        if (lower.EndsWith(".cnmt.nca") || lower.EndsWith(".cnmt.xml")) return 0;
+                                        if (newControlNames.Contains(kvp.Key) || lower.Contains("control")) return 1;
+                                        if (lower.Contains("program") || lower.EndsWith(".ncz")) return 2;
+                                        if (lower.Contains("manual")) return 3;
+                                        return 5;
+                                    }).ThenBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase);
+
+                                    foreach (var kvp in ordered)
+                                    {
+                                        pfsBuilder.AddFile(kvp.Key, new StorageFile(new SafeStorageWrapper(kvp.Value), OpenMode.Read));
+                                    }
+
+                                    using (var builtPfs = pfsBuilder.Build(PartitionFileSystemType.Standard))
+                                    {
+                                        builtPfs.GetSize(out long totalSize).ThrowIfFailure();
+
+                                        using (var destStream = new FileStream(tempPatchedNsp, FileMode.Create, FileAccess.Write, FileShare.None, 32 * 1024 * 1024, FileOptions.SequentialScan))
+                                        {
+                                            long remaining = totalSize;
+                                            long offset = 0;
+                                            byte[] buffer = new byte[32 * 1024 * 1024];
+
+                                            while (remaining > 0)
+                                            {
+                                                ct.ThrowIfCancellationRequested();
+                                                int toRead = (int)Math.Min(buffer.Length, remaining);
+                                                builtPfs.Read(offset, buffer.AsSpan(0, toRead)).ThrowIfFailure();
+                                                destStream.Write(buffer, 0, toRead);
+                                                offset += toRead;
+                                                remaining -= toRead;
+                                            }
                                         }
                                     }
                                 }
+                                finally
+                                {
+                                    foreach (var f in openedFiles) try { f.Dispose(); } catch { }
+                                    foreach (var s in openedStreams) try { s.Dispose(); } catch { }
+                                }
                             }
-                            finally
+
+                            string finalPatchedFile = tempPatchedNsp;
+                            if (isTargetXci)
                             {
-                                foreach (var f in openedFiles) try { f.Dispose(); } catch { }
-                                foreach (var s in openedStreams) try { s.Dispose(); } catch { }
+                                tempPatchedXci = Path.Combine(patchWorkDir, $".storm_ctrl_xci_{patchSuffix}.tmp");
+                                Core.NCA.StormXciBuilder.BuildXciFromPfs0(tempPatchedNsp, tempPatchedXci, App.Keys.CurrentKeyset);
+                                finalPatchedFile = tempPatchedXci;
                             }
-                        }
 
-                        string finalPatchedFile = tempPatchedNsp;
-                        if (isTargetXci)
+                            await SafeFileOperations.SafeMoveOrReplaceFileAsync(finalPatchedFile, targetNspPath, task, ct);
+                        }
+                        finally
                         {
-                            string tempPatchedXci = Path.Combine(tempDir, "patched_target.xci");
-                            Core.NCA.StormXciBuilder.BuildXciFromPfs0(tempPatchedNsp, tempPatchedXci, App.Keys.CurrentKeyset);
-                            finalPatchedFile = tempPatchedXci;
+                            SafeFileOperations.SafeDeleteFile(tempPatchedNsp);
+                            if (!string.IsNullOrEmpty(tempPatchedXci))
+                                SafeFileOperations.SafeDeleteFile(tempPatchedXci);
                         }
-
-                        await SafeFileOperations.SafeMoveOrReplaceFileAsync(finalPatchedFile, targetNspPath, task, ct);
                     }, ct);
                 }
 
