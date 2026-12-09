@@ -128,6 +128,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <Button x:Name="CheckRuTrackerUpdatesButton" Grid.Column="0" Click="CheckRuTrackerUpdates_Click" Height="34" Padding="12,0" CornerRadius="8" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Проверить наличие новых версий и дополнений для ваших игр на RuTracker">
                     <StackPanel Orientation="Horizontal" Spacing="8">
@@ -146,7 +147,13 @@
                     <ProgressRing x:Name="RuTrackerCheckProgress" IsActive="False" Width="16" Height="16" Visibility="Collapsed" VerticalAlignment="Center"/>
                     <TextBlock x:Name="RuTrackerUpdatesSummaryText" Text="Нажмите «Проверить обновления (RuTracker)» для поиска новых версий и DLC" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                 </StackPanel>
-                <Button x:Name="ResetUpdatesFilterButton" Grid.Column="3" Click="ResetUpdatesFilter_Click" Visibility="Collapsed" Height="30" Padding="10,0" CornerRadius="6" Background="Transparent" BorderThickness="1" BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}">
+                <Button x:Name="RestoreSkippedUpdatesButton" Grid.Column="3" Click="RestoreSkippedUpdates_Click" Visibility="Collapsed" Height="30" Padding="10,0" CornerRadius="6" Background="Transparent" BorderThickness="1" BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}" ToolTipService.ToolTip="Сбросить пропущенные обновления RuTracker">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE72C;" FontSize="12" Foreground="#94A3B8"/>
+                        <TextBlock x:Name="RestoreSkippedUpdatesTextBlock" Text="Пропущенные (0)" FontSize="12"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="ResetUpdatesFilterButton" Grid.Column="4" Click="ResetUpdatesFilter_Click" Visibility="Collapsed" Height="30" Padding="10,0" CornerRadius="6" Background="Transparent" BorderThickness="1" BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}">
                     <TextBlock Text="Сбросить фильтр" FontSize="12"/>
                 </Button>
             </Grid>
@@ -199,6 +206,14 @@
                                     <StackPanel Orientation="Horizontal" Spacing="4">
                                         <FontIcon Glyph="{Binding PlatformBadgeGlyph}" FontSize="10" Foreground="White"/>
                                         <TextBlock Text="{Binding PlatformBadgeText}" FontSize="10" FontWeight="Bold" Foreground="White"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Mod / Localization Badge Top-Left -->
+                                <Border Background="#E6B45309" BorderBrush="#FBBF24" BorderThickness="1" CornerRadius="6" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" MaxWidth="192" Visibility="{Binding ModBadgeVisibility, Mode=OneWay}" ToolTipService.ToolTip="{Binding ModBadgeText}">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <FontIcon Glyph="&#xE90F;" FontSize="10" Foreground="White"/>
+                                        <TextBlock Text="{Binding ModBadgeText}" FontSize="10" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                 </Border>
 
@@ -326,9 +341,18 @@
                                 </Button>
                             </Grid>
 
-                            <Button Margin="0,4,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="#065F46" BorderBrush="#10B981" BorderThickness="1" CornerRadius="4" Padding="6,3" Visibility="{Binding RuTrackerUpdateBadgeVisibility, Mode=OneWay}" Click="OpenRuTrackerUpdateForItem_Click" ToolTipService.ToolTip="Открыть раздачу на RuTracker для загрузки обновления или дополнений">
-                                <TextBlock Text="{Binding RuTrackerUpdateSummary}" FontSize="10" Foreground="#ECFDF5" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2"/>
-                            </Button>
+                            <Grid Margin="0,4,0,0" ColumnSpacing="4" Visibility="{Binding RuTrackerUpdateBadgeVisibility, Mode=OneWay}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="#065F46" BorderBrush="#10B981" BorderThickness="1" CornerRadius="4" Padding="6,3" Click="OpenRuTrackerUpdateForItem_Click" ToolTipService.ToolTip="Открыть раздачу на RuTracker для загрузки обновления или дополнений">
+                                    <TextBlock Text="{Binding RuTrackerUpdateSummary}" FontSize="10" Foreground="#ECFDF5" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2"/>
+                                </Button>
+                                <Button Grid.Column="1" VerticalAlignment="Stretch" Background="#334155" BorderBrush="#64748B" BorderThickness="1" CornerRadius="4" Padding="6,3" Click="SkipRuTrackerUpdateForItem_Click" ToolTipService.ToolTip="Пропустить текущее обновление до появления нового">
+                                    <FontIcon Glyph="&#xE893;" FontSize="11" Foreground="#E2E8F0"/>
+                                </Button>
+                            </Grid>
                         </StackPanel>
                     </Grid>
                 </DataTemplate>
@@ -447,10 +471,23 @@
                                     <TextBlock x:Name="DetailSize" Text="0 MB" FontSize="15" FontWeight="SemiBold"/>
                                 </StackPanel>
 
+                                <StackPanel x:Name="DetailModPanel" Spacing="8" Visibility="Collapsed">
+                                    <TextBlock Text="Модификация / Локализация:" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    <TextBlock x:Name="DetailModText" Text="" FontSize="15" FontWeight="SemiBold" Foreground="#FBBF24" TextWrapping="Wrap"/>
+                                </StackPanel>
+
                                 <Border x:Name="DetailRuTrackerUpdateBanner" Visibility="Collapsed" Margin="0,8,0,0" Padding="10,8" CornerRadius="8" Background="#064E3B" BorderBrush="#10B981" BorderThickness="1">
-                                    <StackPanel Spacing="4">
+                                    <StackPanel Spacing="6">
                                         <TextBlock Text="Доступно обновление на RuTracker" FontSize="12" FontWeight="Bold" Foreground="#6EE7B7"/>
                                         <TextBlock x:Name="DetailRuTrackerUpdateText" Text="" FontSize="12" Foreground="#ECFDF5" TextWrapping="Wrap"/>
+                                        <Button x:Name="DetailSkipRuTrackerUpdateButton" Content="Пропустить текущее обновление" Click="DetailSkipRuTrackerUpdate_Click" HorizontalAlignment="Stretch" Padding="8,4" CornerRadius="6" Background="#334155" BorderBrush="#64748B" BorderThickness="1" Foreground="#F8FAFC" FontSize="11" ToolTipService.ToolTip="Пропустить текущее обновление до появления нового"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border x:Name="DetailRuTrackerSkippedBanner" Visibility="Collapsed" Margin="0,8,0,0" Padding="10,8" CornerRadius="8" Background="#1E293B" BorderBrush="#64748B" BorderThickness="1">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="Текущее обновление пропущено до выхода нового" FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                                        <Button x:Name="DetailUnskipRuTrackerUpdateButton" Content="Отменить пропуск" Click="DetailUnskipRuTrackerUpdate_Click" HorizontalAlignment="Stretch" Padding="8,4" CornerRadius="6" Background="Transparent" BorderBrush="#64748B" BorderThickness="1" FontSize="11"/>
                                     </StackPanel>
                                 </Border>
 

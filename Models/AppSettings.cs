@@ -228,6 +228,7 @@ namespace StormSwitchBox.Models
         public List<string> CatalogFolders { get; set; } = new();
         public List<string> CatalogRecursiveFolders { get; set; } = new();
         public Dictionary<string, string> VersionOverrides { get; set; } = new();
+        public Dictionary<string, SkippedRuTrackerUpdateEntry> SkippedRuTrackerUpdates { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
         public bool IsCatalogFolderRecursive(string? folderPath)
         {
@@ -269,6 +270,15 @@ namespace StormSwitchBox.Models
         public double RuTrackerGlobalSpeedLimitMbPerSec { get; set; } = 0.0;
         public double RuTrackerAutoHeadroomReserveMbPerSec { get; set; } = 2.0;
         public double RuTrackerObservedPeakBandwidthMbPerSec { get; set; } = 0.0;
+    }
+
+    public sealed class SkippedRuTrackerUpdateEntry
+    {
+        public string Version { get; set; } = string.Empty;
+        public int PatchInt { get; set; }
+        public int DlcCount { get; set; }
+        public string TopicId { get; set; } = string.Empty;
+        public string SkippedAtUtc { get; set; } = string.Empty;
     }
 }
 

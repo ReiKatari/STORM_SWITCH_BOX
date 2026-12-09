@@ -75,8 +75,85 @@ namespace StormSwitchBox.Models
             get
             {
                 string alt = AlternateInternalTitle;
-                return !string.IsNullOrWhiteSpace(alt) ? $"{TitleName}\n{alt}" : TitleName;
+                var sb = new System.Text.StringBuilder(TitleName);
+                if (!string.IsNullOrWhiteSpace(alt))
+                    sb.Append('\n').Append(alt);
+                if (HasMod)
+                    sb.Append('\n').Append(ModBadgeText);
+                return sb.ToString();
             }
+        }
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HasMod))]
+        [NotifyPropertyChangedFor(nameof(ModBadgeText))]
+        [NotifyPropertyChangedFor(nameof(ModBadgeVisibility))]
+        [NotifyPropertyChangedFor(nameof(TitleTooltip))]
+        private string _modTag = string.Empty;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HasMod))]
+        [NotifyPropertyChangedFor(nameof(ModBadgeText))]
+        [NotifyPropertyChangedFor(nameof(ModBadgeVisibility))]
+        [NotifyPropertyChangedFor(nameof(TitleTooltip))]
+        private int _modCount = 0;
+
+        [JsonIgnore]
+        public bool HasMod => !string.IsNullOrWhiteSpace(ModTag) || ModCount > 0;
+
+        [JsonIgnore]
+        public string ModBadgeText => !string.IsNullOrWhiteSpace(ModTag)
+            ? ModTag
+            : (ModCount > 0 ? $"MOD ({ModCount}M)" : string.Empty);
+
+        [JsonIgnore]
+        public Microsoft.UI.Xaml.Visibility ModBadgeVisibility => HasMod
+            ? Microsoft.UI.Xaml.Visibility.Visible
+            : Microsoft.UI.Xaml.Visibility.Collapsed;
+
+        public static (string ModTag, int ModCount) ExtractModInfoFromFileName(string? fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName))
+                return (string.Empty, 0);
+
+            int modCount = 0;
+            var modCountMatch = System.Text.RegularExpressions.Regex.Match(
+                fileName,
+                @"\+(\d+)M(?=[)\+\s\.]|$)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (modCountMatch.Success && int.TryParse(modCountMatch.Groups[1].Value, out int parsedMods) && parsedMods > 0)
+            {
+                modCount = parsedMods;
+            }
+
+            string tag = string.Empty;
+            var explicitModMatch = System.Text.RegularExpressions.Regex.Match(
+                fileName,
+                @"\[(?<tag>MOD(?:\s*[-:]\s*[^\]]+)?)\]",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (explicitModMatch.Success)
+            {
+                tag = explicitModMatch.Groups["tag"].Value;
+            }
+            else
+            {
+                var locModMatch = System.Text.RegularExpressions.Regex.Match(
+                    fileName,
+                    @"\[(?<tag>[^\]]*(?:\bMOD\b|\bM\.\s*RUS\b|Русификатор|Локализация|Перевод)[^\]]*)\]",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (locModMatch.Success)
+                {
+                    tag = locModMatch.Groups["tag"].Value;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(tag))
+            {
+                tag = tag.Replace('\u2014', '-').Replace('\u2013', '-').Replace('\u2012', '-').Replace('\u2015', '-');
+                tag = System.Text.RegularExpressions.Regex.Replace(tag.Trim(), @"\s+", " ");
+            }
+
+            return (tag, modCount);
         }
 
         [ObservableProperty]
@@ -228,6 +305,9 @@ namespace StormSwitchBox.Models
         private string _ruTrackerVersionCode = string.Empty;
 
         [ObservableProperty]
+        private int _ruTrackerPatchInt = 0;
+
+        [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(RuTrackerUpdateSummary))]
         private int _ruTrackerDlcCount = 0;
 
@@ -238,6 +318,9 @@ namespace StormSwitchBox.Models
         [ObservableProperty]
         private string _ruTrackerTopicTitle = string.Empty;
 
+        [ObservableProperty]
+        private bool _isRuTrackerUpdateSkipped = false;
+
         public Microsoft.UI.Xaml.Visibility RuTrackerUpdateBadgeVisibility => HasRuTrackerUpdate ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
         public bool HasRuTrackerTopic => !string.IsNullOrWhiteSpace(RuTrackerTopicId);
 
@@ -246,20 +329,21 @@ namespace StormSwitchBox.Models
             get
             {
                 if (!HasRuTrackerUpdate) return string.Empty;
+                int effectiveLocalDlc = Math.Max(LocalDlcCount, LocalDlcIds?.Count ?? 0);
                 var parts = new System.Collections.Generic.List<string>();
                 if (HasRuTrackerVersionUpdate && !string.IsNullOrWhiteSpace(RuTrackerVersion))
                 {
                     string localVer = !string.IsNullOrWhiteSpace(Version) ? Version : "0";
                     parts.Add($"Версия: {localVer} -> {RuTrackerVersion}");
                 }
-                if (HasRuTrackerNewDlc && RuTrackerDlcCount > LocalDlcCount)
+                if (HasRuTrackerNewDlc && RuTrackerDlcCount > effectiveLocalDlc)
                 {
-                    int delta = Math.Max(1, RuTrackerDlcCount - LocalDlcCount);
-                    parts.Add($"DLC: {LocalDlcCount} -> {RuTrackerDlcCount} (+{delta})");
+                    int delta = Math.Max(1, RuTrackerDlcCount - effectiveLocalDlc);
+                    parts.Add($"DLC: {effectiveLocalDlc} -> {RuTrackerDlcCount} (+{delta})");
                 }
-                if (parts.Count == 0)
-                    parts.Add($"RuTracker: {RuTrackerVersion}");
-                return "RuTracker: " + string.Join(" | ", parts);
+                if (parts.Count == 0 && !string.IsNullOrWhiteSpace(RuTrackerVersion))
+                    parts.Add(RuTrackerVersion);
+                return parts.Count > 0 ? "RuTracker: " + string.Join(" | ", parts) : "RuTracker";
             }
         }
 

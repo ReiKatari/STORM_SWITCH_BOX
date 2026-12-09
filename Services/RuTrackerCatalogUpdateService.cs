@@ -384,24 +384,43 @@ namespace StormSwitchBox.Services
             };
         }
 
-        public static bool ApplyRuTrackerComparisonToItem(CatalogItem item, string baseTid, CatalogRuTrackerUpdateResult? rt)
+        public readonly record struct UpdateComparisonOutcome(
+            bool HasVersionUpdate,
+            bool HasNewDlc,
+            bool HasAnyUpdate,
+            bool IsSkipped,
+            bool ShouldClearStaleSkip,
+            int EffectiveRtDlc);
+
+        public static bool IsUpdateSkipped(CatalogRuTrackerUpdateResult rt, int effectiveRtDlc, SkippedRuTrackerUpdateEntry? skipped)
         {
-            if (rt == null)
+            if (skipped == null) return false;
+
+            bool hasNewerVersion = false;
+            if (rt.RuTrackerPatchInt > 0 && skipped.PatchInt > 0)
             {
-                App.RunOnUI(() =>
-                {
-                    item.HasRuTrackerVersionUpdate = false;
-                    item.HasRuTrackerNewDlc = false;
-                    item.HasRuTrackerUpdate = false;
-                    item.RuTrackerTopicId = string.Empty;
-                    item.RuTrackerTopicTitle = string.Empty;
-                    item.RuTrackerVersion = string.Empty;
-                    item.RuTrackerVersionCode = string.Empty;
-                    item.RuTrackerDlcCount = 0;
-                });
-                return false;
+                hasNewerVersion = rt.RuTrackerPatchInt > skipped.PatchInt;
+            }
+            else if (rt.RuTrackerPatchInt > 0 && skipped.PatchInt == 0)
+            {
+                hasNewerVersion = true;
+            }
+            else if (TitleDbService.IsValidSemanticVersion(rt.RuTrackerVersion) &&
+                     TitleDbService.IsValidSemanticVersion(skipped.Version))
+            {
+                hasNewerVersion = TitleDbService.CompareSemanticVersions(rt.RuTrackerVersion, skipped.Version) > 0;
             }
 
+            bool hasMoreDlc = effectiveRtDlc > skipped.DlcCount;
+            return !hasNewerVersion && !hasMoreDlc;
+        }
+
+        public static UpdateComparisonOutcome EvaluateComparison(
+            CatalogItem item,
+            string baseTid,
+            CatalogRuTrackerUpdateResult rt,
+            SkippedRuTrackerUpdateEntry? skippedEntry)
+        {
             uint.TryParse(Regex.Replace(item.VersionCode ?? string.Empty, @"\D", ""), out uint localPatchVer);
 
             bool hasVersionUpdate = false;
@@ -420,17 +439,71 @@ namespace StormSwitchBox.Services
                 hasVersionUpdate = TitleDbService.CompareSemanticVersions(rt.RuTrackerVersion, item.Version) > 0;
             }
 
-            bool hasNewDlc = false;
-            if (item.LocalDlcIds != null && item.LocalDlcIds.Count > 0 && rt.RuTrackerDlcIds.Count > 0)
+            int effectiveLocalDlc = Math.Max(item.LocalDlcCount, item.LocalDlcIds?.Count ?? 0);
+            int effectiveRtDlc = Math.Max(rt.RuTrackerDlcCount, rt.RuTrackerDlcIds?.Count ?? 0);
+            bool allRtDlcsPresent = rt.RuTrackerDlcIds != null &&
+                                    rt.RuTrackerDlcIds.Count > 0 &&
+                                    item.LocalDlcIds != null &&
+                                    item.LocalDlcIds.Count > 0 &&
+                                    rt.RuTrackerDlcIds.All(id => item.LocalDlcIds.Contains(id));
+            bool hasNewDlc = !allRtDlcsPresent && effectiveRtDlc > effectiveLocalDlc;
+
+            bool isSkipped = false;
+            bool shouldClearStaleSkip = false;
+            if ((hasVersionUpdate || hasNewDlc) && skippedEntry != null)
             {
-                hasNewDlc = rt.RuTrackerDlcIds.Any(id => !item.LocalDlcIds.Contains(id));
-            }
-            if (!hasNewDlc && rt.RuTrackerDlcCount > item.LocalDlcCount)
-            {
-                hasNewDlc = true;
+                if (IsUpdateSkipped(rt, effectiveRtDlc, skippedEntry))
+                {
+                    isSkipped = true;
+                    hasVersionUpdate = false;
+                    hasNewDlc = false;
+                }
+                else
+                {
+                    shouldClearStaleSkip = true;
+                }
             }
 
             bool hasAnyUpdate = hasVersionUpdate || hasNewDlc;
+            return new UpdateComparisonOutcome(hasVersionUpdate, hasNewDlc, hasAnyUpdate, isSkipped, shouldClearStaleSkip, effectiveRtDlc);
+        }
+
+        public static bool ApplyRuTrackerComparisonToItem(CatalogItem item, string baseTid, CatalogRuTrackerUpdateResult? rt)
+        {
+            if (rt == null)
+            {
+                App.RunOnUI(() =>
+                {
+                    item.HasRuTrackerVersionUpdate = false;
+                    item.HasRuTrackerNewDlc = false;
+                    item.HasRuTrackerUpdate = false;
+                    item.IsRuTrackerUpdateSkipped = false;
+                    item.RuTrackerTopicId = string.Empty;
+                    item.RuTrackerTopicTitle = string.Empty;
+                    item.RuTrackerVersion = string.Empty;
+                    item.RuTrackerVersionCode = string.Empty;
+                    item.RuTrackerPatchInt = 0;
+                    item.RuTrackerDlcCount = 0;
+                });
+                return false;
+            }
+
+            SkippedRuTrackerUpdateEntry? skippedEntry = null;
+            var skippedDict = App.Settings?.Current?.SkippedRuTrackerUpdates;
+            if (skippedDict != null && !string.IsNullOrWhiteSpace(baseTid))
+            {
+                skippedDict.TryGetValue(baseTid, out skippedEntry);
+            }
+
+            var outcome = EvaluateComparison(item, baseTid, rt, skippedEntry);
+
+            if (outcome.ShouldClearStaleSkip && skippedDict != null && !string.IsNullOrWhiteSpace(baseTid))
+            {
+                if (skippedDict.Remove(baseTid))
+                {
+                    _ = App.Settings?.SaveAsync();
+                }
+            }
 
             App.RunOnUI(() =>
             {
@@ -438,13 +511,15 @@ namespace StormSwitchBox.Services
                 item.RuTrackerTopicTitle = rt.TopicTitle;
                 item.RuTrackerVersion = rt.RuTrackerVersion;
                 item.RuTrackerVersionCode = rt.RuTrackerVersionCode;
-                item.RuTrackerDlcCount = rt.RuTrackerDlcCount;
-                item.HasRuTrackerVersionUpdate = hasVersionUpdate;
-                item.HasRuTrackerNewDlc = hasNewDlc;
-                item.HasRuTrackerUpdate = hasAnyUpdate;
+                item.RuTrackerPatchInt = rt.RuTrackerPatchInt;
+                item.RuTrackerDlcCount = outcome.EffectiveRtDlc;
+                item.IsRuTrackerUpdateSkipped = outcome.IsSkipped;
+                item.HasRuTrackerVersionUpdate = outcome.HasVersionUpdate;
+                item.HasRuTrackerNewDlc = outcome.HasNewDlc;
+                item.HasRuTrackerUpdate = outcome.HasAnyUpdate;
             });
 
-            return hasAnyUpdate;
+            return outcome.HasAnyUpdate;
         }
 
         private static string ResolveSearchQueryName(string baseTid, CatalogItem sampleItem)

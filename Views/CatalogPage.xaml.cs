@@ -69,6 +69,7 @@ namespace StormSwitchBox.Views
                 bool hit = (item.TitleName != null && item.TitleName.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
                            (!string.IsNullOrEmpty(item.InternalTitleRussian) && item.InternalTitleRussian.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
                            (!string.IsNullOrEmpty(item.InternalTitleEnglish) && item.InternalTitleEnglish.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
+                           (!string.IsNullOrEmpty(item.ModBadgeText) && item.ModBadgeText.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
                            (item.TitleId != null && item.TitleId.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
                            (item.Publisher != null && item.Publisher.Contains(query, StringComparison.OrdinalIgnoreCase));
                 if (!hit) return false;
@@ -136,6 +137,7 @@ namespace StormSwitchBox.Views
                 App.Localization.LanguageChanged += _langHandler;
             }
             ApplyLocalization();
+            UpdateRuTrackerSummaryUi();
             if (_allCatalogItems.Count == 0 && App.Settings.Current.CatalogFolders.Any())
             {
                 ScanAllFolders_Click(this, new RoutedEventArgs());
@@ -417,6 +419,188 @@ namespace StormSwitchBox.Views
             }
         }
 
+        private void SkipRuTrackerUpdateForItem_Click(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is CatalogItem item)
+            {
+                SkipRuTrackerUpdateForItem(item);
+            }
+        }
+
+        private void DetailSkipRuTrackerUpdate_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedCatalogItem != null)
+            {
+                SkipRuTrackerUpdateForItem(_selectedCatalogItem);
+            }
+        }
+
+        private void DetailUnskipRuTrackerUpdate_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedCatalogItem == null) return;
+            string baseTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(_selectedCatalogItem.TitleId ?? string.Empty);
+            if (string.IsNullOrWhiteSpace(baseTid))
+                baseTid = (_selectedCatalogItem.TitleId ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(baseTid)) return;
+
+            var skippedDict = App.Settings.Current.SkippedRuTrackerUpdates;
+            if (skippedDict != null && skippedDict.Remove(baseTid))
+            {
+                _ = App.Settings.SaveAsync();
+            }
+
+            foreach (var match in _allCatalogItems.Where(i =>
+                string.Equals(RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(i.TitleId ?? string.Empty), baseTid, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(i.TitleId?.Trim(), baseTid, StringComparison.OrdinalIgnoreCase)))
+            {
+                match.IsRuTrackerUpdateSkipped = false;
+                if (!string.IsNullOrWhiteSpace(match.RuTrackerTopicId))
+                {
+                    var cachedRes = new CatalogRuTrackerUpdateResult
+                    {
+                        BaseTitleId = baseTid,
+                        TopicId = match.RuTrackerTopicId,
+                        TopicTitle = match.RuTrackerTopicTitle,
+                        RuTrackerVersion = match.RuTrackerVersion,
+                        RuTrackerVersionCode = match.RuTrackerVersionCode,
+                        RuTrackerPatchInt = match.RuTrackerPatchInt,
+                        RuTrackerDlcCount = match.RuTrackerDlcCount,
+                        IsVerifiedByTitleId = true
+                    };
+                    RuTrackerCatalogUpdateService.ApplyRuTrackerComparisonToItem(match, baseTid, cachedRes);
+                }
+            }
+
+            UpdateDetailUpdateBanners(_selectedCatalogItem);
+            UpdateRuTrackerSummaryUi();
+            if (_showUpdatesOnly) ApplyCurrentFilter();
+
+            if (string.IsNullOrWhiteSpace(_selectedCatalogItem.RuTrackerTopicId) && !_isCheckingRuTracker)
+            {
+                _ = CheckRuTrackerUpdatesInternalAsync(isAuto: false);
+            }
+        }
+
+        private void RestoreSkippedUpdates_Click(object sender, RoutedEventArgs e)
+        {
+            var skippedDict = App.Settings.Current.SkippedRuTrackerUpdates;
+            if (skippedDict != null && skippedDict.Count > 0)
+            {
+                skippedDict.Clear();
+                _ = App.Settings.SaveAsync();
+            }
+
+            bool anyRestoredImmediately = false;
+            foreach (var item in _allCatalogItems)
+            {
+                if (!item.IsRuTrackerUpdateSkipped) continue;
+                item.IsRuTrackerUpdateSkipped = false;
+                if (!string.IsNullOrWhiteSpace(item.RuTrackerTopicId))
+                {
+                    string baseTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(item.TitleId ?? string.Empty);
+                    var cachedRes = new CatalogRuTrackerUpdateResult
+                    {
+                        BaseTitleId = baseTid,
+                        TopicId = item.RuTrackerTopicId,
+                        TopicTitle = item.RuTrackerTopicTitle,
+                        RuTrackerVersion = item.RuTrackerVersion,
+                        RuTrackerVersionCode = item.RuTrackerVersionCode,
+                        RuTrackerPatchInt = item.RuTrackerPatchInt,
+                        RuTrackerDlcCount = item.RuTrackerDlcCount,
+                        IsVerifiedByTitleId = true
+                    };
+                    RuTrackerCatalogUpdateService.ApplyRuTrackerComparisonToItem(item, baseTid, cachedRes);
+                    anyRestoredImmediately = true;
+                }
+            }
+
+            if (_selectedCatalogItem != null && DetailsOverlay != null && DetailsOverlay.Visibility == Visibility.Visible)
+            {
+                UpdateDetailUpdateBanners(_selectedCatalogItem);
+            }
+
+            UpdateRuTrackerSummaryUi();
+            if (_showUpdatesOnly) ApplyCurrentFilter();
+
+            if (!anyRestoredImmediately && !_isCheckingRuTracker && _allCatalogItems.Any(i => !i.Is3ds && !i.IsOnlineOnly))
+            {
+                _ = CheckRuTrackerUpdatesInternalAsync(isAuto: false);
+            }
+        }
+
+        private void SkipRuTrackerUpdateForItem(CatalogItem item)
+        {
+            string baseTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(item.TitleId ?? string.Empty);
+            if (string.IsNullOrWhiteSpace(baseTid))
+                baseTid = (item.TitleId ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(baseTid)) return;
+
+            int.TryParse(System.Text.RegularExpressions.Regex.Replace(item.RuTrackerVersionCode ?? string.Empty, @"\D", ""), out int rtPatchInt);
+            if (item.RuTrackerPatchInt > rtPatchInt) rtPatchInt = item.RuTrackerPatchInt;
+
+            App.Settings.Current.SkippedRuTrackerUpdates ??= new System.Collections.Generic.Dictionary<string, SkippedRuTrackerUpdateEntry>(StringComparer.OrdinalIgnoreCase);
+            App.Settings.Current.SkippedRuTrackerUpdates[baseTid] = new SkippedRuTrackerUpdateEntry
+            {
+                Version = item.RuTrackerVersion ?? string.Empty,
+                PatchInt = rtPatchInt,
+                DlcCount = item.RuTrackerDlcCount,
+                TopicId = item.RuTrackerTopicId ?? string.Empty,
+                SkippedAtUtc = DateTime.UtcNow.ToString("O")
+            };
+            _ = App.Settings.SaveAsync();
+
+            foreach (var match in _allCatalogItems.Where(i =>
+                string.Equals(RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(i.TitleId ?? string.Empty), baseTid, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(i.TitleId?.Trim(), baseTid, StringComparison.OrdinalIgnoreCase)))
+            {
+                match.HasRuTrackerVersionUpdate = false;
+                match.HasRuTrackerNewDlc = false;
+                match.HasRuTrackerUpdate = false;
+                match.IsRuTrackerUpdateSkipped = true;
+            }
+
+            UpdateRuTrackerSummaryUi();
+            if (_selectedCatalogItem != null && DetailsOverlay != null && DetailsOverlay.Visibility == Visibility.Visible)
+            {
+                UpdateDetailUpdateBanners(_selectedCatalogItem);
+            }
+
+            int remaining = _allCatalogItems.Count(i => i.HasRuTrackerUpdate);
+            if (RuTrackerUpdatesSummaryText != null && !_isCheckingRuTracker)
+            {
+                RuTrackerUpdatesSummaryText.Text = remaining > 0
+                    ? $"Найдены обновления RuTracker для {remaining} игр (версий: {_allCatalogItems.Count(i => i.HasRuTrackerVersionUpdate)}, новых DLC: {_allCatalogItems.Count(i => i.HasRuTrackerNewDlc)})"
+                    : "Текущее обновление пропущено до появления нового.";
+            }
+
+            if (_showUpdatesOnly)
+            {
+                ApplyCurrentFilter();
+            }
+        }
+
+        private void UpdateDetailUpdateBanners(CatalogItem item)
+        {
+            if (DetailRuTrackerUpdateBanner != null && DetailRuTrackerUpdateText != null)
+            {
+                if (item.HasRuTrackerUpdate)
+                {
+                    DetailRuTrackerUpdateBanner.Visibility = Visibility.Visible;
+                    DetailRuTrackerUpdateText.Text = item.RuTrackerUpdateSummary;
+                }
+                else
+                {
+                    DetailRuTrackerUpdateBanner.Visibility = Visibility.Collapsed;
+                }
+            }
+            if (DetailRuTrackerSkippedBanner != null)
+            {
+                DetailRuTrackerSkippedBanner.Visibility = (!item.HasRuTrackerUpdate && item.IsRuTrackerUpdateSkipped)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+        }
+
         private async System.Threading.Tasks.Task CheckRuTrackerUpdatesInternalAsync(bool isAuto)
         {
             var localGames = _allCatalogItems.Where(i => !i.Is3ds && !i.IsOnlineOnly).ToList();
@@ -514,6 +698,12 @@ namespace StormSwitchBox.Views
             }
             if (ResetUpdatesFilterButton != null)
                 ResetUpdatesFilterButton.Visibility = _showUpdatesOnly ? Visibility.Visible : Visibility.Collapsed;
+
+            int skippedCount = App.Settings.Current.SkippedRuTrackerUpdates?.Count ?? 0;
+            if (RestoreSkippedUpdatesTextBlock != null)
+                RestoreSkippedUpdatesTextBlock.Text = $"{App.Localization["Пропущенные"]} ({skippedCount})";
+            if (RestoreSkippedUpdatesButton != null)
+                RestoreSkippedUpdatesButton.Visibility = skippedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private CancellationTokenSource? _searchCts;
@@ -660,6 +850,7 @@ namespace StormSwitchBox.Views
                         (i.TitleName != null && i.TitleName.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
                         (!string.IsNullOrEmpty(i.InternalTitleRussian) && i.InternalTitleRussian.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
                         (!string.IsNullOrEmpty(i.InternalTitleEnglish) && i.InternalTitleEnglish.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrEmpty(i.ModBadgeText) && i.ModBadgeText.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
                         (i.TitleId != null && i.TitleId.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
                         (i.Publisher != null && i.Publisher.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
 
@@ -795,18 +986,21 @@ namespace StormSwitchBox.Views
                         : $"{item.LocalDlcCount} (в файле)")
                     : item.DlcCount.ToString();
 
-                if (DetailRuTrackerUpdateBanner != null && DetailRuTrackerUpdateText != null)
+                if (DetailModPanel != null && DetailModText != null)
                 {
-                    if (item.HasRuTrackerUpdate)
+                    if (item.HasMod)
                     {
-                        DetailRuTrackerUpdateBanner.Visibility = Visibility.Visible;
-                        DetailRuTrackerUpdateText.Text = item.RuTrackerUpdateSummary;
+                        DetailModText.Text = item.ModBadgeText;
+                        DetailModPanel.Visibility = Visibility.Visible;
                     }
                     else
                     {
-                        DetailRuTrackerUpdateBanner.Visibility = Visibility.Collapsed;
+                        DetailModText.Text = string.Empty;
+                        DetailModPanel.Visibility = Visibility.Collapsed;
                     }
                 }
+
+                UpdateDetailUpdateBanners(item);
 
                 DetailTitleId.Text = item.TitleId ?? "0000000000000000";
                 DetailSize.Text = item.FileSize ?? "0 MB";

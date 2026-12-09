@@ -1,3 +1,47 @@
+## **8.2.18** (09.12.2026)
+
+> 💡 **Релиз 8.2.18** - *Плашки модов и локализаций на карточках библиотеки игр, исправление ложных DLC-обновлений RuTracker и кнопка пропуска текущего обновления до выхода нового*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.18)
+
+- 🌟 **[Отображение модов и локализаций в разделе «Информация» (`CatalogItem.cs`, `CatalogScannerService.cs`, `CatalogPage.xaml`)]**:
+  - На обложках карточек игр и в окне подробностей добавлена отличительная янтарная плашка модификации/локализации (`MOD - M. RUS`, `MOD (1M)`, `MOD (2M)` и др.), извлекаемая парсером `CatalogItem.ExtractModInfoFromFileName` из имени файла и тегов содержимого (`+1M`, `+2M`, `[MOD - ...]`).
+  - Разные версии одной игры (например, оригинал и сборка `[MOD - M. RUS]`, как у `49 Keys`) теперь сразу различимы визуально, в всплывающей подсказке, в поиске по каталогу и на экране деталей.
+- 🌟 **[Исправление ложного определения обновлений DLC RuTracker (`RuTrackerCatalogUpdateService.cs`, `CatalogItem.cs`)]**:
+  - Исправлен сбой сравнения для раздач, где число DLC в файле (`LocalDlcCount`) совпадает с RuTracker, но один из билетов/ID отличается или отсутствует внутри локального контейнера (например, `CAPTAIN TSUBASA 2: WORLD FIGHTERS` `1.0.6` с `DLC: 5` больше не помечается как обновление при `1.0.6` / `5 DLC` на RuTracker).
+  - Убрано дублирование префикса в подписи `RuTrackerUpdateSummary` (вместо `RuTracker: RuTracker 1.0.6` выводится корректная строка).
+- 🌟 **[Пропуск текущего обновления до появления нового (`AppSettings.cs`, `RuTrackerCatalogUpdateService.cs`, `CatalogPage.xaml.cs`, `LocalizationService.UiTree.cs`)]**:
+  - Добавлена кнопка пропуска текущего обновления как на самой карточке игры рядом с бейджем RuTracker, так и в окне деталей (плюс баннер отмены пропуска и кнопка восстановления `Пропущенные (N)` в верхней панели).
+  - Пропущенное состояние (`SkippedRuTrackerUpdates` по базовому `TitleID`) сохраняется между запусками и автоматически сбрасывается, как только на RuTracker выходит более новая версия игры или появляются дополнительные DLC сверх пропущенного количества.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Models/CatalogItem.cs & Services/CatalogScannerService.cs]**: Добавлены `ModTag`, `ModCount`, `HasMod`, `ModBadgeText`, `ModBadgeVisibility`, статический метод `ExtractModInfoFromFileName` и заполнение полей мода при пакетном и одиночном сканировании; исправлен `RuTrackerUpdateSummary`.
+- 🔹 **[Models/AppSettings.cs]**: Добавлен класс `SkippedRuTrackerUpdateEntry` и словарь `SkippedRuTrackerUpdates` в `ssb_native.settings.json`.
+- 🔹 **[Services/RuTrackerCatalogUpdateService.cs]**: Добавлены `IsUpdateSkipped` и `EvaluateComparison`; сравнение DLC учитывает `Math.Max(LocalDlcCount, LocalDlcIds.Count)` и `Math.Max(RuTrackerDlcCount, RuTrackerDlcIds.Count)`; устаревшие пропуски автоматически очищаются при выходе новой версии или большего числа DLC.
+- 🔹 **[Views/CatalogPage.xaml & Views/CatalogPage.xaml.cs]**: Добавлена янтарная плашка модов в левом верхнем углу карточки, строка `Модификация / Локализация:` в деталях, кнопка пропуска на карточке и в деталях, баннер «Отменить пропуск» и кнопка сброса `Пропущенные (N)` в панели монитора; поиск расширен на `ModBadgeText`.
+- 🔹 **[Services/LocalizationService.UiTree.cs]**: Добавлены переводы для 7 новых строк интерфейса на всех 11 поддерживаемых языках.
+- 🔹 **[Релиз 8.2.18]**: Обновлены версии Windows (`8.2.18`) и Android (`versionCode = 8218`, `versionName = "8.2.18"`).
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Added amber mod and localization badges (`MOD - M. RUS`, `MOD (1M)`, etc.) to game cards, tooltips, search, and detail overlays in Info (`CatalogItem.ExtractModInfoFromFileName`, `CatalogScannerService`, `CatalogPage`), making duplicate entries such as original vs. localized `[MOD - M. RUS]` builds immediately distinguishable.
+- 🔸 Fixed false-positive RuTracker DLC update detection when local DLC count matches the torrent count despite missing/differing ticket IDs inside the container (e.g. `CAPTAIN TSUBASA 2: WORLD FIGHTERS` `1.0.6` with `DLC: 5`) and fixed the duplicated `RuTracker: RuTracker ...` fallback label.
+- 🔸 Added one-click Skip Current Update (`SkipRuTrackerUpdateForItem_Click`, Details banner, and top `Skipped (N)` reset button) backed by persistent `SkippedRuTrackerUpdates` settings that automatically stay suppressed until a newer game patch or extra DLCs appear on RuTracker.
+- 🔸 Added 11-language UI translations and bumped Windows/Android versions to `8.2.18` / `versionCode = 8218`.
+
+</details>
+
+---
+
 ## **8.2.17** (03.12.2026)
 
 > 💡 **Релиз 8.2.17** - *Полная поддержка фонового режима Android через Foreground-сервис, управление уведомлением, защита от оптимизации батареи и бесшовное восстановление UI*

@@ -64,11 +64,15 @@ namespace StormSwitchBox.Services
 
                 processedPaths.Add(file);
 
+                string fileNameOnlyScan = System.IO.Path.GetFileName(file);
+                var (modTagScan, modCountScan) = CatalogItem.ExtractModInfoFromFileName(fileNameOnlyScan);
                 var item = new CatalogItem
                 {
                     FilePath = file,
-                    FileName = System.IO.Path.GetFileName(file),
-                    FileSize = Models.ProcessingTask.FormatSize(new FileInfo(file).Length)
+                    FileName = fileNameOnlyScan,
+                    FileSize = Models.ProcessingTask.FormatSize(new FileInfo(file).Length),
+                    ModTag = modTagScan,
+                    ModCount = modCountScan
                 };
                 addedInScan.Add(item);
 
@@ -188,11 +192,15 @@ namespace StormSwitchBox.Services
             string[] extensions = { ".nsp", ".nsz", ".xci", ".xcz", ".3ds", ".cci", ".cia", ".cxi", ".cfa", ".app", ".3dsx", ".elf", ".axf", ".artic", ".zcci", ".zcxi", ".zcia", ".z3dsx", ".z3ds", ".bcci", ".bcxi", ".bcia" };
             if (!extensions.Contains(System.IO.Path.GetExtension(filePath).ToLowerInvariant())) return;
 
+            string singleFileName = System.IO.Path.GetFileName(filePath);
+            var (modTagSingle, modCountSingle) = CatalogItem.ExtractModInfoFromFileName(singleFileName);
             var item = new CatalogItem
             {
                 FilePath = filePath,
-                FileName = System.IO.Path.GetFileName(filePath),
-                FileSize = Models.ProcessingTask.FormatSize(new FileInfo(filePath).Length)
+                FileName = singleFileName,
+                FileSize = Models.ProcessingTask.FormatSize(new FileInfo(filePath).Length),
+                ModTag = modTagSingle,
+                ModCount = modCountSingle
             };
 
             App.RunOnUI(() =>

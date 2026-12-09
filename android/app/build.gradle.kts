@@ -24,8 +24,8 @@ android {
     defaultConfig {
         applicationId = "com.storm.switchbox"
         targetSdk = 36
-        versionCode = 8217
-        versionName = "8.2.17"
+        versionCode = 8218
+        versionName = "8.2.18"
     }
 
     signingConfigs {
