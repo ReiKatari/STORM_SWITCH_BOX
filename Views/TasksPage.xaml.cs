@@ -828,6 +828,28 @@ namespace StormSwitchBox.Views
                     }
                 }
 
+                if (string.IsNullOrEmpty(builtOutputFile) &&
+                    task.InputFiles != null &&
+                    task.InputFiles.Count == 1 &&
+                    !string.IsNullOrEmpty(sourceFile) &&
+                    File.Exists(sourceFile) &&
+                    !string.IsNullOrWhiteSpace(task.OutputFolder))
+                {
+                    string srcDir = (Path.GetDirectoryName(sourceFile) ?? string.Empty).TrimEnd('\\', '/');
+                    string outDir = task.OutputFolder.TrimEnd('\\', '/');
+                    if (string.Equals(srcDir, outDir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string srcExt = Path.GetExtension(sourceFile);
+                        string primaryExt = task.GetPrimaryExtension();
+                        bool statusReady = !string.IsNullOrEmpty(task.Status) &&
+                                           task.Status.StartsWith("Готово", StringComparison.OrdinalIgnoreCase);
+                        if (statusReady || string.Equals(srcExt, primaryExt, StringComparison.OrdinalIgnoreCase))
+                        {
+                            builtOutputFile = sourceFile;
+                        }
+                    }
+                }
+
                 if (string.IsNullOrEmpty(sourceFile) && !string.IsNullOrEmpty(builtOutputFile))
                 {
                     sourceFile = builtOutputFile;
@@ -1031,6 +1053,10 @@ namespace StormSwitchBox.Views
                                     if (patched)
                                         task.LogDetails += $"✅ [ControlEditor] Иконка и названия NACP успешно обновлены в {Path.GetFileName(targetContainer)}!\n";
                                 });
+                                if (patched)
+                                {
+                                    App.NotifyCatalogFileUpdated(targetContainer);
+                                }
                             }
                             catch (Exception ex)
                             {

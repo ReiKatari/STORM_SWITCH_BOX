@@ -448,7 +448,11 @@
                         <ToggleMenuFlyoutItem x:Name="DeleteSourceContextMenuItem"
                                               Text="Удалять исходные файлы после успешной проверки контейнера"
                                               Click="ToggleTaskDeleteSource_Click"
-                                              MinWidth="300"/>
+                                              MinWidth="300">
+                            <ToggleMenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xEA99;" Foreground="#FB7185"/>
+                            </ToggleMenuFlyoutItem.Icon>
+                        </ToggleMenuFlyoutItem>
                         <MenuFlyoutItem x:Name="PauseContextMenuItem" Text="Приостановить выполнение задачи" Click="PauseTask_Click" MinWidth="300">
                             <MenuFlyoutItem.Icon>
                                 <FontIcon Glyph="&#xE769;" Foreground="#F59E0B"/>

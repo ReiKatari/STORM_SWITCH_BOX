@@ -16,7 +16,7 @@ namespace StormSwitchBox
                 if (v != null) return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
             }
             catch { }
-            return "8.2.20";
+            return "8.2.21";
         }
         public static Window? MainWindow { get; private set; }
         public static IntPtr MainWindowHandle { get; set; }
@@ -46,6 +46,13 @@ namespace StormSwitchBox
         public static StormSwitchBox.ViewModels.TasksViewModel TasksVM => _tasksVM ??= new StormSwitchBox.ViewModels.TasksViewModel();
 
         public static event Action<StormSwitchBox.Models.ProcessingTask>? TaskCompleted;
+        public static event Action<string>? CatalogFileUpdated;
+
+        public static void NotifyCatalogFileUpdated(string filePath)
+        {
+            if (!string.IsNullOrWhiteSpace(filePath))
+                CatalogFileUpdated?.Invoke(filePath);
+        }
 
         public static void RunOnUI(Action action)
         {

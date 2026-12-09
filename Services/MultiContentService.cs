@@ -737,7 +737,7 @@ namespace StormSwitchBox.Services
                 {
                     string singleFile = finalInputFilesList[0];
                     if (singleFile.EndsWith(".nsz", StringComparison.OrdinalIgnoreCase) &&
-                        isCompressedFormat && !keepUncompressed && task.CustomMetadata == null)
+                        isCompressedFormat && !keepUncompressed)
                     {
                         bool isDecompressedTempNsz = !string.IsNullOrEmpty(tempDecompDir) && singleFile.StartsWith(tempDecompDir, StringComparison.OrdinalIgnoreCase);
                         bool sameDestNsz = string.Equals(System.IO.Path.GetFullPath(singleFile), System.IO.Path.GetFullPath(finalCompressedPath), StringComparison.OrdinalIgnoreCase);
@@ -753,11 +753,24 @@ namespace StormSwitchBox.Services
                                 System.IO.File.Copy(singleFile, finalCompressedPath, overwrite: true);
                             }
                         }
-                        compressionSuccess = File.Exists(finalCompressedPath) && new FileInfo(finalCompressedPath).Length > 0;
-                        App.RunOnUI(() =>
+
+                        if (task.CustomMetadata != null && System.IO.File.Exists(finalCompressedPath))
                         {
-                            task.LogDetails += "\n⚡ [FastPassthrough] Файл уже в формате Block NSZ - перенос без повторной распаковки и сжатия.";
-                        });
+                            await App.ControlEditor.ApplyCustomMetadataAsync(task.CustomMetadata, finalCompressedPath, task, cancellationToken);
+                            App.RunOnUI(() =>
+                            {
+                                task.LogDetails += "\n⚡ [FastPassthrough] Применены кастомные метаданные напрямую в Block NSZ без пересжатия.";
+                            });
+                        }
+                        else
+                        {
+                            App.RunOnUI(() =>
+                            {
+                                task.LogDetails += "\n⚡ [FastPassthrough] Файл уже в формате Block NSZ - перенос без повторной распаковки и сжатия.";
+                            });
+                        }
+
+                        compressionSuccess = File.Exists(finalCompressedPath) && new FileInfo(finalCompressedPath).Length > 0;
                     }
                     else
                     {

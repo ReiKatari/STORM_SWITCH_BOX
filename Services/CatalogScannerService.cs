@@ -877,14 +877,12 @@ namespace StormSwitchBox.Services
             if (fnDlcMatch.Success && int.TryParse(fnDlcMatch.Groups[1].Value, out int fnDlc) && fnDlc > localDlcCount)
                 localDlcCount = fnDlc;
 
-            bool baseHasCustomRu = !string.IsNullOrEmpty(baseRuTitle) && !string.Equals(baseRuTitle, baseEnTitle, StringComparison.OrdinalIgnoreCase);
-            bool updHasCustomRu = !string.IsNullOrEmpty(updRuTitle) && !string.Equals(updRuTitle, updEnTitle, StringComparison.OrdinalIgnoreCase);
+            bool baseHasCustomRu = !string.IsNullOrEmpty(baseRuTitle) && !string.Equals(baseRuTitle, baseEnTitle, StringComparison.Ordinal);
+            bool updHasCustomRu = !string.IsNullOrEmpty(updRuTitle) && !string.Equals(updRuTitle, updEnTitle, StringComparison.Ordinal);
 
-            string finalRuTitle = (!string.IsNullOrEmpty(updRuTitle) && NacpTitleHelper.ContainsCyrillic(updRuTitle)) ? updRuTitle
-                                : (!string.IsNullOrEmpty(baseRuTitle) && NacpTitleHelper.ContainsCyrillic(baseRuTitle)) ? baseRuTitle
-                                : (updHasCustomRu ? updRuTitle
+            string finalRuTitle = updHasCustomRu ? updRuTitle
                                 : (baseHasCustomRu ? baseRuTitle
-                                : (!string.IsNullOrEmpty(updRuTitle) ? updRuTitle : baseRuTitle)));
+                                : (!string.IsNullOrEmpty(updRuTitle) ? updRuTitle : baseRuTitle));
             string finalEnTitle = !string.IsNullOrEmpty(updEnTitle) ? updEnTitle : baseEnTitle;
             string finalAnyTitle = !string.IsNullOrEmpty(updAnyTitle) ? updAnyTitle : baseAnyTitle;
             bool hasEmbeddedTitle = !string.IsNullOrEmpty(finalRuTitle) || !string.IsNullOrEmpty(finalEnTitle) || !string.IsNullOrEmpty(finalAnyTitle);

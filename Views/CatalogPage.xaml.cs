@@ -36,6 +36,7 @@ namespace StormSwitchBox.Views
             FoldersListView.ItemsSource = _folderEntries;
             RefreshFoldersList();
             _langHandler = () => App.RunOnUI(ApplyLocalization);
+            App.CatalogFileUpdated += App_CatalogFileUpdated;
             this.Loaded += CatalogPage_Loaded;
             this.Unloaded += CatalogPage_Unloaded;
 
@@ -98,6 +99,50 @@ namespace StormSwitchBox.Views
             {
                 App.Localization.LanguageChanged -= _langHandler;
             }
+        }
+
+        private async void App_CatalogFileUpdated(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !System.IO.File.Exists(filePath)) return;
+
+            bool isCovered = App.Settings.Current.CatalogFolders.Any(f =>
+            {
+                string normF = f.TrimEnd('\\', '/');
+                bool rec = App.Settings.Current.IsCatalogFolderRecursive(f);
+                if (rec)
+                    return filePath.StartsWith(normF + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                string? fileDir = System.IO.Path.GetDirectoryName(filePath)?.TrimEnd('\\', '/');
+                return string.Equals(fileDir, normF, StringComparison.OrdinalIgnoreCase);
+            });
+
+            if (!isCovered) return;
+
+            await App.RunOnUIAsync(() =>
+            {
+                for (int i = _displayedCatalogItems.Count - 1; i >= 0; i--)
+                {
+                    if (string.Equals(_displayedCatalogItems[i].FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                        _displayedCatalogItems.RemoveAt(i);
+                }
+                for (int i = _allCatalogItems.Count - 1; i >= 0; i--)
+                {
+                    if (string.Equals(_allCatalogItems[i].FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                        _allCatalogItems.RemoveAt(i);
+                }
+                return System.Threading.Tasks.Task.CompletedTask;
+            });
+
+            if (_scanCts == null || _scanCts.IsCancellationRequested)
+            {
+                _scanCts = new CancellationTokenSource();
+            }
+
+            await _scannerService.ScanSingleFileAsync(filePath, _allCatalogItems, _scanCts.Token, OnCatalogItemAdded);
+
+            App.MainDispatcher?.TryEnqueue(() =>
+            {
+                ApplyCurrentFilter();
+            });
         }
 
         private async void App_TaskCompleted(Models.ProcessingTask task)

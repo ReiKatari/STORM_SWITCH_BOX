@@ -1,3 +1,43 @@
+## **8.2.21** (09.12.2026)
+
+> 💡 **Релиз 8.2.21** - *Синхронное обновление русских названий NACP во всех Control NCA (Base + Update), живое обновление раздела «Информация» и иконка очистки в контекстном меню задач*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.21)
+
+- 🌟 **[Точное отображение поля «Название игры (Русское)» в «Информации» (`ControlEditorService.cs`, `CatalogScannerService.cs`, `MultiContentService.cs`)]**:
+  - При редактировании метаданных в `ControlEditorService.ApplyCustomMetadataAsync` теперь за один проход пересобираются ВСЕ пары `Control NCA` + `Meta CNMT` целевой игры - как Base (`...000`), так и Update (`...800`). Ранее нетронутый Control NCA обновления содержал старое русское название и перекрывал новое значение в сканере «Информации».
+  - В `ExtractMetadataAsync` и `CatalogScannerService` исправлено регистрозависимое сравнение (`StringComparison.Ordinal`) при определении измененного русского названия `Title[11]` (учтены правки регистра вида `CAPTAIN TSUBASA...` -> `Captain Tsubasa...` и любые кастомные русские строки), а одиночные `.nsz`-задачи с кастомными метаданными теперь патчатся напрямую через `FastPassthrough` без лишнего пересжатия `.ncz`.
+- 🌟 **[Мгновенное сохранение на диск и автообновление каталога (`TasksPage.xaml.cs`, `CatalogPage.xaml.cs`, `App.xaml.cs`)]**:
+  - Если готовый контейнер уже находится в выходной папке (или совпадает с единственным входным файлом задачи), нажатие «Сохранить» в Студии метаданных сразу вшивает обновленный NACP в файл на диске и автоматически обновляет карточку игры во вкладке «Информация» через событие `CatalogFileUpdated`.
+- 🌟 **[Иконка пункта очистки исходных файлов в контекстном меню (`TasksPage.xaml`, `RuTrackerModDownloaderDialog.xaml`)]**:
+  - Добавлена векторная иконка `FontIcon` к пункту «Удалять исходные файлы после успешной проверки контейнера» в контекстных меню таблицы задач и очереди RuTracker, а также к связанным пунктам управления сидированием.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Services/ControlEditorService.cs]**: Выделена общая регистрация `.tik` (`RegisterContainerTickets`); `ExtractMetadataAsync` объединяет `Base` и `Update` Control NCAs; `ApplyCustomMetadataAsync` пересобирает все Control NCA (`...000` и `...800`) и соответствующие им CNMT/Meta NCA за один проход контейнера без декомпрессии `.ncz`.
+- 🔹 **[Services/CatalogScannerService.cs]**: Приоритет заданного пользователем русского названия в `Title[11]` с регистрочувствительной проверкой (`StringComparison.Ordinal`) вместо регистронезависимой.
+- 🔹 **[Services/MultiContentService.cs]**: Прямое применение `CustomMetadata` внутри `FastPassthrough` для одиночных Block NSZ без повторного сжатия через `nsz`.
+- 🔹 **[Views/TasksPage.xaml.cs & Views/CatalogPage.xaml.cs & App.xaml.cs]**: Определение готового файла при совпадении единственного источника с выходной папкой, уведомление `App.NotifyCatalogFileUpdated` и мгновенное пересканирование обновленной карточки в `CatalogPage`.
+- 🔹 **[Views/TasksPage.xaml & Views/Dialogs/RuTrackerModDownloaderDialog.xaml]**: Добавлена иконка `FontIcon` для пункта «Удалять исходные файлы после успешной проверки контейнера».
+- 🔹 **[Релиз 8.2.21]**: Обновлены версии Windows (`8.2.21`) и Android (`versionCode = 8221`, `versionName = "8.2.21"`).
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Patched BOTH Base (`...000`) and Update (`...800`) Control NCAs alongside their Meta CNMTs in `ControlEditorService.ApplyCustomMetadataAsync`, fixed case-sensitive detection of customized `Title[11]` in `CatalogScannerService.cs` (`StringComparison.Ordinal`), and enabled direct in-place NACP patching for single-file `.nsz` tasks without recompressing `.ncz` (`MultiContentService.cs`).
+- 🔸 Added immediate on-disk patching fallback when a single source container lives in the task's output folder (`TasksPage.xaml.cs`), live `App.CatalogFileUpdated` refresh in Info (`CatalogPage.xaml.cs`), and added missing `FontIcon` glyphs to the delete-source-after-verify context menu items (`TasksPage.xaml`, `RuTrackerModDownloaderDialog.xaml`) (`8.2.21`, `versionCode = 8221`).
+
+</details>
+
+---
+
 ## **8.2.20** (09.12.2026)
 
 > 💡 **Релиз 8.2.20** - *Корректное определение и обложка Dave the Diver (фильтрация companion Control NCA), поддержка сжатых таблиц NACP v2 и гарантированный вывод заданных русских имен во вкладке «Информация»*

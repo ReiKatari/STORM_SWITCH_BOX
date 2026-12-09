@@ -1304,12 +1304,24 @@
                                                                               IsChecked="{Binding DeleteSourceAfterVerify, Mode=OneWay}"
                                                                               IsEnabled="{Binding CanToggleDeleteSourceAfterVerify, Mode=OneWay}"
                                                                               Click="ToggleDeleteSourceQueueItem_Click"
-                                                                              Tag="{Binding}"/>
+                                                                              Tag="{Binding}">
+                                                            <ToggleMenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xEA99;" Foreground="#FB7185"/>
+                                                            </ToggleMenuFlyoutItem.Icon>
+                                                        </ToggleMenuFlyoutItem>
                                                         <MenuFlyoutSeparator/>
                                                         <MenuFlyoutItem Text="Оставить исходники для раздачи у всех активных закачек"
-                                                                      Click="KeepAllActiveQueueForSeeding_Click"/>
+                                                                      Click="KeepAllActiveQueueForSeeding_Click">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xE895;" Foreground="#38BDF8"/>
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
                                                         <MenuFlyoutItem Text="Удалять исходники после проверки у всех активных закачек"
-                                                                      Click="DeleteAllActiveQueueAfterVerify_Click"/>
+                                                                      Click="DeleteAllActiveQueueAfterVerify_Click">
+                                                            <MenuFlyoutItem.Icon>
+                                                                <FontIcon Glyph="&#xEA99;" Foreground="#FB7185"/>
+                                                            </MenuFlyoutItem.Icon>
+                                                        </MenuFlyoutItem>
                                                     </MenuFlyout>
                                                 </Border.ContextFlyout>
                                                 <Grid ColumnSpacing="0">

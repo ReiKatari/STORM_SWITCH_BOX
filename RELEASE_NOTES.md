@@ -1,23 +1,24 @@
-> 💡 **Релиз 8.2.20** - *Корректное определение и обложка Dave the Diver (фильтрация companion Control NCA), поддержка сжатых таблиц NACP v2 и гарантированный вывод заданных русских имен во вкладке «Информация»*
+> 💡 **Релиз 8.2.21** - *Синхронное обновление русских названий NACP во всех Control NCA (Base + Update), живое обновление раздела «Информация» и иконка очистки в контекстном меню задач*
 
 ---
 
 ## Русский
 
-### 🚀 Ключевые исправления и улучшения (STORM SWITCH BOX 8.2.20)
-- 🌟 **[Точное определение основной игры и обложки при нескольких Control NCA (`CatalogScannerService.cs`, `SwitchFormatService.cs`, `ControlEditorService.cs`)]**: Устранена ошибка, из-за которой образы с companion-приложением в одном контейнере (например, `Dave the Diver` с `control.nca` от `The Art of DAVE THE DIVER` / `01005EC01E6A4000`) жадно подхватывали первый Control NCA вместо основного TitleID игры (`010097F018538000`). Выбор `Control NCA`, названия, издателя и обложки теперь опирается на приоритетный Base TitleID (`имя файла` -> `Application CNMT` -> `Patch CNMT` -> `Program NCA`), а ключи тикетов контейнера сразу регистрируются в `ExternalKeySet`.
-- 🌟 **[Декомпрессия NACP v2 и отображение русских имен в «Информации» (`NacpTitleHelper.cs`, `CatalogScannerService.cs`, `ControlEditorService.cs`, `SwitchFormatService.cs`)]**: Добавлен общий модуль `NacpTitleHelper` с поддержкой raw-deflate таблиц названий HOS 19+/20+ (включая `Dave the Diver` и `Little Nightmares III`), резервным чтением `Acd_1/control.nacp` и безопасной декомпрессией `EnsureUncompressedNacp` перед правкой в Студии NACP. Заданные (официальные и кастомные) русские названия в слоте `[11]` теперь гарантированно считываются и отображаются в разделе «Информация».
-- 🌟 **[Исправление образа `Dave the Diver` на диске без пересжатия NCZ]**: Исключены посторонние записи артбука `01005ec01e6a4...`, пересобран канонический базовый Control NCA (`010097F018538000`, `DAVE THE DIVER`, `Mintrocket`, официальная обложка) с обновлением `Application CNMT` и полной проверкой `nsz --verify`.
+### 🚀 Ключевые исправления и улучшения (STORM SWITCH BOX 8.2.21)
+- 🌟 **[Точное отображение поля «Название игры (Русское)» в «Информации» (`ControlEditorService.cs`, `CatalogScannerService.cs`, `MultiContentService.cs`)]**: При редактировании метаданных в `ControlEditorService.ApplyCustomMetadataAsync` теперь обновляются ВСЕ пары `Control NCA` + `Meta CNMT` целевой игры - как Base (`...000`), так и Update (`...800`), чтобы нетронутое обновление не перекрывало заданное название. В `CatalogScannerService.cs` включена регистрочувствительная проверка `Title[11]` (`StringComparison.Ordinal`), а одиночные `.nsz` с измененными метаданными патчатся напрямую через `FastPassthrough` без пересжатия `.ncz`.
+- 🌟 **[Мгновенное сохранение на диск и автообновление раздела «Информация» (`TasksPage.xaml.cs`, `CatalogPage.xaml.cs`, `App.xaml.cs`)]**: При сохранении изменений в Студии метаданных NACP сразу вшивается в готовый контейнер (включая одиночный файл в выходной папке) и немедленно обновляет карточку игры во вкладке «Информация» через событие `CatalogFileUpdated`.
+- 🌟 **[Иконка пункта очистки исходников в контекстном меню (`TasksPage.xaml`, `RuTrackerModDownloaderDialog.xaml`)]**: Добавлена иконка `FontIcon` к пункту «Удалять исходные файлы после успешной проверки контейнера» в контекстном меню задач и очереди RuTracker.
 
 <details>
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[Services/NacpTitleHelper.cs]**: Новый общий класс `NacpTitleHelper` (`Parse`, `TryDecompressCompressedTitleTable`, `EnsureUncompressedNacp`, `ContainsCyrillic`, `HasGarbageCharacters`) с поддержкой до 32 слотов названий и издателей из raw-deflate таблицы NACP v2.
-- 🔹 **[Services/CatalogScannerService.cs]**: Регистрация сырых ключей `.tik` в `ExternalKeySet`; отбор `ControlNcaCandidate` по приоритетному Base TitleID контейнера; поддержка `Acd_1/control.nacp` и `Acd_1/icon_*.dat`; приоритетное сохранение заданных русских и кириллических названий для раздела «Информация».
-- 🔹 **[Services/ControlEditorService.cs]**: Регистрация тикетов контейнера при открытии в Студии NACP, фильтрация Control NCA по Base TitleID, распаковка NACP v2 через `NacpTitleHelper` и синхронное обновление `Acd_1/control.nacp`.
-- 🔹 **[Services/SwitchFormatService.cs]**: Обновлены `ParseNsp` и `ParseNacpStrings` для фильтрации companion Control NCA и поддержки сжатых таблиц NACP v2.
-- 🔹 **[Релиз 8.2.20]**: Обновлены версии Windows (`8.2.20`) и Android (`versionCode = 8220`, `versionName = "8.2.20"`).
+- 🔹 **[Services/ControlEditorService.cs]**: Общая регистрация `.tik` (`RegisterContainerTickets`); чтение пары Base/Update в `ExtractMetadataAsync`; патч всех Control NCA (`...000` и `...800`) + Meta CNMT за один проход в `ApplyCustomMetadataAsync`.
+- 🔹 **[Services/CatalogScannerService.cs]**: Регистрочувствительная проверка кастомного `Title[11]` (`StringComparison.Ordinal`) для точного отображения заданного русского названия в «Информации».
+- 🔹 **[Services/MultiContentService.cs]**: Поддержка `CustomMetadata` в `FastPassthrough` для одиночных `.nsz` без декомпрессии и повторного сжатия `.ncz`.
+- 🔹 **[Views/TasksPage.xaml.cs & Views/CatalogPage.xaml.cs & App.xaml.cs]**: Немедленный патч единственного контейнера в выходной папке и живое обновление карточки в разделе «Информация» через `App.CatalogFileUpdated`.
+- 🔹 **[Views/TasksPage.xaml & Views/Dialogs/RuTrackerModDownloaderDialog.xaml]**: Добавлена векторная иконка `FontIcon` для пункта «Удалять исходные файлы после успешной проверки контейнера».
+- 🔹 **[Релиз 8.2.21]**: Обновлены версии Windows (`8.2.21`) и Android (`versionCode = 8221`, `versionName = "8.2.21"`).
 
 </details>
 
@@ -27,10 +28,10 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.2.20)
+### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.2.21)
 
-- 🔸 Fixed wrong title and cover detection when a container contains multiple Control NCAs from companion apps (e.g., `Dave the Diver` picking `The Art of DAVE THE DIVER` / `01005EC01E6A4000` ahead of `010097F018538000`) by ranking Control NCAs against the primary Base TitleID (`filename`, `Application CNMT`, `Patch CNMT`, `Program NCA`) and registering container `.tik` keys in `ExternalKeySet` (`CatalogScannerService.cs`, `ControlEditorService.cs`, `SwitchFormatService.cs`).
-- 🔸 Added `NacpTitleHelper` to decompress HOS 19+/20+ NACP v2 raw-deflate title tables (fixing `Dave the Diver`, `Little Nightmares III`, and NACP metadata editing via `EnsureUncompressedNacp`), added `Acd_1/control.nacp` fallback + patching, and ensured official and custom Russian titles (`Title[11]`) reliably display in Info (`8.2.20`, `versionCode = 8220`).
+- 🔸 Updated `ControlEditorService.ApplyCustomMetadataAsync` to patch BOTH Base (`...000`) and Update (`...800`) Control NCAs and Meta CNMTs in a single container pass so unpatched update metadata no longer overrides edited Russian titles; updated `CatalogScannerService.cs` to compare `Title[11]` case-sensitively (`StringComparison.Ordinal`) and enabled in-place `FastPassthrough` NACP patching for single `.nsz` tasks (`MultiContentService.cs`).
+- 🔸 Added immediate container patching when editing metadata for a task whose single source resides in the output directory (`TasksPage.xaml.cs`), live `App.CatalogFileUpdated` card refresh in Info (`CatalogPage.xaml.cs`), and added missing `FontIcon` glyphs to the delete-source-after-verify context menu items (`TasksPage.xaml`, `RuTrackerModDownloaderDialog.xaml`) (`8.2.21`, `versionCode = 8221`).
 
 </details>
 
@@ -38,43 +39,43 @@
 
 ## English
 
-- Fixed companion Control NCA misdetection (such as `Dave the Diver` showing `The Art of DAVE THE DIVER`), added HOS 19+/20+ NACP v2 title table decompression across scanner, parser, and NACP Studio, and ensured official and custom Russian titles reliably display in Info (`8.2.20`, `versionCode = 8220`).
+- Patched both Base and Update Control NCAs so edited Russian titles (`Title[11]`) consistently apply and display in Info with live catalog refresh, plus added the missing icon to the delete-source context menu item (`8.2.21`, `versionCode = 8221`).
 
 ## Deutsch
 
-- Fehlerhafte Erkennung durch Companion-Control-NCAs (z. B. `Dave the Diver` als `The Art of DAVE THE DIVER`) behoben, NACP-v2-Titelkompression (HOS 19+/20+) im Scanner und NACP-Studio unterstutzt und die Anzeige russischer Spieletitel in den Informationen sichergestellt (`8.2.20`, `versionCode = 8220`).
+- Basis- und Update-Control-NCAs werden nun gemeinsam gepatcht, damit benutzerdefinierte russische Spieletitel (`Title[11]`) zuverlassig in den Informationen erscheinen und sich live aktualisieren; fehlendes Kontextmenu-Symbol fur die Quelldateiloschung erganzt (`8.2.21`, `versionCode = 8221`).
 
 ## Français
 
-- Correction de la detection erronee via des Control NCA compagnons (comme `Dave the Diver` identifie comme `The Art of DAVE THE DIVER`), prise en charge de la decompression des tables NACP v2 (HOS 19+/20+) et affichage garanti des titres russes definis dans l'onglet Informations (`8.2.20`, `versionCode = 8220`).
+- Mise a jour simultanee des Control NCA Base et Update afin que le titre russe saisi (`Title[11]`) s'affiche de facon fiable avec actualisation en direct dans Informations, et ajout de l'icone manquante dans le menu contextuel de suppression des sources (`8.2.21`, `versionCode = 8221`).
 
 ## 简体中文
 
-- 修复多 Control NCA 容器被伴侣应用误识别的问题（如《潜水员戴夫》被识别为《The Art of DAVE THE DIVER》），新增 HOS 19+/20+ NACP v2 压缩标题表解压支持，并确保“信息”页面准确显示预设与内置的俄语游戏名称 (`8.2.20`, `versionCode = 8220`)。
+- 同步修补游戏本体与更新的 Control NCA 及 Meta CNMT，确保自定义俄语名称（`Title[11]`）在“信息”页面准确实时显示，并补全右键菜单中“验证后删除源文件”选项的图标 (`8.2.21`, `versionCode = 8221`)。
 
 ## 한국어
 
-- 동봉 컴패니언 앱의 Control NCA로 인해 게임 이름과 커버가 잘못 인식되던 문제(예: `Dave the Diver`가 `The Art of DAVE THE DIVER`로 표시)를 수정하고, HOS 19+/20+ NACP v2 압축 제목 테이블 해제 및 정보 탭의 러시아어 제목 표시를 보장했습니다 (`8.2.20`, `versionCode = 8220`).
+- 게임 본편 및 업데이트 Control NCA를 함께 패치하여 설정한 러시아어 제목(`Title[11]`)이 정보 탭에 즉시 정확히 표시되도록 수정하고, 원본 삭제 컨텍스트 메뉴 아이콘을 추가했습니다 (`8.2.21`, `versionCode = 8221`).
 
 ## 日本語
 
-- 同梱アプリ側の Control NCA を誤検出する不具合（例: `Dave the Diver` が `The Art of DAVE THE DIVER` と判定される問題）を修正し、HOS 19+/20+ の NACP v2 圧縮タイトル展開に対応して「情報」タブでのロシア語タイトル表示を確実化しました (`8.2.20`, `versionCode = 8220`)。
+- Base と Update の両方の Control NCA を同時にパッチすることで指定したロシア語タイトル（`Title[11]`）が「情報」タブへ即座に反映されるよう修正し、ソース削除メニュー項目のアイコンを追加しました (`8.2.21`, `versionCode = 8221`)。
 
 ## Español
 
-- Corregida la deteccion incorrecta por Control NCA secundarios (como `Dave the Diver` detectado como `The Art of DAVE THE DIVER`), anadido soporte de descompresion para tablas de titulos NACP v2 (HOS 19+/20+) y garantizada la visualizacion de nombres rusos configurados en Informacion (`8.2.20`, `versionCode = 8220`).
+- Parcheo conjunto de los Control NCA Base y Update para que el titulo ruso personalizado (`Title[11]`) se muestre con actualizacion en vivo en Informacion, y anadido el icono faltante en el menu contextual de eliminacion de origen (`8.2.21`, `versionCode = 8221`).
 
 ## Italiano
 
-- Risolto il rilevamento errato dovuto ai Control NCA secondari (come `Dave the Diver` riconosciuto come `The Art of DAVE THE DIVER`), aggiunto il supporto alla decompressione delle tabelle NACP v2 (HOS 19+/20+) e garantita la visualizzazione dei titoli russi impostati nella sezione Informazioni (`8.2.20`, `versionCode = 8220`).
+- Aggiornamento combinato dei Control NCA Base e Update per garantire la visualizzazione e il refresh immediato del titolo russo impostato (`Title[11]`) nella scheda Informazioni, oltre all'aggiunta dell'icona mancante nel menu contestuale (`8.2.21`, `versionCode = 8221`).
 
 ## Português
 
-- Corrigida a deteccao incorreta causada por Control NCA secundarios (como `Dave the Diver` identificado como `The Art of DAVE THE DIVER`), adicionado suporte a descompressao das tabelas NACP v2 (HOS 19+/20+) e garantida a exibicao dos titulos em russo definidos na aba Informacoes (`8.2.20`, `versionCode = 8220`).
+- Correcao para aplicar o titulo em russo (`Title[11]`) em ambos os Control NCAs Base e Update com atualizacao ao vivo na aba Informacoes, alem da adicao do icone ausente no menu de contexto (`8.2.21`, `versionCode = 8221`).
 
 ## हिन्दी
 
-- कम्पेनियन ऐप Control NCA के कारण गलत पहचान (जैसे `Dave the Diver` का `The Art of DAVE THE DIVER` दिखना) ठीक की गई, HOS 19+/20+ NACP v2 संपीड़ित शीर्षक तालिका डीकंप्रेशन जोड़ा गया और Info टैब में निर्धारित रूसी नामों का सही प्रदर्शन सुनिश्चित किया गया (`8.2.20`, `versionCode = 8220`)।
+- बेस और अपडेट दोनों Control NCA को पैच कर दिया गया है ताकि सेट किया गया रूसी शीर्षक (`Title[11]`) Info टैब में तुरंत और सटीक दिखे, साथ ही कॉन्टेक्स्ट मेनू में अनुपस्थित आइकन भी जोड़ा गया (`8.2.21`, `versionCode = 8221`)।
 
 ---
 
@@ -82,9 +83,9 @@
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 🖥️ **`STORM_SWITCH_BOX_8.2.20_Setup.exe`** (`220,00 МБ`, SHA-256: `4D0AAD4020D971F26288B36E9F83359FB9DF3D8A3A09A0E20B0E3648E47AB139`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
-- 📦 **`STORM_SWITCH_BOX_8.2.20_win-x64.zip`** (`151,52 МБ`, SHA-256: `4C267B9B9812B5E1F0F7618C1E17B241B7CA80BABDFC197046C98AFDDBD5652F`) - портативная автономная сборка Windows x64 без установки.
-- 📱 **`STORM_SWITCH_BOX_8.2.20.apk`** (`14,50 МБ`, SHA-256: `E897A1880988A93AF383FC9DEC78C9B0E0324326752AFF5ADF0D81C4A3F832B8`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
+- 🖥️ **`STORM_SWITCH_BOX_8.2.21_Setup.exe`** (`220,01 МБ`, SHA-256: `837379B25F0CBB3137D241AEB74311527816FF285F45BB9158237F49622AB30E`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
+- 📦 **`STORM_SWITCH_BOX_8.2.21_win-x64.zip`** (`151,52 МБ`, SHA-256: `0C80DADDCB1B962F603CD2B3602AD0E49B7C997D6E20BA8E66CE17A7BB6D004E`) - портативная автономная сборка Windows x64 без установки.
+- 📱 **`STORM_SWITCH_BOX_8.2.21.apk`** (`14,50 МБ`, SHA-256: `15DF8259793D0906F33C4038AD444612CF75227082AC96649321AD54CCDE7DA2`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
 - 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны сертификатами проекта и проверены перед публикацией.
 
 </details>
