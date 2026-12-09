@@ -712,7 +712,7 @@ namespace StormSwitchBox.Services
                             if (File.Exists(npdmFile)) PatchNpdmTitleId(npdmFile, npdmBaseTid);
                         }
 
-                        string controlNca = ExtractControlNcaIfMissing(baseFile, updateFile, tempUnpack, _keysService);
+                        string controlNca = EnsureCanonicalNcaFileName(ExtractControlNcaIfMissing(baseFile, updateFile, tempUnpack, _keysService), tempUnpack);
 
                         // 3. Файловый апгрейд RomFS
                         App.RunOnUI(() => task.LogDetails += "\n[3/4] Файловый апгрейд RomFS по таблице BKTR...");
@@ -904,6 +904,7 @@ namespace StormSwitchBox.Services
                         : $"\n[2/2] Монолитная сборка без дубликатов (yanu-cli pack)...");
 
                     string titleIdStr = !string.IsNullOrEmpty(resolvedTitleId) ? resolvedTitleId : titleId;
+                    controlNca = EnsureCanonicalNcaFileName(controlNca, tempUnpack);
                     string packArgs = $"{keyfileFlag}pack --titleid {titleIdStr} --controlnca \"{controlNca}\" --romfsdir \"{targetRomFs}\" --exefsdir \"{targetExeFs}\" -o \"{yanuOutDir}\" {keepLangsArg} {titleVersionArg}".TrimEnd();
                     int packExit2 = await ExternalProcessRunner.RunAsync(
                         yanuCliPath,
@@ -1493,10 +1494,31 @@ namespace StormSwitchBox.Services
                 controlNca = ncaFiles.FirstOrDefault(f => f.EndsWith(".nca", StringComparison.OrdinalIgnoreCase)) ?? "";
             }
 
-            // Всегда извлекаем и пересобираем Control NCA из обновления (updateFile), если он присутствует,
-            // чтобы гарантировать актуальную DisplayVersion (напр. 1.0.2 вместо 1.0.0) и чистый StandardCrypto без TitleRights
-            if (string.IsNullOrEmpty(controlNca) || !File.Exists(controlNca) ||
-                (!string.IsNullOrEmpty(updateFile) && File.Exists(updateFile)))
+            // Всегда проверяем целостность Control NCA (отсутствие TitleRights и суффиксов ...800) и пересобираем из updateFile при необходимости,
+            // чтобы гарантировать актуальную DisplayVersion (напр. 1.0.2 вместо 1.0.0) и чистый StandardCrypto без TitleRights.
+            bool controlNeedsRepack = string.IsNullOrEmpty(controlNca) || !File.Exists(controlNca);
+            if (!controlNeedsRepack && keysService.IsLoaded)
+            {
+                try
+                {
+                    using var cfs = new FileStream(controlNca, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    var cNca = new LibHac.Tools.FsSystem.NcaUtils.Nca(keysService.CurrentKeyset, cfs.AsStorage());
+                    if (cNca.Header.HasRightsId || (cNca.Header.TitleId & 0xFFFUL) != 0)
+                    {
+                        controlNeedsRepack = true;
+                    }
+                    if (maxTitleId == 0 && cNca.Header.TitleId != 0)
+                    {
+                        maxTitleId = cNca.Header.TitleId;
+                    }
+                }
+                catch
+                {
+                    controlNeedsRepack = true;
+                }
+            }
+
+            if (controlNeedsRepack || (!string.IsNullOrEmpty(updateFile) && File.Exists(updateFile)))
             {
                 ulong ctrlExpectedBaseTid = maxTitleId > 0 ? (maxTitleId & ~0xFFFUL) : 0;
                 if (ctrlExpectedBaseTid == 0 && !string.IsNullOrEmpty(baseFile) && File.Exists(baseFile))
@@ -1514,6 +1536,11 @@ namespace StormSwitchBox.Services
                 {
                     controlNca = extractedControl;
                 }
+            }
+
+            if (!string.IsNullOrEmpty(controlNca) && File.Exists(controlNca))
+            {
+                controlNca = EnsureCanonicalNcaFileName(controlNca, tempUnpack);
             }
 
             ulong baseTidUlong = maxTitleId > 0 ? (maxTitleId & ~0xFFFUL) : 0;
@@ -1993,8 +2020,9 @@ namespace StormSwitchBox.Services
                                                     {
                                                         File.Copy(builtNcas[0], controlPath, true);
                                                         try { Directory.Delete(ctrlWorkDir, true); } catch { }
-                                                        App.Logger.Log($"[HardPatchEngine] Control NCA пересобран из {System.IO.Path.GetFileName(file)} (BaseTID={baseTidHex.ToUpperInvariant()}, без TitleRights) -> {controlPath}", Models.LogLevel.Success);
-                                                        return controlPath;
+                                                        string canonicalCtrl = EnsureCanonicalNcaFileName(controlPath, tempUnpack);
+                                                        App.Logger.Log($"[HardPatchEngine] Control NCA пересобран из {System.IO.Path.GetFileName(file)} (BaseTID={baseTidHex.ToUpperInvariant()}, без TitleRights) -> {canonicalCtrl}", Models.LogLevel.Success);
+                                                        return canonicalCtrl;
                                                     }
                                                 }
                                             }
@@ -2009,12 +2037,15 @@ namespace StormSwitchBox.Services
                                             continue;
                                     }
 
-                                    using var outStream = new FileStream(controlPath, FileMode.Create, FileAccess.Write);
-                                    ncaFile.AsStream().CopyTo(outStream);
+                                    {
+                                        using var outStream = new FileStream(controlPath, FileMode.Create, FileAccess.Write);
+                                        ncaFile.AsStream().CopyTo(outStream);
+                                    }
                                     if (File.Exists(controlPath) && new FileInfo(controlPath).Length > 0)
                                     {
-                                        App.Logger.Log($"[HardPatchEngine] Извлечен Control NCA из {System.IO.Path.GetFileName(file)} -> {controlPath}", Models.LogLevel.Info);
-                                        return controlPath;
+                                        string canonicalCtrl = EnsureCanonicalNcaFileName(controlPath, tempUnpack);
+                                        App.Logger.Log($"[HardPatchEngine] Извлечен Control NCA из {System.IO.Path.GetFileName(file)} -> {canonicalCtrl}", Models.LogLevel.Info);
+                                        return canonicalCtrl;
                                     }
                                 }
                             }
@@ -2060,6 +2091,56 @@ namespace StormSwitchBox.Services
                     }
                     catch { }
                 }
+            }
+        }
+
+        /// <summary>
+        /// Обеспечивает каноническое имя NCA-файла ({sha256[0..16]}.nca) в целевом каталоге,
+        /// чтобы упаковщики вроде yanu-cli сохраняли имя, точно совпадающее с NcaId в CNMT.
+        /// Никогда не удаляет и не перемещает файлы за пределами targetDir.
+        /// </summary>
+        internal static string EnsureCanonicalNcaFileName(string ncaPath, string targetDir)
+        {
+            if (string.IsNullOrWhiteSpace(ncaPath) || !File.Exists(ncaPath))
+                return ncaPath;
+
+            try
+            {
+                byte[] sha;
+                using (var fs = new FileStream(ncaPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    sha = System.Security.Cryptography.SHA256.HashData(fs);
+                }
+
+                string canonicalName = Convert.ToHexString(sha, 0, 16).ToLowerInvariant() + ".nca";
+                if (System.IO.Path.GetFileName(ncaPath).Equals(canonicalName, StringComparison.OrdinalIgnoreCase))
+                    return ncaPath;
+
+                string destDir = string.IsNullOrWhiteSpace(targetDir)
+                    ? (System.IO.Path.GetDirectoryName(ncaPath) ?? System.IO.Path.GetTempPath())
+                    : targetDir;
+                Directory.CreateDirectory(destDir);
+
+                string canonicalPath = System.IO.Path.Combine(destDir, canonicalName);
+                string srcFull = System.IO.Path.GetFullPath(ncaPath);
+                string destDirPrefix = System.IO.Path.GetFullPath(destDir)
+                    .TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar)
+                    + System.IO.Path.DirectorySeparatorChar;
+
+                if (!srcFull.Equals(System.IO.Path.GetFullPath(canonicalPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (srcFull.StartsWith(destDirPrefix, StringComparison.OrdinalIgnoreCase))
+                        File.Move(srcFull, canonicalPath, overwrite: true);
+                    else
+                        File.Copy(srcFull, canonicalPath, overwrite: true);
+                }
+
+                return canonicalPath;
+            }
+            catch (Exception ex)
+            {
+                App.Logger?.Log($"[HardPatchEngine] EnsureCanonicalNcaFileName warning ({System.IO.Path.GetFileName(ncaPath)}): {ex.Message}", Models.LogLevel.Warning);
+                return ncaPath;
             }
         }
 
@@ -2665,9 +2746,9 @@ namespace StormSwitchBox.Services
                         pfsEntries.Add((name, dataBase + relOff, sz));
                     }
 
-                    // Первый проход: проверяем, нужно ли выравнивать Program NCA (< 0x4000 -> 0x4000) или исправлять версию в CNMT
-                    var progReplacements = new Dictionary<string, (byte[] NewHash, long NewSize, string NewName, string TempPath)>(StringComparer.OrdinalIgnoreCase);
-                    var entryOverrides = new Dictionary<int, (string NewName, string TempPath, long NewSize)>();
+                    // Первый проход: проверяем, нужно ли выравнивать Program NCA (< 0x4000 -> 0x4000), канонизировать имена NCA или исправлять версию в CNMT
+                    var progReplacements = new Dictionary<string, (byte[] NewHash, long NewSize, string NewName, string? TempPath)>(StringComparer.OrdinalIgnoreCase);
+                    var entryOverrides = new Dictionary<int, (string NewName, string? TempPath, long NewSize)>();
 
                     for (int idx = 0; idx < pfsEntries.Count; idx++)
                     {
@@ -2703,7 +2784,7 @@ namespace StormSwitchBox.Services
 
                         if (minStartBlk >= 0x20)
                         {
-                            // Секция[0] уже выровнена на 0x4000 (или выше). Хешируем существующий Program NCA для Pass 2.
+                            // Секция[0] уже выровнена на 0x4000 (или выше). Хешируем существующий Program NCA для Pass 2 и проверяем каноническое имя.
                             fsIn.Seek(ent.AbsOffset, SeekOrigin.Begin);
                             using var shaExisting = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
                             byte[] eBuf = new byte[65536];
@@ -2716,8 +2797,14 @@ namespace StormSwitchBox.Services
                                 remE -= gotE;
                             }
                             byte[] existingProgHash = shaExisting.GetHashAndReset();
+                            string canonicalProgName = Convert.ToHexString(existingProgHash, 0, 16).ToLowerInvariant() + ".nca";
                             string progNcaId = ent.Name.Split('.')[0].ToLowerInvariant();
-                            progReplacements[progNcaId] = (existingProgHash, ent.Size, ent.Name, "");
+                            progReplacements[progNcaId] = (existingProgHash, ent.Size, canonicalProgName, null);
+                            if (!ent.Name.Equals(canonicalProgName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                entryOverrides[idx] = (canonicalProgName, null, ent.Size);
+                                App.Logger?.Log($"[HardPatchEngine] Canonicalized Program NCA {ent.Name} -> {canonicalProgName}", Models.LogLevel.Info);
+                            }
                             continue;
                         }
 
@@ -2849,7 +2936,7 @@ namespace StormSwitchBox.Services
                         App.Logger?.Log($"[HardPatchEngine] Normalized Program NCA {ent.Name} -> {newProgName} (Section[0] 0x{firstSecByteOff:X} -> 0x4000, +{padBytes} B)", Models.LogLevel.Info);
                     }
 
-                    // Находим актуальный Control NCA (ContentType == 2) для синхронизации хеша в CNMT (чтобы эмуляторы читали DisplayVersion 4.0.0 вместо v0.22.0 / 1.0.0)
+                    // Находим актуальный Control NCA (ContentType == 2) для синхронизации хеша в CNMT и канонизации имени ({sha16}.nca)
                     byte[]? activeCtrlHash = null;
                     long activeCtrlSize = 0;
                     for (int idx = 0; idx < pfsEntries.Count; idx++)
@@ -2871,8 +2958,61 @@ namespace StormSwitchBox.Services
                             {
                                 activeCtrlHash = System.Security.Cryptography.SHA256.HashData(rawCtrl);
                                 activeCtrlSize = ent.Size;
+                                string canonicalCtrlName = Convert.ToHexString(activeCtrlHash, 0, 16).ToLowerInvariant() + ".nca";
+                                if (!ent.Name.Equals(canonicalCtrlName, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    entryOverrides[idx] = (canonicalCtrlName, null, ent.Size);
+                                    App.Logger?.Log($"[HardPatchEngine] Canonicalized Control NCA {ent.Name} -> {canonicalCtrlName}", Models.LogLevel.Info);
+                                }
                                 break;
                             }
+                        }
+                    }
+
+                    // Проверяем прочие вспомогательные NCA (например Manual ContentType == 3) на неканоническое имя
+                    var auxReplacementsByType = new Dictionary<byte, (byte[] NewHash, long NewSize)>();
+                    for (int idx = 0; idx < pfsEntries.Count; idx++)
+                    {
+                        if (entryOverrides.ContainsKey(idx)) continue;
+                        var ent = pfsEntries[idx];
+                        if (!ent.Name.EndsWith(".nca", StringComparison.OrdinalIgnoreCase) ||
+                            ent.Name.EndsWith(".cnmt.nca", StringComparison.OrdinalIgnoreCase) ||
+                            ent.Size < 0x1000)
+                            continue;
+
+                        string stem = ent.Name.Substring(0, ent.Name.Length - 4);
+                        bool looksCanonicalHex = stem.Length == 32 && stem.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'));
+                        if (looksCanonicalHex) continue;
+
+                        fsIn.Seek(ent.AbsOffset, SeekOrigin.Begin);
+                        byte[] aHdrRaw = new byte[0xC00];
+                        if (fsIn.Read(aHdrRaw, 0, 0xC00) != 0xC00) continue;
+                        byte[] aHdrDec = (aHdrRaw[0x200] == 'N' && aHdrRaw[0x201] == 'C' && aHdrRaw[0x202] == 'A' && aHdrRaw[0x203] == '3')
+                            ? aHdrRaw
+                            : NcaXtsCryptHeader0xC00(aHdrRaw, headerKey, decrypt: true);
+                        if (aHdrDec[0x200] != 'N' || aHdrDec[0x201] != 'C' || aHdrDec[0x202] != 'A' || aHdrDec[0x203] != '3')
+                            continue;
+                        if (aHdrDec[0x205] == 1) continue; // Meta обрабатывается в Pass 2
+
+                        fsIn.Seek(ent.AbsOffset, SeekOrigin.Begin);
+                        using var shaAux = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+                        byte[] aBuf = new byte[65536];
+                        long remA = ent.Size;
+                        while (remA > 0)
+                        {
+                            int gotA = fsIn.Read(aBuf, 0, (int)Math.Min(aBuf.Length, remA));
+                            if (gotA <= 0) break;
+                            shaAux.AppendData(aBuf, 0, gotA);
+                            remA -= gotA;
+                        }
+                        byte[] auxHash = shaAux.GetHashAndReset();
+                        string canonicalAuxName = Convert.ToHexString(auxHash, 0, 16).ToLowerInvariant() + ".nca";
+                        if (!ent.Name.Equals(canonicalAuxName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            entryOverrides[idx] = (canonicalAuxName, null, ent.Size);
+                            if (aHdrDec[0x205] == 3)
+                                auxReplacementsByType[4] = (auxHash, ent.Size); // HtmlDocument = 4
+                            App.Logger?.Log($"[HardPatchEngine] Canonicalized NCA {ent.Name} -> {canonicalAuxName}", Models.LogLevel.Info);
                         }
                     }
 
@@ -2986,6 +3126,15 @@ namespace StormSwitchBox.Services
                                     activeCtrlHash.CopyTo(secPlain.AsSpan(rPos, 32));
                                     activeCtrlHash.AsSpan(0, 16).CopyTo(secPlain.AsSpan(rPos + 0x20, 16));
                                     ulong sz48 = (ulong)activeCtrlSize;
+                                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(secPlain.AsSpan(rPos + 0x30, 4), (uint)(sz48 & 0xFFFFFFFFUL));
+                                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(secPlain.AsSpan(rPos + 0x34, 2), (ushort)((sz48 >> 32) & 0xFFFFUL));
+                                    metaChanged = true;
+                                }
+                                else if (auxReplacementsByType.TryGetValue(recType, out var auxRep))
+                                {
+                                    auxRep.NewHash.CopyTo(secPlain.AsSpan(rPos, 32));
+                                    auxRep.NewHash.AsSpan(0, 16).CopyTo(secPlain.AsSpan(rPos + 0x20, 16));
+                                    ulong sz48 = (ulong)auxRep.NewSize;
                                     System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(secPlain.AsSpan(rPos + 0x30, 4), (uint)(sz48 & 0xFFFFFFFFUL));
                                     System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(secPlain.AsSpan(rPos + 0x34, 2), (ushort)((sz48 >> 32) & 0xFFFFUL));
                                     metaChanged = true;

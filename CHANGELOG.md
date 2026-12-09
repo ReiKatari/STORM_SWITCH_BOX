@@ -1,3 +1,44 @@
+## **8.2.19** (09.12.2026)
+
+> 💡 **Релиз 8.2.19** - *Совместимость Block NSZ с модами (`romfs`/`exefs`) в официальных ночных сборках Eden, канонизация имен NCA и усиленная проверка целостности*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.19)
+
+- 🌟 **[Исправление чтения Block NSZ с `romfs`/`exefs` в ночных сборках Eden (`HardPatchEngine.cs`, `SwitchFormatService.cs`)]**:
+  - Устранено несовпадение имен файлов в PFS0 и записей `ContentRecord.nca_id` в `Application_*.cnmt` (ранее `yanu-cli pack --controlnca` переносил литеральное имя `control.nca` без переименования в `{sha256[0..16]}.nca`, из-за чего официальный Eden без fallback-патчей не находил Control NCA).
+  - Добавлен общий метод `HardPatchEngine.EnsureCanonicalNcaFileName`, а в `NormalizeMergedNspSectionOffsetsTo0x4000` - полная канонизация имен Program NCA (включая уже выровненные по `0x4000`), Control NCA (`control.nca` -> `{sha16}.nca`) и вспомогательных NCA (`Manual` и др.) с синхронизацией CNMT.
+- 🌟 **[Корректная пересборка Control NCA при модах только к базовой игре (`HardPatchEngine.cs`)]**:
+  - `ResolveUnpackedStructure` теперь принудительно пересобирает Control NCA в `StandardCrypto` без `RightsId` даже при сборке «База + `romfs`/`exefs`» без файла обновления (например, `Undertale` с русификатором), исключая ошибку отсутствующего тикета.
+  - Для сборки распакованных папок в `SwitchFormatService.PackFolderToNspAsync` добавлены канонизация имени `control.nca` перед `yanu-cli pack` и нормализация `NormalizeMergedNspSectionOffsetsTo0x4000`.
+- 🌟 **[Проверка целостности и поведение режима сборки (`MultiContentService.cs`)]**:
+  - Режим `BuildMode = 2` (Быстрый) больше не пропускает шаг `HardPatch`, если в задачу добавлены моды (`hasMods == true`).
+  - `ValidateHardPatchedNspIntegrity` теперь отклоняет образы с `control.nca`, Control NCA с `HasRightsId` без тикета, Program NCA со смещением секций `< 0x4000` и проверяет наличие в PFS0 всех записей `Program`/`Control`/`HtmlDocument`/`LegalInformation` из CNMT.
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[Services/HardPatchEngine.cs]**: Добавлен `EnsureCanonicalNcaFileName`; обновлены `ExtractControlNcaIfMissing`, `ResolveUnpackedStructure`, `PatchUpdateAsync` и `NormalizeMergedNspSectionOffsetsTo0x4000` (канонизация всех имен `{sha16}.nca`, перепаковка Control NCA при `HasRightsId` или суффиксе `!= 000`).
+- 🔹 **[Services/SwitchFormatService.cs]**: Добавлена канонизация Control NCA во временной папке перед `yanu-cli pack` и вызов `HardPatchEngine.NormalizeMergedNspSectionOffsetsTo0x4000` для собранного NSP.
+- 🔹 **[Services/MultiContentService.cs]**: Исправлено условие `skipHardPatch` с учетом `hasMods`; расширена валидация `ValidateHardPatchedNspIntegrity` (проверка CNMT -> PFS0, отсутствие `control.nca`, проверка тикетов Control NCA и смещения секций Program NCA `>= 0x4000`).
+- 🔹 **[Релиз 8.2.19]**: Обновлены версии Windows (`8.2.19`) и Android (`versionCode = 8219`, `versionName = "8.2.19"`).
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Fixed an issue where Block NSZ images built with `romfs` or `exefs` mods failed to load/display in official Eden nightly builds due to a non-canonical `control.nca` filename mismatching the Control `nca_id` recorded in `Application_*.cnmt` (`HardPatchEngine.cs`, `SwitchFormatService.cs`).
+- 🔸 Ensured Base-only Control NCAs with `HasRightsId` are repacked into ticketless StandardCrypto when applying `romfs`/`exefs` mods without a game update (e.g., Undertale + translation patches), and applied `NormalizeMergedNspSectionOffsetsTo0x4000` to unpacked folder builds.
+- 🔸 Prevented `BuildMode = 2` from bypassing HardPatch when `hasMods` is enabled and strengthened `ValidateHardPatchedNspIntegrity` in `MultiContentService.cs` to validate CNMT-to-PFS0 entries, ticketless Control NCAs, and `>= 0x4000` Program section offsets (`8.2.19`, `versionCode = 8219`).
+
+</details>
+
+---
+
 ## **8.2.18** (09.12.2026)
 
 > 💡 **Релиз 8.2.18** - *Плашки модов и локализаций на карточках библиотеки игр, исправление ложных DLC-обновлений RuTracker и кнопка пропуска текущего обновления до выхода нового*

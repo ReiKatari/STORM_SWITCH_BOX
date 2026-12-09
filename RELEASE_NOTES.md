@@ -1,22 +1,22 @@
-> 💡 **Релиз 8.2.18** - *Плашки модов и локализаций в библиотеке игр, исправление ложных DLC-обновлений RuTracker и кнопка пропуска текущего обновления до выхода нового*
+> 💡 **Релиз 8.2.19** - *Совместимость Block NSZ с модами (`romfs`/`exefs`) в официальных ночных сборках Eden, канонизация имен NCA и усиленная проверка целостности*
 
 ---
 
 ## Русский
 
-### 🚀 Ключевые исправления и улучшения (STORM SWITCH BOX 8.2.18)
-- 🌟 **[Плашки модов и локализаций на карточках (`CatalogItem.cs`, `CatalogScannerService.cs`, `CatalogPage.xaml`)]**: Для модифицированных и русифицированных образов (например, дубликат `49 Keys` с `[MOD - M. RUS]` и `(1G+1U+1M)`) на обложке карточки, в поиске и в окне подробностей отображается заметная янтарная плашка с типом локализации/мода.
-- 🌟 **[Исправление ложных DLC-обновлений RuTracker (`RuTrackerCatalogUpdateService.cs`, `CatalogItem.cs`)]**: Устранено ложное срабатывание для игр с совпадающей версией и тем же числом дополнений (например, `CAPTAIN TSUBASA 2: WORLD FIGHTERS` `1.0.6` с `DLC: 5`), а также убрано дублирование текста `RuTracker: RuTracker`.
-- 🌟 **[Пропуск текущего обновления до появления нового (`AppSettings.cs`, `RuTrackerCatalogUpdateService.cs`, `CatalogPage.xaml.cs`)]**: На карточки с найденным обновлением и в окно подробностей добавлена кнопка пропуска текущего обновления (с хранением в `SkippedRuTrackerUpdates` и кнопкой восстановления `Пропущенные (N)` в верхней панели). При выходе более новой версии или большего числа DLC обновление снова отобразится автоматически.
+### 🚀 Ключевые исправления и улучшения (STORM SWITCH BOX 8.2.19)
+- 🌟 **[Исправление чтения Block NSZ с `romfs`/`exefs` в ночных сборках Eden (`HardPatchEngine.cs`, `SwitchFormatService.cs`)]**: Устранено несовпадение имен файлов в PFS0 и записей `ContentRecord.nca_id` в `Application_*.cnmt` (ранее `yanu-cli pack --controlnca` оставлял литеральное имя `control.nca` вместо `{sha256[0..16]}.nca`, из-за чего официальные ночные сборки Eden без fallback-патчей не могли найти Control NCA и не отображали/не открывали образ). Добавлены `EnsureCanonicalNcaFileName` и полная канонизация имен NCA в `NormalizeMergedNspSectionOffsetsTo0x4000`.
+- 🌟 **[Пересборка Control NCA при модах только к базовой игре (`HardPatchEngine.cs`)]**: `ResolveUnpackedStructure` теперь пересобирает Control NCA с `HasRightsId` или суффиксом `!= 000` в чистый `StandardCrypto` без необходимости файла обновления (например, для `Undertale` + русификатор), а `SwitchFormatService.PackFolderToNspAsync` нормализует секции на `0x4000` и канонизирует имена NCA.
+- 🌟 **[Усиление валидации и учета модов (`MultiContentService.cs`)]**: Режим `BuildMode = 2` (Быстрый) больше не пропускает `HardPatch` при наличии `romfs`/`exefs` модов (`hasMods == true`). В `ValidateHardPatchedNspIntegrity` добавлены проверки на отсутствие `control.nca`, наличие тикетов при `HasRightsId`, выравнивание секций Program NCA `>= 0x4000` и совпадение всех записей CNMT с файлами в PFS0.
 
 <details>
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[CatalogItem.cs & CatalogScannerService.cs]**: Реализован `ExtractModInfoFromFileName` для тегов `[MOD - ...]` и `(+NM)`, свойства `ModTag`/`ModBadgeText`/`ModBadgeVisibility` и исправлен `RuTrackerUpdateSummary`.
-- 🔹 **[AppSettings.cs & RuTrackerCatalogUpdateService.cs]**: Добавлена структура `SkippedRuTrackerUpdateEntry` / `SkippedRuTrackerUpdates` и методы `IsUpdateSkipped` / `EvaluateComparison` с корректным учетом `LocalDlcCount` и `RuTrackerDlcCount`.
-- 🔹 **[CatalogPage.xaml & CatalogPage.xaml.cs]**: Добавлены плашка мода на карточке, блок `Модификация / Локализация:` в деталях, кнопка пропуска текущего обновления на карточке и в деталях, баннер «Отменить пропуск» и кнопка сброса `Пропущенные (N)`.
-- 🔹 **[LocalizationService.UiTree.cs]**: Добавлены переводы новых элементов на все 11 поддерживаемых языков (`8.2.18`, `versionCode = 8218`).
+- 🔹 **[Services/HardPatchEngine.cs]**: Добавлен `EnsureCanonicalNcaFileName`; обновлены `ExtractControlNcaIfMissing`, `ResolveUnpackedStructure`, `PatchUpdateAsync` и `NormalizeMergedNspSectionOffsetsTo0x4000` (канонизация Program NCA, Control NCA и вспомогательных NCA с синхронизацией записей CNMT).
+- 🔹 **[Services/SwitchFormatService.cs]**: Канонизация Control NCA во временном каталоге перед `yanu-cli pack` и вызов `HardPatchEngine.NormalizeMergedNspSectionOffsetsTo0x4000` после сборки NSP из распакованных папок.
+- 🔹 **[Services/MultiContentService.cs]**: Исправлено условие `skipHardPatch` для `BuildMode = 2 && !hasMods`; расширена проверка `ValidateHardPatchedNspIntegrity` (CNMT -> PFS0, отсутствие `control.nca`, Control NCA `HasRightsId`, Program NCA `>= 0x4000`).
+- 🔹 **[Релиз 8.2.19]**: Обновлены версии Windows (`8.2.19`) и Android (`versionCode = 8219`, `versionName = "8.2.19"`).
 
 </details>
 
@@ -26,12 +26,12 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.2.18)
+### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.2.19)
 
-- 🔸 Added amber mod/localization badges (`MOD - M. RUS`, `MOD (1M)`, etc.) to game cards, tooltips, search, and detail panels in Info (`CatalogItem.cs`, `CatalogScannerService.cs`, `CatalogPage.xaml`), clearly distinguishing original dumps from localized or modded builds such as `49 Keys`.
-- 🔸 Fixed false-positive RuTracker DLC update alerts when the local version and DLC count already match RuTracker (`CAPTAIN TSUBASA 2: WORLD FIGHTERS` `1.0.6`, `DLC: 5`), and removed the duplicated `RuTracker: RuTracker` string.
-- 🔸 Added a Skip Current Update button on cards and in the details dialog, plus a top-bar `Skipped (N)` restore button backed by `SkippedRuTrackerUpdates`, suppressing ignored alerts until a newer game version or extra DLC appears on RuTracker.
-- 🔸 Updated Windows/Android versions to `8.2.18` / `versionCode = 8218` with 11-language UI translations.
+- 🔸 Fixed an issue where Block NSZ images built with `romfs` or `exefs` mods failed to load or appear in official Eden nightly builds because `yanu-cli pack` kept a literal `control.nca` filename that did not match the Control `nca_id` inside `Application_*.cnmt` (`HardPatchEngine.cs`, `SwitchFormatService.cs`).
+- 🔸 Added `HardPatchEngine.EnsureCanonicalNcaFileName` and full NCA filename canonicalization (Program, Control, and auxiliary NCAs) inside `NormalizeMergedNspSectionOffsetsTo0x4000`.
+- 🔸 Ensured Base-only Control NCAs with `HasRightsId` are repacked into ticketless StandardCrypto when applying `romfs`/`exefs` mods without an update package (e.g., Undertale + Russian translation), and applied `NormalizeMergedNspSectionOffsetsTo0x4000` to folder repacking (`SwitchFormatService.PackFolderToNspAsync`).
+- 🔸 Prevented `BuildMode = 2` from bypassing HardPatch when `hasMods` is active and strengthened `ValidateHardPatchedNspIntegrity` (`MultiContentService.cs`) to verify CNMT-to-PFS0 entries, ticketless Control NCAs, absence of `control.nca`, and `>= 0x4000` Program section alignment (`8.2.19`, `versionCode = 8219`).
 
 </details>
 
@@ -39,43 +39,43 @@
 
 ## English
 
-- Added mod/localization badges (`MOD - M. RUS`, `MOD (1M)`) to library cards and details, fixed false-positive RuTracker DLC update alerts when counts match (`CAPTAIN TSUBASA 2: WORLD FIGHTERS` `1.0.6`, `DLC: 5`), and added a Skip Current Update button until a newer release or extra DLC appears (`8.2.18`, `versionCode = 8218`).
+- Fixed Block NSZ compatibility with `romfs`/`exefs` mods in official Eden nightly builds by canonicalizing `control.nca` and all NCA filenames to match CNMT `nca_id`, repacking Base-only `HasRightsId` Control NCAs without tickets, normalizing folder-packed NSPs to `0x4000`, and enforcing CNMT-to-PFS0 integrity checks (`8.2.19`, `versionCode = 8219`).
 
 ## Deutsch
 
-- Mod- und Lokalisierungs-Badges (`MOD - M. RUS`, `MOD (1M)`) auf Spielkarten und in den Details hinzugefugt, fehlerhafte RuTracker-DLC-Update-Meldungen bei gleicher Anzahl behoben und einen Button zum Uberspringen des aktuellen Updates bis zum nachsten Release eingebaut (`8.2.18`, `versionCode = 8218`).
+- Kompatibilitat von Block NSZ mit `romfs`/`exefs`-Mods in offiziellen Eden-Nightly-Builds durch Kanonisierung von `control.nca` und allen NCA-Dateinamen passend zur CNMT-`nca_id`, Neuverpackung von Base-only-Control-NCAs ohne Ticket sowie `0x4000`-Ausrichtung und CNMT-PFS0-Prüfung wiederhergestellt (`8.2.19`, `versionCode = 8219`).
 
 ## Français
 
-- Ajout de badges mod/localisation (`MOD - M. RUS`, `MOD (1M)`) sur les cartes et les details, correction des faux positifs RuTracker sur le nombre de DLC et ajout d'un bouton pour ignorer la mise a jour actuelle jusqu'a la sortie d'une plus recente (`8.2.18`, `versionCode = 8218`).
+- Correction de la compatibilite Block NSZ avec les mods `romfs`/`exefs` sur les versions nightly officielles d'Eden via la canonisation de `control.nca` et des noms NCA selon l'`nca_id` du CNMT, le reconditionnement des Control NCA sans ticket et la validation CNMT-PFS0 (`8.2.19`, `versionCode = 8219`).
 
 ## 简体中文
 
-- 在游戏库卡片和详情页新增模组与汉化徽章 (`MOD - M. RUS`、`MOD (1M)`)，修复版本号和 DLC 数量一致时的 RuTracker 误报，并新增“跳过当前更新直到新版本或新 DLC 发布”按钮与恢复列表 (`8.2.18`, `versionCode = 8218`)。
+- 修复带有 `romfs`/`exefs` 模组的 Block NSZ 在官方 Eden nightly 版本中无法读取的问题：将 `control.nca` 及所有 NCA 文件名规范化以匹配 CNMT 的 `nca_id`，对仅基础版带 `RightsId` 的 Control NCA 进行无票据重打包，并强化 `0x4000` 对齐与 CNMT-PFS0 校验 (`8.2.19`, `versionCode = 8219`)。
 
 ## 한국어
 
-- 게임 라이브러리 카드와 상세 화면에 모드/현지화 배지(`MOD - M. RUS`, `MOD (1M)`)를 추가하고, 버전과 DLC 수가 동일할 때 발생하던 RuTracker 오탐을 수정했으며, 새 업데이트나 추가 DLC가 나올 때까지 현재 업데이트를 건너뛰는 버튼을 추가했습니다 (`8.2.18`, `versionCode = 8218`).
+- 공식 Eden 나이틀리 빌드에서 `romfs`/`exefs` 모드가 포함된 Block NSZ가 읽히지 않던 문제를 수정했습니다. `control.nca` 및 모든 NCA 파일명을 CNMT `nca_id`에 맞게 정규화하고, 업데이트 없는 기본 게임의 `HasRightsId` Control NCA를 무티켓 StandardCrypto로 재패키징하며, `0x4000` 정렬 및 CNMT-PFS0 무결성 검증을 강화했습니다 (`8.2.19`, `versionCode = 8219`).
 
 ## 日本語
 
-- ゲームライブラリカードと詳細画面に MOD・ローカライズバッジ (`MOD - M. RUS`, `MOD (1M)`) を追加し、バージョンと DLC 数が一致する際の RuTracker 誤検知を修正、さらに新しい更新や追加 DLC が出るまで現在の更新をスキップするボタンを実装しました (`8.2.18`, `versionCode = 8218`)。
+- 公式 Eden ナイトリービルドで `romfs`/`exefs` MOD 入りの Block NSZ が読み込めない不具合を修正しました。`control.nca` および全 NCA ファイル名を CNMT の `nca_id` と一致するよう正規化し、アップデート無しのベースゲームでも `HasRightsId` 付き Control NCA をチケット不要の StandardCrypto へ再パックし、`0x4000` 整列と CNMT-PFS0 整合性検証を強化しました (`8.2.19`, `versionCode = 8219`)。
 
 ## Español
 
-- Anadidas etiquetas de mod/localizacion (`MOD - M. RUS`, `MOD (1M)`) en tarjetas y detalles, corregidos los falsos positivos de DLC en RuTracker cuando coinciden version y cantidad, e incorporado el boton para omitir la actualizacion actual hasta que salga una nueva (`8.2.18`, `versionCode = 8218`).
+- Corregida la compatibilidad de Block NSZ con mods `romfs`/`exefs` en compilaciones nightly oficiales de Eden mediante la canonizacion de `control.nca` y nombres NCA respecto al `nca_id` de CNMT, reempaquetado de Control NCA con `HasRightsId` sin ticket, alineacion `0x4000` y validacion CNMT-PFS0 (`8.2.19`, `versionCode = 8219`).
 
 ## Italiano
 
-- Aggiunti badge mod/localizzazione (`MOD - M. RUS`, `MOD (1M)`) su schede e dettagli, corretti i falsi positivi RuTracker sui DLC a parita di numero e aggiunto il pulsante per saltare l'aggiornamento attuale fino a una nuova versione (`8.2.18`, `versionCode = 8218`).
+- Risolta la compatibilita Block NSZ con mod `romfs`/`exefs` nelle build nightly ufficiali di Eden canonizzando `control.nca` e tutti i nomi NCA con `nca_id` CNMT, reimpacchettando i Control NCA solo base con `HasRightsId` senza ticket e rafforzando allineamento `0x4000` e verifica CNMT-PFS0 (`8.2.19`, `versionCode = 8219`).
 
 ## Português
 
-- Adicionadas etiquetas de mod/localizacao (`MOD - M. RUS`, `MOD (1M)`) nos cartoes e detalhes, corrigidos os falsos positivos de DLC no RuTracker quando a contagem coincide e adicionado o botao para pular a atualizacao atual ate surgir uma nova (`8.2.18`, `versionCode = 8218`).
+- Corrigida a compatibilidade de Block NSZ com mods `romfs`/`exefs` em builds nightly oficiais do Eden canonizando `control.nca` e os nomes NCA com o `nca_id` do CNMT, reempacotando Control NCA apenas base com `HasRightsId` sem ticket e reforçando o alinhamento `0x4000` e validacao CNMT-PFS0 (`8.2.19`, `versionCode = 8219`).
 
 ## हिन्दी
 
-- गेम कार्ड और विवरण में मॉड/स्थानीयकरण बैज (`MOD - M. RUS`, `MOD (1M)`) जोड़े गए, समान संस्करण और DLC संख्या होने पर गलत RuTracker अपडेट चेतावनी ठीक की गई, और नया अपडेट या अतिरिक्त DLC आने तक वर्तमान अपडेट को छोड़ने का बटन जोड़ा गया (`8.2.18`, `versionCode = 8218`)।
+- आधिकारिक Eden नाइटली बिल्ड में `romfs`/`exefs` मॉड्स के साथ Block NSZ के लोड न होने की समस्या ठीक की गई: `control.nca` और सभी NCA फाइल नामों को CNMT `nca_id` के अनुरूप मानकीकृत किया गया, बिना अपडेट वाले बेस गेम Control NCA को बिना टिकट StandardCrypto में रीपैक किया गया, और `0x4000` संरेखण व CNMT-PFS0 जांच को सुदृढ़ किया गया (`8.2.19`, `versionCode = 8219`)।
 
 ---
 
@@ -83,9 +83,9 @@
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 🖥️ **`STORM_SWITCH_BOX_8.2.18_Setup.exe`** (`220,00 МБ`, SHA-256: `972DCE5DF0AB84CF740FC5769C2B413A08743CBAFD8136C69C97786B5FDEFE0B`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
-- 📦 **`STORM_SWITCH_BOX_8.2.18_win-x64.zip`** (`151,51 МБ`, SHA-256: `F800A2E38C7871A5CAEEED79752C1976FE7A4D1A02DFFAC65589719B0845E9F0`) - портативная автономная сборка Windows x64 без установки.
-- 📱 **`STORM_SWITCH_BOX_8.2.18.apk`** (`14,50 МБ`, SHA-256: `3BD30095111C7E7A06B5FD3DE0C81E4A89F26F8C052EFEC36C96F74514A82828`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
+- 🖥️ **`STORM_SWITCH_BOX_8.2.19_Setup.exe`** (`220,00 МБ`, SHA-256: `CC1BD5C2B18A9B1319D68458E98478D619C2D7F3B13B5585289C7A68036610FB`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
+- 📦 **`STORM_SWITCH_BOX_8.2.19_win-x64.zip`** (`151,52 МБ`, SHA-256: `258C8097B764DAF38697F2AFDD554B8F79CE8474A2D37FB1178E7EEF256AA00D`) - портативная автономная сборка Windows x64 без установки.
+- 📱 **`STORM_SWITCH_BOX_8.2.19.apk`** (`14,50 МБ`, SHA-256: `F62043C463AEC6C74408C3ADD481DFEC931216C3180D3A1C0796EA3EC13AF5B1`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
 - 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны сертификатами проекта и проверены перед публикацией.
 
 </details>

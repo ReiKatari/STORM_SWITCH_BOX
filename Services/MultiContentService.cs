@@ -161,7 +161,7 @@ namespace StormSwitchBox.Services
                     );
 
                 int effectiveBuildMode = task.BuildMode != 0 ? task.BuildMode : App.Settings.Current.MultiContentBuildMode;
-                bool skipHardPatch = (effectiveBuildMode == 2) || task.IsMultiProgramTitle;
+                bool skipHardPatch = (effectiveBuildMode == 2 && !hasMods) || task.IsMultiProgramTitle;
                 bool canPreserveBlockNsz = isCompressedFormat && !keepUncompressed && !isTargetXci && task.CustomMetadata == null;
 
                 var mustDecompressNsz = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2736,11 +2736,27 @@ namespace StormSwitchBox.Services
                 bool hasProgram = false;
                 bool hasControl = false;
                 bool hasMeta = false;
+                var pfsEntryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var ticketRightsIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var expectedContentIds = new List<(string NcaIdHex, LibHac.Ncm.ContentType Type)>();
 
                 foreach (var entry in fs.EnumerateEntries())
                 {
                     if (entry.Type == DirectoryEntryType.Directory) continue;
                     string name = entry.Name;
+                    pfsEntryNames.Add(name);
+
+                    if (name.Equals("control.nca", StringComparison.OrdinalIgnoreCase))
+                    {
+                        error = "обнаружен неканонический файл control.nca";
+                        return false;
+                    }
+
+                    if (name.EndsWith(".tik", StringComparison.OrdinalIgnoreCase) && name.Length >= 36)
+                    {
+                        ticketRightsIds.Add(name.Substring(0, 32).ToLowerInvariant());
+                    }
+
                     if (!name.EndsWith(".nca", StringComparison.OrdinalIgnoreCase)) continue;
 
                     using var ncaFile = OpenFileSafe(fs, entry.FullPath);
@@ -2755,6 +2771,21 @@ namespace StormSwitchBox.Services
                             error = $"Program NCA имеет чужой TitleID {ncaTid} вместо {normExpected}";
                             return false;
                         }
+
+                        long minSectionStart = long.MaxValue;
+                        for (int s = 0; s < 4; s++)
+                        {
+                            if (!nca.Header.IsSectionEnabled(s)) continue;
+                            long sStart = nca.Header.GetSectionStartOffset(s);
+                            long sEnd = nca.Header.GetSectionEndOffset(s);
+                            if (sEnd > sStart && sStart < minSectionStart)
+                                minSectionStart = sStart;
+                        }
+                        if (minSectionStart != long.MaxValue && minSectionStart < 0x4000)
+                        {
+                            error = $"Program NCA {name} имеет смещение секции 0x{minSectionStart:X} < 0x4000";
+                            return false;
+                        }
                     }
                     else if (nca.Header.ContentType == LibHac.Tools.FsSystem.NcaUtils.NcaContentType.Control || (byte)nca.Header.ContentType == 2)
                     {
@@ -2763,6 +2794,15 @@ namespace StormSwitchBox.Services
                         {
                             error = $"Control NCA имеет чужой TitleID {ncaTid} вместо {normExpected}";
                             return false;
+                        }
+                        if (nca.Header.HasRightsId)
+                        {
+                            string rIdHex = Convert.ToHexString(nca.Header.RightsId).ToLowerInvariant();
+                            if (!ticketRightsIds.Contains(rIdHex))
+                            {
+                                error = $"Control NCA {name} требует TitleKey ({rIdHex}) без тикета в контейнере";
+                                return false;
+                            }
                         }
                     }
                     else if (nca.Header.ContentType == LibHac.Tools.FsSystem.NcaUtils.NcaContentType.Meta)
@@ -2773,6 +2813,49 @@ namespace StormSwitchBox.Services
                             error = $"Meta CNMT NCA имеет чужой TitleID {ncaTid} вместо {normExpected}";
                             return false;
                         }
+
+                        try
+                        {
+                            var metaFs = nca.OpenFileSystem(0, IntegrityCheckLevel.None);
+                            using var metaFsDisp = metaFs as IDisposable;
+                            foreach (var cEntry in metaFs.EnumerateEntries("/", "*.cnmt"))
+                            {
+                                using var cnmtRef = new UniqueRef<IFile>();
+                                using var cPath = new LibHac.Fs.Path();
+                                cPath.Initialize(new U8Span(System.Text.Encoding.UTF8.GetBytes(cEntry.FullPath))).ThrowIfFailure();
+                                if (metaFs.OpenFile(ref cnmtRef.Ref, in cPath, OpenMode.Read).IsSuccess())
+                                {
+                                    using IFile cFile = cnmtRef.Release();
+                                    using var cStream = cFile.AsStream();
+                                    var cnmt = new LibHac.Tools.Ncm.Cnmt(cStream);
+                                    foreach (var ce in cnmt.ContentEntries)
+                                    {
+                                        if (ce.Type == LibHac.Ncm.ContentType.Program ||
+                                            ce.Type == LibHac.Ncm.ContentType.Control ||
+                                            ce.Type == LibHac.Ncm.ContentType.HtmlDocument ||
+                                            ce.Type == LibHac.Ncm.ContentType.LegalInformation)
+                                        {
+                                            expectedContentIds.Add((Convert.ToHexString(ce.NcaId).ToLowerInvariant(), ce.Type));
+                                        }
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        catch (Exception cnmtEx)
+                        {
+                            error = $"Не удалось прочитать CNMT в {name}: {cnmtEx.Message}";
+                            return false;
+                        }
+                    }
+                }
+
+                foreach (var (ncaIdHex, contentRecType) in expectedContentIds)
+                {
+                    if (!pfsEntryNames.Contains(ncaIdHex + ".nca") && !pfsEntryNames.Contains(ncaIdHex + ".ncz"))
+                    {
+                        error = $"CNMT ссылается на отсутствующий {contentRecType} NCA {ncaIdHex}.nca";
+                        return false;
                     }
                 }
 

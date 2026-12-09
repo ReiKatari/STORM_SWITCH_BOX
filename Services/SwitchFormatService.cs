@@ -1971,7 +1971,8 @@ namespace StormSwitchBox.Services
                         if (!string.IsNullOrEmpty(controlNca) && !string.IsNullOrEmpty(baseProgramNca) && File.Exists(yanuCliPath))
                         {
                             if (string.IsNullOrEmpty(titleId)) titleId = "0100000000000000";
-                            string packArgs = $"{keyfileFlag}pack --titleid {titleId} --controlnca \"{controlNca}\" --romfsdir \"{romfsDir}\" --exefsdir \"{exefsDir}\" -o \"{tempOut}\"";
+                            string stagedControlNca = HardPatchEngine.EnsureCanonicalNcaFileName(controlNca, tempOut);
+                            string packArgs = $"{keyfileFlag}pack --titleid {titleId} --controlnca \"{stagedControlNca}\" --romfsdir \"{romfsDir}\" --exefsdir \"{exefsDir}\" -o \"{tempOut}\"";
                             var packPsi = new System.Diagnostics.ProcessStartInfo
                             {
                                 FileName = yanuCliPath,
@@ -2102,6 +2103,7 @@ namespace StormSwitchBox.Services
 
                         if (!string.IsNullOrEmpty(builtNspPath) && File.Exists(builtNspPath))
                         {
+                            HardPatchEngine.NormalizeMergedNspSectionOffsetsTo0x4000(builtNspPath, _keysService, null, task);
                             outPath = await SafeFileOperations.SafeMoveOrReplaceFileAsync(builtNspPath, outPath, task, cancellationToken);
                         }
                         else
