@@ -77,7 +77,7 @@ public sealed class VolumetricButton : Button
 public sealed class InstallerForm : Form
 {
     private const string AppDisplayName = "STORM SWITCH BOX";
-    private static readonly string AppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "9.0.0";
+    private static readonly string AppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "9.0.1";
     private const string AppFolderName = "STORM SWITCH BOX";
     private const string ExeName = "StormSwitchBox.exe";
     private const string IcoName = "app.ico";
@@ -734,15 +734,32 @@ public sealed class InstallerForm : Form
             var asm = Assembly.GetExecutingAssembly();
             foreach (var name in asm.GetManifestResourceNames())
             {
-                if (name.EndsWith("app.ico", StringComparison.OrdinalIgnoreCase) ||
+                if (this.Icon == null && (
+                    name.EndsWith("app.ico", StringComparison.OrdinalIgnoreCase) ||
                     name.EndsWith("AppIcon.ico", StringComparison.OrdinalIgnoreCase) ||
-                    name.EndsWith("storm_switch_box.ico", StringComparison.OrdinalIgnoreCase))
+                    name.EndsWith("storm_switch_box.ico", StringComparison.OrdinalIgnoreCase)))
                 {
                     using var s = asm.GetManifestResourceStream(name);
                     if (s != null)
                     {
                         this.Icon = new Icon(s);
-                        return;
+                    }
+                }
+                else if (_headerLogoBitmap == null && name.EndsWith("app_icon.png", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var s = asm.GetManifestResourceStream(name);
+                    if (s != null)
+                    {
+                        using var ms = new MemoryStream();
+                        s.CopyTo(ms);
+                        ms.Position = 0;
+                        using var fullBmp = new Bitmap(ms);
+                        _headerLogoBitmap = new Bitmap(56, 56);
+                        using var g = Graphics.FromImage(_headerLogoBitmap);
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.DrawImage(fullBmp, 0, 0, 56, 56);
                     }
                 }
             }
@@ -1097,32 +1114,11 @@ public sealed class InstallerForm : Form
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-        // Draw authentic 3D logo icon
-        Rectangle iconRect = new Rectangle(24, 16, 56, 56);
-        if (_headerLogoBitmap == null && this.Icon != null)
-        {
-            try
-            {
-                using var bmp = this.Icon.ToBitmap();
-                _headerLogoBitmap = new Bitmap(bmp, new Size(56, 56));
-            }
-            catch { }
-        }
-
+        // Draw crisp master 1024x1024 PNG icon cleanly without ToBitmap() upscale or extra glow box
+        Rectangle iconRect = new Rectangle(20, 18, 56, 56);
         if (_headerLogoBitmap != null)
         {
-            // Soft neon glow under logo
-            using var shadowPath = GetRoundedRectPath(new Rectangle(22, 14, 60, 60), 16);
-            using var glowBrush = new SolidBrush(Color.FromArgb(45, currentAccent.R, currentAccent.G, currentAccent.B));
-            g.FillPath(glowBrush, shadowPath);
-
             g.DrawImage(_headerLogoBitmap, iconRect);
-        }
-        else
-        {
-            using var iconPath = GetRoundedRectPath(iconRect, 14);
-            using var iconGrad = new LinearGradientBrush(iconRect, currentAccent, Color.FromArgb(6, 182, 212), 135f);
-            g.FillPath(iconGrad, iconPath);
         }
 
         // Bottom separator

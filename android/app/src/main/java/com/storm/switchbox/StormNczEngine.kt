@@ -4983,7 +4983,7 @@ object StormNczEngine {
 
     private fun extractZ3dsContainerMetadata(plainFile: File, underlyingMagic: ByteArray, frameSize: Int): LinkedHashMap<String, ByteArray> {
         val meta = LinkedHashMap<String, ByteArray>()
-        meta["compressor"] = "STORM SWITCH BOX 9.0.0".toByteArray(StandardCharsets.UTF_8)
+        meta["compressor"] = "STORM SWITCH BOX 9.0.1".toByteArray(StandardCharsets.UTF_8)
         val df = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
             timeZone = java.util.TimeZone.getTimeZone("UTC")
         }
@@ -5811,7 +5811,7 @@ object StormNczEngine {
                 bundleMeta[k] = v
             }
         }
-        bundleMeta["bundler"] = "STORM SWITCH BOX 9.0.0".toByteArray(StandardCharsets.UTF_8)
+        bundleMeta["bundler"] = "STORM SWITCH BOX 9.0.1".toByteArray(StandardCharsets.UTF_8)
         val df = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
             timeZone = java.util.TimeZone.getTimeZone("UTC")
         }
@@ -8734,7 +8734,7 @@ object StormNczEngine {
             "master_key_06" to "HOS 6.2.0 (KeyGen 7)",
             "master_key_07" to "HOS 7.0.0 - 8.0.1 (KeyGen 8)",
             "master_key_08" to "HOS 8.1.0 - 8.1.1 (KeyGen 9)",
-            "master_key_09" to "HOS 9.0.0 - 9.0.1 (KeyGen 10)",
+            "master_key_09" to "HOS 9.0.1 - 9.0.1 (KeyGen 10)",
             "master_key_0a" to "HOS 9.1.0 - 12.0.3 (KeyGen 11)",
             "master_key_0b" to "HOS 12.1.0 (KeyGen 12)",
             "master_key_0c" to "HOS 13.0.0 - 13.2.1 (KeyGen 13)",
@@ -8743,7 +8743,7 @@ object StormNczEngine {
             "master_key_0f" to "HOS 16.0.0 - 16.1.0 (KeyGen 16)",
             "master_key_10" to "HOS 17.0.0 - 17.0.1 (KeyGen 17)",
             "master_key_11" to "HOS 18.0.0 - 18.1.0 (KeyGen 18)",
-            "master_key_12" to "HOS 19.0.0 - 19.0.1 (KeyGen 19)",
+            "master_key_12" to "HOS 19.0.1 - 19.0.1 (KeyGen 19)",
             "master_key_13" to "HOS 20.0.0 (KeyGen 20)",
             "master_key_14" to "HOS 21.0.0 (KeyGen 21)",
             "master_key_15" to "HOS 22.0.0 (KeyGen 22)",

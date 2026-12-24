@@ -1,4 +1,4 @@
-> 💡 **Релиз 9.0.0** - *Полное приведение STORM SWITCH BOX к единым стандартам экосистемы STORM: 16 языков и RTL, 9 тем, 13 акцентов, 10 шрифтов, обновленные контролы, 6-слойные иконки, безопасное автообновление, улучшенный установщик и переработанная документация*
+> 💡 **Релиз 9.0.1** - *Единая неоновая иконка STORM SWITCH BOX (9-слойные ICO и синхронизация Windows, установщика и Android), переход на именование Portable.zip и полностью обновленный README.md на 16 языках*
 
 ---
 
@@ -8,15 +8,16 @@
 
 ### 🚀 Wichtige Verbesserungen und Neuerungen
 
-- 🌟 **16 Sprachen und RTL**: Vollständige Lokalisierung von App, Anleitung, Installer und Android in alphabetischer Reihenfolge auf der jeweiligen Muttersprache mit automatischer OS-Spracherkennung und RTL für Arabisch und Urdu.
-- 🌟 **9 Themes, 13 Akzente und 10 Schriftarten**: Einheitliche Design-Plattform auf Windows und Android inklusive abgerundeter Vollflächen-Checkboxen ohne Häkchen, angepasster Schieberegler und dünner Scrollbalken.
-- 🌟 **Sicherheit und Installer**: HTTPS-Allowlist, `MZ`/`PK`-Prüfung und `SHA-256`-Abgleich im Updater sowie abbrechbare Installation und vollständiges `uninstall.cmd` im `StormInstaller`.
+- 🌟 **Einheitliches STORM Neon-Icon**: Das offizielle App-Icon wurde im einheitlichen Stil von `STORM READER`, `STORM TORRENT` und `STORM NES` neu erstellt (`tools/gen_icon.py`, `1024x1024` Master-PNG und 9-lagige `.ico` von `16` bis `256px`).
+- 🌟 **Durchgängige Qualität auf allen Plattformen**: Synchronisierte Verwendung von `Assets/icon.png` unter Windows und im `StormInstaller` (`HighQualityBicubic` statt `ToBitmap()`) sowie gestochen scharfe RGBA-Symbole unter Android (`ic_launcher` und `ic_launcher_round`).
+- 🌟 **Einheitliches Portable-Archiv und neues README**: Das Windows-Portable-Archiv heißt jetzt `STORM_SWITCH_BOX_<Version>_Portable.zip` (auch in `9.0.0` angeglichen), und `README.md` wurde von Grund auf nach dem 10-Abschnitts-Standard in 16 Sprachen neu erstellt.
 
 ### 📋 Vollständige Liste der Änderungen
 
-- 🔹 Sauberer Fenstertitel `STORM SWITCH BOX`, Standardgröße `1280x800`, `ESC`-Schließen in allen 7 Dialogen und Vektor-Emblem unter «Uber das Programm».
-- 🔹 Entfernung verbotener Gedankenstriche, `&`-Zeichen, `v`-Versionspräfixe und unnötiger Emojis in der UI.
-- 🔹 Neue 6-lagige `.ico`-Icons (`16..256px`), bereinigtes Repository-Root, aktualisierte `.gitignore`, parametrisierter Android-Signaturpfad und 10-teilige `README.md` mit Screenshots.
+- 🔹 Neues `Assets/icon.png` (`1024x1024`), `Assets/icon_128.png`, randloses `logo.png` (`512x512`) und `Assets/StoreLogo.png`.
+- 🔹 9-lagige `Assets/AppIcon.ico` und `storm_switch_box.ico` (`16, 20, 24, 32, 40, 48, 64, 128, 256px`) mit dediziertem Tray-Design (`<= 24px`).
+- 🔹 Android-Launcher-Icons (`mdpi` bis `xxxhdpi`) und `drawable/app_logo.png` ohne Farbbanding neu generiert (`versionCode = 9001`).
+- 🔹 `Build_Release.ps1` und `StormInstaller.csproj` auf `STORM_SWITCH_BOX_$(Version)_Portable.zip` umgestellt und `README.md` komplett erneuert.
 
 </details>
 
@@ -26,15 +27,16 @@
 
 ### 🚀 Key Improvements and Highlights
 
-- 🌟 **16 Languages and RTL**: Expanded Windows, built-in guide, `StormInstaller`, and Android localization to all 16 canonical languages in alphabetical endonym order with OS language auto-detection and dynamic RTL for `ar` and `ur`.
-- 🌟 **9 Themes, 13 Accents, and 10 Fonts**: Synchronized design system across Windows and Android with solid rounded-square checkboxes without checkmarks, themed sliders, and thin scrollbars.
-- 🌟 **Security and Installer Hardening**: Added HTTPS host allowlist, `PE (MZ)` / `ZIP (PK)` header checks, and `SHA-256` vérification to the updater, plus cancellable extraction and full `uninstall.cmd` cleanup in `StormInstaller`.
+- 🌟 **Unified STORM Neon Icon**: Redesigned the official app icon to match `STORM READER`, `STORM TORRENT`, and `STORM NES` (`tools/gen_icon.py`, `1024x1024` master PNG and 9-layer `.ico` icons from `16` to `256px`).
+- 🌟 **Full Icon Continuity Across Platforms**: Wired `Assets/icon.png` directly into Windows About view and `StormInstaller` (`HighQualityBicubic` instead of `ToBitmap()`), and replaced banded Android launcher PNGs with crisp RGBA icons.
+- 🌟 **Unified Portable archive naming and rebuilt README**: Renamed the Windows portable archive to `STORM_SWITCH_BOX_<version>_Portable.zip` (including `9.0.0`) and rewrote `README.md` from scratch using the canonical 10-section, 16-language STORM template.
 
 ### 📋 Full Changelog
 
-- 🔹 Clean window title `STORM SWITCH BOX`, `1280x800` default window geometry, `ESC` dismissal in all 7 dialogs, and vector About emblem replacing the raster logo.
-- 🔹 Removed all forbidden Unicode dashes, prose ampersands, `v` version préfixes, Sentence Case issues, and raw UI emojis.
-- 🔹 Rebuilt 6-layer `.ico` icons (`16..256px`), removed stray root logs and `scratch/`, updated `.gitignore`, parameterized Android signing path, and rewrote `README.md` with 10 sections, screenshots, and 16-language overview.
+- 🔹 Generated `Assets/icon.png` (`1024x1024`), `Assets/icon_128.png`, full-bleed `logo.png` (`512x512`), and `Assets/StoreLogo.png`.
+- 🔹 Built 9-layer `Assets/AppIcon.ico` and `storm_switch_box.ico` (`16, 20, 24, 32, 40, 48, 64, 128, 256px`) with simplified tray rendering (`<= 24px`) and `UnsharpMask`.
+- 🔹 Rebuilt crisp Android `drawable/app_logo.png`, `mipmap-*/ic_launcher.png`, and `mipmap-*/ic_launcher_round.png` (`versionCode = 9001`).
+- 🔹 Updated `Build_Release.ps1` and `StormInstaller.csproj` to output and embed `STORM_SWITCH_BOX_$(Version)_Portable.zip`; rewrote `README.md` with 5 full-width screenshots and 16 language spoilers.
 
 </details>
 
@@ -44,15 +46,16 @@
 
 ### 🚀 Mejoras y novedades principales
 
-- 🌟 **16 idiomas y RTL**: Localización ampliada en Windows, guia integrada, instalador y Android en orden alfabético nativo con detección automática del sistema y soporte RTL para árabe y urdu.
-- 🌟 **9 temas, 13 acentos y 10 fuentes**: Sistema visual unificado con casillas cuadradas sólidas sin marca de verificación, controles deslizantes temáticos y barras de desplazamiento finas.
-- 🌟 **Seguridad e instalador**: Lista blanca HTTPS, validación `MZ`/`PK` y verificación `SHA-256` en el actualizador, además de instalación cancelable y `uninstall.cmd` completo.
+- 🌟 **Icono neón unificado STORM**: Rediseñado el icono oficial para igualar el estilo de `STORM READER`, `STORM TORRENT` y `STORM NES` (`tools/gen_icon.py`, PNG maestro `1024x1024` e `.ico` de 9 capas de `16` a `256px`).
+- 🌟 **Continuidad total en todas las plataformas**: Integración directa de `Assets/icon.png` en Windows y `StormInstaller` (`HighQualityBicubic`) y nuevos iconos RGBA nítidos en Android (`ic_launcher` e `ic_launcher_round`).
+- 🌟 **Nombre unificado Portable y nuevo README**: El archivo portátil de Windows ahora se llama `STORM_SWITCH_BOX_<versión>_Portable.zip` (también en `9.0.0`) y `README.md` se reescribió desde cero en 16 idiomas.
 
 ### 📋 Lista completa de cambios
 
-- 🔹 Título de ventana limpio `STORM SWITCH BOX`, tamaño predeterminado `1280x800`, cierre con `ESC` en los 7 diálogos y emblema vectorial en Acerca de.
-- 🔹 Eliminación de guiones prohibidos, `&`, prefijos `v` y emojis innecesarios en la interfaz.
-- 🔹 Iconos `.ico` de 6 capas (`16..256px`), limpieza de archivos temporales, `.gitignore` actualizado, ruta de firma Android parametrizada y `README.md` de 10 secciones con capturas.
+- 🔹 Generados `Assets/icon.png`, `Assets/icon_128.png`, `logo.png` y `Assets/StoreLogo.png`.
+- 🔹 Creados `Assets/AppIcon.ico` y `storm_switch_box.ico` de 9 capas (`16, 20, 24, 32, 40, 48, 64, 128, 256px`).
+- 🔹 Actualizados todos los iconos `mipmap-*` y `drawable/app_logo.png` en Android (`versionCode = 9001`).
+- 🔹 Actualizados `Build_Release.ps1` y `StormInstaller.csproj` a `_Portable.zip`; `README.md` reconstruido según el estándar STORM.
 
 </details>
 
@@ -62,15 +65,16 @@
 
 ### 🚀 Améliorations et nouveautés principales
 
-- 🌟 **16 langues et RTL**: Localisation étendue sur Windows, le guide intégré, l'installateur et Android par ordre alphabétique natif avec détection automatique de l'OS et support RTL pour l'arabe et l'ourdou.
-- 🌟 **9 themes, 13 accents et 10 polices**: Système de design unifié avec cases a cocher carrées pleines sans coche, curseurs adaptés au thème et barres de defilement fines.
-- 🌟 **Sécurité et installateur**: Liste blanche HTTPS, vérification `MZ`/`PK` et `SHA-256` dans le module de mise a jour, installation annulable et désinstalleur `uninstall.cmd` complet.
+- 🌟 **Icône néon STORM unifiée**: Refonte complète de l'icône officielle dans le style de `STORM READER`, `STORM TORRENT` et `STORM NES` (`tools/gen_icon.py`, PNG `1024x1024` et `.ico` 9 couches `16..256px`).
+- 🌟 **Continuité parfaite sur Windows et Android**: Utilisation directe de `Assets/icon.png` dans l'application Windows et `StormInstaller` (`HighQualityBicubic`), et nouvelles icônes RGBA nettes sur Android.
+- 🌟 **Archive Portable unifiée et nouveau README**: L'archive Windows portable s'appelle désormais `STORM_SWITCH_BOX_<version>_Portable.zip` (y compris `9.0.0`) et `README.md` a été réécrit de zéro en 16 langues.
 
 ### 📋 Liste complète des modifications
 
-- 🔹 Titre de fenêtre épuré `STORM SWITCH BOX`, taille par défaut `1280x800`, fermeture via `ESC` dans les 7 boîtes de dialogue et emblème vectoriel dans À propos.
-- 🔹 Suppression des tirets interdits, `&`, préfixes `v` et emojis bruts dans l'interface.
-- 🔹 Icones `.ico` a 6 couches (`16..256px`), nettoyage de la racine du dépôt, `.gitignore` mis a jour, signature Android parametree et `README.md` en 10 sections avec captures d'écran.
+- 🔹 Nouveaux `Assets/icon.png`, `Assets/icon_128.png`, `logo.png` et `Assets/StoreLogo.png`.
+- 🔹 `Assets/AppIcon.ico` et `storm_switch_box.ico` à 9 couches (`16, 20, 24, 32, 40, 48, 64, 128, 256px`).
+- 🔹 Icônes Android `drawable/app_logo.png`, `ic_launcher.png` et `ic_launcher_round.png` régénérées (`versionCode = 9001`).
+- 🔹 `Build_Release.ps1` et `StormInstaller.csproj` mis à jour vers `_Portable.zip`; `README.md` refondu selon le modèle STORM.
 
 </details>
 
@@ -80,15 +84,16 @@
 
 ### 🚀 Miglioramenti e novità principali
 
-- 🌟 **16 lingue e RTL**: Localizzazione estesa su Windows, guida integrata, installer e Android in ordine alfabetico nativo con rilevamento automatico del sistema e supporto RTL per arabo e urdu.
-- 🌟 **9 temi, 13 accenti e 10 font**: Sistema grafico unificato con caselle quadrate piene senza spunta, slider a tema e barre di scorrimento sottili.
-- 🌟 **Sicurezza e installer**: Allowlist HTTPS, controllo intestazioni `MZ`/`PK` e verifica `SHA-256` nell'updater, oltre a estrazione annullabile e script `uninstall.cmd` completo.
+- 🌟 **Icona neon STORM unificata**: Ridisegnata l'icona ufficiale nello stesso stile di `STORM READER`, `STORM TORRENT` e `STORM NES` (`tools/gen_icon.py`, PNG `1024x1024` e `.ico` a 9 livelli `16..256px`).
+- 🌟 **Coerenza totale su tutte le piattaforme**: `Assets/icon.png` integrata in Windows e `StormInstaller` (`HighQualityBicubic`) e nuove icone Android RGBA nitide.
+- 🌟 **Archivio Portable unificato e nuovo README**: L'archivio portatile Windows ora si chiama `STORM_SWITCH_BOX_<versione>_Portable.zip` (incluso `9.0.0`) e `README.md` è stato riscritto da zero in 16 lingue.
 
 ### 📋 Elenco completo delle modifiche
 
-- 🔹 Titolo finestra pulito `STORM SWITCH BOX`, dimensioni predefinite `1280x800`, chiusura con `ESC` in tutte le 7 finestre di dialogo ed emblema vettoriale nella scheda Info.
-- 🔹 Rimossi trattini vietati, `&`, prefissi `v` ed emoji non necessari nella UI.
-- 🔹 Icone `.ico` a 6 livelli (`16..256px`), pulizia della root del repository, `.gitignore` aggiornato, firma Android parametrizzata e `README.md` a 10 sezioni con screenshot.
+- 🔹 Generati `Assets/icon.png`, `Assets/icon_128.png`, `logo.png` e `Assets/StoreLogo.png`.
+- 🔹 Creati `Assets/AppIcon.ico` e `storm_switch_box.ico` a 9 livelli (`16..256px`).
+- 🔹 Rigenerate le icone Android `mipmap-*` e `drawable/app_logo.png` (`versionCode = 9001`).
+- 🔹 Aggiornati `Build_Release.ps1` e `StormInstaller.csproj` a `_Portable.zip`; `README.md` riscritto secondo lo standard STORM.
 
 </details>
 
@@ -98,15 +103,16 @@
 
 ### 🚀 Principais melhorias e novidades
 
-- 🌟 **16 idiomas e RTL**: Localização expandida no Windows, guia integrado, instalador e Android em ordem alfabética nativa com detecção automática do SO e suporte RTL para árabe e urdu.
-- 🌟 **9 temas, 13 cores de destaque e 10 fontes**: Design unificado com caixas de selecao quadradas sólidas sem marca, controles deslizantes temáticos e barras de rolagem finas.
-- 🌟 **Segurança e instalador**: Lista de hosts HTTPS permitidos, verificação `MZ`/`PK` e `SHA-256` no atualizador, além de instalação cancelável e `uninstall.cmd` completo.
+- 🌟 **Ícone neon unificado STORM**: Ícone oficial redesenhado no mesmo padrão de `STORM READER`, `STORM TORRENT` e `STORM NES` (`tools/gen_icon.py`, PNG `1024x1024` e `.ico` de 9 camadas `16..256px`).
+- 🌟 **Continuidade em todas as plataformas**: `Assets/icon.png` aplicada no Windows e no `StormInstaller` (`HighQualityBicubic`) e novos ícones RGBA nítidos no Android.
+- 🌟 **Nome Portable unificado e novo README**: O pacote portátil do Windows agora se chama `STORM_SWITCH_BOX_<versão>_Portable.zip` (incluindo `9.0.0`) e `README.md` foi reescrito do zero em 16 idiomas.
 
 ### 📋 Lista completa de alterações
 
-- 🔹 Título de janela limpo `STORM SWITCH BOX`, tamanho padrão `1280x800`, fechamento com `ESC` em todos os 7 diálogos e emblema vetorial em Sobre.
-- 🔹 Remoção de travessões proibidos, `&`, prefixos `v` e emojis na interface.
-- 🔹 Icones `.ico` de 6 camadas (`16..256px`), limpeza da raiz do repositorio, `.gitignore` atualizado, assinatura Android parametrizada e `README.md` de 10 seções com capturas.
+- 🔹 Gerados `Assets/icon.png`, `Assets/icon_128.png`, `logo.png` e `Assets/StoreLogo.png`.
+- 🔹 `Assets/AppIcon.ico` e `storm_switch_box.ico` de 9 camadas (`16..256px`).
+- 🔹 Ícones Android `drawable/app_logo.png`, `ic_launcher.png` e `ic_launcher_round.png` recriados (`versionCode = 9001`).
+- 🔹 `Build_Release.ps1` e `StormInstaller.csproj` atualizados para `_Portable.zip`; `README.md` reescrito no padrão STORM.
 
 </details>
 
@@ -116,15 +122,16 @@
 
 ### 🚀 Cải tiến và tính năng nổi bật
 
-- 🌟 **16 ngon ngu va RTL**: Mở rộng bản địa hóa trên Windows, hướng dẫn tích hợp, trình cài đặt và Android theo thứ tự bảng chữ cái bản ngữ với tự động nhận diện ngôn ngữ OS và hỗ trợ RTL.
-- 🌟 **9 chủ đề, 13 màu nhấn và 10 phông chữ**: Hệ thống giao diện đồng bộ với hộp kiểm vuông đặc không dấu tích, thanh trượt theo chủ đề và thanh cuộn mỏng.
-- 🌟 **Bảo mật và trình cài đặt**: Kiểm tra HTTPS allowlist, byte đầu tệp `MZ`/`PK` và `SHA-256` khi cập nhật, hỗ trợ hủy cài đặt và `uninstall.cmd` đầy đủ.
+- 🌟 **Biểu tượng neon STORM đồng nhất**: Thiết kế lại biểu tượng chính thức theo phong cách `STORM READER`, `STORM TORRENT` và `STORM NES` (`tools/gen_icon.py`, PNG `1024x1024` và `.ico` 9 lớp `16..256px`).
+- 🌟 **Đồng bộ trên mọi nền tảng**: Dùng trực tiếp `Assets/icon.png` trên Windows và `StormInstaller` (`HighQualityBicubic`), cập nhật toàn bộ biểu tượng RGBA sắc nét cho Android.
+- 🌟 **Thống nhất tên gói Portable và viết lại README**: Tệp di động Windows được đổi tên thành `STORM_SWITCH_BOX_<phiên bản>_Portable.zip` (kể cả `9.0.0`) và `README.md` được viết lại từ đầu bằng 16 ngôn ngữ.
 
 ### 📋 Danh sách thay đổi đầy đủ
 
-- 🔹 Tiêu đề cửa sổ sạch `STORM SWITCH BOX`, kích thước mặc định `1280x800`, đóng bằng `ESC` trên cả 7 hộp thoại và biểu tượng vector trong mục Giới thiệu.
-- 🔹 Loại bỏ dấu gạch cấm, ký tự `&`, tiền tố `v` và emoji thô trong UI.
-- 🔹 Tạo lại biểu tượng `.ico` 6 lớp (`16..256px`), dọn dẹp thư mục gốc, cập nhật `.gitignore`, tham số hóa đường dẫn ký Android và viết lại `README.md` 10 mục kèm ảnh chụp màn hình.
+- 🔹 Tạo mới `Assets/icon.png`, `Assets/icon_128.png`, `logo.png` và `Assets/StoreLogo.png`.
+- 🔹 Tạo `Assets/AppIcon.ico` và `storm_switch_box.ico` 9 lớp (`16, 20, 24, 32, 40, 48, 64, 128, 256px`).
+- 🔹 Cập nhật biểu tượng Android `mipmap-*` và `drawable/app_logo.png` (`versionCode = 9001`).
+- 🔹 Cập nhật `Build_Release.ps1` và `StormInstaller.csproj` sang `_Portable.zip`; viết lại `README.md` theo chuẩn STORM.
 
 </details>
 
@@ -134,15 +141,16 @@
 
 ### 🚀 Ключавыя змены і паляпшэнні
 
-- 🌟 **16 моў і RTL**: Пашырана лакалізацыя Windows-праграмы, убудаванай інструкцыі, усталёўніка `StormInstaller` і Android да 16 моў у алфавітным парадку з аўтавызначэннем мовы АС і RTL для `ar` і `ur`.
-- 🌟 **9 тэм, 13 акцэнтаў і 10 шрыфтоў**: Адзіная сістэма афармлення са суцэльнымі квадратнымі чэкбоксамі без птушак, тэматычнымі паўзункамі і тонкімі палосамі пракруткі.
-- 🌟 **Бяспека і ўсталёўнік**: Дададзены белы спіс HTTPS, праверка загалоўкаў `MZ`/`PK` і `SHA-256` пры абнаўленні, адмена распакоўкі і поўнае выдаленне праз `uninstall.cmd`.
+- 🌟 **Адзіная неонавая іконка STORM**: перапрацавана афіцыйная іконка ў стылі `STORM READER`, `STORM TORRENT` і `STORM NES` (`tools/gen_icon.py`, PNG `1024x1024` і 9-слаёвы `.ico` `16..256px`).
+- 🌟 **Поўная сінхранізацыя на ўсіх платформах**: падключана `Assets/icon.png` у Windows і `StormInstaller` (`HighQualityBicubic`), абноўлены ўсе іконкі Android RGBA.
+- 🌟 **Адзіная назва Portable і новы README**: Партатыўны архіў Windows перайменаваны ў `STORM_SWITCH_BOX_<версія>_Portable.zip` (у тым ліку для `9.0.0`), а `README.md` цалкам перапісаны з нуля на 16 мовах.
 
 ### 📋 Поўны спіс змяненняў
 
-- 🔹 Чысты загаловак акна `STORM SWITCH BOX`, памер па змаўчанні `1280x800`, закрыццё па `ESC` ва ўсіх 7 дыялогах і вектарная эмблема ў «Аб праграме».
-- 🔹 Выдалены забароненыя працяжнікі, `&`, прэфіксы `v` і тэкставыя эмодзі ў UI.
-- 🔹 Пераствораны 6-слаёвыя іконкі `.ico` (`16..256px`), ачышчаны корань рэпазіторыя, абноўлены `.gitignore`, вынесены шлях подпісу Android і перапісаны `README.md` на 10 раздзелаў са скрыншотамі.
+- 🔹 Згенераваны `Assets/icon.png`, `Assets/icon_128.png`, `logo.png` і `Assets/StoreLogo.png`.
+- 🔹 9-слаёвыя `Assets/AppIcon.ico` і `storm_switch_box.ico` (`16, 20, 24, 32, 40, 48, 64, 128, 256px`).
+- 🔹 Абноўлены іконкі Android `mipmap-*` і `drawable/app_logo.png` (`versionCode = 9001`).
+- 🔹 Абноўлены `Build_Release.ps1` і `StormInstaller.csproj` на `_Portable.zip`; `README.md` перароблены па стандарце STORM.
 
 </details>
 
@@ -152,15 +160,16 @@
 
 ### 🚀 Ключевые изменения и улучшения
 
-- 🌟 **16 языков и RTL**: Расширена локализация Windows-приложения, встроенной инструкции, установщика `StormInstaller` и Android с 11 до 16 языков строго по алфавиту на родном языке с автоопределением языка ОС и динамическим RTL для `ar` и `ur`.
-- 🌟 **9 тем, 13 акцентов и 10 шрифтов**: Синхронизированы все эталонные темы STORM, 13 акцентных палитр и 10 шрифтов с безопасными офлайн-подстановками, сплошными квадратными чекбоксами без галочек, тематическими ползунками и тонкими `ScrollBar` (`8px`).
-- 🌟 **Безопасное автообновление и установщик**: Добавлены строгий список HTTPS-источников, проверка заголовков `PE (MZ)` / `ZIP (PK)` и `SHA-256`, отмена распаковки в `StormInstaller`, чистый `DisplayName` без версии и полноценный `uninstall.cmd`.
+- 🌟 **Единая фирменная неоновая иконка STORM**: полностью переработана официальная иконка `STORM SWITCH BOX` в точном стиле `STORM READER`, `STORM TORRENT` и `STORM NES` (`tools/gen_icon.py`, `2048x2048` -> `1024x1024` squircle PNG и 9-слойный `.ico` `16..256px`).
+- 🌟 **100% преемственность на Windows, в установщике и Android**: убрана синтетическая `<Path>`-эмблема из настроек и апскейл `this.Icon.ToBitmap()` из `StormInstaller`, подключена эталонная `Assets/icon.png` (`HighQualityBicubic`), пересозданы все четкие RGBA-иконки Android без постеризации.
+- 🌟 **Единое имя `Portable.zip` и новый `README.md`**: портативный архив Windows переименован в `STORM_SWITCH_BOX_<версия>_Portable.zip` (включая ранее опубликованный релиз `9.0.0`), а `README.md` полностью переписан с нуля по эталонному 10-раздельному шаблону на 16 языках.
 
 ### 📋 Полный список изменений
 
-- 🔹 Чистый заголовок окна `STORM SWITCH BOX`, размер по умолчанию `1280x800`, закрытие по `ESC` во всех 7 диалогах, векторная эмблема в «О программе» и замена текстовых эмодзи на чистые векторные иконки.
-- 🔹 Устранены все запрещенные длинные/средние тире (`U+2012..U+2015`), `&` в текстах, префиксы `v` перед версиями и нарушения Sentence Case.
-- 🔹 Пересозданы 6-слойные иконки `.ico` (`16..256px`), удалены лишние логи и `scratch/`, обновлен `.gitignore`, параметризован путь к подписи Android и переработан 10-раздельный `README.md` со скриншотами и обзором на 16 языках.
+- 🔹 Сгенерированы `Assets/icon.png` (`1024x1024`), `Assets/icon_128.png`, полноразмерный `logo.png` (`512x512`) и `Assets/StoreLogo.png` (`1024x1024`).
+- 🔹 Собраны 9-слойные `Assets/AppIcon.ico` и `storm_switch_box.ico` (`16, 20, 24, 32, 40, 48, 64, 128, 256px`) с упрощенным слоем для трея (`<= 24px`) и `UnsharpMask`.
+- 🔹 Пересозданы Android `drawable/app_logo.png`, `mipmap-*/ic_launcher.png` и круглые `mipmap-*/ic_launcher_round.png` (`versionCode = 9001`).
+- 🔹 `Build_Release.ps1` и `StormInstaller.csproj` переведены на `STORM_SWITCH_BOX_$(Version)_Portable.zip` (без дублирования файла), обновлен `README.md` с 5 полноширинными скриншотами и 16 отдельными спойлерами.
 
 </details>
 
@@ -170,15 +179,16 @@
 
 ### 🚀 Ключові зміни та покращення
 
-- 🌟 **16 мов та RTL**: Розширено локалізацію Windows-застосунку, вбудованої інструкції, інсталятора `StormInstaller` та Android до 16 мов в алфавітному порядку з автовизначенням мови ОС і підтримкою RTL для `ar` та `ur`.
-- 🌟 **9 тем, 13 акцентів і 10 шрифтів**: Узгоджена дизайн-система із суцільними квадратними чекбоксами без галочок, тематичними повзунками та тонкими скролбарами.
-- 🌟 **Безпека та інсталятор**: Додано білий список HTTPS, перевірку заголовків `MZ`/`PK` і `SHA-256` під час оновлення, скасування розпакування та повноцінний `uninstall.cmd`.
+- 🌟 **Єдина неонова іконка STORM**: перероблено офіційну іконку у стилі `STORM READER`, `STORM TORRENT` і `STORM NES` (`tools/gen_icon.py`, PNG `1024x1024` та 9-шаровий `.ico` `16..256px`).
+- 🌟 **Повна узгодженість на всіх платформах**: `Assets/icon.png` підключено у Windows і `StormInstaller` (`HighQualityBicubic`), оновлено всі іконки Android RGBA.
+- 🌟 **Єдина назва Portable і новий README**: Портативний архів Windows перейменовано на `STORM_SWITCH_BOX_<версія>_Portable.zip` (включно з `9.0.0`), а `README.md` повністю переписано з нуля 16 мовами.
 
 ### 📋 Повний список змін
 
-- 🔹 Чистий заголовок вікна `STORM SWITCH BOX`, стандартний розмір `1280x800`, закриття через `ESC` у всіх 7 діалогах і векторна емблема у «Про програму».
-- 🔹 Прибрано заборонені тире, `&`, префікси `v` і зайві емодзі в інтерфейсі.
-- 🔹 Створено 6-шарові іконки `.ico` (`16..256px`), очищено корінь репозиторію, оновлено `.gitignore`, параметризовано шлях підпису Android і переписано `README.md` на 10 розділів зі скріншотами.
+- 🔹 Згенеровано `Assets/icon.png`, `Assets/icon_128.png`, `logo.png` та `Assets/StoreLogo.png`.
+- 🔹 Зібрано 9-шарові `Assets/AppIcon.ico` і `storm_switch_box.ico` (`16..256px`).
+- 🔹 Оновлено іконки Android `mipmap-*` і `drawable/app_logo.png` (`versionCode = 9001`).
+- 🔹 Оновлено `Build_Release.ps1` і `StormInstaller.csproj` на `_Portable.zip`; `README.md` перероблено за стандартом STORM.
 
 </details>
 
@@ -188,15 +198,16 @@
 
 ### 🚀 اہم بہتریاں اور خصوصیات
 
-- 🌟 **16 زبانیں اور RTL**: ونڈوز ایپ، گائیڈ، انسٹالر اور اینڈرائیڈ میں 16 زبانوں کی معاونت حروف تہجی کے مطابق شامل کی گئی، نظام کی زبان کی خودکار شناخت اور عربی و اردو کے لیے RTL سپورٹ کے ساتھ۔
-- 🌟 **9 تھیمز، 13 ایکسینٹ رنگ اور 10 فونٹس**: متحد ڈیزائن سسٹم جس میں بغیر نشان والے ٹھوس مربع چیک باکس، تھیم کے مطابق سلائیڈرز اور پتلی اسکرول بارز شامل ہیں۔
-- 🌟 **محفوظ اپڈیٹر اور انسٹالر**: HTTPS الاؤ لسٹ، `MZ`/`PK` ہیڈر جانچ اور `SHA-256` تصدیق، انسٹالیشن منسوخ کرنے کی سہولت اور مکمل `uninstall.cmd` شامل کیا گیا۔
+- 🌟 **متحد STORM نیون آئیکن**: آفیشل آئیکن کو `STORM READER`، `STORM TORRENT` اور `STORM NES` کے انداز میں دوبارہ ڈیزائن کیا گیا (`tools/gen_icon.py`، `1024x1024` PNG اور 9 تہوں والا `.ico`)۔
+- 🌟 **تمام پلیٹ فارمز پر یکساں معیار**: Windows اور `StormInstaller` میں `Assets/icon.png` (`HighQualityBicubic`) شامل کیا گیا اور Android آئیکنز کو صاف RGBA میں دوبارہ بنایا گیا۔
+- 🌟 **یکساں Portable نام اور نیا README**: Windows پورٹیبل آرکائیو کا نام تبدیل کر کے `STORM_SWITCH_BOX_<version>_Portable.zip` (`9.0.0` سمیت) رکھ دیا گیا اور `README.md` کو 16 زبانوں میں نئے سرے سے لکھا گیا۔
 
 ### 📋 مکمل تبدیلیوں کی فہرست
 
-- 🔹 صاف ونڈو ٹائٹل `STORM SWITCH BOX`، ڈیفالٹ سائز `1280x800`، تمام 7 ڈائیلاگز میں `ESC` سے بند ہونا اور ویکٹر لوگو۔
-- 🔹 ممنوعہ ڈیش، `&`، `v` پریفکس اور غیر ضروری ایموجیز کو ہٹا دیا گیا۔
-- 🔹 6 تہوں والے `.ico` آئیکونز، صاف ریپوزٹری، اپڈیٹ شدہ `.gitignore`، اور اسکرین شاٹس کے ساتھ 10 حصوں پر مشتمل `README.md`۔
+- 🔹 `Assets/icon.png`، `Assets/icon_128.png`، `logo.png` اور `Assets/StoreLogo.png` تیار کیے گئے۔
+- 🔹 9 تہوں والے `Assets/AppIcon.ico` اور `storm_switch_box.ico` (`16..256px`)۔
+- 🔹 Android لانچر آئیکنز `mipmap-*` اور `drawable/app_logo.png` اپڈیٹ کیے گئے (`versionCode = 9001`)۔
+- 🔹 `Build_Release.ps1` اور `StormInstaller.csproj` کو `_Portable.zip` پر منتقل کیا گیا اور `README.md` مکمل طور پر اپڈیٹ کیا گیا۔
 
 </details>
 
@@ -206,15 +217,16 @@
 
 ### 🚀 أبرز التحسينات والميزات
 
-- 🌟 **16 لغة ودعم RTL**: توسيع الترجمة في تطبيق Windows والدليل والمثبت وAndroid إلى 16 لغة مرتبة أبجدياً مع اكتشاف لغة النظام تلقائياً ودعم كامل لاتجاه RTL للغة العربية والأردية.
-- 🌟 **9 سمات و13 لون تمييز و10 خطوط**: نظام تصميم موحد يتضمن مربعات اختيار مربعة صلبة دون علامة صح وأشرطة تمرير رفيعة ومنزلقات متناسقة مع السمة.
-- 🌟 **أمان التحديث والمثبت**: إضافة قائمة HTTPS موثوقة وفحص `MZ`/`PK` ومطابقة `SHA-256` في التحديثات، مع إمكانية إلغاء التثبيت وإضافة `uninstall.cmd` شامل.
+- 🌟 **أيقونة STORM النيون الموحدة**: إعادة تصميم الأيقونة الرسمية بنفس أسلوب `STORM READER` و`STORM TORRENT` و`STORM NES` (`tools/gen_icon.py`، PNG بدقة `1024x1024` وملف `.ico` من 9 طبقات).
+- 🌟 **تناسق كامل عبر المنصات**: دمج `Assets/icon.png` مباشرةً في Windows والمثبت `StormInstaller` (`HighQualityBicubic`) وإعادة إنشاء أيقونات Android بدقة RGBA نقية.
+- 🌟 **توحيد اسم Portable وإعادة كتابة README**: تمت إعادة تسمية الأرشيف المحمول لـ Windows إلى `STORM_SWITCH_BOX_<version>_Portable.zip` (بما في ذلك `9.0.0`) وإعادة كتابة `README.md` بالكامل بـ 16 لغة.
 
 ### 📋 القائمة الكاملة للتغييرات
 
-- 🔹 عنوان نافذة نظيف `STORM SWITCH BOX`، حجم افتراضي `1280x800`، إغلاق عبر `ESC` في جميع مربعات الحوار السبعة وشعار متجهي في قسم حول البرنامج.
-- 🔹 إزالة الشرطات الممنوعة ورمز `&` وبادئة `v` والرموز التعبيرية من الواجهة.
-- 🔹 إعادة إنشاء أيقونات `.ico` من 6 طبقات (`16..256px`)، تنظيف جذر المستودع، تحديث `.gitignore` وإعادة كتابة `README.md` من 10 أقسام مع لقطات شاشة.
+- 🔹 إنشاء `Assets/icon.png` و`Assets/icon_128.png` و`logo.png` و`Assets/StoreLogo.png`.
+- 🔹 بناء `Assets/AppIcon.ico` و`storm_switch_box.ico` من 9 طبقات (`16..256px`).
+- 🔹 تحديث أيقونات Android `mipmap-*` و`drawable/app_logo.png` (`versionCode = 9001`).
+- 🔹 تحديث `Build_Release.ps1` و`StormInstaller.csproj` لاستخدام `_Portable.zip` وإعادة بناء `README.md` وفق معيار STORM.
 
 </details>
 
@@ -224,15 +236,16 @@
 
 ### 🚀 प्रमुख सुधार और विशेषताएं
 
-- 🌟 **16 भाषाएं और RTL**: Windows ऐप, गाइड, इंस्टॉलर और Android में वर्णानुक्रम 16 भाषाओं का समर्थन, OS भाषा की स्वचालित पहचान और अरबी व उर्दू के लिए RTL सहित।
-- 🌟 **9 थीम, 13 एक्सेंट और 10 फ़ॉन्ट्स**: एकीकृत डिज़ाइन सिस्टम जिसमें बिना टिक वाले ठोस चौकोर चेकबॉक्स, थीम आधारित स्लाइडर और पतली स्क्रॉलबार शामिल हैं।
-- 🌟 **सुरक्षित अपडेटर और इंस्टॉलर**: HTTPS अनुमति सूची, `MZ`/`PK` जांच और `SHA-256` सत्यापन, साथ ही रद्द करने योग्य इंस्टॉलेशन और पूर्ण `uninstall.cmd`।
+- 🌟 **एकीकृत STORM नियॉन आइकन**: आधिकारिक आइकन को `STORM READER`, `STORM TORRENT` और `STORM NES` की शैली में फिर से डिज़ाइन किया गया (`tools/gen_icon.py`, `1024x1024` PNG और 9-परत `.ico`)।
+- 🌟 **सभी प्लेटफॉर्म पर एकरूपता**: Windows और `StormInstaller` में `Assets/icon.png` (`HighQualityBicubic`) जोड़ा गया और Android आइकन को साफ RGBA में फिर से बनाया गया।
+- 🌟 **एकसमान Portable नाम और नया README**: Windows पोर्टेबल आर्काइव का नाम बदलकर `STORM_SWITCH_BOX_<version>_Portable.zip` (`9.0.0` सहित) कर दिया गया और `README.md` को 16 भाषाओं में नए सिरे से लिखा गया।
 
 ### 📋 परिवर्तनों की पूरी सूची
 
-- 🔹 साफ विंडो शीर्षक `STORM SWITCH BOX`, डिफ़ॉल्ट आकार `1280x800`, सभी 7 संवादों में `ESC` से बंद करना और वेक्टर प्रतीक चिन्ह।
-- 🔹 सभी निषिद्ध डैश, `&`, `v` उपसर्ग और UI इमोजी हटा दिए गए।
-- 🔹 6-परत `.ico` आइकन (`16..256px`), साफ रिपोजिटरी, अद्यतन `.gitignore`, पैरामीटरीकृत Android साइन पथ और स्क्रीनशॉट के साथ 10-खंड `README.md`।
+- 🔹 नए `Assets/icon.png`, `Assets/icon_128.png`, `logo.png` और `Assets/StoreLogo.png` बनाए गए।
+- 🔹 9-परत `Assets/AppIcon.ico` और `storm_switch_box.ico` (`16..256px`)।
+- 🔹 Android `mipmap-*` और `drawable/app_logo.png` अपडेट किए गए (`versionCode = 9001`)।
+- 🔹 `Build_Release.ps1` और `StormInstaller.csproj` को `_Portable.zip` पर अपडेट किया गया और `README.md` पुनः बनाया गया।
 
 </details>
 
@@ -242,15 +255,16 @@
 
 ### 🚀 মূল উন্নতি এবং নতুন বৈশিষ্ট্য
 
-- 🌟 **16টি ভাষা এবং RTL**: Windows, গাইড, ইনস্টলার এবং Android-এ বর্ণানুক্রমিক 16টি ভাষা যুক্ত করা হয়েছে, OS ভাষা স্বয়ংক্রিয়ভাবে শনাক্তকরণ এবং আরবি ও উর্দুর জন্য RTL সমর্থনসহ।
-- 🌟 **9টি থিম, 13টি অ্যাকসেন্ট এবং 10টি ফন্ট**: টিক চিহ্ন ছাড়া সলিড বর্গাকার চেকবক্স, থিম-অনুযায়ী স্লাইডার এবং সরু স্ক্রলবারসহ একীভূত ডিজাইন সিস্টেম।
-- 🌟 **নিরাপদ আপডেটার এবং ইনস্টলার**: HTTPS তালিকা, `MZ`/`PK` ও `SHA-256` যাচাইকরণ, বাতিলযোগ্য ইনস্টলেশন এবং সম্পূর্ণ `uninstall.cmd` যুক্ত করা হয়েছে।
+- 🌟 **একীভূত STORM নিয়ন আইকন**: `STORM READER`, `STORM TORRENT` এবং `STORM NES`-এর আদলে অফিসিয়াল আইকনটি নতুন করে তৈরি করা হয়েছে (`tools/gen_icon.py`, `1024x1024` PNG এবং 9-স্তর `.ico`)।
+- 🌟 **সব প্ল্যাটফর্মে সামঞ্জস্য**: Windows এবং `StormInstaller`-এ সরাসরি `Assets/icon.png` (`HighQualityBicubic`) যুক্ত করা হয়েছে এবং Android-এ পরিষ্কার RGBA আইকন তৈরি করা হয়েছে।
+- 🌟 **একীভূত Portable নাম ও নতুন README**: Windows পোর্টেবল আর্কাইভটির নাম পরিবর্তন করে `STORM_SWITCH_BOX_<version>_Portable.zip` (`9.0.0` সহ) করা হয়েছে এবং `README.md` ১৬টি ভাষায় নতুন করে লেখা হয়েছে।
 
 ### 📋 পরিবর্তনের সম্পূর্ণ তালিকা
 
-- 🔹 পরিষ্কার উইন্ডো শিরোনাম `STORM SWITCH BOX`, ডিফল্ট আকার `1280x800`, সব 7টি ডায়ালগে `ESC` দিয়ে বন্ধ করা এবং ভেক্টর লোগো।
-- 🔹 নিষিদ্ধ ড্যাশ, `&`, `v` প্রিফিক্স এবং UI ইমোজি অপসারণ।
-- 🔹 6-স্তরবিশিষ্ট `.ico` আইকন (`16..256px`), পরিষ্কার রিপোজিটরি, হালনাগাদ `.gitignore` এবং স্ক্রিনশটসহ 10-অংশের `README.md`।
+- 🔹 নতুন `Assets/icon.png`, `Assets/icon_128.png`, `logo.png` এবং `Assets/StoreLogo.png` তৈরি।
+- 🔹 9-স্তর `Assets/AppIcon.ico` এবং `storm_switch_box.ico` (`16..256px`)।
+- 🔹 Android `mipmap-*` এবং `drawable/app_logo.png` হালনাগাদ (`versionCode = 9001`)।
+- 🔹 `Build_Release.ps1` ও `StormInstaller.csproj` আপডেট করে `_Portable.zip` যুক্ত করা হয়েছে এবং `README.md` পুনর্গঠন করা হয়েছে।
 
 </details>
 
@@ -260,15 +274,16 @@
 
 ### 🚀 主な改善点と新機能
 
-- 🌟 **16 言語と RTL 対応**: Windows、内蔵ガイド、インストーラー、Android をネイティブ順の 16 言語へ拡張し、OS 言語の自動検出とアラビア語・ウルドゥー語の RTL 表示に対応しました。
-- 🌟 **9 テーマ・13 アクセント・10 フォント**: チェックマークなしの角丸四角形チェックボックス、テーマ連動スライダー、スリムなスクロールバーを備えた統一デザインシステム。
-- 🌟 **安全なアップデーターとインストーラー**: HTTPS 許可リスト、`MZ`/`PK` ヘッダー検査、`SHA-256` 照合に加え、展開キャンセル対応と完全な `uninstall.cmd` を実装。
+- 🌟 **統一 STORM ネオンアイコン**: `STORM READER`、`STORM TORRENT`、`STORM NES` と同じデザイン言語で公式アイコンを再設計しました (`tools/gen_icon.py`、`1024x1024` PNG、9 レイヤー `.ico`)。
+- 🌟 **全プラットフォームでの一貫性**: Windows と `StormInstaller` に `Assets/icon.png` (`HighQualityBicubic`) を組み込み、Android のランチャーアイコンを鮮明な RGBA 画像で再生成しました。
+- 🌟 **Portable 名の統一と README 全面刷新**: Windows ポータブル版アーカイブを `STORM_SWITCH_BOX_<version>_Portable.zip` に改称し (`9.0.0` 含む)、`README.md` を 16 言語対応の標準形式でゼロから書き直しました。
 
 ### 📋 変更内容の完全一覧
 
-- 🔹 ウィンドウタイトルを `STORM SWITCH BOX` に統一し、初期サイズ `1280x800`、全 7 ダイアログでの `ESC` 閉じ、ベクターエンブレムに対応。
-- 🔹 禁止ダッシュ、`&`、`v` 接頭辞、UI 内絵文字を整理。
-- 🔹 6 レイヤー `.ico` アイコン (`16..256px`) 再生成、不要ログと `scratch/` 削除、`.gitignore` 更新、Android 署名パス引数化、スクリーンショット付き 10 セクション `README.md`。
+- 🔹 `Assets/icon.png`、`Assets/icon_128.png`、`logo.png`、`Assets/StoreLogo.png` を再生成。
+- 🔹 `16..256px` の 9 レイヤー `Assets/AppIcon.ico` と `storm_switch_box.ico` を作成。
+- 🔹 Android `mipmap-*` と `drawable/app_logo.png` を更新 (`versionCode = 9001`)。
+- 🔹 `Build_Release.ps1` と `StormInstaller.csproj` を `_Portable.zip` 形式へ更新し、`README.md` を刷新。
 
 </details>
 
@@ -278,15 +293,16 @@
 
 ### 🚀 核心改进与新特性
 
-- 🌟 **16 种语言与 RTL**: Windows 应用、内置指南、安装程序和 Android 均扩展为按母语字母排序的 16 种语言，支持自动识别系统语言及阿拉伯语/乌尔都语 RTL 布局。
-- 🌟 **9 套主题、13 种强调色与 10 款字体**: 统一设计规范，配备无对勾实心圆角方块复选框、主题联动滑块与窄滚动条。
-- 🌟 **安全更新器与安装器**: 增加 HTTPS 白名单、`MZ`/`PK` 文件头与 `SHA-256` 校验，安装器支持取消解压及完整的 `uninstall.cmd` 卸载脚本。
+- 🌟 **统一 STORM 霓虹图标**: 参照 `STORM READER`、`STORM TORRENT` 和 `STORM NES` 风格重绘官方图标 (`tools/gen_icon.py`、`1024x1024` PNG 及 9 层 `.ico`)。
+- 🌟 **全平台图标一致**: Windows 与 `StormInstaller` 统一使用 `Assets/icon.png` (`HighQualityBicubic`)，并重绘清晰的 Android RGBA 图标。
+- 🌟 **统一 Portable 命名并重写 README**: Windows 便携版压缩包统一改名为 `STORM_SWITCH_BOX_<version>_Portable.zip` (含 `9.0.0`)，并按 16 语言标准模板从零重写 `README.md`。
 
 ### 📋 完整更新列表
 
-- 🔹 窗口标题精简为 `STORM SWITCH BOX`，默认尺寸 `1280x800`，全部 7 个对话框支持 `ESC` 关闭，关于页改用矢量徽标。
-- 🔹 清理所有禁用破折号、`&` 符号、版本 `v` 前缀及界面冗余 emoji。
-- 🔹 重建 6 层 `.ico` 图标 (`16..256px`)，清理根目录旧日志与 `scratch/`，更新 `.gitignore`，参数化 Android 签名路径并重写含截图的 10 节 `README.md`。
+- 🔹 生成 `Assets/icon.png`、`Assets/icon_128.png`、`logo.png` 与 `Assets/StoreLogo.png`。
+- 🔹 生成 `16..256px` 9 层 `Assets/AppIcon.ico` 和 `storm_switch_box.ico`。
+- 🔹 重建 Android `mipmap-*` 和 `drawable/app_logo.png` (`versionCode = 9001`)。
+- 🔹 更新 `Build_Release.ps1` 与 `StormInstaller.csproj` 以生成并内嵌 `_Portable.zip`，重写 `README.md`。
 
 </details>
 
@@ -296,9 +312,9 @@
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 🖥️ **`STORM_SWITCH_BOX_9.0.0_Setup.exe`** (`223,04 МБ`, SHA-256: `4C522A14E54EDA4FF3BB8C60EFEEA71D378940A5E8D285A5D4176978947325DE`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer`, отмену установки и `uninstall.cmd`).
-- 📦 **`STORM_SWITCH_BOX_9.0.0_win-x64.zip`** (`154,31 МБ`, SHA-256: `9D9602788A2E1C2FF2CB990749C7C7114B553BED76041DE7B4374DCFB2908720`) - портативная автономная сборка Windows x64 без установки.
-- 📱 **`STORM_SWITCH_BOX_9.0.0.apk`** (`14,65 МБ`, SHA-256: `B3C5538C8D69D889D3C58A23F8F79DFE5C419A163294ACD8B02D61D98153225F`) - сборка для Android (`arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`, `versionCode = 9000`).
+- 🖥️ **`STORM_SWITCH_BOX_9.0.1_Setup.exe`** (`223,56 МБ`, SHA-256: `15A52C1074648BE561002CE50BD4475E168EB91B844EBFA07C6E08DC0F08343B`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и единую неоновую иконку `app_icon.png`).
+- 📦 **`STORM_SWITCH_BOX_9.0.1_Portable.zip`** (`154,26 МБ`, SHA-256: `CD23B1779A7CF551DBE172939C8B08C589D360408FCA4822E79E77F42AD1CF82`) - портативная автономная сборка Windows x64 без установки.
+- 📱 **`STORM_SWITCH_BOX_9.0.1.apk`** (`14,80 МБ`, SHA-256: `B0667AC0A18143230BCE1850E3AA5FD102792D293CE672BA2935AE931C3E6B38`) - сборка для Android (`arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`, `versionCode = 9001`).
 - 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны сертификатами проекта и проверены перед публикацией.
 
 </details>

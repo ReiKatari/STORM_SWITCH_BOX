@@ -1,3 +1,19 @@
+## 9.0.1 (2026-12-24)
+
+### Русский
+- **Единая фирменная иконка STORM**: переработана официальная иконка `STORM SWITCH BOX` в точном неоновом стиле экосистемы (`STORM READER`, `STORM TORRENT`, `STORM NES`) с генератором `tools/gen_icon.py` (`2048x2048` -> `1024x1024` squircle PNG `Assets/icon.png`, полноразмерные `logo.png` и `Assets/StoreLogo.png`, 9-слойные `Assets/AppIcon.ico` и `storm_switch_box.ico` на `16..256px` с отдельным упрощенным слоем для трея).
+- **100% преемственность иконки на Windows, в установщике и Android**: в `Views/SettingsPage.xaml` подключена официальная `Assets/icon.png`, в `StormInstaller` убран апскейл `this.Icon.ToBitmap()` и встроена `app_icon.png` (`HighQualityBicubic`), обновлены все растровые иконки Android (`drawable/app_logo.png`, `mipmap-*/ic_launcher.png` и круглые `ic_launcher_round.png`).
+- **Единое именование портативного архива `_Portable.zip`**: архив Windows переименован с `_win-x64.zip` на `STORM_SWITCH_BOX_<версия>_Portable.zip` (включая ранее опубликованный релиз `9.0.0`, `Build_Release.ps1`, `StormInstaller.csproj` и заметки о релизе).
+- **Полное обновление `README.md` с нуля**: документация переписана по единому 10-раздельному шаблону экосистемы STORM со скриншотами во всю ширину, плашками стека без версий, сгруппированными благодарностями без ссылок и 16 отдельными спойлерами на всех языках (с RTL для `ar` и `ur`).
+
+### English
+- Redesigned the official `STORM SWITCH BOX` icon to match the unified STORM neon squircle design language (`STORM READER`, `STORM TORRENT`, `STORM NES`) via `tools/gen_icon.py` (`1024x1024` `Assets/icon.png`, full-bleed `logo.png` and `Assets/StoreLogo.png`, and 9-layer `Assets/AppIcon.ico` / `storm_switch_box.ico` covering `16..256px` with simplified tray layers).
+- Unified icon continuity across Windows (`Views/SettingsPage.xaml` uses `Assets/icon.png`), `StormInstaller` (embedded `app_icon.png` drawn with `HighQualityBicubic`, removing `this.Icon.ToBitmap()`), and Android (`drawable/app_logo.png`, `mipmap-*/ic_launcher.png`, and `ic_launcher_round.png`).
+- Renamed the Windows portable archive from `_win-x64.zip` to `STORM_SWITCH_BOX_<version>_Portable.zip` across `9.0.0`, `Build_Release.ps1`, `StormInstaller.csproj`, and release notes.
+- Rewrote `README.md` from scratch to the canonical 10-section STORM standard with version-free badges, full-width screenshots, URL-free grouped acknowledgments, and 16 individual language spoilers (with RTL for `ar` and `ur`).
+
+---
+
 ## 9.0.0 (2026-12-24)
 
 ### Русский

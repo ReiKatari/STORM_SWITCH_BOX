@@ -15,7 +15,7 @@ if (-not (Test-Path $assemblingDir)) { New-Item -ItemType Directory -Path $assem
 if (-not (Test-Path $filesDir)) { New-Item -ItemType Directory -Path $filesDir | Out-Null }
 if (-not (Test-Path $outputDir)) { New-Item -ItemType Directory -Path $outputDir | Out-Null }
 
-$appVersion = "9.0.0"
+$appVersion = "9.0.1"
 try {
     [xml]$appProjXml = Get-Content (Join-Path $appProjDir "StormSwitchBox.csproj")
     $verFromProj = ($appProjXml.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1)
@@ -29,7 +29,7 @@ Write-Host "============================================================" -Foreg
 $setupExeName = "STORM_SWITCH_BOX_${appVersion}_Setup.exe"
 $setupExePath = Join-Path $filesDir $setupExeName
 $outputSetupExePath = Join-Path $outputDir $setupExeName
-$portableZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_win-x64.zip"
+$portableZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Portable.zip"
 $bundleZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Setup_Bundle.zip"
 
 # Step 0: Terminate only workspace-scoped instances to release build locks without closing installed app
@@ -174,7 +174,7 @@ if (Test-Path "$baseDir\tools\7z.exe") {
 } else {
     Compress-Archive -Path "$publishDir\*" -DestinationPath $portableZipPath -Force
 }
-Copy-Item $portableZipPath (Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}.zip") -Force
+# Keep only the canonical _Portable.zip archive (StormInstaller embeds it directly)
 
 # Step 4: Build Custom StormInstaller
 Write-Host "[5/6] Building and Signing StormInstaller (Cyber Dark UI)..." -ForegroundColor Yellow

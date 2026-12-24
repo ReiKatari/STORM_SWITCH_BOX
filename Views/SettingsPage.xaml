@@ -394,14 +394,7 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <Border Width="96" Height="96" CornerRadius="18" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource SystemAccentColorBrush}" BorderThickness="1.5" Margin="0,0,24,0" VerticalAlignment="Top">
-                                <Viewbox Width="56" Height="56" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <Canvas Width="64" Height="64">
-                                        <Path Data="M32,4 L56,18 L56,46 L32,60 L8,46 L8,18 Z" Stroke="{ThemeResource SystemAccentColorBrush}" StrokeThickness="3.5" Fill="Transparent"/>
-                                        <Path Data="M36,15 L20,35 L31,35 L27,49 L44,29 L33,29 Z" Fill="{ThemeResource SystemAccentColorBrush}"/>
-                                    </Canvas>
-                                </Viewbox>
-                            </Border>
+                            <Image Source="ms-appx:///Assets/icon.png" Width="96" Height="96" Stretch="Uniform" Margin="0,0,24,0" VerticalAlignment="Top"/>
                             <StackPanel Grid.Column="1" Spacing="6">
                                 <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                                     <TextBlock x:Name="AppTitleVersionTxt" Text="STORM SWITCH BOX" FontWeight="Bold" FontSize="22"/>
