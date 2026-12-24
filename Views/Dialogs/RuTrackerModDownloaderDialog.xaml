@@ -901,7 +901,7 @@
                                                                             </Border>
                                                                             <TextBlock Grid.Column="6" Text="{Binding SizeFormatted}" FontSize="10.5" FontFamily="Consolas" Foreground="#94A3B8"
                                                                                        HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                                                                            <Button Grid.Column="7" Content="✕" Click="RemoveLocalPcFile_Click" Tag="{Binding}"
+                                                                            <Button Grid.Column="7" Content="" Click="RemoveLocalPcFile_Click" Tag="{Binding}"
                                                                                     Visibility="{Binding LocalPcBadgeVisibility}"
                                                                                     Height="22" MinHeight="22" Width="22" MinWidth="22" Padding="0" FontSize="10" CornerRadius="4"
                                                                                     Background="#3F1522" BorderBrush="#F43F5E" BorderThickness="1" Foreground="#FDA4AF"

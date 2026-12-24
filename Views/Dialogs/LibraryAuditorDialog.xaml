@@ -6,7 +6,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:svc="using:StormSwitchBox.Services"
     mc:Ignorable="d"
-    Title="🛡 Аудитор и дедупликатор коллекции игр (Library Health and Space Saver)"
+    Title="Аудитор и дедупликатор коллекции игр (Library Health and Space Saver)"
     CloseButtonText="Закрыть"
     CornerRadius="8"
     MinWidth="1040"
@@ -29,8 +29,8 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBox x:Name="LibraryPathBox" Grid.Column="0" PlaceholderText="Путь к папке коллекции игр Switch и 3DS (.nsp, .nsz, .xci, .xcz, .3ds, .cci, .cia)" CornerRadius="4"/>
-            <Button Grid.Column="1" Content="📂 Обзор..." Click="BrowseFolder_Click" CornerRadius="4"/>
-            <Button x:Name="ScanButton" Grid.Column="2" Content="🔍 Сканировать коллекцию" Click="ScanLibrary_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
+            <Button Grid.Column="1" Content="Обзор..." Click="BrowseFolder_Click" CornerRadius="4"/>
+            <Button x:Name="ScanButton" Grid.Column="2" Content="Сканировать коллекцию" Click="ScanLibrary_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
         </Grid>
 
         <!-- Карточки статистики -->
@@ -104,10 +104,10 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <Button Grid.Column="0" Content="🚀 В Задачник (сшить / сжать выбранные)" Click="SendToTasks_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
-            <Button Grid.Column="1" Content="✂ Обрезать XCI/3DS и дешифровать 3DS" Click="QuickTrimAndDecrypt_Click" CornerRadius="4"/>
-            <Button Grid.Column="2" Content="🗑 Удалить выбранные старые патчи" Click="DeleteSupersededPatches_Click" CornerRadius="4"/>
-            <Button Grid.Column="4" Content="📄 Экспорт отчёта (.TXT)" Click="ExportReport_Click" CornerRadius="4"/>
+            <Button Grid.Column="0" Content="В Задачник (сшить / сжать выбранные)" Click="SendToTasks_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
+            <Button Grid.Column="1" Content="Обрезать XCI/3DS и дешифровать 3DS" Click="QuickTrimAndDecrypt_Click" CornerRadius="4"/>
+            <Button Grid.Column="2" Content="Удалить выбранные старые патчи" Click="DeleteSupersededPatches_Click" CornerRadius="4"/>
+            <Button Grid.Column="4" Content="Экспорт отчёта (.TXT)" Click="ExportReport_Click" CornerRadius="4"/>
         </Grid>
 
         <!-- Статус -->

@@ -322,7 +322,7 @@ object RuTrackerCloudEngine {
     )
 
     // Каталог популярных игр Nintendo Switch. Номер темы, BTIH и сиды указаны ТОЛЬКО для раздач, подтверждённых API RuTracker
-    // (раздел #1605). Для остальных (topicId = "CAT-N") реальная раздача ищется при скачивании — без выдуманных хэшей и сидов.
+    // (раздел #1605). Для остальных (topicId = "CAT-N") реальная раздача ищется при скачивании - без выдуманных хэшей и сидов.
     private val CURATED_SWITCH_DB = listOf(
         TopicItem("6479728", "[Nintendo Switch] Mario vs. Donkey Kong [v1.0.1 (65536) / 0100B99019412000] [NSP] [Multi / RUS]", "Nintendo Switch", "1,30 ГБ", 200, 14, "18034EA68DC5EBE094A061B95A04BB215D95A2A0", "", ""),
         TopicItem("6525297", "[Nintendo Switch] Animal Well [v1.0.10 (655360) / 010020D01AD24000] [NSP / NSZ] [RUS / Multi11]", "Nintendo Switch", "37,63 МБ", 54, 2, "0A996B997AA2B90DB658E4CA76D2989DD1F80F56", "", ""),
@@ -1685,7 +1685,7 @@ object RuTrackerCloudEngine {
     }
 
     private fun buildTopicItemFromTitleDbEntry(entry: StormNczEngine.TitleDbGameEntry, normMirror: String): TopicItem {
-        // Карточка каталога TitleDB: реальная раздача (BTIH, сиды) ищется при скачивании — никаких выдуманных номеров тем и хэшей
+        // Карточка каталога TitleDB: реальная раздача (BTIH, сиды) ищется при скачивании - никаких выдуманных номеров тем и хэшей
         val dlcTag = if (entry.dlcCount > 0) " [+ ${entry.dlcCount} DLC]" else ""
         val langTag = if (entry.ruSupport.contains("рус", ignoreCase = true)) "RUS / Multi" else "ENG / Multi"
         val displayTitle = "[Nintendo Switch] ${entry.name} [${entry.titleId}]$dlcTag [$langTag]"
@@ -2483,7 +2483,7 @@ object RuTrackerCloudEngine {
             when {
                 v.contains("not_found", ignoreCase = true) || v.contains("NotFound", ignoreCase = true) -> "файл удалён или не найден ($v)"
                 v.contains("captcha", ignoreCase = true) || v.contains("rate_limit", ignoreCase = true) -> "сервер требует капчу или превышен лимит скачиваний ($v)"
-                else -> listOf(v, msg).filter { it.isNotBlank() }.joinToString(" — ").ifBlank { "сервер вернул ошибку JSON" }
+                else -> listOf(v, msg).filter { it.isNotBlank() }.joinToString(" - ").ifBlank { "сервер вернул ошибку JSON" }
             }
         } catch (_: Exception) {
             null
@@ -2559,7 +2559,7 @@ object RuTrackerCloudEngine {
             200 -> "API не вернуло ссылку на скачивание"
             else -> "ошибка API (HTTP ${r.code})"
         }
-        return ResolvedCloudLink(u, "Яндекс.Диск: $reason" + (if (desc.isNotBlank()) " — $desc" else ""))
+        return ResolvedCloudLink(u, "Яндекс.Диск: $reason" + (if (desc.isNotBlank()) " - $desc" else ""))
     }
 
     private fun resolveMailRuCloud(u: String): ResolvedCloudLink {
@@ -2639,7 +2639,7 @@ object RuTrackerCloudEngine {
             if (!r.contentType.contains("html", ignoreCase = true)) return ResolvedCloudLink(r.finalUrl)
             findDirectLinkInHtml(r.body, r.finalUrl)?.let { return ResolvedCloudLink(it) }
             if (r.body.contains("captcha", ignoreCase = true) || r.body.contains("recaptcha", ignoreCase = true)) {
-                return ResolvedCloudLink(u, "WDfiles: сайт требует капчу — скачайте файл вручную и добавьте архив во вкладке «Очередь»")
+                return ResolvedCloudLink(u, "WDfiles: сайт требует капчу - скачайте файл вручную и добавьте архив во вкладке «Очередь»")
             }
             html = r.body
             cookies = mergeCookies(cookies, r.cookies)
@@ -2673,7 +2673,7 @@ object RuTrackerCloudEngine {
             }
             if (lower.contains("drive.google.com") || lower.contains("docs.google.com") || lower.contains("drive.usercontent.google.com")) {
                 if (lower.contains("/folders/")) {
-                    return ResolvedCloudLink(u, "Google Drive: ссылка ведёт на папку — нужна ссылка на сам файл архива")
+                    return ResolvedCloudLink(u, "Google Drive: ссылка ведёт на папку - нужна ссылка на сам файл архива")
                 }
                 val id = Regex("""/(?:file/)?d/([A-Za-z0-9_-]{10,})""").find(u)?.groupValues?.get(1)
                     ?: Regex("""[?&]id=([A-Za-z0-9_-]{10,})""").find(u)?.groupValues?.get(1)
@@ -2783,7 +2783,7 @@ object RuTrackerCloudEngine {
                 return ResolvedCloudLink(u)
             }
         } catch (e: Exception) {
-            return ResolvedCloudLink(u, "${classifyCloudProviderName(u) ?: "Ссылка"}: ошибка обработки — ${e.message ?: e.javaClass.simpleName}")
+            return ResolvedCloudLink(u, "${classifyCloudProviderName(u) ?: "Ссылка"}: ошибка обработки - ${e.message ?: e.javaClass.simpleName}")
         }
         return ResolvedCloudLink(u)
     }
@@ -2814,7 +2814,7 @@ object RuTrackerCloudEngine {
             val pad = (4 - (normalized.length % 4)) % 4
             Base64.decode(normalized + "=".repeat(pad), Base64.DEFAULT)
         } catch (e: Exception) {
-            return CloudDownloadOutcome(null, "MEGA: ошибка декодирования ключа — ${e.message}")
+            return CloudDownloadOutcome(null, "MEGA: ошибка декодирования ключа - ${e.message}")
         }
         if (rawKey.size < 32) {
             return CloudDownloadOutcome(null, "MEGA: неверная длина ключа шифрования (${rawKey.size} вместо 32)")
@@ -2831,12 +2831,12 @@ object RuTrackerCloudEngine {
         try {
             apiConn.outputStream.use { it.write("[{\"a\":\"g\",\"g\":1,\"p\":\"$fileId\"}]".toByteArray(Charsets.UTF_8)) }
         } catch (e: Exception) {
-            return CloudDownloadOutcome(null, "MEGA: ошибка обращения к API — ${e.message}")
+            return CloudDownloadOutcome(null, "MEGA: ошибка обращения к API - ${e.message}")
         }
         val apiResp = try {
             apiConn.inputStream.bufferedReader().use { it.readText() }
         } catch (e: Exception) {
-            return CloudDownloadOutcome(null, "MEGA: API не отвечает — ${e.message}")
+            return CloudDownloadOutcome(null, "MEGA: API не отвечает - ${e.message}")
         }
         val jsonArr = try { JSONArray(apiResp) } catch (_: Exception) {
             return CloudDownloadOutcome(null, "MEGA: некорректный ответ API ($apiResp)")
@@ -2903,7 +2903,7 @@ object RuTrackerCloudEngine {
             return CloudDownloadOutcome(dest, null)
         } catch (e: Exception) {
             dest.delete()
-            return CloudDownloadOutcome(null, "MEGA: ошибка загрузки — ${e.message}")
+            return CloudDownloadOutcome(null, "MEGA: ошибка загрузки - ${e.message}")
         } finally {
             dlConn?.disconnect()
         }
@@ -2938,7 +2938,7 @@ object RuTrackerCloudEngine {
             } catch (e: java.net.UnknownHostException) {
                 return CloudDownloadOutcome(null, "$provider: сайт недоступен (DNS: ${e.message})")
             } catch (e: java.io.IOException) {
-                return CloudDownloadOutcome(null, "$provider: ошибка соединения — ${e.message ?: e.javaClass.simpleName}")
+                return CloudDownloadOutcome(null, "$provider: ошибка соединения - ${e.message ?: e.javaClass.simpleName}")
             }
             if (code >= 400) {
                 val body = try { conn.errorStream?.use { readLimitedText(it, 65536) } ?: "" } catch (_: Exception) { "" }
@@ -2969,7 +2969,7 @@ object RuTrackerCloudEngine {
                 }
                 val lowBody = body.lowercase()
                 if (lowBody.contains("quota exceeded") || lowBody.contains("too many users have viewed or downloaded")) {
-                    return CloudDownloadOutcome(null, "Google Drive: превышена квота скачиваний файла — попробуйте позже или зеркало")
+                    return CloudDownloadOutcome(null, "Google Drive: превышена квота скачиваний файла - попробуйте позже или зеркало")
                 }
                 if (url.contains("google", ignoreCase = true) && (lowBody.contains("servicelogin") || lowBody.contains("accounts.google.com"))) {
                     return CloudDownloadOutcome(null, "Google Drive: доступ к файлу закрыт (нужен вход в аккаунт или открытый доступ по ссылке)")
@@ -2982,13 +2982,13 @@ object RuTrackerCloudEngine {
                 }
                 val trimmedBody = body.trimStart()
                 if (trimmedBody.startsWith("{") || trimmedBody.startsWith("[")) {
-                    return CloudDownloadOutcome(null, "$provider: вместо файла получен JSON-ответ сервера — ссылка не ведёт на файл")
+                    return CloudDownloadOutcome(null, "$provider: вместо файла получен JSON-ответ сервера - ссылка не ведёт на файл")
                 }
                 val titleText = Regex("""<title[^>]*>([^<]{1,120})""", RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)?.trim().orEmpty()
                 return CloudDownloadOutcome(
                     null,
                     "$provider: вместо файла получена веб-страница" + (if (titleText.isNotBlank()) " «$titleText»" else "") +
-                        " — файл удалён, нужна капча или ссылка не ведёт на файл"
+                        " - файл удалён, нужна капча или ссылка не ведёт на файл"
                 )
             }
             val nameFromDisp = Regex("""filename\*=(?:UTF-8'')?([^;]+)""", RegexOption.IGNORE_CASE).find(disposition)?.groupValues?.get(1)
@@ -3031,7 +3031,7 @@ object RuTrackerCloudEngine {
                 }
             } catch (e: Exception) {
                 dest.delete()
-                return CloudDownloadOutcome(null, "$provider: загрузка прервана — ${e.message ?: e.javaClass.simpleName}")
+                return CloudDownloadOutcome(null, "$provider: загрузка прервана - ${e.message ?: e.javaClass.simpleName}")
             }
             if (total > 0 && got < total) {
                 dest.delete()
@@ -3211,7 +3211,7 @@ object RuTrackerCloudEngine {
             if (subPath == null) {
                 payload.delete()
                 outAtmoDir.deleteRecursively()
-                val why = "$origName: неизвестный формат файла (${kind.uppercase()}) — ожидался архив .zip/.rar/.7z или контейнер .nsp/.nsz/.xci"
+                val why = "$origName: неизвестный формат файла (${kind.uppercase()}) - ожидался архив .zip/.rar/.7z или контейнер .nsp/.nsz/.xci"
                 attempts.add("✗ $why")
                 return CloudExtractedBundle(emptyList(), emptyList(), 0, why, attempts)
             }
@@ -3630,7 +3630,7 @@ object RuTrackerCloudEngine {
             topicHtml = fetchedHtml
             activeWorkingMirror = workingMirror
         } else {
-            // 2. Если страница не загрузилась или на ней Cloudflare — запускаем фоновый обход через прикреплённый аппаратный WebView
+            // 2. Если страница не загрузилась или на ней Cloudflare - запускаем фоновый обход через прикреплённый аппаратный WebView
             for (mUrl in mirrors) {
                 val candidateUrl = "$mUrl/forum/viewtopic.php?t=$topicId"
                 lastAttemptedUrl = candidateUrl
@@ -3692,7 +3692,7 @@ object RuTrackerCloudEngine {
                 val uWd = "https://wdfiles.ru/1sqsX"
                 outMap[uPd.lowercase()] = TopicDiscussionLink(
                     url = uPd,
-                    title = "Русификатор текста от CaXaP (версия 1) — Основная ссылка",
+                    title = "Русификатор текста от CaXaP (версия 1) - Основная ссылка",
                     roleCategory = "МОД / РУСИФИКАТОР",
                     provider = "PixelDrain",
                     publishedDate = "19.02.2024 19:58",
@@ -3702,7 +3702,7 @@ object RuTrackerCloudEngine {
                 )
                 outMap[uWd.lowercase()] = TopicDiscussionLink(
                     url = uWd,
-                    title = "Русификатор текста от CaXaP (версия 1) — Зеркало",
+                    title = "Русификатор текста от CaXaP (версия 1) - Зеркало",
                     roleCategory = "МОД / РУСИФИКАТОР",
                     provider = "WDfiles",
                     publishedDate = "19.02.2024 19:58",
@@ -3887,7 +3887,7 @@ object RuTrackerCloudEngine {
      */
     fun resolveRealTorrentCandidates(topic: TopicItem, gameName: String, baseTid: String, reasons: MutableList<String>): List<RealTorrentCandidate> {
         val mapsOk = loadRuTrackerSwitchForumMapsBlocking()
-        if (!mapsOk) reasons.add("API RuTracker (раздел #1605) недоступно — номер темы проверить нельзя")
+        if (!mapsOk) reasons.add("API RuTracker (раздел #1605) недоступно - номер темы проверить нельзя")
         val out = ArrayList<RealTorrentCandidate>()
         val tid = topic.topicId.trim()
         if (tid.isNotEmpty() && tid.all { it.isDigit() }) {
@@ -3906,7 +3906,7 @@ object RuTrackerCloudEngine {
                 out.add(RealTorrentCandidate(h, topic.title, inPvc.third, inPvc.second, "RuTracker #1605, тема t=${inPvc.first}", inPvc.first, true))
                 return out
             } else {
-                reasons.add("BTIH ${h.take(10)}… из карточки не подтверждён реальными источниками — не используется")
+                reasons.add("BTIH ${h.take(10)}… из карточки не подтверждён реальными источниками - не используется")
             }
         }
         val searchName = gameName.ifBlank { StormNczEngine.extractCleanGameTitle(topic.title) }.trim()
@@ -4060,7 +4060,7 @@ object RuTrackerCloudEngine {
         var resolvedSeeds = topic.seeds
         var resolvedSizeText = StormNczEngine.localizeSizeText(topic.sizeText)
 
-        var apiStatus = "⚪ Тема не подтверждена API RuTracker #1605 — подлинная раздача будет найдена при скачивании"
+        var apiStatus = "⚪ Тема не подтверждена API RuTracker #1605 - подлинная раздача будет найдена при скачивании"
         if (topic.topicId.isNotEmpty() && topic.topicId.all { it.isDigit() }) {
             try {
                 val found = lookupRuTrackerTopic(topic.topicId)
@@ -4078,7 +4078,7 @@ object RuTrackerCloudEngine {
         }
 
         val desc = listOf(
-            "• Платформа: Nintendo Switch (Раздел RuTracker #1605 — Игры для Nintendo Switch)",
+            "• Платформа: Nintendo Switch (Раздел RuTracker #1605 - Игры для Nintendo Switch)",
             "• Title ID базовой игры: $baseTid",
             "• Версия релиза: $verText",
             "• Формат контейнеров: $fmtText (Поддержка блочного сжатия Zstandard NCZBLOCK)",
@@ -5079,7 +5079,7 @@ object RuTrackerCloudEngine {
             if (!addLog.isNullOrBlank() && (stepLogs.isEmpty() || stepLogs.last() != addLog)) {
                 stepLogs.add(addLog)
             }
-            onProgress(pct.coerceIn(0, 100), "$stage — $detail")
+            onProgress(pct.coerceIn(0, 100), "$stage - $detail")
             onDetailedProgress?.invoke(pct.coerceIn(0, 100), stage, detail, stepLogs.toList())
         }
 
@@ -5098,7 +5098,7 @@ object RuTrackerCloudEngine {
         } else topicVerStr
 
         // =========================================================================
-        // ШАГ 1 (0–45%) — Скачивание ВСЕХ выбранных файлов (БАЗА, ОБНОВЛЕНИЕ, DLC/UNLOCKER)
+        // ШАГ 1 (0-45%) - Скачивание ВСЕХ выбранных файлов (БАЗА, ОБНОВЛЕНИЕ, DLC/UNLOCKER)
         // и скачивание ВСЕХ МОДОВ/РУСИФИКАТОРОВ
         // =========================================================================
         report(
@@ -5111,7 +5111,7 @@ object RuTrackerCloudEngine {
         val downloadedFiles = mutableListOf<File>()
         val downloadedModFiles = mutableListOf<File>()
 
-        // 1.1 Сначала скачиваем ВСЕ выбранные МОДЫ / РУСИФИКАТОРЫ (быстро) — чтобы мёртвая ссылка выявилась до многогигабайтной загрузки игры
+        // 1.1 Сначала скачиваем ВСЕ выбранные МОДЫ / РУСИФИКАТОРЫ (быстро) - чтобы мёртвая ссылка выявилась до многогигабайтной загрузки игры
         val activeModUrls = modUrls.map { it.trim() }.filter { it.isNotEmpty() }
         if (activeModUrls.isNotEmpty()) {
             val modLinkFailures = mutableListOf<String>()
@@ -5145,7 +5145,7 @@ object RuTrackerCloudEngine {
                 for (line in bundle.attemptLog) stepLogs.add("   $line")
                 if (bundle.modDirectories.isEmpty() && bundle.containerFiles.isEmpty()) {
                     val why = bundle.failureReason ?: "файлы мода не найдены"
-                    modLinkFailures.add("$shownUrl — $why")
+                    modLinkFailures.add("$shownUrl - $why")
                     stepLogs.add("❌ Мод ${idx + 1}: не получен ($why)")
                 } else {
                     modLinksSucceeded++
@@ -5160,12 +5160,12 @@ object RuTrackerCloudEngine {
             }
             if (modLinksSucceeded == 0) {
                 throw java.io.IOException(
-                    "Русификатор/мод не скачан ни по одной из выбранных ссылок — сборка остановлена, чтобы не выдать игру без перевода:\n• " +
+                    "Русификатор/мод не скачан ни по одной из выбранных ссылок - сборка остановлена, чтобы не выдать игру без перевода:\n• " +
                         modLinkFailures.joinToString("\n• ")
                 )
             }
             if (modLinkFailures.isNotEmpty()) {
-                stepLogs.add("⚠️ Не сработало ссылок на моды: ${modLinkFailures.size} из ${activeModUrls.size} — сборка продолжится с остальными")
+                stepLogs.add("⚠️ Не сработало ссылок на моды: ${modLinkFailures.size} из ${activeModUrls.size} - сборка продолжится с остальными")
             }
         }
 
@@ -5373,7 +5373,7 @@ object RuTrackerCloudEngine {
         downloadedFiles.addAll(cloudContainers)
 
         // =========================================================================
-        // ШАГИ 2–4 (45–84%) — Проверка подлинных разделов БАЗЫ/ПАТЧА и подготовка чистого дерева МОДОВ
+        // ШАГИ 2-4 (45-84%) - Проверка подлинных разделов БАЗЫ/ПАТЧА и подготовка чистого дерева МОДОВ
         // (без фейковой распаковки игры в unpackRootDir и без загрязнения папок модов!)
         // =========================================================================
         val unpackRootDir = File(modsRootDir, ".mod_stage_${baseTid}_${System.currentTimeMillis()}")
@@ -5537,7 +5537,7 @@ object RuTrackerCloudEngine {
 
         waitIfPaused()
         // =========================================================================
-        // ШАГ 5 (84–100%) — Монолитное слияние (Base + BKTR Update + Mod Hard-Patch) и блочное сжатие NSZ
+        // ШАГ 5 (84-100%) - Монолитное слияние (Base + BKTR Update + Mod Hard-Patch) и блочное сжатие NSZ
         // =========================================================================
         val shouldUseBlockNcz = useBlockNcz && (targetFormatMode == 0 || targetFormatMode == 1)
 

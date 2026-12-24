@@ -23,6 +23,17 @@ namespace StormSwitchBox.Views.Dialogs
         public LibraryAuditorDialog(TasksViewModel? tasksViewModel = null)
         {
             this.InitializeComponent();
+            this.FlowDirection = (string.Equals(App.Localization.CurrentLanguage, "ar", StringComparison.OrdinalIgnoreCase) || string.Equals(App.Localization.CurrentLanguage, "ur", StringComparison.OrdinalIgnoreCase))
+                ? Microsoft.UI.Xaml.FlowDirection.RightToLeft
+                : Microsoft.UI.Xaml.FlowDirection.LeftToRight;
+            this.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Windows.System.VirtualKey.Escape)
+                {
+                    e.Handled = true;
+                    this.Hide();
+                }
+            };
             this.XamlRoot = App.MainWindow?.Content?.XamlRoot;
             _tasksViewModel = tasksViewModel;
             IssuesListView.ItemsSource = Issues;
@@ -276,7 +287,7 @@ namespace StormSwitchBox.Views.Dialogs
                 string reportPath = Path.Combine(folder, $"STORM_Library_Audit_{DateTime.Now:yyyyMMdd_HHmmss}.txt");
                 var sb = new StringBuilder();
                 sb.AppendLine("======================================================================");
-                sb.AppendLine("   STORM SWITCH BOX — ОТЧЁТ АУДИТОРА И ДЕДУПЛИКАТОРА КОЛЛЕКЦИИ ИГР");
+                sb.AppendLine("   STORM SWITCH BOX - ОТЧЁТ АУДИТОРА И ДЕДУПЛИКАТОРА КОЛЛЕКЦИИ ИГР");
                 sb.AppendLine("======================================================================");
                 sb.AppendLine($"Просканировано файлов: {_lastReport.TotalFilesScanned}");
                 sb.AppendLine($"Общий объём коллекции: {ProcessingTask.FormatSize(_lastReport.TotalLibraryBytes)}");

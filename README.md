@@ -1,63 +1,119 @@
+<p align="center"><img src="logo.png" width="160" alt="STORM SWITCH BOX"></p>
+
 <h1 align="center">STORM SWITCH BOX</h1>
 
+<p align="center"><strong>Универсальный настольный и мобильный комбайн для сжатия, сборки, конвертации, модификации и каталогизации игр Nintendo Switch, Nintendo Switch 2 и Nintendo 3DS</strong></p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Android-8B5CF6?style=for-the-badge" alt="Platform">
+  <img src="https://img.shields.io/badge/UI-WinUI%20%7C%20STORM%20AURORA%20FLUID-06B6D4?style=for-the-badge" alt="UI">
+  <img src="https://img.shields.io/badge/Stack-.NET%20%7C%20Kotlin%20%7C%20Zstandard-10B981?style=for-the-badge" alt="Stack">
+  <img src="https://img.shields.io/badge/Languages-16-F59E0B?style=for-the-badge" alt="Languages">
+  <img src="https://img.shields.io/badge/Themes-9-EC4899?style=for-the-badge" alt="Themes">
+</p>
+
+---
+
 ## **О проекте**
-STORM SWITCH BOX - высокопроизводительный комбайн, графическая рабочая станция для сборки и пакетной обработки контента Nintendo Switch, Nintendo Switch 2 и Nintendo 3DS под операционные системы Windows и Android, дополненная интерактивной энциклопедической базой 19 поколений игровых систем Nintendo. Программа объединяет интеллектуальное сжатие данных и устранение мусорного объёма без потери данных (Lossless Shrink Engine), нативную автоматическую дешифровку образов Nintendo 3DS (SeedDB и NCCH Crypto), кастомизацию Switch-иконок и 3DS-баннеров со звуковыми джинглами (3D Banner and Animated Audio Studio), сборку мульти-игровых картриджей XCI/XCZ (Multi-Game Cartridge Builder), виртуальное инспектирование и выборочное извлечение RomFS/ExeFS без полной распаковки образов, аудит и дедупликацию игровых коллекций (Library Health and Space Saver), парсинг метаданных CNMT/Control NCA/SMDH, блочное сжатие в NSZ/XCZ (Zstandard), монолитный открытый контейнер NUP v1.0 с поблочной дедупликацией экстентов по SHA-256, слияние обновлений, DLC и модификаций в монолитные пакеты (Multi-Content 4-в-1 и HardPatch), пофайловый апгрейд RomFS без повторного скачивания базы («Путь Б»), обратимый патчер эмуляторов Switch 2 (NSP-Box Direct Boot), конвертацию между NUP, NSP, NSZ, XCI, XCZ и всеми 17+1 нативными форматами Nintendo 3DS / STORM 3DS / Azahar: бандлы без установки (.bcci, .bcxi, .bcia), сжатые Z3DS (.zcci, .zcxi, .zcia, .z3dsx, .z3ds), классические 3DS / CCI / CIA / CXI / 3DSX и инспекцию .app / .cfa / .elf / .axf / .artic, сборку Homebrew-портов и форвардеров, встроенный загрузчик раздач и облачных модификаций (RuTracker, Яндекс.Диск, Google Drive, GitHub Releases) с автопривязкой русификаторов к задачам, а также прямую беспроводную и проводную отправку игр на консоли Switch и 3DS (FTP, HTTP Tinfoil/DBI, USB MTP и QR-коды FBI).
+
+**STORM SWITCH BOX** - многофункциональное приложение для Windows (x64) и Android, объединяющее в едином интерфейсе экосистемы **STORM** все инструменты для работы с образами и модификациями **Nintendo Switch**, **Nintendo Switch 2 (Ounce / NVN2)** и **Nintendo 3DS**. Программа обеспечивает потерь-свободное блочное сжатие (`NSZ`, `XCZ`, `Z3DS`), сшивку игр с обновлениями, DLC и модами, редактирование заголовков `NACP`/`SMDH` и обложек без пересборки, прямую передачу на консоль, встроенный загрузчик модов и раздач RuTracker, проверку обновлений и локальную библиотеку с каталогом **TitleDB**.
+
+---
 
 ## **Происхождение и основа**
-STORM SWITCH BOX - комплексная оболочка и комбайн контента Nintendo Switch 1/2 и Nintendo 3DS на базе нативных библиотек и утилит **LibHac** и **hactoolnet** (Thealexbarney), **nsz** (NicoBosshard), открытого контейнера **NUP** (a55uka), архитектуры прямого запуска **NSP-Box** (smarkyie), **yanu-cli** (nozwock), **oxipng** (shnatsel), **3dstool** (dnasdw), **makerom** (3DSGuy), загрузчиков **Atmosphere** (SciresM) и архитектуры форвардеров **NSP-Auto-Installer-Maker** (CNX17) с нативным графическим интерфейсом WinUI 3, движком мульти-контент инжектинга модов и высокоскоростным конвейером сжатия.
+
+**STORM SWITCH BOX** является самостоятельным проектом экосистемы **STORM**, использующим открытые и проверенные библиотеки и консольные утилиты для работы с контейнерами Nintendo Switch и Nintendo 3DS: **LibHac**, **Zstandard**, **MonoTorrent**, **libtorrent**, **libtorrent4j**, **7-Zip**, **hactoolnet**, **hacpack**, **hac2l**, **yanu-cli**, **nsz**, **makerom**, **ctrtool**, **3dstool** и **oxipng**.
+
+---
 
 ## **Технологический стек**
-- **Языки программирования**: C# (.NET 8.0), Kotlin (Android SDK), Python 3.10
-- **Интерфейс пользователя**: WinUI 3 (Windows App SDK), XAML, Android Volumetric UI, 8 фирменных тем оформления STORM SOFT, 11 языков локализации
-- **Криптографическое и сжимающее ядро**: LibHac, нативная векторная криптография `AES-128-CTR` с аппаратным ускорением SIMD `AVX2` (`Vector256<byte>`) и пулированием памяти `ArrayPool<byte>` (0 байт аллокаций в LOH), нативная 128-битная реализация крипто-движка 3DS (KeyScrambler, SeedDB, AES-CTR/CBC), ZstdSharp и Zstandard JNI (многопоточный Zstandard Block Compression Engine), hactoolnet, yanu-cli, oxipng, 3dstool, makerom
-- **Форматы контейнеров и патчей**: NUP v1.0 (NX Package Format, суперблок `NUP\x01`, таблица `TOC\x01`, TLV-метаданные и дедупликация экстентов SHA-256), CNMT, NACP, Control NCA, PFS0, HFS0, XCI Cartridge Header (`HEAD`), NCCH, NCSD, CIA, SMDH (Morton Z-order RGB565), CBMD/BCWAV (CWAV PCM16), IVFC Level 3 RomFS, NRO/ASET (сжатие LZ4 Frame), IPS/IPS32, BPS, IPSwitch (`.pchtxt`)
+
+- **Windows**: `.NET`, **WinUI** (полностью автономная сборка unpackaged self-contained), **Windows App SDK**, **CommunityToolkit.Mvvm**, **CommunityToolkit DataGrid**, **WebView2**, **LibHac**, **ZstdSharp.Port**, **MonoTorrent**, **StormInstaller** (WinForms).
+- **Android**: **Kotlin**, **Android Views** с фоновым сервисом **ForegroundService**, **zstd-jni**, **libtorrent4j**, **7-Zip-JBinding-4Android**, собственный движок обработки контейнеров `StormNczEngine`.
+- **Дизайн-система**: **9 динамических тем** (`STORM MIDNIGHT`, `STORM NIGHT`, `STORM DARK`, `STORM DAY`, `STORM FANTASY`, `STORM CYBERPUNK`, `STORM WARHAMMER 40K`, `STORM ELEMENTAL`, `STORM`), **13 цветовых акцентов**, **10 шрифтов**, **16 языков** в алфавитном порядке на родном языке (включая **RTL** для `ar` и `ur`), автоопределение языка ОС, квадратные чекбоксы без галочек, полная адаптивность и закрытие диалогов по `ESC`.
+- **Безопасность и целостность**: проверка заголовков `PE (MZ)` и `ZIP (PK)` при обновлении, сверка контрольных сумм `SHA-256`, строгий список доверенных HTTPS-источников, цифровые подписи `CN=STORM TEAM` (Windows) и `CN=STORM SERTIFICATE` (Android).
+
+---
 
 ## **Ключевые возможности**
-- **Поддержка Nintendo Switch 2 (Ounce / NVN2) и монолитного формата NUP v1.0**: автоматическая идентификация дампов Switch 2 по TitleID `0400...` из `main.npdm` (секция ACI0 + 0x10), сборка монолитных контейнеров из папок дампа (base + updates + dlc), поблочная дедупликация экстентов по хешам SHA-256 с блочным сжатием Zstandard (экономия до 30-50% дискового пространства), а также полноценная поддержка ключей Switch 2 (`ounce.keys`, `prod.keys`, `title.keys`) до Master Key 16 (HOS 23.0.x / Atmosphere 1.12.1).
-- **Обратимый патчер эмуляторов Switch 2 (NSP-Box Direct Boot by smarkyie)**: встроенный патчер бинарных файлов эмуляторов (Eden sx2a, PokeDinner, Eglantine, Selevet), позволяющий запускать собранные образы `.nup` и Plaintext `.nsp` напрямую без генерации внешнего файла-компаньона `main.npdm` рядом с дампом, с переключением частотного таймера на 31.25 МГц и мгновенным откатом через автоматические резервные копии `.bak`.
-- **Актуализация готовых контейнеров без повторной распаковки («Путь Б» - пофайловый апгрейд RomFS)**: на лету анализирует структуру CNMT, извлекает обновленные ассеты из свежего патча обновления (.nsp / .nsz) или папки DLC и бесшовно запекает дельту в уже существующий монолитный образ игры (.nup, .nsz, .nsp, .xci), сокращая время обновления 50-гигабайтных дампов до считанных минут.
-- **Встроенный мульти-трекерный загрузчик RuTracker и облачных модификаций (Яндекс.Диск, Google Drive, GitHub Releases)**: прямое подключение к базе раздач Nintendo Switch и Nintendo 3DS (встроенный индекс проверенных релизов RuTracker + живой параллельный опрос публичных индексов `ApiBay`, `Rutor`, `TheRarbg` и `TorrentsCSV`), обход DNS-блокировок через **DNS-over-HTTPS (DoH Cloudflare 1.1.1.1 / Google 8.8.8.8)**, выборочная загрузка отдельных файлов внутри раздачи на базе движка **MonoTorrent**, а также автоматический парсинг шапки темы на внешние ссылки (Яндекс.Диск, Google Drive, GitHub), прямое скачивание архивов модов/русификаторов, автораспаковка `romfs`/`exefs`/`ips` и мгновенная привязка к задаче.
-- **Нативная мобильная версия для Android (ARM64 NEON Block NSZ и NUP Engine)**: полноценный пакет для смартфонов, планшетов и портативных консолей на базе Android (`Odin 2`, `Retroid Pocket`, `Razer Edge`), выполняющий упаковку и распаковку `.NUP` v1.0, блочное сжатие `.NSP` ↔ `.NSZ` (`NCZSECTN` + `NCZBLOCK` 1 МБ на базе `Zstandard` JNI), обрезку пустых областей картриджей `.XCI` и `.3DS` (`SmartShrink`), сборку бандлов **STORM 3DS / Azahar** «всё в одном файле без установки» (`.bcci`, `.bcxi`, `.bcia`), сжатие и распаковку всех форматов **Z3DS** (`.zcci`, `.zcxi`, `.zcia`, `.z3dsx`, `.z3ds`), вырезку Partition 0 NCCH (`.cxi`), `.cci`/`.3ds`/`.cia`/`.3dsx` и верификацию `.app`/`.cfa`/`.elf`/`.axf`/`.artic`, инспекцию контейнеров `PFS0`/`XCI`, мульти-трекерный поиск раздач RuTracker и прямое скачивание русификаторов с Яндекс.Диска и Google Drive напрямую в корневую директорию `/storage/emulated/0/STORM SWITCH BOX` с поддержкой `Samsung Game Booster` и режимов `120/144 Гц`.
-- **Сверхбыстрое нативное ядро NSZ/XCZ и векторная криптография SIMD AVX2**: переработанный движок `StormNczCompressor` выполняет пакетную генерацию ключевого потока `AES-128-CTR` пачками по 64 КБ с наложением гаммы через 256-битные инструкции `Vector256<byte>` и полным переиспользованием буферов через `ArrayPool<byte>.Shared` (0 аллокаций в Large Object Heap), а база из 40 349 игр 19 консолей упакована в единый сжатый бинарный ресурс `catalogs.zst`.
-- **Прямая отправка игр на консоль по сети и USB (Direct Console Sender)**: встроенный не требующий прав администратора HTTP/1.1 Range-сервер (`206 Partial Content`) с автогенерацией JSON-индекса для **Tinfoil** и **DBI**, автоматический сканер локальной подсети и асинхронный FTP-клиент (`PASV`) для прямой заливки файлов на Switch (`ftpd` / DBI FTP), USB MTP-инсталлятор, а также встроенный генератор матричных QR-кодов (`ISO/IEC 18004`) для мгновенной установки `.cia` на **Nintendo 3DS** через камеру в **FBI** (`Remote Install -> Scan QR Code`).
-- **Полная автоматическая дешифровка 3DS (SeedDB и NCCH Crypto) без внешних утилит**: встроенный 128-битный скремблер аппаратных ключей 3DS (`KeyX` / `KeyY` / `NormalKey` по слотам `0x2C`, `0x25`, `0x18`, `0x1B`), автоматический поиск сидов новой криптографии 9.6+ в `seeddb.bin` с проверкой `SeedCheck`, расшифровка `TitleKey` из тикетов `.cia` (`AES-128-CBC`) и потоковая дешифровка разделов `ExHeader`, `ExeFS` и `RomFS` (`AES-128-CTR`) со сбросом флагов контейнера (`NoCrypto = 0x04`).
-- **Все 17+1 нативных форматов Nintendo 3DS и бандлы без установки (`.bcci`, `.bcxi`, `.bcia`) на Windows и Android**: бинарно-точная реализация `microtar` + `Z3DS v1` для **STORM 3DS** и **Azahar**. Главные форматы `.bcci` (`.zcci` + обновления `.zcia` + все DLC `.zcia`) и `.bcxi` (сверхкомпактный Partition 0 NCCH `.zcxi` + `.zcia`) объединяют игру, патчи, DLC и моды в ОДИН файл с мгновенным запуском без установки в `sdmc` (0 двойного расхода места). Поддерживаются все сжатые форматы **Z3DS v1** (`.zcci`, `.zcxi`, `.zcia`, `.z3dsx`, `.z3ds`, 32-байтовый заголовок, Seekable Zstd `256 КиБ` / `32 МиБ`, Seek Table `0x8F92EAB1`, автодешифровка `NoCrypto = 0x04` и Trim `0xFF`), быстрая вырезка Partition 0 NCCH (`.3ds`/`.cia` -> `.cxi`/`.zcxi`), классические `.cci`/`.3ds`/`.cxi`/`.cia`/`.3dsx` и анализ `.app`/`.cfa`/`.elf`/`.axf`/`.artic`.
-- **Студия кастомизации 3DS баннеров и Switch иконок (3D Banner and Animated Audio Studio)**: наложение визуальных бейджей (`[RUS]`, `[60 FPS]`, `[MOD]`, `[ALL DLC]` и произвольного текста) с Live-превью на иконки Switch (`256x256` JPEG) и 3DS (`48x48` и `24x24` с ускоренным декодированием через `LockBits`), нативная генерация паспорта `SMDH` (тайлы Morton Z-order `RGB565` и 16 языков UTF-16LE) и автоматическая конвертация `.WAV` (PCM) в `BCWAV` (`CWAV`) с инъекцией звукового джингла в 3DS-баннер `banner.bin` (`CBMD`).
-- **Пакетный конструктор кастомных XCI/XCZ мульти-картриджей (Multi-Game Cartridge Builder)**: объединение нескольких разных игр Nintendo Switch (`.nsp`, `.nsz`, `.xci`, `.xcz`), обновлений и DLC в единый мульти-игровой картридж `.xci` или сжатый `.xcz` с дедупликацией NCA, выравниванием HFS0 разделов и формированием заголовка картриджа `HEAD`.
-- **Визуальный инспектор и выборочный распаковщик RomFS / ExeFS (без полной распаковки)**: мгновенное виртуальное сканирование контейнеров `.nsp`, `.nsz`, `.nup`, `.xci`, `.xcz`, `.nca`, `.bcci`, `.bcxi`, `.bcia`, `.3ds`, `.cci`, `.cia`, `.cxi`, `.cfa`, `.app`, `.3dsx`, `.elf`, `.axf`, `.artic` и сжатых Z3DS (`.zcci`, `.zcxi`, `.zcia`, `.z3dsx`, `.z3ds`), чтение дерева файлов `RomFS` и `ExeFS` на лету, фильтрация по маске, встроенный предпросмотр (`HEX + ASCII` и изображения) и выборочное извлечение отдельных файлов в 1 клик.
-- **Аудитор и дедупликатор коллекции игр (Library Health and Space Saver)**: многопоточное пакетное сканирование директорий Switch и 3DS на предмет несшитых комплектов, устаревших дубликатов обновлений, несжатых контейнеров, необрезанных картриджей с пустыми хвостами (`0xFF` / `0x00` как для Switch `.xci` по `ValidDataEndPage`, так и для 3DS `.3ds`/`.cci`) и зашифрованных 3DS-образов (включая `.bcci`, `.bcxi`, `.bcia`, `.zcci`, `.zcxi`, `.zcia`, `.z3dsx`, `.z3ds`, `.app`, `.cfa`, `.elf`, `.axf`, `.artic` и `.3dsx`) с автоматическим исправлением в 1 клик.
-- **Умная минимизация размера без потерь (Lossless Shrink Engine)**: автоматическое удаление избыточных фрагментов `DeltaFragment` NCA, опциональное исключение видеороликов, очистка системных `.xml` и дамперских сертификатов из PFS0/HFS0, защита `SmartSize Guard` при выборе между NCA и NCZ, обрезка пустых блоков в картриджах XCI и 3DS/CCI и оптимизация JPEG-иконок `256x256`.
-- **Умная сборка модификаций и мульти-контента Switch и 3DS (4-в-1)**: автоматический выбор между склейкой контейнера PFS0 и физическим перепаковыванием разделов `Program` NCA (`HardPatch`) для Switch 1 и Switch 2, а также полная сборка `Игра + Обновление + Все DLC + Русификатор/Мод (RomFS/ExeFS/IPS/BPS)` в единый бандл без установки `.bcci` / `.bcxi` (рекомендуется для STORM 3DS и Azahar), `.bcia`, классический `.3ds` / `.cci` / `.cia` / `.cxi` или **Z3DS** (`.zcci`, `.zcia`, `.zcxi`, `.z3dsx`).
 
-## **Поддерживаемые платформы и эмуляторы**
-- **Операционные системы**: Windows 10, Windows 11 (x64) и Android 8.0-17+ (ARM64 / x86_64)
-- **Поддерживаемые форматы**: NUP, NSP, NSZ, XCI, XCZ, NRO, NCA, CNMT, BCCI, BCXI, BCIA, ZCCI, ZCXI, ZCIA, Z3DSX, Z3DS, 3DS, CCI, CXI, CIA, CFA, APP, 3DSX, ELF, AXF, ARTIC
-- **Поддерживаемые консоли**: Nintendo Switch, Nintendo Switch 2 (Ounce / NVN2), Nintendo 3DS и база знаний 19 поколений систем Nintendo
-- **Поддерживаемые эмуляторы**: STORM SWITCH, Eden (включая sx2a), Citron, Eglantine, PokeDinner, Selevet, Sudachi, Yuzu, Ryujinx, Suyu, Torzu, Citra, Lime3DS, Azahar, STORM 3DS
+- **Сжатие и конвертация без потерь**: потоковое и блочное сжатие `NSP` -> `NSZ`, `XCI` -> `XCZ`, `3DS`/`CCI`/`CIA`/`CXI` -> `Z3DS` (Seekable Zstandard) с проверкой целостности `SmartSize Guard` и обрезкой пустых хвостов.
+- **Сборка мульти-контента и HardPatch**: объединение `Игра + Обновление + DLC + Мод (RomFS/ExeFS/IPS/BPS)` в единый контейнер для Switch, Switch 2 (включая монолитный формат `NUP` с дедупликацией) и 3DS (`.bcci`, `.bcxi`, `.bcia`, `.zcci`, `.zcia`, `.zcxi`).
+- **Редактор метаданных, обложек и 3DS-баннеров**: быстрое переименование основных и русских названий (`NACP`/`SMDH`), замена иконок, наложение бейджей и редактирование звуковых баннеров без полной пересборки контейнера.
+- **Виртуальный инспектор RomFS / ExeFS**: просмотр дерева файлов, предпросмотр изображений и `HEX + ASCII`, выборочное извлечение отдельных файлов без распаковки всего архива.
+- **Аудитор библиотеки и мульти-картриджи**: поиск дубликатов, несшитых комплектов и необрезанных дампов, а также сборка нескольких игр Switch в единый мульти-картридж `XCI`/`XCZ`.
+- **RuTracker и облачный загрузчик модов**: встроенный поиск по темам и версиям с прогревом WebView2, обходом Cloudflare Turnstile, поддержкой торрентов (DHT, выборочная загрузка, сидирование) и облачных дисков (`Yandex Disk`, `Google Drive`, `MEGA`, `MediaFire`, `Dropbox`, `PixelDrain`, `Cloud Mail.ru`, `GitHub`).
+- **Каталог, библиотека и прямая установка на консоль**: сканирование коллекций с сопоставлением по **TitleDB**, отслеживание обновлений, прямая передача на Switch и 3DS (DBI, HTTP Range, FBI QR, FTP) и встроенное интерактивное руководство на 16 языках.
+- **Оформление и удобство**: единственность экземпляра, темное контекстное меню системного трея без иконок, настраиваемое сворачивание в трей при закрытии, поддержка `Drag and Drop` (с обходом UIPI), «умные» папки автонаблюдения и бесшовные обновления.
+
+---
+
+## **Поддерживаемые платформы и форматы**
+
+- **Операционные системы**: Windows 10 и Windows 11 (x64), Android (ARM64 и x86_64).
+- **Форматы Switch и Switch 2**: `NUP`, `NSP`, `NSZ`, `XCI`, `XCZ`, `NRO`, `NCA`, `CNMT`.
+- **Форматы Nintendo 3DS**: `BCCI`, `BCXI`, `BCIA`, `ZCCI`, `ZCXI`, `ZCIA`, `Z3DSX`, `Z3DS`, `3DS`, `CCI`, `CXI`, `CIA`, `CFA`, `APP`, `3DSX`, `ELF`, `AXF`, `ARTIC`.
+- **Совместимые эмуляторы**: STORM SWITCH, Eden, Citron, Eglantine, PokeDinner, Selevet, Sudachi, Yuzu, Ryujinx, Suyu, Torzu, Citra, Lime3DS, Azahar, STORM 3DS.
+
+---
 
 ## **Установка и запуск**
-1. Перейдите в раздел **Releases** на GitHub.
-2. Для **Windows 10/11 (x64)**: скачайте установщик `STORM_SWITCH_BOX_8.2.23_Setup.exe` (установка в систему, ярлыки, деинсталлятор и сертификат `STORM_Certificate.cer`) или портативный архив `STORM_SWITCH_BOX_8.2.23_win-x64.zip` (100% тот же функционал без установки и без записей в реестр).
-3. Для **Android**: скачайте **`STORM_SWITCH_BOX_8.2.23.apk`** для устройств на Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись v2/v3).
-   При первом запуске приложение создаст рабочую структуру папок в `/storage/emulated/0/STORM SWITCH BOX/`.
-4. На ПК запустите установщик или распакуйте архив. Все системные инструменты (`hactoolnet`, `yanu-cli`, `oxipng`, `3dstool`, `makerom`, `7za`) и сжатая база каталогов (`catalogs.zst`, `nutdb.json.zst`) уже включены в дистрибутив.
-5. Укажите файлы ключей `prod.keys` / `title.keys` (для Nintendo Switch), `ounce.keys` (для Nintendo Switch 2) и при необходимости `seeddb.bin` / `aes_keys.txt` (для Nintendo 3DS) во вкладке параметров.
+
+1. Перейдите в раздел **Releases** на GitHub или на страницу программы в **STORM GAMES WORLD**.
+2. Для **Windows (x64)**:
+   - Установщик: скачайте `STORM_SWITCH_BOX_<версия>_Setup.exe` (установка в `C:\Program Files\STORM SWITCH BOX` без суффиксов и версий в пути, ярлыки, деинсталлятор, правила брандмауэра и сертификат `STORM_Certificate.cer`, доступен портативный режим).
+   - Портативная сборка: скачайте `STORM_SWITCH_BOX_<версия>_win-x64.zip` и распакуйте в любую папку (полный функционал без записей в реестр).
+3. Для **Android**: скачайте и установите `STORM_SWITCH_BOX_<версия>.apk` (единый ключ подписи обеспечивает бесшовное обновление поверх предыдущих версий).
+4. При первом запуске программа автоматически определяет язык системы ОС и открывает встроенную **Инструкцию**.
+
+---
 
 ## **Благодарности**
-- **Thealexbarney** - за библиотеку LibHac и утилиту hactoolnet.
-- **NicoBosshard** - за стандарт сжатия NSZ/NCZ и утилиту nsz.
-- **smarkyie** - за архитектуру прямого запуска NSP-Box (Direct Boot) и исследования бинарных патчей эмуляторов Switch 2.
-- **a55uka** - за концепцию открытого монолитного контейнера NUP v1.0 (NX Package Format) и алгоритм дедупликации экстентов.
-- **JulesHM** - за инструментарий NSC_Builder и концепцию пакетной перепаковки Switch.
-- **nozwock** - за высокоскоростной движок патчинга yanu-cli.
-- **Josh Holmer (shnatsel)** - за оптимизатор изображений без потерь oxipng.
-- **SciresM и команда Atmosphere-NX** - за кастомную прошивку Atmosphere и документацию по архитектуре Horizon OS.
-- **CNX17** - за проект NSP-Auto-Installer-Maker и методологию генерации NRO-форвардеров.
-- **dnasdw и 3DSGuy** - за утилиты 3dstool и makerom для работы с образами Nintendo 3DS.
-- **Команда Azahar (Azahar Emulator Team)** - за открытую спецификацию сжатого формата Nintendo 3DS Z3DS (Seekable Zstandard).
-- **duckbill** - за утилиту DBI и протоколы установки игр по MTP и HTTP.
-- **Steveice10** - за менеджер пакетов FBI и протокол установки CIA по QR-кодам на Nintendo 3DS.
-- **blawar** - за поддержку баз метаданных TitleDB и NutDB.
-- **Команда MonoTorrent (Alan McGovern)** - за высокопроизводительную кроссплатформенную библиотеку протокола BitTorrent.
-- **Lubomir Marinov (luben)** - за высокопроизводительный интерфейс Zstandard JNI для Android.
-- **Команды эмуляторов Eden, Citron, Eglantine, PokeDinner, Selevet, Sudachi, Yuzu, Ryujinx, Citra, Azahar и Lime3DS** - за развитие открытой эмуляции консолей Nintendo Switch 1, Nintendo Switch 2 и Nintendo 3DS.
+
+- **Программы и утилиты**: LibHac, nsz, hacpack, hac2l, hactoolnet, yanu-cli, 3dstool, ctrtool, makerom, 7-Zip, oxipng.
+- **Технологии и библиотеки**: .NET, Windows App SDK, WinUI, CommunityToolkit, WebView2, Zstandard, ZstdSharp.Port, zstd-jni, MonoTorrent, libtorrent, libtorrent4j, 7-Zip-JBinding-4Android, Kotlin.
+- **Эмуляторы и форматы**: STORM SWITCH, STORM 3DS, Eden, Citron, Sudachi, Yuzu, Ryujinx, Suyu, Torzu, Citra, Lime3DS, Azahar, сообщества Switchbrew, 3DBrew, TitleDB и NUTDB.
+- **Дизайн и локализация**: сообщество экосистемы STORM и тестировщики, помогающие развивать и проверять сборки на всех поддерживаемых языках.
+
+---
+
+<details>
+
+<summary><b>Скриншоты интерфейса (нажмите, чтобы развернуть)</b></summary>
+
+<p align="center">
+  <img src="docs/screenshots/01_Queue_Converter.png" width="48%" alt="Очередь и конвертер">
+  <img src="docs/screenshots/02_Inspector_RomFS.png" width="48%" alt="Инспектор RomFS и ExeFS">
+</p>
+<p align="center">
+  <img src="docs/screenshots/03_RuTracker_Forwarder.png" width="48%" alt="RuTracker и сборка">
+  <img src="docs/screenshots/04_TitleDB_Catalog.png" width="48%" alt="Каталог и TitleDB">
+</p>
+<p align="center">
+  <img src="docs/screenshots/05_Settings_Keys.png" width="60%" alt="Параметры, темы и ключи">
+</p>
+
+</details>
+
+<details>
+
+<summary><b>Overview in 16 languages (click to expand)</b></summary>
+
+- **Deutsch**: Universelles Werkzeug für Windows und Android zum Komprimieren (`NSZ`, `XCZ`, `Z3DS`), Bundlen, Konvertieren, Patchen und Verwalten von Nintendo Switch, Nintendo Switch 2 und Nintendo 3DS Spielen mit 9 Themes, 13 Akzentfarben, 10 Schriftarten und 16 Sprachen.
+- **English**: All-in-one Windows and Android suite for compressing (`NSZ`, `XCZ`, `Z3DS`), bundling, converting, patching, and cataloging Nintendo Switch, Nintendo Switch 2, and Nintendo 3DS games with 9 themes, 13 accent colors, 10 fonts, and 16 languages including RTL.
+- **Español**: Herramienta integral para Windows y Android para comprimir (`NSZ`, `XCZ`, `Z3DS`), empaquetar, convertir, parchear y organizar juegos de Nintendo Switch, Nintendo Switch 2 y Nintendo 3DS con 9 temas, 13 acentos, 10 fuentes y 16 idiomas.
+- **Français**: Suite tout-en-un pour Windows et Android permettant de compresser (`NSZ`, `XCZ`, `Z3DS`), assembler, convertir, patcher et cataloguer les jeux Nintendo Switch, Nintendo Switch 2 et Nintendo 3DS avec 9 thèmes, 13 accents, 10 polices et 16 langues.
+- **Italiano**: Suite completa per Windows e Android per comprimere (`NSZ`, `XCZ`, `Z3DS`), unire, convertire, applicare patch e catalogare giochi Nintendo Switch, Nintendo Switch 2 e Nintendo 3DS con 9 temi, 13 accenti, 10 font e 16 lingue.
+- **Português (Brasil)**: Ferramenta completa para Windows e Android para compactar (`NSZ`, `XCZ`, `Z3DS`), empacotar, converter, aplicar patches e organizar jogos de Nintendo Switch, Nintendo Switch 2 e Nintendo 3DS com 9 temas, 13 cores de destaque, 10 fontes e 16 idiomas.
+- **Tiếng Việt**: Bộ công cụ tất cả trong một cho Windows và Android để nén (`NSZ`, `XCZ`, `Z3DS`), đóng gói, chuyển đổi, vá và quản lý game Nintendo Switch, Nintendo Switch 2 và Nintendo 3DS với 9 chủ đề, 13 màu nhấn, 10 phông chữ và 16 ngôn ngữ.
+- **Беларуская**: Універсальны камбайн для Windows і Android для сціску (`NSZ`, `XCZ`, `Z3DS`), зборкі, канвертацыі, мадыфікацыі і каталагізацыі гульняў Nintendo Switch, Nintendo Switch 2 і Nintendo 3DS з 9 тэмамі, 13 акцэнтамі, 10 шрыфтамі і 16 мовамі.
+- **Русский**: Универсальный комбайн для Windows и Android для сжатия (`NSZ`, `XCZ`, `Z3DS`), сборки, конвертации, модификации и каталогизации игр Nintendo Switch, Nintendo Switch 2 и Nintendo 3DS с 9 темами, 13 акцентами, 10 шрифтами и 16 языками.
+- **Українська**: Універсальний комбайн для Windows і Android для стиснення (`NSZ`, `XCZ`, `Z3DS`), збірки, конвертації, модифікації та каталогізації ігор Nintendo Switch, Nintendo Switch 2 і Nintendo 3DS із 9 темами, 13 акцентами, 10 шрифтами та 16 мовами.
+- **اردو**: ونڈوز اور اینڈرائیڈ کے لیے Nintendo Switch، Nintendo Switch 2 اور Nintendo 3DS گیمز کو کمپریس (`NSZ`، `XCZ`، `Z3DS`)، بنڈل، تبدیل، پیچ اور منظم کرنے کا مکمل ٹول، 9 تھیمز، 13 ایکسینٹ رنگوں، 10 فونٹس اور 16 زبانوں کے ساتھ۔
+- **العربية**: أداة شاملة لنظامي Windows وAndroid لضغط (`NSZ`، `XCZ`، `Z3DS`) وتجميع وتحويل وتعديل وفهرسة ألعاب Nintendo Switch وNintendo Switch 2 وNintendo 3DS مع 9 سمات و13 لون تمييز و10 خطوط و16 لغة مع دعم RTL.
+- **हिन्दी**: Windows और Android के लिए Nintendo Switch, Nintendo Switch 2 और Nintendo 3DS गेम्स को कंप्रेस (`NSZ`, `XCZ`, `Z3DS`), बंडल, कन्वर्ट, पैच और व्यवस्थित करने वाला संपूर्ण टूल, 9 थीम, 13 एक्सेंट रंगों, 10 फ़ॉन्ट्स और 16 भाषाओं के साथ।
+- **বাংলা**: Windows এবং Android-এর জন্য Nintendo Switch, Nintendo Switch 2 এবং Nintendo 3DS গেম কম্প্রেস (`NSZ`, `XCZ`, `Z3DS`), বান্ডল, রূপান্তর, প্যাচ এবং পরিচালনা করার সম্পূর্ণ টুল, 9টি থিম, 13টি অ্যাকসেন্ট রঙ, 10টি ফন্ট এবং 16টি ভাষাসহ।
+- **日本語**: Windows と Android に対応した Nintendo Switch、Nintendo Switch 2、Nintendo 3DS ゲームの圧縮 (`NSZ`、`XCZ`、`Z3DS`)、統合、変換、パッチ適用、ライブラリ管理ツール。9 テーマ、13 アクセント、10 フォント、16 言語に対応。
+- **简体中文**: 适用于 Windows 和 Android 的 Nintendo Switch、Nintendo Switch 2 和 Nintendo 3DS 游戏压缩 (`NSZ`、`XCZ`、`Z3DS`)、整合、转换、补丁与库管理全能工具，内置 9 套主题、13 种强调色、10 款字体和 16 种语言。
+
+</details>

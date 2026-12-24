@@ -71,17 +71,75 @@ class MainActivity : Activity() {
         val border: Int
     )
 
-    private val themes = listOf(
-        StormTheme("MIDNIGHT", "STORM MIDNIGHT", Color.parseColor("#0F0C1D"), Color.parseColor("#18132E"), Color.parseColor("#231C42"), Color.parseColor("#F8FAFC"), Color.parseColor("#A5B4FC"), Color.parseColor("#A855F7"), Color.parseColor("#3B2F63")),
-        StormTheme("DARK", "STORM DARK", Color.parseColor("#0B0F19"), Color.parseColor("#131B2E"), Color.parseColor("#1E293B"), Color.parseColor("#F8FAFC"), Color.parseColor("#94A3B8"), Color.parseColor("#00D2FF"), Color.parseColor("#2D3D5B")),
-        StormTheme("NIGHT", "STORM NIGHT (OLED)", Color.parseColor("#050508"), Color.parseColor("#0D0F17"), Color.parseColor("#161926"), Color.parseColor("#FFFFFF"), Color.parseColor("#9CA3AF"), Color.parseColor("#00F0FF"), Color.parseColor("#22293E")),
-        StormTheme("DAY", "STORM DAY", Color.parseColor("#F1F5F9"), Color.parseColor("#FFFFFF"), Color.parseColor("#E2E8F0"), Color.parseColor("#0F172A"), Color.parseColor("#475569"), Color.parseColor("#0284C7"), Color.parseColor("#CBD5E1")),
-        StormTheme("MATRIX", "STORM MATRIX", Color.parseColor("#04120B"), Color.parseColor("#092216"), Color.parseColor("#103824"), Color.parseColor("#ECFDF5"), Color.parseColor("#6EE7B7"), Color.parseColor("#00FF66"), Color.parseColor("#1B5E3C")),
-        StormTheme("CYBERPUNK", "STORM CYBERPUNK", Color.parseColor("#14071E"), Color.parseColor("#220D33"), Color.parseColor("#34154D"), Color.parseColor("#FDF4FF"), Color.parseColor("#F0ABFC"), Color.parseColor("#FF007F"), Color.parseColor("#5B2182")),
-        StormTheme("FANTASY", "STORM FANTASY", Color.parseColor("#120E07"), Color.parseColor("#1F180D"), Color.parseColor("#2E2414"), Color.parseColor("#FFFBEB"), Color.parseColor("#FDE68A"), Color.parseColor("#F59E0B"), Color.parseColor("#544021")),
-        StormTheme("WARHAMMER", "STORM WARHAMMER 40K", Color.parseColor("#111113"), Color.parseColor("#1C1C21"), Color.parseColor("#292930"), Color.parseColor("#F9FAFB"), Color.parseColor("#D1D5DB"), Color.parseColor("#D4AF37"), Color.parseColor("#4B4328")),
-        StormTheme("CRIMSON", "STORM CRIMSON", Color.parseColor("#160709"), Color.parseColor("#260C10"), Color.parseColor("#381218"), Color.parseColor("#FEF2F2"), Color.parseColor("#FCA5A5"), Color.parseColor("#EF4444"), Color.parseColor("#611F2A"))
+    private val baseThemes = listOf(
+        StormTheme("MIDNIGHT", "STORM MIDNIGHT", Color.parseColor("#0D0B18"), Color.parseColor("#17132B"), Color.parseColor("#231D40"), Color.parseColor("#F8FAFC"), Color.parseColor("#C4B5FD"), Color.parseColor("#8B5CF6"), Color.parseColor("#453678")),
+        StormTheme("NIGHT", "STORM NIGHT", Color.parseColor("#000000"), Color.parseColor("#0A0A0E"), Color.parseColor("#14141C"), Color.parseColor("#FFFFFF"), Color.parseColor("#A5A5B5"), Color.parseColor("#06B6D4"), Color.parseColor("#252836")),
+        StormTheme("DARK", "STORM DARK", Color.parseColor("#111318"), Color.parseColor("#1A1E26"), Color.parseColor("#262C38"), Color.parseColor("#F8FAFC"), Color.parseColor("#94A3B8"), Color.parseColor("#3B82F6"), Color.parseColor("#3B4456")),
+        StormTheme("DAY", "STORM DAY", Color.parseColor("#F8FAFC"), Color.parseColor("#FFFFFF"), Color.parseColor("#EEF2F7"), Color.parseColor("#0F172A"), Color.parseColor("#475569"), Color.parseColor("#0284C7"), Color.parseColor("#CBD5E1")),
+        StormTheme("FANTASY", "STORM FANTASY", Color.parseColor("#0E1324"), Color.parseColor("#161D35"), Color.parseColor("#202948"), Color.parseColor("#FEF3C7"), Color.parseColor("#D4AF37"), Color.parseColor("#F59E0B"), Color.parseColor("#4A3F26")),
+        StormTheme("CYBERPUNK", "STORM CYBERPUNK", Color.parseColor("#0B0A10"), Color.parseColor("#141120"), Color.parseColor("#1E1830"), Color.parseColor("#F8FAFC"), Color.parseColor("#00F0FF"), Color.parseColor("#EC4899"), Color.parseColor("#FF003C")),
+        StormTheme("WARHAMMER 40K", "STORM WARHAMMER 40K", Color.parseColor("#0C0A08"), Color.parseColor("#181410"), Color.parseColor("#241E18"), Color.parseColor("#F5F0E6"), Color.parseColor("#CA8A04"), Color.parseColor("#F59E0B"), Color.parseColor("#5A4624")),
+        StormTheme("ELEMENTAL", "STORM ELEMENTAL", Color.parseColor("#091318"), Color.parseColor("#102028"), Color.parseColor("#172E39"), Color.parseColor("#ECFEFF"), Color.parseColor("#10B981"), Color.parseColor("#10B981"), Color.parseColor("#1E4B5A")),
+        StormTheme("STORM", "STORM", Color.parseColor("#090814"), Color.parseColor("#121026"), Color.parseColor("#1D183D"), Color.parseColor("#F8FAFC"), Color.parseColor("#38BDF8"), Color.parseColor("#8B5CF6"), Color.parseColor("#6366F1"))
     )
+
+    private val accentOptions: List<Pair<String, String>> = listOf(
+        "Default" to "Default",
+        "#8B5CF6" to "Violet",
+        "#06B6D4" to "Cyan",
+        "#3B82F6" to "Electric blue",
+        "#6366F1" to "Royal indigo",
+        "#14B8A6" to "Teal mint",
+        "#10B981" to "Emerald green",
+        "#84CC16" to "Neon lime",
+        "#F59E0B" to "Amber gold",
+        "#F97316" to "Solar orange",
+        "#EF4444" to "Crimson red",
+        "#F43F5E" to "Rose pink",
+        "#EC4899" to "Magenta fuchsia",
+        "#E2E8F0" to "Platinum silver"
+    )
+
+    private val fontOptions: List<Pair<String, String>> = listOf(
+        "Inter" to "Inter",
+        "Plus Jakarta Sans" to "Plus Jakarta Sans",
+        "Geist" to "Geist Sans",
+        "Manrope" to "Manrope",
+        "Outfit" to "Outfit",
+        "Montserrat" to "Montserrat",
+        "Rubik" to "Rubik",
+        "Orbitron" to "Orbitron",
+        "JetBrains Mono" to "JetBrains Mono",
+        "Cascadia Code" to "Cascadia Code"
+    )
+
+    private var currentAccentHex: String = "Default"
+    private var currentFontId: String = "Inter"
+
+    private val themes: List<StormTheme>
+        get() = baseThemes.map { t ->
+            if (currentAccentHex != "Default" && currentAccentHex.startsWith("#")) {
+                try { t.copy(accent = Color.parseColor(currentAccentHex)) } catch (_: Exception) { t }
+            } else t
+        }
+
+    private fun resolveFontTypeface(fontId: String): Typeface = when (fontId) {
+        "JetBrains Mono", "Cascadia Code" -> Typeface.MONOSPACE
+        "Montserrat", "Orbitron", "Plus Jakarta Sans", "Outfit" -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        "Geist", "Manrope", "Rubik" -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+        else -> Typeface.SANS_SERIF
+    }
+
+    private fun applyFontRecursive(view: View, tf: Typeface) {
+        if (view is TextView && view !== logTextView) {
+            val style = view.typeface?.style ?: Typeface.NORMAL
+            view.typeface = Typeface.create(tf, style)
+        } else if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                applyFontRecursive(view.getChildAt(i), tf)
+            }
+        }
+    }
 
     private val languages = StormLocalization.SUPPORTED_LANGUAGES
 
@@ -637,7 +695,7 @@ class MainActivity : Activity() {
 
             if (bgPipelineTasks.isEmpty()) {
                 container.addView(TextView(this).apply {
-                    text = "Активных закачек нет."
+                    text = StormLocalization.tr("Активных закачек нет.", currentLangCode)
                     setTextColor(th.textSecondary)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                     setPadding(0, dp(2), 0, dp(6))
@@ -1343,9 +1401,17 @@ class MainActivity : Activity() {
             }
             if (!rawJson.isNullOrBlank()) {
                 val json = JSONObject(rawJson)
-                val themeId = json.optString("theme", "MIDNIGHT")
+                val rawThemeId = json.optString("theme", "MIDNIGHT")
+                val themeId = when (rawThemeId.uppercase()) {
+                    "MATRIX" -> "ELEMENTAL"
+                    "CRIMSON" -> "STORM"
+                    "WARHAMMER" -> "WARHAMMER 40K"
+                    else -> rawThemeId.uppercase()
+                }
                 val idx = themes.indexOfFirst { it.id == themeId }
                 if (idx >= 0) currentThemeIndex = idx
+                currentAccentHex = json.optString("accent", "Default")
+                currentFontId = json.optString("font", "Inter")
                 val savedLang = json.optString("lang", "")
                 if (savedLang.isNotBlank() && languages.any { it.first == savedLang }) {
                     currentLangCode = savedLang
@@ -1397,6 +1463,8 @@ class MainActivity : Activity() {
         try {
             val json = JSONObject()
             json.put("theme", themes[currentThemeIndex].id)
+            json.put("accent", currentAccentHex)
+            json.put("font", currentFontId)
             json.put("lang", currentLangCode)
             json.put("operationMode", selectedOperationMode)
             json.put("compressionMethod", selectedCompressionMethod)
@@ -1905,6 +1973,8 @@ class MainActivity : Activity() {
         mainScroll.addView(contentContainer)
         rootLayout.addView(mainScroll)
         setContentView(rootLayout)
+        window.decorView.layoutDirection = if (currentLangCode == "ar" || currentLangCode == "ur") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        applyFontRecursive(rootLayout, resolveFontTypeface(currentFontId))
         translateUiTree(window.decorView, currentLangCode)
         hideSystemBars(window)
     }
@@ -2396,7 +2466,7 @@ class MainActivity : Activity() {
             "CCI - Образ картриджа Nintendo 3DS / Citra / Azahar (NCSD + NoCrypto)",
             "3DS - Образ картриджа Nintendo 3DS (NCSD Decrypted + Trim 0xFF)",
             "CIA - Установочный архив Nintendo 3DS (CTR Importable Archive)",
-            "NUP - Монолитный контейнер Switch 2 / Eden (NUP v1.0, Zstd + Дедупликация)",
+            "NUP - Монолитный контейнер Switch 2 / Eden (NUP 1.0, Zstd + Дедупликация)",
             "ZCCI - Сжатый картридж Nintendo 3DS (Azahar Z3DS, Seekable Zstd)",
             "ZCIA - Сжатый установочный пакет Nintendo 3DS (Azahar Z3DS)",
             "ZCXI - Сжатый NCCH контейнер Nintendo 3DS (Azahar Z3DS)",
@@ -2442,7 +2512,7 @@ class MainActivity : Activity() {
                 val dlgScroll = ScrollView(this@MainActivity).apply { addView(dlgTxt) }
                 showImmersiveDialog(
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Nintendo 3DS: Все 17+1 форматов")
+                        .setTitle(StormLocalization.tr("Nintendo 3DS: Все 17+1 форматов", currentLangCode))
                         .setView(dlgScroll)
                         .setPositiveButton("OK", null)
                 )
@@ -3565,7 +3635,7 @@ class MainActivity : Activity() {
                 applyEntries(cachedEntries)
             } else {
                 headerTxt.text = "⏳ Анализ структуры образа: ${activeFile.name} (${StormNczEngine.formatSize(activeFile.length())})..."
-                entriesTxt.text = "Чтение заголовков контейнера в фоновом потоке..."
+                entriesTxt.text = StormLocalization.tr("Чтение заголовков контейнера в фоновом потоке...", currentLangCode)
                 if (containerEntriesLoadingKeys.add(inspKey)) {
                     thread(name = "container-inspector", isDaemon = true) {
                         try {
@@ -3607,7 +3677,7 @@ class MainActivity : Activity() {
         }
 
         val rtUpdateOutTxt = TextView(this).apply {
-            text = "Проверка обновлений версий и новых DLC по каталогу RuTracker (#1605) без учета Standalone."
+            text = StormLocalization.tr("Проверка обновлений версий и новых DLC по каталогу RuTracker (#1605) без учета Standalone.", currentLangCode)
             setTextColor(th.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setPadding(0, dp(4), 0, dp(6))
@@ -3673,7 +3743,7 @@ class MainActivity : Activity() {
         })
 
         val rtCheckBtn = makeButton("🔄 Проверить обновления по RuTracker", th.bgElevated, th.textPrimary) {
-            rtUpdateOutTxt.text = "🔎 Поиск обновлений версий и новых DLC в базе RuTracker #1605..."
+            rtUpdateOutTxt.text = StormLocalization.tr("🔎 Поиск обновлений версий и новых DLC в базе RuTracker #1605...", currentLangCode)
             thread {
                 val collectedFiles = LinkedHashMap<String, File>()
                 fun collectFrom(target: File) {
@@ -3780,7 +3850,7 @@ class MainActivity : Activity() {
             visibility = if (isTaskManagerExpanded) View.VISIBLE else View.GONE
         }
         tmBodyWrapper.addView(TextView(this).apply {
-            text = "Каждая загрузка выполняется в отдельном фоновом потоке и продолжает работу при переключении вкладок."
+            text = StormLocalization.tr("Каждая загрузка выполняется в отдельном фоновом потоке и продолжает работу при переключении вкладок.", currentLangCode)
             setTextColor(th.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
             setPadding(0, dp(2), 0, dp(6))
@@ -3841,7 +3911,7 @@ class MainActivity : Activity() {
         val showTasksBtn = makeButton("Задачи", th.accent) {
             isTaskManagerExpanded = true
             tmBodyWrapper.visibility = View.VISIBLE
-            tmTitleText.text = "▾ Менеджер фоновых задач загрузки и сборки"
+            tmTitleText.text = StormLocalization.tr("▾ Менеджер фоновых задач загрузки и сборки", currentLangCode)
             refreshTaskManagerUI(th)
             taskManagerCard.requestFocus()
         }.apply {
@@ -5082,7 +5152,7 @@ class MainActivity : Activity() {
             else -> 0
         }
         formatAndOptionsCard.addView(TextView(this).apply {
-            text = "Глобальный лимит скорости скачивания RuTracker:"
+            text = StormLocalization.tr("Глобальный лимит скорости скачивания RuTracker:", currentLangCode)
             setTextColor(th.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
             setPadding(0, dp(6), 0, dp(2))
@@ -5714,12 +5784,12 @@ class MainActivity : Activity() {
         listOf(
                 InstructionTopicItem(
                     26,
-                    "26. Nintendo Switch 2 (Ounce / 0400...) и формат NUP (NUP v1.0)",
+                    "26. Nintendo Switch 2 (Ounce / 0400...) и формат NUP (NUP 1.0)",
                     "Экосистемы",
                     "SWITCH 2",
-                    "STORM SWITCH BOX включает всестороннюю поддержку следующего поколения игровых систем Nintendo - Nintendo Switch 2 (кодовое имя «Ounce» / API «NVN2») и нового открытого стандарта монолитных контейнеров NUP v1.0 (NX Package Format):\n" +
+                    "STORM SWITCH BOX включает всестороннюю поддержку следующего поколения игровых систем Nintendo - Nintendo Switch 2 (кодовое имя «Ounce» / API «NVN2») и нового открытого стандарта монолитных контейнеров NUP 1.0 (NX Package Format):\n" +
                     "• Идентификация дампов: TitleID игр Switch 2 начинается с префикса «0400...» (в отличие от «0100...» у Switch 1), извлекаемый напрямую из main.npdm (заголовок META -> секция ACI0 + 0x10).\n" +
-                    "• Монолитный формат NUP v1.0: открытый контейнер без шифрования с суперблоком NUP\\x01 (0x80 байт), таблицей пакетов TOC\\x01 (0=Base, 1=Update, 2=DLC) и метаданными TLV (иконка 0x0003, версия 0x0004, имя игры 0x0005).\n" +
+                    "• Монолитный формат NUP 1.0: открытый контейнер без шифрования с суперблоком NUP\\x01 (0x80 байт), таблицей пакетов TOC\\x01 (0=Base, 1=Update, 2=DLC) и метаданными TLV (иконка 0x0003, версия 0x0004, имя игры 0x0005).\n" +
                     "• Дедупликация экстентов по SHA-256: при упаковке в .nup одинаковые блоки и повторяющиеся ассеты сохраняются в одном экземпляре, экономя до 30-50% места.\n" +
                     "• Авто-сборка из папок дампа: при перетаскивании каталога дампа Switch 2 (содержащего base/exefs/main.npdm, base/romfs, updates/<версия> и dlc/<tid>) программа автоматически объединяет базовую игру, самое свежее обновление, все DLC и моды в 1 монолитный контейнер (.nup, .nsp, .nsz, .xci, .xcz).\n" +
                     "• Прямая конвертация: лёгкое двустороннее преобразование между .nup, Plaintext .nsp и .nsz в очереди задач.",
@@ -5799,7 +5869,7 @@ class MainActivity : Activity() {
                 "Режим Мульти-контента объединяет все компоненты одной игры в единый монолитный контейнер (.nsz, .xcz, .nsp или .xci):\n" +
                     "• Все вложенные контейнеры PFS0 / HFS0 разворачиваются до плоского списка разделов (*.nca, *.ncz, *.cnmt.nca, *.control.nca, *.tik, *.cert).\n" +
                     "• Разделы базовой игры [БАЗА], последнего обновления [ПАТЧ] и всех дополнений [DLC] сохраняются вместе в корне контейнера PFS0 (или в разделе secure картриджа HFS0).\n" +
-                    "• Если в очередь попали два разных патча одной игры (например, v1.0.1 и v1.0.2), умная дедупликация автоматически оставляет самый свежий патч, сохраняя при этом базовую игру и все DLC.",
+                    "• Если в очередь попали два разных патча одной игры (например, 1.0.1 и 1.0.2), умная дедупликация автоматически оставляет самый свежий патч, сохраняя при этом базовую игру и все DLC.",
                 "Совет: Для эмуляторов на Android и ПК лучше всего подходит формат NSZ (Блочный NCZBLOCK) или XCZ (сжатый картридж без тикетов)."
             ),
             InstructionTopicItem(
@@ -6251,11 +6321,11 @@ class MainActivity : Activity() {
                     appendLine("────────────────────────────────────────────")
                     appendLine("Входные файлы в очереди:")
                     appendLine("  1. [БАЗА] Zelda Echoes of Wisdom [01008CF01BAAC000][v0].xci - 6,00 ГБ (из них 0,48 ГБ пустых 0xFF)")
-                    appendLine("  2. [ПАТЧ] Update v1.0.1 [01008CF01BAAC800].nsp - 112,00 МБ (Устаревший -> Пропущен автоматически)")
-                    appendLine("  3. [ПАТЧ] Update v1.0.2 [01008CF01BAAC800].nsp - 184,50 МБ (Актуальный -> Включён в сшивку)")
+                    appendLine("  2. [ПАТЧ] Update 1.0.1 [01008CF01BAAC800].nsp - 112,00 МБ (Устаревший -> Пропущен автоматически)")
+                    appendLine("  3. [ПАТЧ] Update 1.0.2 [01008CF01BAAC800].nsp - 184,50 МБ (Актуальный -> Включён в сшивку)")
                     appendLine("Этапы конвейера STORM SWITCH BOX:")
                     appendLine("  ✔ Шаг 1: SmartShrink XCI отсекает 480 МБ пустых байт 0xFF (6,00 ГБ -> 5,52 ГБ)")
-                    appendLine("  ✔ Шаг 2: Дедупликация отбрасывает старый патч v1.0.1 и сшивает Базу + Патч v1.0.2")
+                    appendLine("  ✔ Шаг 2: Дедупликация отбрасывает старый патч 1.0.1 и сшивает Базу + Патч 1.0.2")
                     append("  🎉 ИТОГ: Zelda Echoes of Wisdom [v1.0.2] [MULTI].nsz • 5,70 ГБ -> 3,48 ГБ (экономия 2,52 ГБ / -41%)")
                 }
                 else -> buildString {
@@ -6672,6 +6742,46 @@ class MainActivity : Activity() {
             }
         }
         uiCard.addView(langDropdown)
+
+        uiCard.addView(TextView(this).apply {
+            text = tr("Цветовой акцент интерфейса:")
+            setTextColor(th.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(0, dp(8), 0, dp(3))
+        })
+        val accentDropdown = makeStormDropdown(
+            accentOptions.map { it.second },
+            accentOptions.indexOfFirst { it.first.equals(currentAccentHex, ignoreCase = true) }.coerceAtLeast(0),
+            th
+        ) { pos ->
+            val hex = accentOptions[pos].first
+            if (hex != currentAccentHex) {
+                currentAccentHex = hex
+                saveSettings()
+                buildUserInterface()
+            }
+        }
+        uiCard.addView(accentDropdown)
+
+        uiCard.addView(TextView(this).apply {
+            text = tr("Шрифт интерфейса:")
+            setTextColor(th.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(0, dp(8), 0, dp(3))
+        })
+        val fontDropdown = makeStormDropdown(
+            fontOptions.map { it.second },
+            fontOptions.indexOfFirst { it.first == currentFontId }.coerceAtLeast(0),
+            th
+        ) { pos ->
+            val fId = fontOptions[pos].first
+            if (fId != currentFontId) {
+                currentFontId = fId
+                saveSettings()
+                buildUserInterface()
+            }
+        }
+        uiCard.addView(fontDropdown)
         parent.addView(uiCard)
     }
 
@@ -7703,7 +7813,7 @@ class MainActivity : Activity() {
             setTextColor(th.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.MONOSPACE
-            text = "⏳ Инспекция узлов контейнера в фоновом потоке..."
+            text = StormLocalization.tr("⏳ Инспекция узлов контейнера в фоновом потоке...", currentLangCode)
         }
         viewerScroll.addView(hexAndTextOutput)
 

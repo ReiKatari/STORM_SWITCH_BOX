@@ -55,17 +55,22 @@ namespace StormSwitchBox.Models
 
                 return iso switch
                 {
-                    "ru" or "uk" or "be" or "kk" => "ru",
-                    "en" => "en",
                     "de" => "de",
-                    "fr" => "fr",
-                    "zh" => "zh",
-                    "ko" => "ko",
-                    "ja" => "ja",
+                    "en" => "en",
                     "es" => "es",
+                    "fr" => "fr",
                     "it" => "it",
-                    "pt" => "pt",
+                    "pt" => "pt-BR",
+                    "vi" => "vi",
+                    "be" => "be",
+                    "ru" => "ru",
+                    "uk" => "uk",
+                    "ur" => "ur",
+                    "ar" => "ar",
                     "hi" => "hi",
+                    "bn" => "bn",
+                    "ja" => "ja",
+                    "zh" => "zh",
                     _ => "en"
                 };
             }
@@ -87,20 +92,59 @@ namespace StormSwitchBox.Models
             string clean = code.Trim().ToLowerInvariant();
             return clean switch
             {
-                "zh-tw" or "zh-hant" or "zh-hant-tw" => "zh-TW",
-                "ru" or "en" or "de" or "fr" or "zh" or "ko" or "ja" or "es" or "it" or "pt" or "hi" => clean,
+                "de" or "en" or "es" or "fr" or "it" or "vi" or "be" or "ru" or "uk" or "ur" or "ar" or "hi" or "bn" or "ja" or "zh" => clean,
+                "pt" or "pt-br" or "pt-pt" => "pt-BR",
+                "zh-tw" or "zh-cn" or "zh-sg" or "zh-hk" or "zh-mo" or "zh-hant" or "zh-hans" or "zh-hant-tw" => "zh",
+                "ko" => "en",
                 _ => GetDefaultOsLanguage()
+            };
+        }
+
+        public static string NormalizeThemeName(string? theme)
+        {
+            if (string.IsNullOrWhiteSpace(theme)) return "STORM MIDNIGHT";
+            string upper = theme.Trim().ToUpperInvariant();
+            return upper switch
+            {
+                "STORM MIDNIGHT" or "MIDNIGHT" => "STORM MIDNIGHT",
+                "STORM NIGHT" or "NIGHT" => "STORM NIGHT",
+                "STORM DARK" or "DARK" => "STORM DARK",
+                "STORM DAY" or "DAY" => "STORM DAY",
+                "STORM FANTASY" or "FANTASY" => "STORM FANTASY",
+                "STORM CYBERPUNK" or "CYBERPUNK" => "STORM CYBERPUNK",
+                "STORM WARHAMMER 40K" or "WARHAMMER 40K" or "WARHAMMER" => "STORM WARHAMMER 40K",
+                "STORM ELEMENTAL" or "ELEMENTAL" or "STORM MATRIX" or "MATRIX" => "STORM ELEMENTAL",
+                "STORM" or "STORM CRIMSON" or "CRIMSON" => "STORM",
+                _ => "STORM MIDNIGHT"
+            };
+        }
+
+        public static string NormalizeAccentColor(string? hex)
+        {
+            if (string.IsNullOrWhiteSpace(hex) || string.Equals(hex.Trim(), "Default", StringComparison.OrdinalIgnoreCase))
+                return "Default";
+            return hex.Trim().ToUpperInvariant() switch
+            {
+                "#0078D4" => "#3B82F6",
+                "#107C41" => "#10B981",
+                "#8E44AD" => "#8B5CF6",
+                "#E67E22" => "#F97316",
+                "#E74C3C" => "#EF4444",
+                "#8B5CF6" or "#06B6D4" or "#3B82F6" or "#6366F1" or "#14B8A6" or "#10B981" or "#84CC16" or
+                "#F59E0B" or "#F97316" or "#EF4444" or "#F43F5E" or "#EC4899" or "#E2E8F0" => hex.Trim().ToUpperInvariant(),
+                _ => "Default"
             };
         }
 
         // Окно
         public string AppVersion { get; set; } = App.AppVersionString;
-        public string Language { get; set; } = GetDefaultOsLanguage(); // ru, en, de, fr, zh, zh-TW, ko, ja, es, it, pt, hi
+        public string Language { get; set; } = GetDefaultOsLanguage(); // 16 canonical languages
         public int WindowX { get; set; } = -1;
         public int WindowY { get; set; } = -1;
-        public int WindowWidth { get; set; } = 1200;
+        public int WindowWidth { get; set; } = 1280;
         public int WindowHeight { get; set; } = 800;
         public string WindowState { get; set; } = "Normal";
+        public string AppFont { get; set; } = "Inter";
         
         // Папки эмуляторов (STORM SWITCH, Yuzu, Ryujinx, Suyu и др.)
         public List<string> EmulatorDirectories { get; set; } = new();

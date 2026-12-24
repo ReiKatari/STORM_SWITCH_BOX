@@ -738,7 +738,7 @@ namespace StormSwitchBox.Views
             string fTo = NintendoLibraryService.FormatNumber(to);
             string fAll = NintendoLibraryService.FormatNumber(_allFilteredGames.Count);
 
-            PageInfoTextBlock.Text = $"Страница {fCur} из {fTot} (Показано {fFrom}–{fTo} из {fAll})";
+            PageInfoTextBlock.Text = $"Страница {fCur} из {fTot} (Показано {fFrom}-{fTo} из {fAll})";
         }
 
         private void PageSizeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -79,6 +79,30 @@
                         <TextBlock Grid.Column="1" x:Name="TipText" TextWrapping="Wrap" FontSize="13" LineHeight="20"/>
                     </Grid>
                 </Border>
+
+                <!-- Визуальный обзор интерфейса (актуальные скриншоты) -->
+                <StackPanel Spacing="12" Margin="0,8,0,0">
+                    <TextBlock x:Name="ScreenshotsHeader" Text="Визуальный обзор интерфейса" FontWeight="SemiBold" FontSize="16"/>
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Border CornerRadius="8" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="4">
+                                <Image Source="ms-appx:///Assets/Screenshots/01_Queue_Converter.png" Width="320" Stretch="Uniform"/>
+                            </Border>
+                            <Border CornerRadius="8" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="4">
+                                <Image Source="ms-appx:///Assets/Screenshots/02_Inspector_RomFS.png" Width="320" Stretch="Uniform"/>
+                            </Border>
+                            <Border CornerRadius="8" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="4">
+                                <Image Source="ms-appx:///Assets/Screenshots/03_RuTracker_Forwarder.png" Width="320" Stretch="Uniform"/>
+                            </Border>
+                            <Border CornerRadius="8" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="4">
+                                <Image Source="ms-appx:///Assets/Screenshots/04_TitleDB_Catalog.png" Width="320" Stretch="Uniform"/>
+                            </Border>
+                            <Border CornerRadius="8" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="4">
+                                <Image Source="ms-appx:///Assets/Screenshots/05_Settings_Keys.png" Width="320" Stretch="Uniform"/>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
     </Grid>

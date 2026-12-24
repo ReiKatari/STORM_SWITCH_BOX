@@ -5,7 +5,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
-    Title="🎨 Студия метаданных, иконок и 3DS баннеров"
+    Title="Студия метаданных, иконок и 3DS баннеров"
     PrimaryButtonText="Сохранить"
     CloseButtonText="Отмена"
     DefaultButton="Primary"
@@ -63,8 +63,8 @@
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
-                        <Button Content="🖼 Выбрать иконку (PNG/JPG)" Click="SelectIconButton_Click" CornerRadius="4"/>
-                        <Button Content="🔄 Сбросить" Click="ResetIconButton_Click" CornerRadius="4"/>
+                        <Button Content="Выбрать иконку (PNG/JPG)" Click="SelectIconButton_Click" CornerRadius="4"/>
+                        <Button Content="Сбросить" Click="ResetIconButton_Click" CornerRadius="4"/>
                     </StackPanel>
                 </StackPanel>
             </Grid>
@@ -72,12 +72,12 @@
             <!-- Секция: Студия визуальных бейджей на иконку -->
             <Border Grid.Row="1" Background="#14FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
                 <StackPanel Spacing="8">
-                    <TextBlock Text="🏷 Визуальные бейджи на иконке (256x256 Switch / 48x48 3DS SMDH)" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource SystemAccentColor}"/>
+                    <TextBlock Text="Визуальные бейджи на иконке (256x256 Switch / 48x48 3DS SMDH)" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource SystemAccentColor}"/>
                     <StackPanel Orientation="Horizontal" Spacing="14">
                         <CheckBox x:Name="BadgeRusCheck" Content="🇷🇺 [RUS]" Checked="Badge_Changed" Unchecked="Badge_Changed" MinWidth="85"/>
-                        <CheckBox x:Name="Badge60FpsCheck" Content="⚡ [60 FPS]" Checked="Badge_Changed" Unchecked="Badge_Changed" MinWidth="95"/>
-                        <CheckBox x:Name="BadgeModCheck" Content="🛠 [MOD]" Checked="Badge_Changed" Unchecked="Badge_Changed" MinWidth="85"/>
-                        <CheckBox x:Name="BadgeAllDlcCheck" Content="💎 [ALL DLC]" Checked="Badge_Changed" Unchecked="Badge_Changed" MinWidth="95"/>
+                        <CheckBox x:Name="Badge60FpsCheck" Content="[60 FPS]" Checked="Badge_Changed" Unchecked="Badge_Changed" MinWidth="95"/>
+                        <CheckBox x:Name="BadgeModCheck" Content="[MOD]" Checked="Badge_Changed" Unchecked="Badge_Changed" MinWidth="85"/>
+                        <CheckBox x:Name="BadgeAllDlcCheck" Content="[ALL DLC]" Checked="Badge_Changed" Unchecked="Badge_Changed" MinWidth="95"/>
                     </StackPanel>
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
@@ -99,7 +99,7 @@
             <!-- Секция: Кастомный аудио-джингл 3DS баннера -->
             <Border x:Name="AudioBannerSection" Grid.Row="2" Background="#14FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
                 <StackPanel Spacing="6">
-                    <TextBlock Text="🎵 Аудио-джингл 3D-баннера Nintendo 3DS (.WAV / .BCWAV -> CBMD)" FontSize="12" FontWeight="Bold" Foreground="#10B981"/>
+                    <TextBlock Text="Аудио-джингл 3D-баннера Nintendo 3DS (.WAV / .BCWAV -> CBMD)" FontSize="12" FontWeight="Bold" Foreground="#10B981"/>
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -107,8 +107,8 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="AudioWavPathBox" Grid.Column="0" IsReadOnly="True" PlaceholderText="Использовать исходный джингл игры (до 3 сек. WAV PCM или BCWAV)" CornerRadius="4"/>
-                        <Button Grid.Column="1" Content="🎵 Выбрать WAV/BCWAV" Click="SelectAudioWav_Click" CornerRadius="4"/>
-                        <Button Grid.Column="2" Content="✕" Click="ClearAudioWav_Click" CornerRadius="4" ToolTipService.ToolTip="Очистить выбранный звук"/>
+                        <Button Grid.Column="1" Content="Выбрать WAV/BCWAV" Click="SelectAudioWav_Click" CornerRadius="4"/>
+                        <Button Grid.Column="2" Content="" Click="ClearAudioWav_Click" CornerRadius="4" ToolTipService.ToolTip="Очистить выбранный звук"/>
                     </Grid>
                 </StackPanel>
             </Border>
@@ -135,7 +135,7 @@
                 <!-- Секция названий модификаций (RomFS / ExeFS) -->
                 <StackPanel x:Name="ModsSection" Spacing="10" Margin="0,4,0,0">
                     <MenuFlyoutSeparator Margin="0,4,0,4"/>
-                    <TextBlock Text="🛠 Параметры модификаций (сохраняются в коллекции и подстановках)" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource SystemAccentColor}"/>
+                    <TextBlock Text="Параметры модификаций (сохраняются в коллекции и подстановках)" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource SystemAccentColor}"/>
 
                     <StackPanel x:Name="RomFsNamePanel" Spacing="4">
                         <TextBlock Text="Название RomFS модификации (папки)" FontSize="12" FontWeight="SemiBold"/>
@@ -150,7 +150,7 @@
             </StackPanel>
 
             <!-- Подсказка -->
-            <TextBlock Grid.Row="5" Text="💡 Для Switch изменения вшиваются в Control NCA (NACP + 256x256 JPEG). Для 3DS автоматически генерируется 16-язычный SMDH (48x48 + 24x24 Morton RGB565) и вшивается аудио CWAV в banner.bin."
+            <TextBlock Grid.Row="5" Text="Для Switch изменения вшиваются в Control NCA (NACP + 256x256 JPEG). Для 3DS автоматически генерируется 16-язычный SMDH (48x48 + 24x24 Morton RGB565) и вшивается аудио CWAV в banner.bin."
                        FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
         </Grid>
     </ScrollViewer>

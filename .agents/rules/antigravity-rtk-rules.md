@@ -19,7 +19,7 @@ output was clearly expected, contradicting its exit code, or garbled.
 RTK (Rust Token Killer) is a CLI proxy that filters command output to save
 tokens; behavior and exit code are unchanged.
 
-- `rtk gain` / `rtk gain --history` — token savings, overall and per command.
-- `rtk proxy <cmd>` — run a command unfiltered, still tracked.
-- `RTK_DISABLED=1 <cmd>` — skip RTK for one command.
-- `rtk discover` — find past commands RTK could have condensed.
+- `rtk gain` / `rtk gain --history` - token savings, overall and per command.
+- `rtk proxy <cmd>` - run a command unfiltered, still tracked.
+- `RTK_DISABLED=1 <cmd>` - skip RTK for one command.
+- `rtk discover` - find past commands RTK could have condensed.

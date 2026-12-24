@@ -35,7 +35,7 @@
                 </Button>
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                <TextBox x:Name="HistorySearchBox" PlaceholderText="🔍 Поиск по задачам..." Width="260" Height="32" 
+                <TextBox x:Name="HistorySearchBox" PlaceholderText="Поиск по задачам..." Width="260" Height="32" 
                          TextChanged="HistorySearchBox_TextChanged" VerticalContentAlignment="Center" FontSize="12" CornerRadius="4"/>
                 <ComboBox x:Name="HistoryFilterCombo" PlaceholderText="Все обработки" Width="160" Height="32"
                           SelectionChanged="HistoryFilterCombo_Changed" VerticalContentAlignment="Center" FontSize="12" CornerRadius="4">

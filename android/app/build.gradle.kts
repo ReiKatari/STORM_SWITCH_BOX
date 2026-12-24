@@ -7,7 +7,10 @@ plugins {
 }
 
 val stormSigningProps = Properties().apply {
-    val secretsFile = file("F:/STORM ALL PROJECTS/.storm-secrets/storm_signing.properties")
+    val propsPath = System.getenv("STORM_SIGNING_PROPS")
+        ?: (project.findProperty("stormSigningProps") as? String)
+        ?: "F:/STORM ALL PROJECTS/.storm-secrets/storm_signing.properties"
+    val secretsFile = file(propsPath)
     if (secretsFile.exists()) {
         FileInputStream(secretsFile).use { load(it) }
     }
@@ -24,8 +27,8 @@ android {
     defaultConfig {
         applicationId = "com.storm.switchbox"
         targetSdk = 36
-        versionCode = 8223
-        versionName = "8.2.23"
+        versionCode = 9000
+        versionName = "9.0.0"
     }
 
     signingConfigs {

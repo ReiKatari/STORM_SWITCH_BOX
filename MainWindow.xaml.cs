@@ -41,7 +41,7 @@ namespace StormSwitchBox
         public MainWindow()
         {
             this.InitializeComponent();
-            this.Title = $"STORM SWITCH BOX {App.AppVersionString}";
+            this.Title = "STORM SWITCH BOX";
             this.ExtendsContentIntoTitleBar = true; // Современный заголовок окна
 
             var hWnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -82,6 +82,7 @@ namespace StormSwitchBox
 
             // Применяем сохраненную тему и акцентный цвет с явной передачей текущего окна (пока App.MainWindow ещё null)
             Services.ThemeService.ApplyTheme(App.Settings.Current.AppTheme, this);
+            Services.ThemeService.ApplyFlowDirection(App.Localization.CurrentLanguage, this);
             if (this.Content is FrameworkElement rootFe)
             {
                 rootFe.Loaded += (_, _) =>
@@ -89,6 +90,7 @@ namespace StormSwitchBox
                     if (_initialThemeAppliedAfterLoad) return;
                     _initialThemeAppliedAfterLoad = true;
                     Services.ThemeService.ApplyTheme(App.Settings.Current.AppTheme, this);
+                    Services.ThemeService.ApplyFlowDirection(App.Localization.CurrentLanguage, this);
                 };
             }
 
@@ -132,8 +134,8 @@ namespace StormSwitchBox
             var settings = App.Settings.Current;
             var appWindow = this.AppWindow;
             
-            int width = settings.WindowWidth >= 600 ? settings.WindowWidth : 1200;
-            int height = settings.WindowHeight >= 400 ? settings.WindowHeight : 800;
+            int width = settings.WindowWidth >= 1140 ? settings.WindowWidth : 1280;
+            int height = settings.WindowHeight >= 680 ? settings.WindowHeight : 800;
             appWindow.Resize(new SizeInt32(width, height));
             
             var point = new PointInt32(settings.WindowX, settings.WindowY);
@@ -344,7 +346,8 @@ namespace StormSwitchBox
 
         public void UpdateLocalization()
         {
-            this.Title = $"STORM SWITCH BOX {App.AppVersionString}";
+            this.Title = "STORM SWITCH BOX";
+            Services.ThemeService.ApplyFlowDirection(App.Localization.CurrentLanguage, this);
 
             if (_notifyIcon != null)
             {
@@ -402,7 +405,7 @@ namespace StormSwitchBox
             if (_notifyIcon != null)
             {
                 _notifyIcon.Visible = true;
-                _notifyIcon.ShowBalloonTip(2000, App.Localization.TranslateText($"STORM SWITCH BOX {App.AppVersionString}"), App.Localization.TranslateText("Приложение работает в фоновом режиме в системном трее."), WinForms.ToolTipIcon.Info);
+                _notifyIcon.ShowBalloonTip(2000, "STORM SWITCH BOX", App.Localization.TranslateText("Приложение работает в фоновом режиме в системном трее."), WinForms.ToolTipIcon.Info);
             }
         }
 
@@ -411,7 +414,7 @@ namespace StormSwitchBox
             if (_notifyIcon != null)
             {
                 _notifyIcon.Visible = true;
-                _notifyIcon.ShowBalloonTip(4000, App.Localization.TranslateText($"STORM SWITCH BOX {App.AppVersionString}"), App.Localization.TranslateText(summaryMessage), WinForms.ToolTipIcon.Info);
+                _notifyIcon.ShowBalloonTip(4000, "STORM SWITCH BOX", App.Localization.TranslateText(summaryMessage), WinForms.ToolTipIcon.Info);
             }
         }
 
@@ -419,7 +422,7 @@ namespace StormSwitchBox
         {
             if (_notifyIcon != null)
             {
-                string text = $"STORM SWITCH BOX {App.AppVersionString}\n{status}";
+                string text = $"STORM SWITCH BOX\n{status}";
                 if (text.Length > 63) text = text.Substring(0, 63);
                 _notifyIcon.Text = text;
             }
@@ -452,7 +455,7 @@ namespace StormSwitchBox
             RestoreWindow();
             if (GlobalAlertInfoBar != null)
             {
-                GlobalAlertInfoBar.Title = $"STORM SWITCH BOX {App.AppVersionString}";
+                GlobalAlertInfoBar.Title = "STORM SWITCH BOX";
                 GlobalAlertInfoBar.Message = App.Localization.TranslateText("Приложение уже запущено. Повторный запуск заблокирован.");
                 GlobalAlertInfoBar.Severity = InfoBarSeverity.Informational;
                 GlobalAlertInfoBar.IsOpen = true;

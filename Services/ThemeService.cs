@@ -3,15 +3,44 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using System;
+using System.Collections.Generic;
 using Windows.UI;
 
 namespace StormSwitchBox.Services
 {
     public static class ThemeService
     {
+        public static readonly (string Id, string Label)[] SupportedFonts = new[]
+        {
+            ("Inter", "Inter"),
+            ("Plus Jakarta Sans", "Plus Jakarta Sans"),
+            ("Geist", "Geist Sans"),
+            ("Manrope", "Manrope"),
+            ("Outfit", "Outfit"),
+            ("Montserrat", "Montserrat"),
+            ("Rubik", "Rubik"),
+            ("Orbitron", "Orbitron"),
+            ("JetBrains Mono", "JetBrains Mono"),
+            ("Cascadia Code", "Cascadia Code"),
+        };
+
+        private static readonly Dictionary<string, string> FontFallbacks = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Inter"] = "Inter, Segoe UI Variable, Segoe UI",
+            ["Plus Jakarta Sans"] = "Plus Jakarta Sans, Candara, Segoe UI",
+            ["Geist"] = "Geist, Bahnschrift, Segoe UI",
+            ["Manrope"] = "Manrope, Calibri, Segoe UI",
+            ["Outfit"] = "Outfit, Corbel, Segoe UI",
+            ["Montserrat"] = "Montserrat, Trebuchet MS, Segoe UI",
+            ["Rubik"] = "Rubik, Verdana, Segoe UI",
+            ["Orbitron"] = "Orbitron, Tahoma, Segoe UI",
+            ["JetBrains Mono"] = "JetBrains Mono, Cascadia Mono, Consolas",
+            ["Cascadia Code"] = "Cascadia Code, Consolas, Courier New",
+        };
+
         public static void ApplyTheme(string themeName, Window? targetWindow = null)
         {
-            if (string.IsNullOrEmpty(themeName)) themeName = "STORM MIDNIGHT";
+            themeName = Models.AppSettings.NormalizeThemeName(themeName);
 
             ElementTheme targetElementTheme = (themeName == "STORM DAY") ? ElementTheme.Light : ElementTheme.Dark;
 
@@ -19,89 +48,99 @@ namespace StormSwitchBox.Services
 
             switch (themeName)
             {
-                case "STORM DARK": // Тёмный кибер (сланцевые тона, акцент Cyan #00D2FF)
-                    bg = ParseHexColor("#0F172A");
-                    cardBg = ParseHexColor("#1E293B");
-                    cardSecBg = ParseHexColor("#334155");
-                    cardBorder = ParseHexColor("#475569");
-                    textPrimary = ParseHexColor("#F8FAFC");
-                    textSecondary = ParseHexColor("#94A3B8");
-                    textTertiary = ParseHexColor("#64748B");
-                    break;
-
-                case "STORM NIGHT": // Чистая OLED Чёрная тема
-                    bg = ParseHexColor("#0A0B10");
-                    cardBg = ParseHexColor("#12131A");
-                    cardSecBg = ParseHexColor("#1A1C26");
+                case "STORM NIGHT":
+                    bg = ParseHexColor("#000000");
+                    cardBg = ParseHexColor("#0A0A0E");
+                    cardSecBg = ParseHexColor("#14141C");
                     cardBorder = ParseHexColor("#252836");
                     textPrimary = ParseHexColor("#FFFFFF");
                     textSecondary = ParseHexColor("#A5A5B5");
                     textTertiary = ParseHexColor("#757585");
                     break;
 
-                case "STORM DAY": // Чистая Светлая тема
-                    bg = ParseHexColor("#F3F4F8");
-                    cardBg = ParseHexColor("#FFFFFF");
-                    cardSecBg = ParseHexColor("#EAEFF5");
-                    cardBorder = ParseHexColor("#D1D5DB");
-                    textPrimary = ParseHexColor("#111827"); // Темно-углистый текст 100% читаемости!
-                    textSecondary = ParseHexColor("#4B5563");
-                    textTertiary = ParseHexColor("#6B7280");
-                    break;
-
-                case "STORM MATRIX": // Матричный зелёный (#00FF66 на тёмно-изумрудном фоне)
-                    bg = ParseHexColor("#061009");
-                    cardBg = ParseHexColor("#0B1D11");
-                    cardSecBg = ParseHexColor("#122B1A");
-                    cardBorder = ParseHexColor("#1E462B");
-                    textPrimary = ParseHexColor("#E2FCEB");
-                    textSecondary = ParseHexColor("#4ADE80");
-                    textTertiary = ParseHexColor("#22C55E");
-                    break;
-
-                case "STORM CYBERPUNK": // Неон Найт-Сити
-                    bg = ParseHexColor("#08090E");
-                    cardBg = ParseHexColor("#10121D");
-                    cardSecBg = ParseHexColor("#191C2E");
-                    cardBorder = ParseHexColor("#FF007F");
+                case "STORM DARK":
+                    bg = ParseHexColor("#111318");
+                    cardBg = ParseHexColor("#1A1E26");
+                    cardSecBg = ParseHexColor("#262C38");
+                    cardBorder = ParseHexColor("#3B4456");
                     textPrimary = ParseHexColor("#F8FAFC");
-                    textSecondary = ParseHexColor("#00F0FF");
+                    textSecondary = ParseHexColor("#94A3B8");
+                    textTertiary = ParseHexColor("#64748B");
+                    break;
+
+                case "STORM DAY":
+                    bg = ParseHexColor("#F8FAFC");
+                    cardBg = ParseHexColor("#FFFFFF");
+                    cardSecBg = ParseHexColor("#EEF2F7");
+                    cardBorder = ParseHexColor("#CBD5E1");
+                    textPrimary = ParseHexColor("#0F172A");
+                    textSecondary = ParseHexColor("#475569");
+                    textTertiary = ParseHexColor("#64748B");
+                    break;
+
+                case "STORM FANTASY":
+                    bg = ParseHexColor("#0E1324");
+                    cardBg = ParseHexColor("#161D35");
+                    cardSecBg = ParseHexColor("#202948");
+                    cardBorder = ParseHexColor("#4A3F26");
+                    textPrimary = ParseHexColor("#FEF3C7");
+                    textSecondary = ParseHexColor("#D4AF37");
                     textTertiary = ParseHexColor("#94A3B8");
                     break;
 
-                case "STORM FANTASY": // Королевское золото (#F59E0B на глубоком ночном фоне)
-                    bg = ParseHexColor("#120E0A");
-                    cardBg = ParseHexColor("#1C1610");
-                    cardSecBg = ParseHexColor("#292017");
-                    cardBorder = ParseHexColor("#4A3723");
-                    textPrimary = ParseHexColor("#FEF3C7");
-                    textSecondary = ParseHexColor("#FBBF24");
-                    textTertiary = ParseHexColor("#B45309");
+                case "STORM CYBERPUNK":
+                    bg = ParseHexColor("#0B0A10");
+                    cardBg = ParseHexColor("#141120");
+                    cardSecBg = ParseHexColor("#1E1830");
+                    cardBorder = ParseHexColor("#FF003C");
+                    textPrimary = ParseHexColor("#F8FAFC");
+                    textSecondary = ParseHexColor("#00F0FF");
+                    textTertiary = ParseHexColor("#FCEE09");
                     break;
 
-                case "STORM WARHAMMER 40K": // Имперская готика (#D4AF37 на тёмно-титановом фоне)
-                    bg = ParseHexColor("#100D0D");
-                    cardBg = ParseHexColor("#1A1414");
-                    cardSecBg = ParseHexColor("#261C1C");
-                    cardBorder = ParseHexColor("#523A28");
+                case "STORM WARHAMMER 40K":
+                    bg = ParseHexColor("#0C0A08");
+                    cardBg = ParseHexColor("#181410");
+                    cardSecBg = ParseHexColor("#241E18");
+                    cardBorder = ParseHexColor("#5A4624");
                     textPrimary = ParseHexColor("#F5F0E6");
-                    textSecondary = ParseHexColor("#D4AF37");
-                    textTertiary = ParseHexColor("#9A7B3E");
+                    textSecondary = ParseHexColor("#CA8A04");
+                    textTertiary = ParseHexColor("#991B1B");
+                    break;
+
+                case "STORM ELEMENTAL":
+                    bg = ParseHexColor("#091318");
+                    cardBg = ParseHexColor("#102028");
+                    cardSecBg = ParseHexColor("#172E39");
+                    cardBorder = ParseHexColor("#1E4B5A");
+                    textPrimary = ParseHexColor("#ECFEFF");
+                    textSecondary = ParseHexColor("#10B981");
+                    textTertiary = ParseHexColor("#38BDF8");
+                    break;
+
+                case "STORM":
+                    bg = ParseHexColor("#090814");
+                    cardBg = ParseHexColor("#121026");
+                    cardSecBg = ParseHexColor("#1D183D");
+                    cardBorder = ParseHexColor("#6366F1");
+                    textPrimary = ParseHexColor("#F8FAFC");
+                    textSecondary = ParseHexColor("#38BDF8");
+                    textTertiary = ParseHexColor("#A855F7");
                     break;
 
                 case "STORM MIDNIGHT":
-                default: // Аметистовая ночь (тёмно-фиолетовый фон #15112B, фиолетовый акцент #A855F7)
-                    bg = ParseHexColor("#15112B");
-                    cardBg = ParseHexColor("#1E183B");
-                    cardSecBg = ParseHexColor("#29214D");
+                default:
+                    bg = ParseHexColor("#0D0B18");
+                    cardBg = ParseHexColor("#17132B");
+                    cardSecBg = ParseHexColor("#231D40");
                     cardBorder = ParseHexColor("#453678");
-                    textPrimary = ParseHexColor("#FFFFFF");
+                    textPrimary = ParseHexColor("#F8FAFC");
                     textSecondary = ParseHexColor("#C4B5FD");
                     textTertiary = ParseHexColor("#8B7AA8");
                     break;
             }
 
-            // Записываем ресурсы в глобальные словари
+            // Global and theme-scoped resource dictionaries
             SetResourceBrush("ApplicationPageBackgroundThemeBrush", bg);
             SetResourceBrush("SolidBackgroundFillColorBaseBrush", bg);
             SetResourceBrush("LayerFillColorDefaultBrush", cardBg);
@@ -119,7 +158,6 @@ namespace StormSwitchBox.Services
             SetResourceValue("DataGridColumnHeaderBackgroundColor", cardSecBg);
             SetResourceBrush("DataGridColumnHeaderForegroundBrush", textPrimary);
 
-            // Применяем тему к окну, заголовку и навигации
             var win = targetWindow ?? App.MainWindow;
             if (win != null)
             {
@@ -163,25 +201,29 @@ namespace StormSwitchBox.Services
                 }
             }
 
-            // Переприменяем акцентный цвет
             ApplyAccentColor(App.Settings.Current.AccentColorTheme, win);
+            ApplyFont(App.Settings.Current.AppFont, win);
         }
 
         public static void ApplyAccentColor(string colorHex, Window? targetWindow = null)
         {
+            colorHex = Models.AppSettings.NormalizeAccentColor(colorHex);
+            string normalizedTheme = Models.AppSettings.NormalizeThemeName(App.Settings.Current.AppTheme);
+
             Color accentColor;
             if (string.IsNullOrEmpty(colorHex) || colorHex == "Default")
             {
-                accentColor = App.Settings.Current.AppTheme switch
+                accentColor = normalizedTheme switch
                 {
-                    "STORM DARK" => ParseHexColor("#00D2FF"),
-                    "STORM NIGHT" => ParseHexColor("#00F0FF"),
+                    "STORM NIGHT" => ParseHexColor("#06B6D4"),
+                    "STORM DARK" => ParseHexColor("#3B82F6"),
                     "STORM DAY" => ParseHexColor("#0284C7"),
-                    "STORM MATRIX" => ParseHexColor("#00FF66"),
-                    "STORM CYBERPUNK" => ParseHexColor("#FF007F"),
                     "STORM FANTASY" => ParseHexColor("#F59E0B"),
-                    "STORM WARHAMMER 40K" => ParseHexColor("#D4AF37"),
-                    _ => ParseHexColor("#A855F7") // STORM MIDNIGHT
+                    "STORM CYBERPUNK" => ParseHexColor("#EC4899"),
+                    "STORM WARHAMMER 40K" => ParseHexColor("#F59E0B"),
+                    "STORM ELEMENTAL" => ParseHexColor("#10B981"),
+                    "STORM" => ParseHexColor("#8B5CF6"),
+                    _ => ParseHexColor("#8B5CF6")
                 };
             }
             else
@@ -204,17 +246,102 @@ namespace StormSwitchBox.Services
             SetResourceBrush("SystemControlHighlightListAccentLowBrush", Color.FromArgb(60, accentColor.R, accentColor.G, accentColor.B));
             SetResourceBrush("SystemAccentColorBrush", accentColor);
 
-            // Кнопки, переключатели, фокусы и навигация
             SetResourceBrush("ToggleSwitchFillOn", accentColor);
             SetResourceBrush("ToggleSwitchFillOnPointerOver", light1);
             SetResourceBrush("ToggleSwitchFillOnPressed", dark1);
             SetResourceBrush("AccentButtonBackground", accentColor);
             SetResourceBrush("AccentButtonBackgroundPointerOver", light1);
             SetResourceBrush("AccentButtonBackgroundPressed", dark1);
+            SetResourceBrush("SliderTrackValueFill", accentColor);
+            SetResourceBrush("SliderTrackValueFillPointerOver", light1);
+            SetResourceBrush("SliderTrackValueFillPressed", dark1);
+            SetResourceBrush("SliderThumbBackground", accentColor);
+            SetResourceBrush("SliderThumbBackgroundPointerOver", light1);
+            SetResourceBrush("SliderThumbBackgroundPressed", dark1);
             SetResourceBrush("NavigationViewItemForegroundSelected", accentColor);
             SetResourceBrush("NavigationViewItemIconForegroundSelected", accentColor);
 
             RefreshUI(targetWindow);
+        }
+
+        public static void ApplyFont(string? fontId, Window? targetWindow = null)
+        {
+            string key = string.IsNullOrWhiteSpace(fontId) ? "Inter" : fontId.Trim();
+            if (!FontFallbacks.TryGetValue(key, out string? familySpec))
+            {
+                familySpec = FontFallbacks["Inter"];
+            }
+
+            var family = new FontFamily(familySpec);
+            SetResourceValue("ContentControlThemeFontFamily", family);
+            SetResourceValue("StormUiFontFamily", family);
+
+            var win = targetWindow ?? App.MainWindow;
+            if (win?.Content is DependencyObject root)
+            {
+                ApplyFontRecursive(root, family);
+            }
+        }
+
+        private static bool IsIconFont(FontFamily? ff)
+        {
+            string src = ff?.Source ?? "";
+            if (string.IsNullOrEmpty(src)) return false;
+            return src.Contains("Icons", StringComparison.OrdinalIgnoreCase)
+                || src.Contains("MDL2", StringComparison.OrdinalIgnoreCase)
+                || src.Contains("Symbol", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void ApplyFontRecursive(DependencyObject obj, FontFamily family)
+        {
+            if (obj is FontIcon || obj is SymbolIcon || obj is PathIcon) return;
+
+            if (obj is TextBlock tb)
+            {
+                if (!IsIconFont(tb.FontFamily))
+                {
+                    tb.FontFamily = family;
+                }
+            }
+            else if (obj is Control ctl)
+            {
+                if (!IsIconFont(ctl.FontFamily))
+                {
+                    ctl.FontFamily = family;
+                }
+            }
+
+            int count;
+            try
+            {
+                count = VisualTreeHelper.GetChildrenCount(obj);
+            }
+            catch
+            {
+                return;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(obj, i);
+                if (child != null)
+                {
+                    ApplyFontRecursive(child, family);
+                }
+            }
+        }
+
+        public static void ApplyFlowDirection(string? langCode, Window? targetWindow = null)
+        {
+            bool isRtl = string.Equals(langCode, "ar", StringComparison.OrdinalIgnoreCase)
+                      || string.Equals(langCode, "ur", StringComparison.OrdinalIgnoreCase);
+            var dir = isRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+
+            var win = targetWindow ?? App.MainWindow;
+            if (win?.Content is FrameworkElement root)
+            {
+                root.FlowDirection = dir;
+            }
         }
 
         private static ResourceDictionary GetOrCreateThemeDict(string key)
@@ -229,7 +356,6 @@ namespace StormSwitchBox.Services
         private static void SetResourceValue(string key, object value)
         {
             Application.Current.Resources[key] = value;
-
             GetOrCreateThemeDict("Dark")[key] = value;
             GetOrCreateThemeDict("Light")[key] = value;
         }
@@ -237,16 +363,12 @@ namespace StormSwitchBox.Services
         private static void SetResourceBrush(string key, Color color)
         {
             SetBrushInDictionary(Application.Current.Resources, key, color);
-
             SetBrushInDictionary(GetOrCreateThemeDict("Dark"), key, color);
             SetBrushInDictionary(GetOrCreateThemeDict("Light"), key, color);
         }
 
         private static void SetBrushInDictionary(ResourceDictionary dict, string key, Color color)
         {
-            // Всегда создаём новый объект кисти вместо мутации существующего,
-            // т.к. системные WinUI ресурсные кисти являются frozen/sealed объектами
-            // и попытка изменить .Color вызывает UnauthorizedAccessException.
             dict[key] = new SolidColorBrush(color);
         }
 
@@ -260,33 +382,17 @@ namespace StormSwitchBox.Services
             var win = targetWindow ?? App.MainWindow;
             if (win?.Content is FrameworkElement root)
             {
-                var targetTheme = (App.Settings.Current.AppTheme == "STORM DAY") ? ElementTheme.Light : ElementTheme.Dark;
-                var oppositeTheme = (targetTheme == ElementTheme.Dark) ? ElementTheme.Light : ElementTheme.Dark;
-
-                if (root is Grid mainGrid)
-                {
-                    foreach (var child in mainGrid.Children)
-                    {
-                        if (child is NavigationView nav)
-                        {
-                            if (nav.RequestedTheme != ElementTheme.Default) nav.RequestedTheme = ElementTheme.Default;
-                            if (nav.Content is Frame frame && frame.Content is Page activePage && activePage.RequestedTheme != ElementTheme.Default)
-                            {
-                                activePage.RequestedTheme = ElementTheme.Default;
-                            }
-                        }
-                    }
-                }
-
-                // Единичный проход переключения темы на корневом элементе (без многоуровневого мерцания и лишнего кадра)
+                var currentTheme = root.RequestedTheme;
+                var oppositeTheme = currentTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
                 root.RequestedTheme = oppositeTheme;
-                root.RequestedTheme = targetTheme;
+                root.RequestedTheme = currentTheme;
             }
         }
 
-        public static Color ParseHexColor(string hex)
+        private static Color ParseHexColor(string hex)
         {
-            hex = hex.Replace("#", "").Trim();
+            if (string.IsNullOrEmpty(hex)) return Colors.Transparent;
+            hex = hex.TrimStart('#');
             if (hex.Length == 6)
             {
                 byte r = Convert.ToByte(hex.Substring(0, 2), 16);
@@ -302,30 +408,35 @@ namespace StormSwitchBox.Services
                 byte b = Convert.ToByte(hex.Substring(6, 2), 16);
                 return Color.FromArgb(a, r, g, b);
             }
-            return Microsoft.UI.Colors.RoyalBlue;
+            return ParseHexColor("#8B5CF6");
         }
 
-        private static Color ChangeColorBrightness(Color color, float factor)
+        private static Color ChangeColorBrightness(Color color, float correctionFactor)
         {
-            float r = color.R;
-            float g = color.G;
-            float b = color.B;
+            float red = color.R;
+            float green = color.G;
+            float blue = color.B;
 
-            if (factor < 0)
+            if (correctionFactor < 0)
             {
-                factor = 1 + factor;
-                r *= factor;
-                g *= factor;
-                b *= factor;
+                correctionFactor = 1 + correctionFactor;
+                red *= correctionFactor;
+                green *= correctionFactor;
+                blue *= correctionFactor;
             }
             else
             {
-                r = (255 - r) * factor + r;
-                g = (255 - g) * factor + g;
-                b = (255 - b) * factor + b;
+                red = (255 - red) * correctionFactor + red;
+                green = (255 - green) * correctionFactor + green;
+                blue = (255 - blue) * correctionFactor + blue;
             }
 
-            return Color.FromArgb(color.A, (byte)Math.Clamp(r, 0, 255), (byte)Math.Clamp(g, 0, 255), (byte)Math.Clamp(b, 0, 255));
+            return Color.FromArgb(
+                color.A,
+                (byte)Math.Clamp((int)red, 0, 255),
+                (byte)Math.Clamp((int)green, 0, 255),
+                (byte)Math.Clamp((int)blue, 0, 255)
+            );
         }
     }
 }

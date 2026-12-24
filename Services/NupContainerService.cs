@@ -1559,7 +1559,7 @@ namespace StormSwitchBox.Services
             if (!File.Exists(inputPath))
                 throw new FileNotFoundException($"Входной файл не найден: {inputPath}");
 
-            // Если входной файл уже .nup, а цель NSP/NSZ/XCI/XCZ — прямая потоковая сборка без распаковки на диск
+            // Если входной файл уже .nup, а цель NSP/NSZ/XCI/XCZ - прямая потоковая сборка без распаковки на диск
             if (IsNupFile(inputPath))
             {
                 string targetExt = Path.GetExtension(outputNupPath).ToLowerInvariant();
@@ -1585,7 +1585,7 @@ namespace StormSwitchBox.Services
                 return;
             }
 
-            // Если входной файл .nsp / .nsz / .xci / .xcz — распаковываем в дамп и упаковываем в .nup
+            // Если входной файл .nsp / .nsz / .xci / .xcz - распаковываем в дамп и упаковываем в .nup
             string tempDumpDir = Path.Combine(Path.GetTempPath(), $"dump_for_nup_{Guid.NewGuid():N}");
             try
             {

@@ -66,17 +66,22 @@
                                 <TextBlock x:Name="LangDescTxt" Text="Выберите основной язык приложения (применяется мгновенно)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                             <ComboBox Grid.Column="1" x:Name="LanguageCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="LanguageCombo_SelectionChanged" VerticalAlignment="Center">
-                                <ComboBoxItem Content="Русский" Tag="ru"/>
-                                <ComboBoxItem Content="English" Tag="en"/>
                                 <ComboBoxItem Content="Deutsch" Tag="de"/>
-                                <ComboBoxItem Content="Français" Tag="fr"/>
-                                <ComboBoxItem Content="简体中文" Tag="zh"/>
-                                <ComboBoxItem Content="한국어" Tag="ko"/>
-                                <ComboBoxItem Content="日本語" Tag="ja"/>
+                                <ComboBoxItem Content="English" Tag="en"/>
                                 <ComboBoxItem Content="Español" Tag="es"/>
+                                <ComboBoxItem Content="Français" Tag="fr"/>
                                 <ComboBoxItem Content="Italiano" Tag="it"/>
-                                <ComboBoxItem Content="Português" Tag="pt"/>
+                                <ComboBoxItem Content="Português (Brasil)" Tag="pt-BR"/>
+                                <ComboBoxItem Content="Tiếng Việt" Tag="vi"/>
+                                <ComboBoxItem Content="Беларуская" Tag="be"/>
+                                <ComboBoxItem Content="Русский" Tag="ru"/>
+                                <ComboBoxItem Content="Українська" Tag="uk"/>
+                                <ComboBoxItem Content="اردو" Tag="ur"/>
+                                <ComboBoxItem Content="العربية" Tag="ar"/>
                                 <ComboBoxItem Content="हिन्दी" Tag="hi"/>
+                                <ComboBoxItem Content="বাংলা" Tag="bn"/>
+                                <ComboBoxItem Content="日本語" Tag="ja"/>
+                                <ComboBoxItem Content="简体中文" Tag="zh"/>
                             </ComboBox>
                         </Grid>
                     </Border>
@@ -98,14 +103,15 @@
                                     <TextBlock x:Name="ThemeDescTxt" Text="Выбор общей стилистической темы оформления приложения" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <ComboBox Grid.Column="1" x:Name="ThemeCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="ThemeCombo_SelectionChanged" VerticalAlignment="Center">
-                                    <ComboBoxItem Content="🌌 STORM MIDNIGHT" Tag="STORM MIDNIGHT"/>
-                                    <ComboBoxItem Content="🔷 STORM DARK" Tag="STORM DARK"/>
-                                    <ComboBoxItem Content="🖤 STORM NIGHT" Tag="STORM NIGHT"/>
-                                    <ComboBoxItem Content="☀️ STORM DAY" Tag="STORM DAY"/>
-                                    <ComboBoxItem Content="🟢 STORM MATRIX" Tag="STORM MATRIX"/>
-                                    <ComboBoxItem Content="⚡ STORM CYBERPUNK" Tag="STORM CYBERPUNK"/>
-                                    <ComboBoxItem Content="👑 STORM FANTASY" Tag="STORM FANTASY"/>
-                                    <ComboBoxItem Content="⚜️ STORM WARHAMMER 40K" Tag="STORM WARHAMMER 40K"/>
+                                    <ComboBoxItem Content="STORM MIDNIGHT" Tag="STORM MIDNIGHT"/>
+                                    <ComboBoxItem Content="STORM NIGHT" Tag="STORM NIGHT"/>
+                                    <ComboBoxItem Content="STORM DARK" Tag="STORM DARK"/>
+                                    <ComboBoxItem Content="STORM DAY" Tag="STORM DAY"/>
+                                    <ComboBoxItem Content="STORM FANTASY" Tag="STORM FANTASY"/>
+                                    <ComboBoxItem Content="STORM CYBERPUNK" Tag="STORM CYBERPUNK"/>
+                                    <ComboBoxItem Content="STORM WARHAMMER 40K" Tag="STORM WARHAMMER 40K"/>
+                                    <ComboBoxItem Content="STORM ELEMENTAL" Tag="STORM ELEMENTAL"/>
+                                    <ComboBoxItem Content="STORM" Tag="STORM"/>
                                 </ComboBox>
                             </Grid>
 
@@ -118,12 +124,42 @@
                                     <TextBlock x:Name="AccentDescTxt" Text="Выбор главного акцентного цвета элементов приложения" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <ComboBox Grid.Column="1" x:Name="AccentColorCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="AccentColorCombo_SelectionChanged" VerticalAlignment="Center">
-                                    <ComboBoxItem Content="Системный (Default)" Tag="Default"/>
-                                    <ComboBoxItem Content="Электрический Синий" Tag="#0078D4"/>
-                                    <ComboBoxItem Content="Изумрудный Зеленый" Tag="#107C41"/>
-                                    <ComboBoxItem Content="Неоновый Фиолетовый" Tag="#8E44AD"/>
-                                    <ComboBoxItem Content="Закат Оранжевый" Tag="#E67E22"/>
-                                    <ComboBoxItem Content="Алый Красный" Tag="#E74C3C"/>
+                                    <ComboBoxItem Content="По умолчанию (по теме)" Tag="Default"/>
+                                    <ComboBoxItem Content="Фиолетовый (Violet)" Tag="#8B5CF6"/>
+                                    <ComboBoxItem Content="Циан (Cyan)" Tag="#06B6D4"/>
+                                    <ComboBoxItem Content="Электрический синий" Tag="#3B82F6"/>
+                                    <ComboBoxItem Content="Королевский индиго" Tag="#6366F1"/>
+                                    <ComboBoxItem Content="Бирюзовая мята" Tag="#14B8A6"/>
+                                    <ComboBoxItem Content="Изумрудный зеленый" Tag="#10B981"/>
+                                    <ComboBoxItem Content="Неоновый лайм" Tag="#84CC16"/>
+                                    <ComboBoxItem Content="Янтарное золото" Tag="#F59E0B"/>
+                                    <ComboBoxItem Content="Солнечный оранжевый" Tag="#F97316"/>
+                                    <ComboBoxItem Content="Алый красный" Tag="#EF4444"/>
+                                    <ComboBoxItem Content="Розовый (Rose)" Tag="#F43F5E"/>
+                                    <ComboBoxItem Content="Фуксия (Magenta)" Tag="#EC4899"/>
+                                    <ComboBoxItem Content="Платиновое серебро" Tag="#E2E8F0"/>
+                                </ComboBox>
+                            </Grid>
+
+                            <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
+
+                            <!-- Global UI Font -->
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="FontTitleTxt" Text="Шрифт интерфейса" FontWeight="Medium" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="FontDescTxt" Text="Выбор основного шрифта для всего интерфейса приложения" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ComboBox Grid.Column="1" x:Name="FontCombo" HorizontalAlignment="Right" Width="220" SelectionChanged="FontCombo_SelectionChanged" VerticalAlignment="Center">
+                                    <ComboBoxItem Content="Inter" Tag="Inter"/>
+                                    <ComboBoxItem Content="Plus Jakarta Sans" Tag="Plus Jakarta Sans"/>
+                                    <ComboBoxItem Content="Geist Sans" Tag="Geist"/>
+                                    <ComboBoxItem Content="Manrope" Tag="Manrope"/>
+                                    <ComboBoxItem Content="Outfit" Tag="Outfit"/>
+                                    <ComboBoxItem Content="Montserrat" Tag="Montserrat"/>
+                                    <ComboBoxItem Content="Rubik" Tag="Rubik"/>
+                                    <ComboBoxItem Content="Orbitron" Tag="Orbitron"/>
+                                    <ComboBoxItem Content="JetBrains Mono" Tag="JetBrains Mono"/>
+                                    <ComboBoxItem Content="Cascadia Code" Tag="Cascadia Code"/>
                                 </ComboBox>
                             </Grid>
 
@@ -201,8 +237,8 @@
                                                FontSize="12" Foreground="#38BDF8" FontWeight="SemiBold"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <Button x:Name="ClearCoversCacheBtn" Content="🗑️ Очистить кэш обложек" Click="ClearCoversCacheBtn_Click" CornerRadius="6"/>
-                                    <Button x:Name="OpenCoversFolderBtn" Content="📂 Папка кэша" Click="OpenCoversFolderBtn_Click" CornerRadius="6"/>
+                                    <Button x:Name="ClearCoversCacheBtn" Content="Очистить кэш обложек" Click="ClearCoversCacheBtn_Click" CornerRadius="6"/>
+                                    <Button x:Name="OpenCoversFolderBtn" Content="Папка кэша" Click="OpenCoversFolderBtn_Click" CornerRadius="6"/>
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
@@ -268,7 +304,7 @@
                                                 <TextBlock Text="Очистить все" VerticalAlignment="Center" FontSize="12"/>
                                             </StackPanel>
                                         </Button>
-                                        <TextBlock Text="💡 Или перетащите папки эмуляторов прямо сюда" VerticalAlignment="Center" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="8,0,0,0"/>
+                                        <TextBlock Text="Или перетащите папки эмуляторов прямо сюда" VerticalAlignment="Center" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="8,0,0,0"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -358,8 +394,13 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <Border Width="96" Height="96" CornerRadius="12" Background="Transparent" Margin="0,0,24,0" VerticalAlignment="Top">
-                                <Image Source="ms-appx:///Assets/logo.png" Stretch="Uniform" Width="96" Height="96"/>
+                            <Border Width="96" Height="96" CornerRadius="18" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource SystemAccentColorBrush}" BorderThickness="1.5" Margin="0,0,24,0" VerticalAlignment="Top">
+                                <Viewbox Width="56" Height="56" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Canvas Width="64" Height="64">
+                                        <Path Data="M32,4 L56,18 L56,46 L32,60 L8,46 L8,18 Z" Stroke="{ThemeResource SystemAccentColorBrush}" StrokeThickness="3.5" Fill="Transparent"/>
+                                        <Path Data="M36,15 L20,35 L31,35 L27,49 L44,29 L33,29 Z" Fill="{ThemeResource SystemAccentColorBrush}"/>
+                                    </Canvas>
+                                </Viewbox>
                             </Border>
                             <StackPanel Grid.Column="1" Spacing="6">
                                 <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
@@ -371,11 +412,31 @@
                                 <TextBlock x:Name="AboutDescriptionTxt" Text="Специализированный комбайн для обработки, сжатия и конвертации игр Nintendo Switch и Nintendo 3DS. Проверка обновлений на GitHub и STORM GAMES WORLD." 
                                            TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,6,0,0" LineHeight="20" FontSize="13"/>
                                 <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
-                                    <Button x:Name="CheckUpdatesButton" Content="🔄 Проверить обновления (GitHub + STORM GAMES WORLD)" Style="{StaticResource AccentButtonStyle}" Height="36" Padding="14,0" Click="CheckUpdatesButton_Click" CornerRadius="6"/>
+                                    <Button x:Name="CheckUpdatesButton" Style="{StaticResource AccentButtonStyle}" Height="36" Padding="14,0" Click="CheckUpdatesButton_Click" CornerRadius="6">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE895;" FontSize="13"/>
+                                            <TextBlock x:Name="CheckUpdatesBtnTxt" Text="Проверить обновления (GitHub + STORM GAMES WORLD)"/>
+                                        </StackPanel>
+                                    </Button>
                                     <ProgressRing x:Name="UpdateProgressRing" IsActive="False" Width="20" Height="20" VerticalAlignment="Center" Visibility="Collapsed"/>
-                                    <Button x:Name="OpenGitHubButton" Content="🌐 GitHub" Height="36" Padding="12,0" Click="OpenGitHubButton_Click" CornerRadius="6"/>
-                                    <Button x:Name="OpenStormWorldButton" Content="🚀 STORM GAMES WORLD" Height="36" Padding="12,0" Click="OpenStormWorldButton_Click" CornerRadius="6"/>
-                                    <Button x:Name="OpenLogsButton" Content="📂 Папка с логами" Height="36" Padding="12,0" Click="OpenLogsFolder_Click" CornerRadius="6"/>
+                                    <Button x:Name="OpenGitHubButton" Height="36" Padding="12,0" Click="OpenGitHubButton_Click" CornerRadius="6">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE774;" FontSize="13"/>
+                                            <TextBlock Text="GitHub"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="OpenStormWorldButton" Height="36" Padding="12,0" Click="OpenStormWorldButton_Click" CornerRadius="6">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE71B;" FontSize="13"/>
+                                            <TextBlock Text="STORM GAMES WORLD"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="OpenLogsButton" Height="36" Padding="12,0" Click="OpenLogsFolder_Click" CornerRadius="6">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE8B7;" FontSize="13"/>
+                                            <TextBlock x:Name="OpenLogsBtnTxt" Text="Папка с логами"/>
+                                        </StackPanel>
+                                    </Button>
                                 </StackPanel>
                             </StackPanel>
                         </Grid>
@@ -418,7 +479,7 @@
                                         <TextBlock Text="." FontSize="18" FontWeight="Bold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="1,0,1,0"/>
                                         <TextBox x:Name="VerBox6" Width="32" Height="32" CornerRadius="6" MaxLength="1" FontSize="14" FontWeight="Bold" Padding="0,3,0,0" TextAlignment="Center" KeyDown="VerBox_KeyDown" TextChanged="VerBox_TextChanged"/>
                                     </StackPanel>
-                                    <Button x:Name="SelectKeysButton" Content="📂 Выбрать файл" Click="SelectKeysButton_Click" VerticalAlignment="Center" CornerRadius="6"/>
+                                    <Button x:Name="SelectKeysButton" Content="Выбрать файл" Click="SelectKeysButton_Click" VerticalAlignment="Center" CornerRadius="6"/>
                                 </StackPanel>
                             </Grid>
 
@@ -427,7 +488,7 @@
                             <!-- Онлайн-загрузка ключей как в STORM SWITCH -->
                             <Grid ColumnDefinitions="*,Auto" Padding="4,0">
                                 <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4" Margin="0,0,16,0">
-                                    <TextBlock Text="🌐 Онлайн-загрузка ключей Nintendo Switch (STORM SWITCH TOOLS)" FontWeight="Medium" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Онлайн-загрузка ключей Nintendo Switch (STORM SWITCH TOOLS)" FontWeight="Medium" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="OnlineKeysStatusTxt" Text="Автоматическое скачивание и установка свежих prod.keys и title.keys из облачного репозитория STORM SWITCH" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -651,7 +712,7 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel VerticalAlignment="Center" Spacing="2">
                                             <TextBlock x:Name="SwitchWatchTaskAndFmtTxt" Text="Выполняемая задача и формат:" FontSize="12" FontWeight="SemiBold"/>
-                                            <TextBlock x:Name="WatchFolderSwitchSummaryBadge" Text="⚡ Switch авто-обработка: Сжатие в NSZ" FontSize="11" Foreground="{ThemeResource SystemAccentColor}" FontWeight="Bold"/>
+                                            <TextBlock x:Name="WatchFolderSwitchSummaryBadge" Text="Switch авто-обработка: Сжатие в NSZ" FontSize="11" Foreground="{ThemeResource SystemAccentColor}" FontWeight="Bold"/>
                                         </StackPanel>
 
                                         <ComboBox x:Name="WatchFolderActionComboSwitch" Grid.Column="1" Width="160" Margin="0,0,8,0" SelectionChanged="WatchFolderActionComboSwitch_SelectionChanged" VerticalAlignment="Center">
@@ -670,7 +731,7 @@
                                             <ComboBoxItem Content="XCZ" Tag="3"/>
                                         </ComboBox>
 
-                                        <Button x:Name="ToggleWatchFolderSwitchBtn" Grid.Column="3" Content="▶ Запустить отслеживание" Click="ToggleWatchFolderSwitchBtn_Click" 
+                                        <Button x:Name="ToggleWatchFolderSwitchBtn" Grid.Column="3" Content="Запустить отслеживание" Click="ToggleWatchFolderSwitchBtn_Click" 
                                                 Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" CornerRadius="6" Padding="12,6"/>
                                     </Grid>
                                     <TextBlock x:Name="WatchFolderSwitchStatusTxt" Text="○ Отслеживание остановлено" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -699,7 +760,7 @@
                                              Text="{x:Bind Settings.OutputFolder, Mode=TwoWay}" IsReadOnly="True" VerticalAlignment="Center"
                                              AllowDrop="True" DragOver="OutputFolderBox_DragOver" Drop="OutputFolderBox_Drop"/>
                                     <Button x:Name="SelectOutputFolderButton" Grid.Column="1" Content="Обзор..." Click="SelectOutputFolder_Click" VerticalAlignment="Center" CornerRadius="6" Margin="0,0,8,0"/>
-                                    <Button x:Name="ClearOutputFolderButton" Grid.Column="2" Content="✕ Очистить" Click="ClearOutputFolder_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Очистить выходную папку Switch"/>
+                                    <Button x:Name="ClearOutputFolderButton" Grid.Column="2" Content="Очистить" Click="ClearOutputFolder_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Очистить выходную папку Switch"/>
                                 </Grid>
                             </Grid>
 
@@ -725,7 +786,7 @@
                                              Text="{x:Bind Settings.SdmcArchiveFolder, Mode=TwoWay}" IsReadOnly="True" VerticalAlignment="Center"
                                              AllowDrop="True" DragOver="SdmcArchiveFolderBox_DragOver" Drop="SdmcArchiveFolderBox_Drop"/>
                                     <Button x:Name="SelectSdmcArchiveFolderButton" Grid.Column="1" Content="Обзор..." Click="SelectSdmcArchiveFolder_Click" VerticalAlignment="Center" CornerRadius="6" Margin="0,0,8,0"/>
-                                    <Button x:Name="ClearSdmcArchiveFolderButton" Grid.Column="2" Content="✕ Очистить" Click="ClearSdmcArchiveFolder_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Очистить каталог для архивов SDMC"/>
+                                    <Button x:Name="ClearSdmcArchiveFolderButton" Grid.Column="2" Content="Очистить" Click="ClearSdmcArchiveFolder_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Очистить каталог для архивов SDMC"/>
                                 </Grid>
                             </Grid>
 
@@ -757,9 +818,9 @@
                                     <TextBlock Text="Мастер-ключи Horizon OS и спецификация Ounce для расшифровки и сборки дампов Switch 2. Поддерживается перетаскивание (Drag и Drop)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <Button x:Name="AutoDetectSwitch2KeysBtn" Content="🔍 Авто-поиск" Click="AutoDetectSwitch2Keys_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Автоматический поиск ключей Switch 2 в системных папках"/>
-                                    <Button x:Name="SelectSwitch2KeysBtn" Content="📁 Выбрать файл" Click="SelectSwitch2Keys_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" CornerRadius="6"/>
-                                    <Button x:Name="ClearSwitch2KeysBtn" Content="✕ Сбросить" Click="ClearSwitch2Keys_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Сбросить выбранный путь"/>
+                                    <Button x:Name="AutoDetectSwitch2KeysBtn" Content="Авто-поиск" Click="AutoDetectSwitch2Keys_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Автоматический поиск ключей Switch 2 в системных папках"/>
+                                    <Button x:Name="SelectSwitch2KeysBtn" Content="Выбрать файл" Click="SelectSwitch2Keys_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" CornerRadius="6"/>
+                                    <Button x:Name="ClearSwitch2KeysBtn" Content="Сбросить" Click="ClearSwitch2Keys_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Сбросить выбранный путь"/>
                                 </StackPanel>
                             </Grid>
 
@@ -767,7 +828,7 @@
                             <Border Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Padding="14">
                                 <StackPanel Spacing="6">
                                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <TextBlock x:Name="Switch2KeysStatusBadge" Text="⚠️ Ключи не загружены" FontWeight="Bold" FontSize="13" Foreground="#E74C3C"/>
+                                        <TextBlock x:Name="Switch2KeysStatusBadge" Text="Ключи не загружены" FontWeight="Bold" FontSize="13" Foreground="#E74C3C"/>
                                         <TextBlock x:Name="Switch2KeysVersionBadge" Text="• Версия прошивки: Ожидание ключей" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                     </StackPanel>
                                     <TextBlock x:Name="Switch2KeysCountTxt" Text="Загружено ключей: 0 шт." FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
@@ -788,8 +849,8 @@
                                     <TextBlock x:Name="Switch2TitleKeysStatusTxt" Text="Опционально: загружается автоматически, если файл лежит рядом с prod.keys" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <Button x:Name="SelectSwitch2TitleKeysBtn" Content="📁 Выбрать файл" Click="SelectSwitch2TitleKeys_Click" VerticalAlignment="Center" CornerRadius="6"/>
-                                    <Button x:Name="ClearSwitch2TitleKeysBtn" Content="✕ Сбросить" Click="ClearSwitch2TitleKeys_Click" VerticalAlignment="Center" CornerRadius="6"/>
+                                    <Button x:Name="SelectSwitch2TitleKeysBtn" Content="Выбрать файл" Click="SelectSwitch2TitleKeys_Click" VerticalAlignment="Center" CornerRadius="6"/>
+                                    <Button x:Name="ClearSwitch2TitleKeysBtn" Content="Сбросить" Click="ClearSwitch2TitleKeys_Click" VerticalAlignment="Center" CornerRadius="6"/>
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
@@ -901,10 +962,10 @@
 
                             <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
 
-                            <!-- Авто-сшивка Мульти-контента -->
+                            <!-- Авто-сшивка мульти-контента -->
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="Авто-сшивка Мульти-контента (База + Обновления + DLC в единый монолитный файл)" FontWeight="Medium" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Авто-сшивка мульти-контента (База + Обновления + DLC в единый монолитный файл)" FontWeight="Medium" TextWrapping="Wrap"/>
                                     <TextBlock Text="Автоматически объединять базовую игру, обновления и все DLC в единый монолитный файл формата 1G+1U+ND" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <ToggleSwitch Grid.Column="1" HorizontalAlignment="Right" IsOn="{x:Bind Settings.Switch2AutoStitchMultiContent, Mode=TwoWay}" Toggled="Toggle_Changed" VerticalAlignment="Center"/>
@@ -953,7 +1014,7 @@
                                              Text="{x:Bind Settings.Switch2ModsFolder, Mode=TwoWay}" IsReadOnly="True" VerticalAlignment="Center"
                                              AllowDrop="True" DragOver="Switch2ModsFolder_DragOver" Drop="Switch2ModsFolder_Drop"/>
                                     <Button x:Name="SelectSwitch2ModsFolderBtn" Grid.Column="1" Content="Обзор..." Click="SelectSwitch2ModsFolder_Click" VerticalAlignment="Center" Margin="0,0,8,0" CornerRadius="6"/>
-                                    <Button x:Name="ClearSwitch2ModsFolderBtn" Grid.Column="2" Content="✕ Очистить" Click="ClearSwitch2ModsFolder_Click" VerticalAlignment="Center" CornerRadius="6"/>
+                                    <Button x:Name="ClearSwitch2ModsFolderBtn" Grid.Column="2" Content="Очистить" Click="ClearSwitch2ModsFolder_Click" VerticalAlignment="Center" CornerRadius="6"/>
                                 </Grid>
                             </StackPanel>
 
@@ -989,7 +1050,7 @@
                                     <TextBlock Text="Обратимая модификация исполняемого файла эмулятора (Eden sx2a, PokeDinner, Eglantine, Selevet) для прямого запуска упакованных .nup и Plaintext .nsp без внешнего main.npdm (с авто-резервной копией .bak)" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <Button x:Name="PatchEmulatorExeBtn" Content="⚡ Пропатчить .exe эмулятора" Click="PatchEmulatorExe_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Выбрать .exe эмулятора для применения обратимого патча Direct Boot"/>
+                                    <Button x:Name="PatchEmulatorExeBtn" Content="Пропатчить .exe эмулятора" Click="PatchEmulatorExe_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Выбрать .exe эмулятора для применения обратимого патча Direct Boot"/>
                                     <Button x:Name="RestoreEmulatorExeBtn" Content="↩ Восстановить оригинал (.bak)" Click="RestoreEmulatorExe_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Восстановить исходный исполняемый файл эмулятора из резервной копии .bak"/>
                                 </StackPanel>
                             </Grid>
@@ -1086,7 +1147,7 @@
                                              Text="{x:Bind Settings.OutputFolderSwitch2, Mode=TwoWay}" IsReadOnly="True" VerticalAlignment="Center"
                                              AllowDrop="True" DragOver="OutputFolderBoxSwitch2_DragOver" Drop="OutputFolderBoxSwitch2_Drop"/>
                                     <Button x:Name="SelectOutputFolderSwitch2Button" Grid.Column="1" Content="Обзор..." Click="SelectOutputFolderSwitch2_Click" VerticalAlignment="Center" CornerRadius="6" Margin="0,0,8,0"/>
-                                    <Button x:Name="ClearOutputFolderSwitch2Button" Grid.Column="2" Content="✕ Очистить" Click="ClearOutputFolderSwitch2_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Очистить выходную папку Switch 2"/>
+                                    <Button x:Name="ClearOutputFolderSwitch2Button" Grid.Column="2" Content="Очистить" Click="ClearOutputFolderSwitch2_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Очистить выходную папку Switch 2"/>
                                 </Grid>
                             </Grid>
 
@@ -1113,8 +1174,8 @@
                                              Text="{x:Bind Settings.Switch2DownloadsFolder, Mode=TwoWay}" IsReadOnly="True" VerticalAlignment="Center"
                                              AllowDrop="True" DragOver="DownloadsFolderBoxSwitch2_DragOver" Drop="DownloadsFolderBoxSwitch2_Drop"/>
                                     <Button x:Name="SelectDownloadsFolderSwitch2Button" Grid.Column="1" Content="Обзор..." Click="SelectDownloadsFolderSwitch2_Click" VerticalAlignment="Center" CornerRadius="6" Margin="0,0,8,0"/>
-                                    <Button x:Name="ClearDownloadsFolderSwitch2Button" Grid.Column="2" Content="✕ Очистить" Click="ClearDownloadsFolderSwitch2_Click" VerticalAlignment="Center" CornerRadius="6" Margin="0,0,8,0" ToolTipService.ToolTip="Очистить папку загрузок"/>
-                                    <Button x:Name="ScanAndEnqueueSwitch2DownloadsBtn" Grid.Column="3" Content="🔍 Сканировать и добавить в задачник" Click="ScanAndEnqueueSwitch2Downloads_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Сканировать папку на наличие дампов Switch 2 и отправить их в обработку"/>
+                                    <Button x:Name="ClearDownloadsFolderSwitch2Button" Grid.Column="2" Content="Очистить" Click="ClearDownloadsFolderSwitch2_Click" VerticalAlignment="Center" CornerRadius="6" Margin="0,0,8,0" ToolTipService.ToolTip="Очистить папку загрузок"/>
+                                    <Button x:Name="ScanAndEnqueueSwitch2DownloadsBtn" Grid.Column="3" Content="Сканировать и добавить в задачник" Click="ScanAndEnqueueSwitch2Downloads_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Сканировать папку на наличие дампов Switch 2 и отправить их в обработку"/>
                                 </Grid>
                             </Grid>
                         </StackPanel>
@@ -1147,7 +1208,7 @@
                                     <FontIcon Glyph="&#xE73E;" Foreground="LimeGreen" FontSize="14"/>
                                     <TextBlock x:Name="ThreeDsKeysLoadedTxt" Text="Ключи подключены" Foreground="LimeGreen" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="12"/>
                                 </StackPanel>
-                                <Button x:Name="SelectKeys3dsButton" Content="📂 Выбрать файл" Click="SelectKeys3dsButton_Click" VerticalAlignment="Center" CornerRadius="6"/>
+                                <Button x:Name="SelectKeys3dsButton" Content="Выбрать файл" Click="SelectKeys3dsButton_Click" VerticalAlignment="Center" CornerRadius="6"/>
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -1169,10 +1230,10 @@
                                         <TextBlock x:Name="ThreeDsFormatDescTxt" Text="Рекомендуется: .bcci / .bcxi (бандлы STORM 3DS и Azahar «Игра + Update + DLC + Мод» без установки в sdmc), а также .zcci/.zcxi/.zcia/.z3dsx и .cci/.3ds/.cxi/.cia/.3dsx" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                     <ComboBox Grid.Column="1" x:Name="Format3dsCombo" HorizontalAlignment="Right" Width="340" SelectionChanged="Format3dsCombo_SelectionChanged" VerticalAlignment="Center">
-                                        <ComboBoxItem Content="BCCI ★ (Бандл картридж + Update + DLC без установки)" Tag="BCCI"/>
-                                        <ComboBoxItem Content="BCXI ★ (Сверхкомпактный бандл NCCH + Update + DLC)" Tag="BCXI"/>
+                                        <ComboBoxItem Content="BCCI (Бандл картридж + Update + DLC без установки)" Tag="BCCI"/>
+                                        <ComboBoxItem Content="BCXI (Сверхкомпактный бандл NCCH + Update + DLC)" Tag="BCXI"/>
                                         <ComboBoxItem Content="BCIA (Бандл-инсталлятор CIA/ZCIA пачкой в sdmc)" Tag="BCIA"/>
-                                        <ComboBoxItem Content="ZCCI ★ (Сжатый картридж Azahar Z3DS - для 1 игры)" Tag="ZCCI"/>
+                                        <ComboBoxItem Content="ZCCI (Сжатый картридж Azahar Z3DS - для 1 игры)" Tag="ZCCI"/>
                                         <ComboBoxItem Content="ZCXI (Сжатый NCCH Z3DS - минимум для 1 игры)" Tag="ZCXI"/>
                                         <ComboBoxItem Content="ZCIA (Сжатый пакет CIA Z3DS - для обновлений и DLC)" Tag="ZCIA"/>
                                         <ComboBoxItem Content="Z3DSX (Сжатый Homebrew Z3DS)" Tag="Z3DSX"/>
@@ -1225,7 +1286,7 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel VerticalAlignment="Center" Spacing="2">
                                             <TextBlock x:Name="ThreeDsWatchTaskAndFmtTxt" Text="Выполняемая задача и формат:" FontSize="12" FontWeight="SemiBold"/>
-                                            <TextBlock x:Name="WatchFolder3dsSummaryBadge" Text="⚡ 3DS авто-обработка: Мульти-контент в 3DS" FontSize="11" Foreground="{ThemeResource SystemAccentColor}" FontWeight="Bold"/>
+                                            <TextBlock x:Name="WatchFolder3dsSummaryBadge" Text="3DS авто-обработка: Мульти-контент в 3DS" FontSize="11" Foreground="{ThemeResource SystemAccentColor}" FontWeight="Bold"/>
                                         </StackPanel>
 
                                         <ComboBox x:Name="WatchFolderActionCombo3ds" Grid.Column="1" Width="160" Margin="0,0,8,0" SelectionChanged="WatchFolderActionCombo3ds_SelectionChanged" VerticalAlignment="Center">
@@ -1245,15 +1306,15 @@
                                             <ComboBoxItem Content="ZCXI" Tag="5"/>
                                             <ComboBoxItem Content="Z3DSX" Tag="6"/>
                                             <ComboBoxItem Content="Z3DS (Авто)" Tag="7"/>
-                                            <ComboBoxItem Content="BCCI ★" Tag="8"/>
-                                            <ComboBoxItem Content="BCXI ★" Tag="9"/>
+                                            <ComboBoxItem Content="BCCI " Tag="8"/>
+                                            <ComboBoxItem Content="BCXI " Tag="9"/>
                                             <ComboBoxItem Content="BCIA" Tag="10"/>
                                             <ComboBoxItem Content="CCI" Tag="11"/>
                                             <ComboBoxItem Content="3DSX" Tag="12"/>
                                             <ComboBoxItem Content="Z3DS" Tag="13"/>
                                         </ComboBox>
 
-                                        <Button x:Name="ToggleWatchFolder3dsBtn" Grid.Column="3" Content="▶ Запустить отслеживание" Click="ToggleWatchFolder3dsBtn_Click" 
+                                        <Button x:Name="ToggleWatchFolder3dsBtn" Grid.Column="3" Content="Запустить отслеживание" Click="ToggleWatchFolder3dsBtn_Click" 
                                                 Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" CornerRadius="6" Padding="12,6"/>
                                     </Grid>
                                     <TextBlock x:Name="WatchFolder3dsStatusTxt" Text="○ Отслеживание остановлено" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -1282,7 +1343,7 @@
                                              Text="{x:Bind Settings.OutputFolder3ds, Mode=TwoWay}" IsReadOnly="True" VerticalAlignment="Center"
                                              AllowDrop="True" DragOver="OutputFolderBox3ds_DragOver" Drop="OutputFolderBox3ds_Drop"/>
                                     <Button x:Name="SelectOutputFolder3dsButton" Grid.Column="1" Content="Обзор..." Click="SelectOutputFolder3ds_Click" VerticalAlignment="Center" CornerRadius="6" Margin="0,0,8,0"/>
-                                    <Button x:Name="ClearOutputFolder3dsButton" Grid.Column="2" Content="✕ Очистить" Click="ClearOutputFolder3ds_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Очистить выходную папку 3DS"/>
+                                    <Button x:Name="ClearOutputFolder3dsButton" Grid.Column="2" Content="Очистить" Click="ClearOutputFolder3ds_Click" VerticalAlignment="Center" CornerRadius="6" ToolTipService.ToolTip="Очистить выходную папку 3DS"/>
                                 </Grid>
                             </Grid>
                         </StackPanel>

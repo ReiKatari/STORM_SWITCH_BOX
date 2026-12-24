@@ -83,10 +83,10 @@
                               SelectionChanged="FormatComboBox3ds_SelectionChanged"
                               ToolTipService.ToolTip="{x:Bind ViewModel.SelectedFormat3dsGuideText, Mode=OneWay}"
                               Visibility="{x:Bind ViewModel.Is3dsPlatformVisible, Mode=OneWay}">
-                        <ComboBoxItem Content="BCCI ★" Tag="BCCI" ToolTipService.ToolTip="★ Лучший выбор для STORM 3DS / Azahar: бандл .zcci + обновления + DLC + моды в 1 файле без установки в sdmc."/>
-                        <ComboBoxItem Content="BCXI ★" Tag="BCXI" ToolTipService.ToolTip="★ Абсолютный минимум размера: бандл .zcxi (только игровой NCCH) + обновления + DLC + моды в 1 файле без установки."/>
+                        <ComboBoxItem Content="BCCI " Tag="BCCI" ToolTipService.ToolTip="Лучший выбор для STORM 3DS / Azahar: бандл .zcci + обновления + DLC + моды в 1 файле без установки в sdmc."/>
+                        <ComboBoxItem Content="BCXI " Tag="BCXI" ToolTipService.ToolTip="Абсолютный минимум размера: бандл .zcxi (только игровой NCCH) + обновления + DLC + моды в 1 файле без установки."/>
                         <ComboBoxItem Content="BCIA" Tag="BCIA" ToolTipService.ToolTip="Бандл инсталляторов (.cia/.zcia) для пакетной установки в sdmc (занимает 2x места)."/>
-                        <ComboBoxItem Content="ZCCI ★" Tag="ZCCI" ToolTipService.ToolTip="Оптимум для 1 игры: сжатый картридж Z3DS (Seekable Zstd), мгновенный старт без установки."/>
+                        <ComboBoxItem Content="ZCCI " Tag="ZCCI" ToolTipService.ToolTip="Оптимум для 1 игры: сжатый картридж Z3DS (Seekable Zstd), мгновенный старт без установки."/>
                         <ComboBoxItem Content="ZCXI" Tag="ZCXI" ToolTipService.ToolTip="Минимум размера для 1 игры: сжатый чистый NCCH (Partition 0) в формате Z3DS."/>
                         <ComboBoxItem Content="ZCIA" Tag="ZCIA" ToolTipService.ToolTip="Сжатый установочный пакет CIA (лучше для отдельных обновлений и DLC)."/>
                         <ComboBoxItem Content="Z3DSX" Tag="Z3DSX" ToolTipService.ToolTip="Сжатый Homebrew .3DSX для Azahar / STORM 3DS."/>
@@ -171,7 +171,7 @@
                 </AppBarButton.Icon>
                 <AppBarButton.Flyout>
                     <MenuFlyout>
-                        <MenuFlyoutItem Text="RuTracker и Облачный загрузчик игр / модов..." Click="OpenRuTrackerDownloader_Click">
+                        <MenuFlyoutItem Text="RuTracker и облачный загрузчик игр / модов..." Click="OpenRuTrackerDownloader_Click">
                             <MenuFlyoutItem.Icon>
                                 <FontIcon Glyph="&#xE774;" Foreground="#38BDF8"/>
                             </MenuFlyoutItem.Icon>
@@ -203,7 +203,7 @@
             </AppBarButton>
             <AppBarSeparator/>
             <AppBarElementContainer VerticalAlignment="Center">
-                <TextBox x:Name="TaskSearchBox" PlaceholderText="🔍 Поиск..." Width="200" Height="34" 
+                <TextBox x:Name="TaskSearchBox" PlaceholderText="Поиск..." Width="200" Height="34" 
                          TextChanged="TaskSearchBox_TextChanged" VerticalContentAlignment="Center" FontSize="11" CornerRadius="4"/>
             </AppBarElementContainer>
             <AppBarElementContainer VerticalAlignment="Center" Margin="4,0">
@@ -637,7 +637,7 @@
         <Border Grid.Row="3" Margin="0,4,0,0" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
             <Pivot x:Name="DetailsPivot" Padding="0">
                 <!-- Вкладка 1: Журнал событий -->
-                <PivotItem Header="📋 Журнал событий">
+                <PivotItem Header="Журнал событий">
                     <Grid Padding="12,4,12,12">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -649,8 +649,8 @@
                                   <TextBlock Text="ПОЛНЫЙ ЖУРНАЛ СОБЫТИЙ" FontWeight="Bold" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" CharacterSpacing="120"/>
                               </StackPanel>
                               <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                  <Button Content="🗑️ Очистить" Click="ClearLogs_Click" Padding="8,4" FontSize="11" CornerRadius="4" ToolTipService.ToolTip="Очистить журнал"/>
-                                  <Button Content="📋 Копировать" Click="CopyLogs_Click" Padding="8,4" FontSize="11" CornerRadius="4" ToolTipService.ToolTip="Скопировать все логи в буфер обмена"/>
+                                  <Button Content="Очистить" Click="ClearLogs_Click" Padding="8,4" FontSize="11" CornerRadius="4" ToolTipService.ToolTip="Очистить журнал"/>
+                                  <Button Content="Копировать" Click="CopyLogs_Click" Padding="8,4" FontSize="11" CornerRadius="4" ToolTipService.ToolTip="Скопировать все логи в буфер обмена"/>
                               </StackPanel>
                           </Grid>
                         <ListView x:Name="LogsListView" Grid.Row="1" ItemsSource="{x:Bind AppLogs}" SelectionMode="None"
@@ -687,7 +687,7 @@
                 </PivotItem>
                 
                 <!-- Вкладка 2: Детали и лог задачи -->
-                <PivotItem Header="⚙️ Параметры и Лог задачи">
+                <PivotItem Header="Параметры и лог задачи">
                     <Grid DataContext="{Binding ElementName=TasksGrid, Path=SelectedItem}" Padding="12,8">
                         <!-- Если ничего не выбрано, показываем плейсхолдер -->
                         <StackPanel x:Name="NoSelectionPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
@@ -742,7 +742,7 @@
                                                      VerticalContentAlignment="Center"
                                                      AllowDrop="True" DragOver="OutputFolder_DragOver" Drop="OutputFolder_Drop"
                                                      PlaceholderText="Путь или перетащите папку"/>
-                                            <Button Grid.Column="3" Content="📂 Обзор" Click="BrowseOutputFolder_Click" Tag="{Binding}" FontSize="10" Padding="8,2" Height="28" IsEnabled="{Binding IsNotRunning, Mode=OneWay}" CornerRadius="4"/>
+                                            <Button Grid.Column="3" Content="Обзор" Click="BrowseOutputFolder_Click" Tag="{Binding}" FontSize="10" Padding="8,2" Height="28" IsEnabled="{Binding IsNotRunning, Mode=OneWay}" CornerRadius="4"/>
                                         </Grid>
                                     </Border>
                                     

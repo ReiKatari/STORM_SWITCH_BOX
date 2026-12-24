@@ -75,3 +75,9 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+
+# Local secrets, logs, and temp dirs
+.storm-secrets/
+*storm_git_token*
+yanu.log.*
+Publish/

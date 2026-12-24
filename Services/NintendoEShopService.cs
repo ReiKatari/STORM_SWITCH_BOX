@@ -108,7 +108,7 @@ namespace StormSwitchBox.Services
                     if (docElement.TryGetProperty("title", out var titleProp))
                         item.Title = titleProp.GetString() ?? "";
 
-                    // Описание — excerpt -> product_catalog_description_s
+                    // Описание - excerpt -> product_catalog_description_s
                     if (docElement.TryGetProperty("excerpt", out var excerptProp) && !string.IsNullOrWhiteSpace(excerptProp.GetString()))
                         item.Description = excerptProp.GetString() ?? "";
                     else if (docElement.TryGetProperty("product_catalog_description_s", out var catDescProp) && !string.IsNullOrWhiteSpace(catDescProp.GetString()))
@@ -120,7 +120,7 @@ namespace StormSwitchBox.Services
                     if (docElement.TryGetProperty("developer", out var devProp))
                         item.Developer = devProp.GetString() ?? "";
 
-                    // Жанр — game_categories_txt или pretty_game_categories_txt
+                    // Жанр - game_categories_txt или pretty_game_categories_txt
                     if (docElement.TryGetProperty("pretty_game_categories_txt", out var catsProp) && catsProp.ValueKind == JsonValueKind.Array)
                     {
                         var cats = new List<string>();
@@ -151,7 +151,7 @@ namespace StormSwitchBox.Services
                             item.ReleaseDate = dt.ToString("dd.MM.yyyy");
                     }
 
-                    // Скриншоты — собираем все доступные изображения
+                    // Скриншоты - собираем все доступные изображения
                     // 1. screenshot_img_url_list (массив скриншотов)
                     if (docElement.TryGetProperty("screenshot_img_url_list", out var screenshotListProp) && screenshotListProp.ValueKind == JsonValueKind.Array)
                     {
@@ -165,7 +165,7 @@ namespace StormSwitchBox.Services
                         }
                     }
 
-                    // 2. image_url_h16x9_s (широкоформатный баннер — лучше для скриншотов)
+                    // 2. image_url_h16x9_s (широкоформатный баннер - лучше для скриншотов)
                     AddImageIfAvailable(docElement, "image_url_h16x9_s", item.Screenshots);
 
                     // 3. image_url_h2x1_s (2:1 баннер)

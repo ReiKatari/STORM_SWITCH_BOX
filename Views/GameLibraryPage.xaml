@@ -340,8 +340,8 @@
         <!-- Enlarged Cover & Details Dialog (2x Width, Polished Layout & Theme Support) -->
         <ContentDialog x:Name="GameDetailsDialog" 
                        Title="Сведения об игре" 
-                       PrimaryButtonText="💾 Сохранить обложку" 
-                       SecondaryButtonText="📋 Копировать" 
+                       PrimaryButtonText="Сохранить обложку" 
+                       SecondaryButtonText="Копировать" 
                        CloseButtonText="Закрыть" 
                        PrimaryButtonClick="GameDetailsDialog_SaveCoverClick"
                        SecondaryButtonClick="GameDetailsDialog_CopyDetailsClick"

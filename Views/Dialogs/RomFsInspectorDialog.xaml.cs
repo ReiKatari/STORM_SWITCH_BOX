@@ -25,6 +25,17 @@ namespace StormSwitchBox.Views.Dialogs
         public RomFsInspectorDialog(string? initialFilePath = null)
         {
             this.InitializeComponent();
+            this.FlowDirection = (string.Equals(App.Localization.CurrentLanguage, "ar", StringComparison.OrdinalIgnoreCase) || string.Equals(App.Localization.CurrentLanguage, "ur", StringComparison.OrdinalIgnoreCase))
+                ? Microsoft.UI.Xaml.FlowDirection.RightToLeft
+                : Microsoft.UI.Xaml.FlowDirection.LeftToRight;
+            this.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Windows.System.VirtualKey.Escape)
+                {
+                    e.Handled = true;
+                    this.Hide();
+                }
+            };
             this.XamlRoot = App.MainWindow?.Content?.XamlRoot;
             EntriesListView.ItemsSource = FilteredEntries;
 

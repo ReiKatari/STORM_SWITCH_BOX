@@ -570,9 +570,9 @@ public static string GetDeterministicSourceHash(ProcessingTask task)
                         {
                             string rawName = !string.IsNullOrWhiteSpace(task.GameName) ? task.GameName : task.OutputFileName;
                             string cleanName = System.Text.RegularExpressions.Regex.Replace(rawName, @"\s*[\[\(].*?[\]\)]", "").Trim();
-                            cleanName = System.Text.RegularExpressions.Regex.Replace(cleanName, @"\s*[-–—]\s*(?:Update|Патч|DLC|Обновление|v\d).*$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+                            cleanName = System.Text.RegularExpressions.Regex.Replace(cleanName, @"\s*[---]\s*(?:Update|Патч|DLC|Обновление|v\d).*$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
                             cleanName = System.Text.RegularExpressions.Regex.Replace(cleanName, @"\s*\+\s*(?:DLC|Патч|Update).*$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
-                            cleanName = cleanName.Trim(' ', '-', '–', '—', '+');
+                            cleanName = cleanName.Trim(' ', '-', '-', '-', '+');
 
                             if (cleanName.Length >= 3)
                             {

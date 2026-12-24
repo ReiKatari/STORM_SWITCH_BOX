@@ -6,7 +6,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:svc="using:StormSwitchBox.Services"
     mc:Ignorable="d"
-    Title="🔍 Визуальный инспектор и выборочный распаковщик RomFS / ExeFS (без полной распаковки)"
+    Title="Визуальный инспектор и выборочный распаковщик RomFS / ExeFS (без полной распаковки)"
     CloseButtonText="Закрыть"
     CornerRadius="8"
     MinWidth="1040"
@@ -28,8 +28,8 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBox x:Name="ContainerPathBox" Grid.Column="0" PlaceholderText="Путь к образу (.nsp, .nsz, .xci, .xcz, .nca, .3ds, .cci, .cia, .cxi)" IsReadOnly="True" CornerRadius="4"/>
-            <Button Grid.Column="1" Content="📂 Открыть образ..." Click="BrowseContainer_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
-            <Button Grid.Column="2" Content="🔓 Дешифровать 3DS" x:Name="Decrypt3dsBtn" Click="Decrypt3ds_Click" Visibility="Collapsed" CornerRadius="4"/>
+            <Button Grid.Column="1" Content="Открыть образ..." Click="BrowseContainer_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
+            <Button Grid.Column="2" Content="Дешифровать 3DS" x:Name="Decrypt3dsBtn" Click="Decrypt3ds_Click" Visibility="Collapsed" CornerRadius="4"/>
         </Grid>
 
         <!-- Строка поиска и быстрых действий -->
@@ -40,7 +40,7 @@
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBox x:Name="SearchFilterBox" Grid.Column="0" PlaceholderText="🔎 Быстрый фильтр по имени или маске (напр. .msbt, .bntx, .lua, control.nacp, code, icon)..." TextChanged="SearchFilterBox_TextChanged" CornerRadius="4"/>
+            <TextBox x:Name="SearchFilterBox" Grid.Column="0" PlaceholderText="Быстрый фильтр по имени или маске (напр. .msbt, .bntx, .lua, control.nacp, code, icon)..." TextChanged="SearchFilterBox_TextChanged" CornerRadius="4"/>
             <ComboBox x:Name="SectionFilterCombo" Grid.Column="1" SelectedIndex="0" HorizontalAlignment="Stretch" SelectionChanged="SectionFilterCombo_SelectionChanged" CornerRadius="4">
                 <ComboBoxItem Content="Все разделы" Tag="ALL"/>
                 <ComboBoxItem Content="RomFS (Ресурсы)" Tag="RomFS"/>
@@ -48,8 +48,8 @@
                 <ComboBoxItem Content="Control / SMDH" Tag="Control"/>
                 <ComboBoxItem Content="Контейнер / NCA" Tag="Контейнер"/>
             </ComboBox>
-            <Button Grid.Column="2" Content="📥 Извлечь выбранный" Click="ExtractSelected_Click" CornerRadius="4"/>
-            <Button Grid.Column="3" Content="📦 Извлечь все найденные" Click="ExtractFiltered_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
+            <Button Grid.Column="2" Content="Извлечь выбранный" Click="ExtractSelected_Click" CornerRadius="4"/>
+            <Button Grid.Column="3" Content="Извлечь все найденные" Click="ExtractFiltered_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
         </Grid>
 
         <!-- Двухпанельный вид: дерево/список файлов слева + превью справа -->

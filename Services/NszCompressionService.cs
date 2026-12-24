@@ -190,8 +190,8 @@ namespace StormSwitchBox.Services
                 .Replace('“', '_')
                 .Replace('”', '_')
                 .Replace('"', '_')
-                .Replace('–', '-')
-                .Replace('—', '-');
+                .Replace('-', '-')
+                .Replace('-', '-');
 
             var sb = new System.Text.StringBuilder(cleaned.Length);
             foreach (char c in cleaned)
@@ -224,8 +224,8 @@ namespace StormSwitchBox.Services
                 .Replace('’', '\'')
                 .Replace('‘', '\'')
                 .Replace('`', '\'')
-                .Replace('–', '-')
-                .Replace('—', '-');
+                .Replace('-', '-')
+                .Replace('-', '-');
 
             foreach (char invalidChar in System.IO.Path.GetInvalidFileNameChars())
             {

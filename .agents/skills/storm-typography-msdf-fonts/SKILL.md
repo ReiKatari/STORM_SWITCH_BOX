@@ -19,6 +19,6 @@ description: "Обеспечивает векторную четкость те�
 
 ### 3. DirectWrite Display Mode и ClearType Tuning
 - Калибровка субпиксельного сглаживания текста в WPF:
-  - `TextFormattingMode="Display"` — жесткая привязка глифов к пиксельной сетке дисплея.
-  - `TextRenderingMode="ClearType"` — оптимизированное субпиксельное сглаживание DirectWrite.
-  - `SnapsToDevicePixels="True"` и `UseLayoutRounding="True"` — исключение микро-размытий на темных темах.
+  - `TextFormattingMode="Display"` - жесткая привязка глифов к пиксельной сетке дисплея.
+  - `TextRenderingMode="ClearType"` - оптимизированное субпиксельное сглаживание DirectWrite.
+  - `SnapsToDevicePixels="True"` и `UseLayoutRounding="True"` - исключение микро-размытий на темных темах.

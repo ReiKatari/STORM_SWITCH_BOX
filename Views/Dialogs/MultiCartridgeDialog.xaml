@@ -6,7 +6,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:svc="using:StormSwitchBox.Services"
     mc:Ignorable="d"
-    Title="🗂 Конструктор мульти-картриджей XCI / XCZ (Multi-Game Cartridge Builder)"
+    Title="Конструктор мульти-картриджей XCI / XCZ (Multi-Game Cartridge Builder)"
     CloseButtonText="Закрыть"
     CornerRadius="8"
     MinWidth="860"
@@ -28,8 +28,8 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <Button Grid.Column="0" Content="➕ Добавить игры / патчи / DLC (.NSP/.NSZ/.XCI/.XCZ)" Click="AddFiles_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
-            <Button Grid.Column="1" Content="🗑 Очистить список" Click="ClearFiles_Click" CornerRadius="4"/>
+            <Button Grid.Column="0" Content="Добавить игры / патчи / DLC (.NSP/.NSZ/.XCI/.XCZ)" Click="AddFiles_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
+            <Button Grid.Column="1" Content="Очистить список" Click="ClearFiles_Click" CornerRadius="4"/>
             <TextBlock x:Name="SummaryText" Grid.Column="3" Text="Файлов: 0 | Общий размер: 0 Б" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </Grid>
 
@@ -72,10 +72,10 @@
                 <ComboBoxItem Content="XCI (Trimmed Multi-Cart)" Tag="XCI"/>
                 <ComboBoxItem Content="XCZ (Сжатый Multi-Cart)" Tag="XCZ"/>
             </ComboBox>
-            <Button x:Name="BuildButton" Grid.Row="0" Grid.Column="2" Content="🚀 Собрать мульти-картридж" Click="BuildCartridge_Click" VerticalAlignment="Bottom" Height="34" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
+            <Button x:Name="BuildButton" Grid.Row="0" Grid.Column="2" Content="Собрать мульти-картридж" Click="BuildCartridge_Click" VerticalAlignment="Bottom" Height="34" Style="{StaticResource AccentButtonStyle}" CornerRadius="4"/>
 
             <TextBox x:Name="OutputFolderBox" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Header="Выходная папка" CornerRadius="4"/>
-            <Button Grid.Row="1" Grid.Column="2" Content="📂 Обзор..." Click="BrowseFolder_Click" VerticalAlignment="Bottom" Height="34" CornerRadius="4"/>
+            <Button Grid.Row="1" Grid.Column="2" Content="Обзор..." Click="BrowseFolder_Click" VerticalAlignment="Bottom" Height="34" CornerRadius="4"/>
         </Grid>
 
         <!-- Прогресс сборки -->

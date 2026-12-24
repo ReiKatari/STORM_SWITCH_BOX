@@ -753,7 +753,7 @@ namespace StormSwitchBox.Core.NSZ
                         }
                         else
                         {
-                            // Не является сжатым Zstd потоком — сохраняем напрямую во временный файл
+                            // Не является сжатым Zstd потоком - сохраняем напрямую во временный файл
                             using (var storageStream = new StorageStream(sourceStorage, decompressOffset, decompressSize))
                             using (var fs = new FileStream(_tempSolidFile, FileMode.Create, FileAccess.Write, FileShare.None))
                             {
@@ -946,7 +946,7 @@ namespace StormSwitchBox.Core.NSZ
                 // 4. Пытаемся получить блок из кэша
                 byte[]? decompressedBlock = _blockCache.Get(blockIndex);
                 
-                // 5. Если блока нет в кэше — читаем с диска и распаковываем
+                // 5. Если блока нет в кэше - читаем с диска и распаковываем
                 if (decompressedBlock == null)
                 {
                     long compressedOffset = _blockHeader.CompressedBlockOffsetList[blockIndex];

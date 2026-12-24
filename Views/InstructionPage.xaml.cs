@@ -69,13 +69,38 @@ namespace StormSwitchBox.Views
                 "de" => "Interaktive Vorschau und Simulation",
                 "fr" => "Aperçu interactif et simulation",
                 "zh" => "交互式预览与模拟",
-                "ja" => "インタラクティブプレビュー＆シミュレーション",
+                "ja" => "インタラクティブプレビューとシミュレーション",
                 "ko" => "인터랙티브 미리보기 및 시뮬레이션",
                 "es" => "Vista previa interactiva y simulación",
                 "it" => "Anteprima interattiva e simulazione",
-                "pt" => "Pré-visualização interativa e simulação",
+                "pt-BR" or "pt" => "Pré-visualização interativa e simulação",
+                "vi" => "Xem trước tương tác và mô phỏng",
+                "be" => "Інтэрактыўны прагляд і сімуляцыя",
+                "uk" => "Інтерактивний перегляд і симуляція",
+                "ur" => "انٹرایکٹو پیش نظارہ اور نقالی",
+                "ar" => "معاينة تفاعلية ومحاكاة",
                 "hi" => "इंटरैक्टिव पूर्वावलोकन और सिमुलेशन",
+                "bn" => "ইন্টারেক্টিভ প্রিভিউ এবং সিমুলেশন",
                 _ => "Интерактивный предпросмотр и симуляция"
+            };
+            if (ScreenshotsHeader != null) ScreenshotsHeader.Text = loc.CurrentLanguage switch
+            {
+                "de" => "Visuelle Übersicht der Oberfläche",
+                "en" => "Visual Interface Overview",
+                "es" => "Resumen visual de la interfaz",
+                "fr" => "Aperçu visuel de l'interface",
+                "it" => "Panoramica visiva dell'interfaccia",
+                "pt-BR" or "pt" => "Visão visual da interface",
+                "vi" => "Tổng quan giao diện trực quan",
+                "be" => "Візуальны агляд інтэрфейсу",
+                "uk" => "Візуальний огляд інтерфейсу",
+                "ur" => "انٹرفیس کا بصری جائزہ",
+                "ar" => "نظرة مرئية على الواجهة",
+                "hi" => "इंटरफ़ेस का दृश्य अवलोकन",
+                "bn" => "ইন্টারফেসের ভিজ্যুয়াল ওভারভিউ",
+                "ja" => "インターフェースのビジュアル概要",
+                "zh" => "界面视觉概览",
+                _ => "Визуальный обзор интерфейса"
             };
 
             int prevIndex = TopicList?.SelectedIndex ?? 0;
@@ -100,8 +125,14 @@ namespace StormSwitchBox.Views
                 "ko" => GetTopicsKo(),
                 "es" => GetTopicsEs(),
                 "it" => GetTopicsIt(),
-                "pt" => GetTopicsPt(),
+                "pt-BR" or "pt" => GetTopicsPt(),
+                "vi" => GetTopicsVi(),
+                "be" => GetTopicsBe(),
+                "uk" => GetTopicsUk(),
+                "ur" => GetTopicsUr(),
+                "ar" => GetTopicsAr(),
                 "hi" => GetTopicsHi(),
+                "bn" => GetTopicsBn(),
                 _ => GetTopicsRu()
             };
 
@@ -114,20 +145,20 @@ namespace StormSwitchBox.Views
             {
                 new TopicItem
                 {
-                    Title = "Nintendo Switch 2 (Ounce / 0400...) и формат NUP (NUP v1.0)",
+                    Title = "Nintendo Switch 2 (Ounce / 0400...) и формат NUP (NUP 1.0)",
                     Category = "Экосистемы",
                     Icon = "\uE7FC",
-                    DescriptionText = "STORM SWITCH BOX включает всестороннюю поддержку следующего поколения игровых систем Nintendo - Nintendo Switch 2 (кодовое имя «Ounce» / API «NVN2») и нового открытого стандарта монолитных контейнеров NUP v1.0 (NX Package Format):\n\n" +
+                    DescriptionText = "STORM SWITCH BOX включает всестороннюю поддержку следующего поколения игровых систем Nintendo - Nintendo Switch 2 (кодовое имя «Ounce» / API «NVN2») и нового открытого стандарта монолитных контейнеров NUP 1.0 (NX Package Format):\n\n" +
                                       "• Идентификация дампов: TitleID игр Switch 2 начинается с префикса «0400...» (в отличие от «0100...» у Switch 1), извлекаемый напрямую из main.npdm (заголовок META -> секция ACI0 + 0x10).\n" +
-                                      "• Монолитный формат NUP v1.0: открытый контейнер без шифрования с суперблоком NUP\\x01 (0x80 байт), таблицей пакетов TOC\\x01 (0=Base, 1=Update, 2=DLC) и метаданными TLV (иконка 0x0003, версия 0x0004, имя игры 0x0005).\n" +
+                                      "• Монолитный формат NUP 1.0: открытый контейнер без шифрования с суперблоком NUP\\x01 (0x80 байт), таблицей пакетов TOC\\x01 (0=Base, 1=Update, 2=DLC) и метаданными TLV (иконка 0x0003, версия 0x0004, имя игры 0x0005).\n" +
                                       "• Дедупликация экстентов по SHA-256: при упаковке в .nup одинаковые блоки и повторяющиеся ассеты сохраняются в одном экземпляре, экономя до 30-50% места.\n" +
                                       "• Авто-сборка из папок дампа: при перетаскивании каталога дампа Switch 2 (содержащего base/exefs/main.npdm, base/romfs, updates/<версия> и dlc/<tid>) программа автоматически объединяет базовую игру, самое свежее обновление, все DLC и моды в 1 монолитный контейнер (.nup, .nsp, .nsz, .xci, .xcz).\n" +
                                       "• Прямая конвертация: лёгкое двустороннее преобразование между .nup, Plaintext .nsp и .nsz в очереди задач.",
                     Tip = "Для максимального сжатия и дедупликации выбирайте формат NUP в настройках Switch 2!",
                     SetupPreview = container =>
                     {
-                        container.Children.Add(new TextBlock { Text = "🚀 Nintendo Switch 2 и формат NUP v1.0", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.Bold });
-                        container.Children.Add(new TextBlock { Text = "• TitleID 0400... из main.npdm (ACI0 + 0x10)\n• Монолитный контейнер NUP v1.0 с суперблоком NUP\\x01 и TOC\\x01\n• Дедупликация экстентов по SHA-256 + блочное сжатие Zstandard\n• Полная поддержка дампов base + updates + dlc", Foreground = GetSecondaryBrush() });
+                        container.Children.Add(new TextBlock { Text = "🚀 Nintendo Switch 2 и формат NUP 1.0", FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.Bold });
+                        container.Children.Add(new TextBlock { Text = "• TitleID 0400... из main.npdm (ACI0 + 0x10)\n• Монолитный контейнер NUP 1.0 с суперблоком NUP\\x01 и TOC\\x01\n• Дедупликация экстентов по SHA-256 + блочное сжатие Zstandard\n• Полная поддержка дампов base + updates + dlc", Foreground = GetSecondaryBrush() });
                     }
                 },
                 new TopicItem
@@ -351,7 +382,7 @@ namespace StormSwitchBox.Views
                     DescriptionText = "Революционный режим объединения игры, всех дополнений и обновлений в один файл (Монолитный образ):\n\n" +
                                       "• 1G + 1U + ALL DLC в одном NSP или XCI: забудьте об установке десятков отдельных файлов дополнений.\n" +
                                       "• DLC Unlocker: программа может сгенерировать билеты и заглушки для всех доступных DLC по TitleDB базе данных.\n" +
-                                      "• Умная замена старых версий патчей: если в папке лежит патч v1.0.1 и патч v1.0.5, программа автоматически выберет самый свежий, исключив конфликты.\n" +
+                                      "• Умная замена старых версий патчей: если в папке лежит патч 1.0.1 и патч 1.0.5, программа автоматически выберет самый свежий, исключив конфликты.\n" +
                                       "• Экономия места: устранение дублирующихся дельт и неиспользуемых файлов.",
                     Tip = "Используйте режим Multi-Content для создания идеальных архивных копий ваших любимых игр со всеми дополнениями!",
                     SetupPreview = container => BuildMultiContentInteractivePreview(container)
@@ -906,7 +937,7 @@ new TopicItem
                         var sp = new StackPanel { Spacing = 6 };
                         sp.Children.Add(new TextBlock { Text = "Multi-Content Package Structure:", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
                         sp.Children.Add(new TextBlock { Text = "1. [BASE] Mortal Kombat 1 (30.0 GB)", FontSize = 12, Foreground = GetSecondaryBrush() });
-                        sp.Children.Add(new TextBlock { Text = "2. [UPDATE] Update v1.18.0 (5.2 GB)", FontSize = 12, Foreground = GetSecondaryBrush() });
+                        sp.Children.Add(new TextBlock { Text = "2. [UPDATE] Update 1.18.0 (5.2 GB)", FontSize = 12, Foreground = GetSecondaryBrush() });
                         sp.Children.Add(new TextBlock { Text = "3. [DLC] Kombat Pack Characters (150 MB)", FontSize = 12, Foreground = GetSecondaryBrush() });
                         sp.Children.Add(new TextBlock { Text = "4. [UNLOCKER] Rights Tickets (.tik / .cert preserved)", FontSize = 12, Foreground = new SolidColorBrush(Microsoft.UI.Colors.LimeGreen) });
                         sp.Children.Add(new TextBlock { Text = "5. [MOD] 60 FPS ExeFS Patch [ExeFS: 1]", FontSize = 12, Foreground = new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue) });
@@ -1257,17 +1288,17 @@ new TopicItem
                     "Modifications (RomFS, ExeFS and IPS)" => "Modifikationen (RomFS, ExeFS und IPS)",
                     "Metadata and Icon Editor" => "Metadaten- und Icon-Editor",
                     "Smart Folder" => "Smarter Ordner",
-                    "Multi-Content and Unlocker" => "Multi-Content and Unlocker",
+                    "Multi-Content and Unlocker" => "Multi-Content und Unlocker",
                     "Emulator Integration and SDMC Sync" => "Emulator-Integration und SDMC-Synchronisation",
-                    "Homebrew: Engine Ports and Standalone Games" => "Homebrew: Portierungen and Standalone-Spiele",
+                    "Homebrew: Engine Ports and Standalone Games" => "Homebrew: Portierungen und Standalone-Spiele",
                     "Game Updates (HardPatch and Splicing)" => "Spiel-Updates (HardPatch und Zusammenführung)",
-                    "Format Conversion (Switch and 3DS)" => "Formatkonvertierung (Switch and 3DS)",
+                    "Format Conversion (Switch and 3DS)" => "Formatkonvertierung (Switch und 3DS)",
                     "Extraction and Packaging" => "Entpacken und Packen",
                     "Settings and Keys" => "Einstellungen und Schlüssel",
                     "Settings and Tasks: Compatibility Matrix" => "Einstellungen und Aufgaben: Kompatibilitätsmatrix",
                     "Integrity Verification" => "Integritätsprüfung",
-                    "Nintendo 3DS: Architecture and Multi-Content" => "Nintendo 3DS: Architektur and Multi-Content",
-                    "Nintendo 3DS: Formats and Compression" => "Nintendo 3DS: Formate and Kompression",
+                    "Nintendo 3DS: Architecture and Multi-Content" => "Nintendo 3DS: Architektur und Multi-Content",
+                    "Nintendo 3DS: Formats and Compression" => "Nintendo 3DS: Formate und Kompression",
                     "Nintendo Game Library (19 Systems)" => "Nintendo Spiele-Bibliothek (19 Systeme)",
                     "Information: Switch and 3DS Database" => "Informationen: Switch und 3DS Datenbank",
                     "Dual Smart Folder Services" => "Getrennte Smart-Ordner-Dienste",
@@ -1793,6 +1824,348 @@ new TopicItem
             }).ToList();
         }
 
+        private List<TopicItem> GetTopicsVi()
+        {
+            return GetTopicsEn().Select(t => new TopicItem
+            {
+                Title = t.Title switch
+                {
+                    "Application Overview" => "Tổng quan ứng dụng",
+                    "Smart File Processing" => "Xử lý tệp thông minh",
+                    "Task Grouping Simulator" => "Mô phỏng nhóm tác vụ",
+                    "Built-in 7-Zip and Auto-Extraction" => "7-Zip tích hợp và tự động giải nén",
+                    "Modifications (RomFS, ExeFS and IPS)" => "Bản mod (RomFS, ExeFS và IPS)",
+                    "Metadata and Icon Editor" => "Trình chỉnh sửa siêu dữ liệu và biểu tượng",
+                    "Smart Folder" => "Thư mục thông minh",
+                    "Multi-Content and Unlocker" => "Đa nội dung và Unlocker",
+                    "Emulator Integration and SDMC Sync" => "Tích hợp giả lập và đồng bộ SDMC",
+                    "Homebrew: Engine Ports and Standalone Games" => "Homebrew: Bản port engine và game độc lập",
+                    "Game Updates (HardPatch and Splicing)" => "Cập nhật game (HardPatch và ghép nối)",
+                    "Format Conversion (Switch and 3DS)" => "Chuyển đổi định dạng (Switch và 3DS)",
+                    "Extraction and Packaging" => "Giải nén và đóng gói",
+                    "Settings and Keys" => "Cài đặt và khóa",
+                    "Settings and Tasks: Compatibility Matrix" => "Cài đặt và tác vụ: Ma trận tương thích",
+                    "Integrity Verification" => "Xác minh tính toàn vẹn",
+                    "Nintendo 3DS: Architecture and Multi-Content" => "Nintendo 3DS: Kiến trúc và đa nội dung",
+                    "Nintendo 3DS: Formats and Compression" => "Nintendo 3DS: Định dạng và nén",
+                    "Nintendo Game Library (19 Systems)" => "Thư viện game Nintendo (19 hệ máy)",
+                    "Information: Switch and 3DS Database" => "Thông tin: Cơ sở dữ liệu Switch và 3DS",
+                    "Dual Smart Folder Services" => "Dịch vụ thư mục thông minh kép",
+                    "Guaranteed Temporary File Cleanup" => "Dọn dẹp tệp tạm đảm bảo",
+                    _ => t.Title
+                },
+                Category = t.Category switch
+                {
+                    "Introduction" => "Giới thiệu",
+                    "Algorithms" => "Thuật toán",
+                    "Interactive" => "Tương tác",
+                    "Archives" => "Lưu trữ",
+                    "Modding" => "Modding",
+                    "Customization" => "Tùy chỉnh",
+                    "Automation" => "Tự động hóa",
+                    "Packaging" => "Đóng gói",
+                    "Emulators" => "Giả lập",
+                    "Homebrew" => "Homebrew",
+                    "Patching" => "Vá game",
+                    "Formats" => "Định dạng",
+                    "Configuration" => "Cấu hình",
+                    "Validation" => "Xác thực",
+                    "Nintendo 3DS" => "Nintendo 3DS",
+                    "Encyclopedia" => "Bách khoa",
+                    "Catalog" => "Danh mục",
+                    "Safety" => "An toàn",
+                    "Downloads and Mods" => "Tải xuống và mod",
+                    _ => t.Category
+                },
+                Icon = t.Icon, DescriptionText = t.DescriptionText, Tip = t.Tip, SetupPreview = t.SetupPreview
+            }).ToList();
+        }
+
+        private List<TopicItem> GetTopicsBe()
+        {
+            return GetTopicsEn().Select(t => new TopicItem
+            {
+                Title = t.Title switch
+                {
+                    "Application Overview" => "Агляд праграмы",
+                    "Smart File Processing" => "Інтэлектуальная апрацоўка файлаў",
+                    "Task Grouping Simulator" => "Сімулятар групоўкі задач",
+                    "Built-in 7-Zip and Auto-Extraction" => "Убудаваны 7-Zip і аўтараспакоўка",
+                    "Modifications (RomFS, ExeFS and IPS)" => "Мадыфікацыі (RomFS, ExeFS і IPS)",
+                    "Metadata and Icon Editor" => "Рэдактар метаданых і іконак",
+                    "Smart Folder" => "Разумная папка",
+                    "Multi-Content and Unlocker" => "Мульты-кантэнт і Unlocker",
+                    "Emulator Integration and SDMC Sync" => "Інтэграцыя эмулятараў і сінхранізацыя SDMC",
+                    "Homebrew: Engine Ports and Standalone Games" => "Homebrew: порты і асобныя гульні",
+                    "Game Updates (HardPatch and Splicing)" => "Абнаўленні гульняў (HardPatch і сшыўка)",
+                    "Format Conversion (Switch and 3DS)" => "Канвертацыя фарматаў (Switch і 3DS)",
+                    "Extraction and Packaging" => "Распакоўка і ўпакоўка",
+                    "Settings and Keys" => "Налады і ключы",
+                    "Settings and Tasks: Compatibility Matrix" => "Налады і задачы: матрыца сумяшчальнасці",
+                    "Integrity Verification" => "Праверка цэласнасці",
+                    "Nintendo 3DS: Architecture and Multi-Content" => "Nintendo 3DS: архітэктура і мульты-кантэнт",
+                    "Nintendo 3DS: Formats and Compression" => "Nintendo 3DS: фарматы і сціск",
+                    "Nintendo Game Library (19 Systems)" => "Бібліятэка гульняў Nintendo (19 сістэм)",
+                    "Information: Switch and 3DS Database" => "Інфармацыя: база Switch і 3DS",
+                    "Dual Smart Folder Services" => "Падвойная служба разумных папак",
+                    "Guaranteed Temporary File Cleanup" => "Гарантаваная ачыстка часовых файлаў",
+                    _ => t.Title
+                },
+                Category = t.Category switch
+                {
+                    "Introduction" => "Уводзіны",
+                    "Algorithms" => "Алгарытмы",
+                    "Interactive" => "Інтэрактыў",
+                    "Archives" => "Архівы",
+                    "Modding" => "Модынг",
+                    "Customization" => "Настройка",
+                    "Automation" => "Аўтаматызацыя",
+                    "Packaging" => "Упакоўка",
+                    "Emulators" => "Эмулятары",
+                    "Homebrew" => "Homebrew",
+                    "Patching" => "Патчынг",
+                    "Formats" => "Фарматы",
+                    "Configuration" => "Канфігурацыя",
+                    "Validation" => "Праверка",
+                    "Nintendo 3DS" => "Nintendo 3DS",
+                    "Encyclopedia" => "Энцыклапедыя",
+                    "Catalog" => "Каталог",
+                    "Safety" => "Бяспека",
+                    "Downloads and Mods" => "Загрузкі і моды",
+                    _ => t.Category
+                },
+                Icon = t.Icon, DescriptionText = t.DescriptionText, Tip = t.Tip, SetupPreview = t.SetupPreview
+            }).ToList();
+        }
+
+        private List<TopicItem> GetTopicsUk()
+        {
+            return GetTopicsEn().Select(t => new TopicItem
+            {
+                Title = t.Title switch
+                {
+                    "Application Overview" => "Огляд застосунку",
+                    "Smart File Processing" => "Розумна обробка файлів",
+                    "Task Grouping Simulator" => "Симулятор групування завдань",
+                    "Built-in 7-Zip and Auto-Extraction" => "Вбудований 7-Zip та авторозпакування",
+                    "Modifications (RomFS, ExeFS and IPS)" => "Модифікації (RomFS, ExeFS та IPS)",
+                    "Metadata and Icon Editor" => "Редактор метаданих та іконок",
+                    "Smart Folder" => "Розумна тека",
+                    "Multi-Content and Unlocker" => "Мультиконтент та Unlocker",
+                    "Emulator Integration and SDMC Sync" => "Інтеграція емуляторів та синхронізація SDMC",
+                    "Homebrew: Engine Ports and Standalone Games" => "Homebrew: порти рушіїв та окремі ігри",
+                    "Game Updates (HardPatch and Splicing)" => "Оновлення ігор (HardPatch і зшивка)",
+                    "Format Conversion (Switch and 3DS)" => "Конвертація форматів (Switch і 3DS)",
+                    "Extraction and Packaging" => "Розпакування та пакування",
+                    "Settings and Keys" => "Налаштування та ключі",
+                    "Settings and Tasks: Compatibility Matrix" => "Налаштування і завдання: матриця сумісності",
+                    "Integrity Verification" => "Перевірка цілісності",
+                    "Nintendo 3DS: Architecture and Multi-Content" => "Nintendo 3DS: архітектура та мультиконтент",
+                    "Nintendo 3DS: Formats and Compression" => "Nintendo 3DS: формати та стиснення",
+                    "Nintendo Game Library (19 Systems)" => "Бібліотека ігор Nintendo (19 систем)",
+                    "Information: Switch and 3DS Database" => "Інформація: база Switch і 3DS",
+                    "Dual Smart Folder Services" => "Подвійний сервіс розумних тек",
+                    "Guaranteed Temporary File Cleanup" => "Гарантоване очищення тимчасових файлів",
+                    _ => t.Title
+                },
+                Category = t.Category switch
+                {
+                    "Introduction" => "Вступ",
+                    "Algorithms" => "Алгоритми",
+                    "Interactive" => "Інтерактив",
+                    "Archives" => "Архіви",
+                    "Modding" => "Модинг",
+                    "Customization" => "Налаштування",
+                    "Automation" => "Автоматизація",
+                    "Packaging" => "Пакування",
+                    "Emulators" => "Емулятори",
+                    "Homebrew" => "Homebrew",
+                    "Patching" => "Патчинг",
+                    "Formats" => "Формати",
+                    "Configuration" => "Конфігурація",
+                    "Validation" => "Перевірка",
+                    "Nintendo 3DS" => "Nintendo 3DS",
+                    "Encyclopedia" => "Енциклопедія",
+                    "Catalog" => "Каталог",
+                    "Safety" => "Безпека",
+                    "Downloads and Mods" => "Завантаження та моди",
+                    _ => t.Category
+                },
+                Icon = t.Icon, DescriptionText = t.DescriptionText, Tip = t.Tip, SetupPreview = t.SetupPreview
+            }).ToList();
+        }
+
+        private List<TopicItem> GetTopicsUr()
+        {
+            return GetTopicsEn().Select(t => new TopicItem
+            {
+                Title = t.Title switch
+                {
+                    "Application Overview" => "ایپلیکیشن کا جائزہ",
+                    "Smart File Processing" => "ذہین فائل پروسیسنگ",
+                    "Task Grouping Simulator" => "ٹاسک گروپنگ سمیلیٹر",
+                    "Built-in 7-Zip and Auto-Extraction" => "بلٹ ان 7-Zip اور خودکار اخراج",
+                    "Modifications (RomFS, ExeFS and IPS)" => "موڈز (RomFS، ExeFS اور IPS)",
+                    "Metadata and Icon Editor" => "میٹا ڈیٹا اور آئیکن ایڈیٹر",
+                    "Smart Folder" => "اسمارٹ فولڈر",
+                    "Multi-Content and Unlocker" => "ملٹی کانٹینٹ اور Unlocker",
+                    "Emulator Integration and SDMC Sync" => "ایمولیٹر انضمام اور SDMC مطابقت",
+                    "Homebrew: Engine Ports and Standalone Games" => "Homebrew: انجن پورٹس اور گیمز",
+                    "Game Updates (HardPatch and Splicing)" => "گیم اپڈیٹس (HardPatch اور جوڑنا)",
+                    "Format Conversion (Switch and 3DS)" => "فارمیٹ تبدیلی (Switch اور 3DS)",
+                    "Extraction and Packaging" => "اخراج اور پیکجنگ",
+                    "Settings and Keys" => "ترتیبات اور کیز",
+                    "Settings and Tasks: Compatibility Matrix" => "ترتیبات اور کام: مطابقت میٹرکس",
+                    "Integrity Verification" => "سالمیت کی تصدیق",
+                    "Nintendo 3DS: Architecture and Multi-Content" => "Nintendo 3DS: ساخت اور ملٹی کانٹینٹ",
+                    "Nintendo 3DS: Formats and Compression" => "Nintendo 3DS: فارمیٹس اور کمپریشن",
+                    "Nintendo Game Library (19 Systems)" => "Nintendo گیم لائبریری (19 سسٹمز)",
+                    "Information: Switch and 3DS Database" => "معلومات: Switch اور 3DS ڈیٹا بیس",
+                    "Dual Smart Folder Services" => "دوہری اسمارٹ فولڈر خدمات",
+                    "Guaranteed Temporary File Cleanup" => "عارضی فائلوں کی یقینی صفائی",
+                    _ => t.Title
+                },
+                Category = t.Category switch
+                {
+                    "Introduction" => "تعارف",
+                    "Algorithms" => "الگورتھم",
+                    "Interactive" => "انٹرایکٹو",
+                    "Archives" => "آرکائیوز",
+                    "Modding" => "موڈنگ",
+                    "Customization" => "حسب ضرورت",
+                    "Automation" => "آٹومیشن",
+                    "Packaging" => "پیکجنگ",
+                    "Emulators" => "ایمولیٹرز",
+                    "Homebrew" => "Homebrew",
+                    "Patching" => "پیچنگ",
+                    "Formats" => "فارمیٹس",
+                    "Configuration" => "کنفیگریشن",
+                    "Validation" => "تصدیق",
+                    "Nintendo 3DS" => "Nintendo 3DS",
+                    "Encyclopedia" => "انسائیکلوپیڈیا",
+                    "Catalog" => "کیٹلاگ",
+                    "Safety" => "حفاظت",
+                    "Downloads and Mods" => "ڈاؤن لوڈز اور موڈز",
+                    _ => t.Category
+                },
+                Icon = t.Icon, DescriptionText = t.DescriptionText, Tip = t.Tip, SetupPreview = t.SetupPreview
+            }).ToList();
+        }
+
+        private List<TopicItem> GetTopicsAr()
+        {
+            return GetTopicsEn().Select(t => new TopicItem
+            {
+                Title = t.Title switch
+                {
+                    "Application Overview" => "نظرة عامة على التطبيق",
+                    "Smart File Processing" => "معالجة الملفات الذكية",
+                    "Task Grouping Simulator" => "محاكي تجميع المهام",
+                    "Built-in 7-Zip and Auto-Extraction" => "7-Zip مدمج وفك ضغط تلقائي",
+                    "Modifications (RomFS, ExeFS and IPS)" => "التعديلات (RomFS وExeFS وIPS)",
+                    "Metadata and Icon Editor" => "محرر البيانات الوصفية والأيقونات",
+                    "Smart Folder" => "المجلد الذكي",
+                    "Multi-Content and Unlocker" => "المحتوى المتعدد وUnlocker",
+                    "Emulator Integration and SDMC Sync" => "تكامل المحاكيات ومزامنة SDMC",
+                    "Homebrew: Engine Ports and Standalone Games" => "Homebrew: منافذ المحركات والألعاب المستقلة",
+                    "Game Updates (HardPatch and Splicing)" => "تحديثات الألعاب (HardPatch والدمج)",
+                    "Format Conversion (Switch and 3DS)" => "تحويل الصيغ (Switch و3DS)",
+                    "Extraction and Packaging" => "الاستخراج والتحزيم",
+                    "Settings and Keys" => "الإعدادات والمفاتيح",
+                    "Settings and Tasks: Compatibility Matrix" => "الإعدادات والمهام: مصفوفة التوافق",
+                    "Integrity Verification" => "التحقق من السلامة",
+                    "Nintendo 3DS: Architecture and Multi-Content" => "Nintendo 3DS: البنية والمحتوى المتعدد",
+                    "Nintendo 3DS: Formats and Compression" => "Nintendo 3DS: الصيغ والضغط",
+                    "Nintendo Game Library (19 Systems)" => "مكتبة ألعاب Nintendo (19 نظاما)",
+                    "Information: Switch and 3DS Database" => "معلومات: قاعدة بيانات Switch و3DS",
+                    "Dual Smart Folder Services" => "خدمات المجلدات الذكية المزدوجة",
+                    "Guaranteed Temporary File Cleanup" => "تنظيف مضمون للملفات المؤقتة",
+                    _ => t.Title
+                },
+                Category = t.Category switch
+                {
+                    "Introduction" => "مقدمة",
+                    "Algorithms" => "الخوارزميات",
+                    "Interactive" => "تفاعلي",
+                    "Archives" => "الأرشيفات",
+                    "Modding" => "التعديل",
+                    "Customization" => "التخصيص",
+                    "Automation" => "الأتمتة",
+                    "Packaging" => "التحزيم",
+                    "Emulators" => "المحاكيات",
+                    "Homebrew" => "Homebrew",
+                    "Patching" => "الترقيع",
+                    "Formats" => "الصيغ",
+                    "Configuration" => "التكوين",
+                    "Validation" => "التحقق",
+                    "Nintendo 3DS" => "Nintendo 3DS",
+                    "Encyclopedia" => "الموسوعة",
+                    "Catalog" => "الكتالوج",
+                    "Safety" => "الأمان",
+                    "Downloads and Mods" => "التنزيلات والتعديلات",
+                    _ => t.Category
+                },
+                Icon = t.Icon, DescriptionText = t.DescriptionText, Tip = t.Tip, SetupPreview = t.SetupPreview
+            }).ToList();
+        }
+
+        private List<TopicItem> GetTopicsBn()
+        {
+            return GetTopicsEn().Select(t => new TopicItem
+            {
+                Title = t.Title switch
+                {
+                    "Application Overview" => "অ্যাপ্লিকেশন ওভারভিউ",
+                    "Smart File Processing" => "স্মার্ট ফাইল প্রক্রিয়াকরণ",
+                    "Task Grouping Simulator" => "টাস্ক গ্রুপিং সিমুলেটর",
+                    "Built-in 7-Zip and Auto-Extraction" => "বিল্ট-ইন 7-Zip এবং স্বয়ংক্রিয় এক্সট্রাকশন",
+                    "Modifications (RomFS, ExeFS and IPS)" => "মড (RomFS, ExeFS এবং IPS)",
+                    "Metadata and Icon Editor" => "মেটাডেটা এবং আইকন এডিটর",
+                    "Smart Folder" => "স্মার্ট ফোল্ডার",
+                    "Multi-Content and Unlocker" => "মাল্টি-কনটেন্ট এবং Unlocker",
+                    "Emulator Integration and SDMC Sync" => "এমুলেটর সংযোগ এবং SDMC সিঙ্ক",
+                    "Homebrew: Engine Ports and Standalone Games" => "Homebrew: ইঞ্জিন পোর্ট এবং গেম",
+                    "Game Updates (HardPatch and Splicing)" => "গেম আপডেট (HardPatch এবং সংযুক্তি)",
+                    "Format Conversion (Switch and 3DS)" => "ফরম্যাট রূপান্তর (Switch এবং 3DS)",
+                    "Extraction and Packaging" => "এক্সট্রাকশন এবং প্যাকেজিং",
+                    "Settings and Keys" => "সেটিংস এবং কী",
+                    "Settings and Tasks: Compatibility Matrix" => "সেটিংস এবং কাজ: সামঞ্জস্য ম্যাট্রিক্স",
+                    "Integrity Verification" => "অখণ্ডতা যাচাইকরণ",
+                    "Nintendo 3DS: Architecture and Multi-Content" => "Nintendo 3DS: আর্কিটেকচার এবং মাল্টি-কনটেন্ট",
+                    "Nintendo 3DS: Formats and Compression" => "Nintendo 3DS: ফরম্যাট এবং কম্প্রেশন",
+                    "Nintendo Game Library (19 Systems)" => "Nintendo গেম লাইব্রেরি (19টি সিস্টেম)",
+                    "Information: Switch and 3DS Database" => "তথ্য: Switch এবং 3DS ডাটাবেস",
+                    "Dual Smart Folder Services" => "দ্বৈত স্মার্ট ফোল্ডার সেবা",
+                    "Guaranteed Temporary File Cleanup" => "নিশ্চিত অস্থায়ী ফাইল পরিষ্কার",
+                    _ => t.Title
+                },
+                Category = t.Category switch
+                {
+                    "Introduction" => "পরিচিতি",
+                    "Algorithms" => "অ্যালগরিদম",
+                    "Interactive" => "ইন্টারেক্টিভ",
+                    "Archives" => "আর্কাইভ",
+                    "Modding" => "মডিং",
+                    "Customization" => "কাস্টমাইজেশন",
+                    "Automation" => "অটোমেশন",
+                    "Packaging" => "প্যাকেজিং",
+                    "Emulators" => "এমুলেটর",
+                    "Homebrew" => "Homebrew",
+                    "Patching" => "প্যাচিং",
+                    "Formats" => "ফরম্যাট",
+                    "Configuration" => "কনফিগারেশন",
+                    "Validation" => "যাচাইকরণ",
+                    "Nintendo 3DS" => "Nintendo 3DS",
+                    "Encyclopedia" => "বিশ্বকোষ",
+                    "Catalog" => "ক্যাটালগ",
+                    "Safety" => "নিরাপত্তা",
+                    "Downloads and Mods" => "ডাউনলোড এবং মড",
+                    _ => t.Category
+                },
+                Icon = t.Icon, DescriptionText = t.DescriptionText, Tip = t.Tip, SetupPreview = t.SetupPreview
+            }).ToList();
+        }
+
         private void FilterTopics(string query)
         {
             _filteredTopics.Clear();
@@ -2114,14 +2487,14 @@ new TopicItem
                 inputFiles: new List<string>
                 {
                     "1. [FILE 512.00 MB] Zelda Ocarina of Time 3D [0004000000033500].3ds (Базовая игра)",
-                    "2. [FILE 45.20 MB] Zelda Update v1.1 [0004000E00033500].cia (Патч обновления)",
+                    "2. [FILE 45.20 MB] Zelda Update 1.1 [0004000E00033500].cia (Патч обновления)",
                     "3. [FILE 12.50 MB] Zelda Master Quest DLC 1 [0004008C00033501].cia (Дополнение)",
                     "4. [FILE 8.30 MB] Zelda Bonus Pack DLC 2 [0004008C00033502].cia (Дополнение)",
                     "5. [DIR Мод RomFS 64.0 MB] Russian_Translation\\romfs (Текстуры и русский текст)"
                 },
                 explanation: "Симулятор выполнил 5 этапов 3DS Мульти-контента:\n" +
                             "① Декомпрессия NCCH базового образа и извлечение ExHeader/ExeFS.\n" +
-                            "② Слияние RomFS: базовая игра + файлы патча обновления v1.1.\n" +
+                            "② Слияние RomFS: базовая игра + файлы патча обновления 1.1.\n" +
                             "③ Внедрение контента из DLC 1 и DLC 2.\n" +
                             "④ Наложение папки модификации romfs (русский перевод поверх обновленной игры).\n" +
                             "⑤ Сборка через makerom/3dstool или прямая упаковка DLC в .bcci / .bcxi (или монолитный .3ds/.zcci) с Trimming. Итог: 1 рабочий файл!"
@@ -2487,7 +2860,7 @@ new TopicItem
             sp.Children.Add(new TextBlock { Text = "📦 Интерактивный компоновщик Мульти-контента:", FontWeight = Microsoft.UI.Text.FontWeights.Bold, FontSize = 14, Foreground = new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue) });
 
             var cbGame = new CheckBox { Content = "Базовая игра (1G - Mortal Kombat 1) [30.0 ГБ]", IsChecked = true, IsEnabled = false };
-            var cbUpd = new CheckBox { Content = "Обновление игры (1U - Update v1.18.0) [5.2 ГБ]", IsChecked = true };
+            var cbUpd = new CheckBox { Content = "Обновление игры (1U - Update 1.18.0) [5.2 ГБ]", IsChecked = true };
             var cbDlc = new CheckBox { Content = "Набор DLC (Kombat Pack 1 and 2, Jean-Claude Van Damme) [6 тайтлов]", IsChecked = true };
             var cbTik = new CheckBox { Content = "Unlocker: Сохранение тикетов прав (.tik / .cert)", IsChecked = true };
 

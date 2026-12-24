@@ -91,28 +91,46 @@ namespace StormSwitchBox.Views
             Format3dsCombo.SelectedIndex = matchedF3dsIdx;
             UpdateFormat3dsRecommendation();
 
-            // AccentColor combo initialization
-            string color = App.Settings.Current.AccentColorTheme ?? "Default";
-            if (color == "#0078D4") AccentColorCombo.SelectedIndex = 1;
-            else if (color == "#107C41") AccentColorCombo.SelectedIndex = 2;
-            else if (color == "#8E44AD") AccentColorCombo.SelectedIndex = 3;
-            else if (color == "#E67E22") AccentColorCombo.SelectedIndex = 4;
-            else if (color == "#E74C3C") AccentColorCombo.SelectedIndex = 5;
-            else AccentColorCombo.SelectedIndex = 0;
+            // AccentColor combo initialization (13 canonical STORM accents + Default)
+            string color = Models.AppSettings.NormalizeAccentColor(App.Settings.Current.AccentColorTheme);
+            int accentIdx = 0;
+            for (int i = 0; i < AccentColorCombo.Items.Count; i++)
+            {
+                if (AccentColorCombo.Items[i] is ComboBoxItem aci && string.Equals(aci.Tag?.ToString(), color, StringComparison.OrdinalIgnoreCase))
+                {
+                    accentIdx = i;
+                    break;
+                }
+            }
+            AccentColorCombo.SelectedIndex = accentIdx;
 
-            // Visual Theme combo initialization
-            string th = App.Settings.Current.AppTheme ?? "STORM MIDNIGHT";
+            // Visual Theme combo initialization (9 canonical STORM themes)
+            string th = Models.AppSettings.NormalizeThemeName(App.Settings.Current.AppTheme);
             ThemeCombo.SelectedIndex = th switch
             {
-                "STORM DARK" => 1,
-                "STORM NIGHT" => 2,
+                "STORM NIGHT" => 1,
+                "STORM DARK" => 2,
                 "STORM DAY" => 3,
-                "STORM MATRIX" => 4,
+                "STORM FANTASY" => 4,
                 "STORM CYBERPUNK" => 5,
-                "STORM FANTASY" => 6,
-                "STORM WARHAMMER 40K" => 7,
+                "STORM WARHAMMER 40K" => 6,
+                "STORM ELEMENTAL" => 7,
+                "STORM" => 8,
                 _ => 0
             };
+
+            // Global UI Font combo initialization (10 canonical STORM fonts)
+            string appFont = App.Settings.Current.AppFont ?? "Inter";
+            int fontIdx = 0;
+            for (int i = 0; i < FontCombo.Items.Count; i++)
+            {
+                if (FontCombo.Items[i] is ComboBoxItem fci && string.Equals(fci.Tag?.ToString(), appFont, StringComparison.OrdinalIgnoreCase))
+                {
+                    fontIdx = i;
+                    break;
+                }
+            }
+            FontCombo.SelectedIndex = fontIdx;
 
             // Switch Watch Folder combos initialization
             int wfActionSwitch = App.Settings.Current.WatchFolderActionSwitch;
@@ -1182,6 +1200,17 @@ namespace StormSwitchBox.Views
             }
         }
 
+        private void FontCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_isSettingsPageLoaded) return;
+            if (FontCombo.SelectedItem is ComboBoxItem item && item.Tag is string fontId)
+            {
+                App.Settings.Current.AppFont = fontId;
+                App.Settings.Save();
+                Services.ThemeService.ApplyFont(fontId);
+            }
+        }
+
         private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (!_isSettingsPageLoaded) return;
@@ -1216,6 +1245,25 @@ namespace StormSwitchBox.Views
             if (ThemeDescTxt != null) ThemeDescTxt.Text = loc["Settings_General_Theme_Desc"];
             if (AccentTitleTxt != null) AccentTitleTxt.Text = loc["Settings_General_Accent_Title"];
             if (AccentDescTxt != null) AccentDescTxt.Text = loc["Settings_General_Accent_Desc"];
+            if (FontTitleTxt != null) FontTitleTxt.Text = loc["Settings_General_Font_Title"];
+            if (FontDescTxt != null) FontDescTxt.Text = loc["Settings_General_Font_Desc"];
+            if (AccentColorCombo != null)
+            {
+                string[] accentKeys = {
+                    "Settings_Accent_Default", "Settings_Accent_Violet", "Settings_Accent_Cyan",
+                    "Settings_Accent_Blue", "Settings_Accent_Indigo", "Settings_Accent_Teal",
+                    "Settings_Accent_Emerald", "Settings_Accent_Lime", "Settings_Accent_Amber",
+                    "Settings_Accent_Orange", "Settings_Accent_Crimson", "Settings_Accent_Rose",
+                    "Settings_Accent_Magenta", "Settings_Accent_Platinum"
+                };
+                for (int i = 0; i < AccentColorCombo.Items.Count && i < accentKeys.Length; i++)
+                {
+                    if (AccentColorCombo.Items[i] is ComboBoxItem aci)
+                    {
+                        aci.Content = loc[accentKeys[i]];
+                    }
+                }
+            }
             if (SoundTitleTxt != null) SoundTitleTxt.Text = loc["Settings_General_Sound_Title"];
             if (SoundDescTxt != null) SoundDescTxt.Text = loc["Settings_General_Sound_Desc"];
             if (MinimizeToTrayTitleTxt != null) MinimizeToTrayTitleTxt.Text = loc["Settings_General_MinimizeToTray_Title"];
@@ -1238,8 +1286,8 @@ namespace StormSwitchBox.Views
             if (AboutHeaderTxt != null) AboutHeaderTxt.Text = loc["Settings_General_About_Header"];
             if (AppTitleVersionTxt != null) AppTitleVersionTxt.Text = $"STORM SWITCH BOX {App.AppVersionString}";
             if (AboutDescriptionTxt != null) AboutDescriptionTxt.Text = loc["Settings_General_About_Desc"];
-            if (CheckUpdatesButton != null) CheckUpdatesButton.Content = loc["Settings_General_CheckUpdates"];
-            if (OpenLogsButton != null) OpenLogsButton.Content = loc["Settings_General_OpenLogs"];
+            if (CheckUpdatesBtnTxt != null) CheckUpdatesBtnTxt.Text = loc["Settings_General_CheckUpdates"];
+            if (OpenLogsBtnTxt != null) OpenLogsBtnTxt.Text = loc["Settings_General_OpenLogs"];
 
             // Switch Panel
             if (SwitchKeysHeaderTxt != null) SwitchKeysHeaderTxt.Text = loc["Settings_Switch_Keys_Header"];
@@ -1333,20 +1381,25 @@ namespace StormSwitchBox.Views
             if (Switch2SettingsPanel != null) App.Localization.TranslateRoot(Switch2SettingsPanel);
             if (ThreeDsSettingsPanel != null) App.Localization.TranslateRoot(ThreeDsSettingsPanel);
 
-            // Ensure LanguageCombo autonyms are preserved strictly per STORM standard
+            // Ensure LanguageCombo autonyms are preserved strictly per STORM standard (16 alphabetical endonyms)
             var nativeAutonyms = new (string Tag, string Name)[]
             {
-                ("ru", "Русский"),
-                ("en", "English"),
                 ("de", "Deutsch"),
-                ("fr", "Français"),
-                ("zh", "简体中文"),
-                ("ko", "한국어"),
-                ("ja", "日本語"),
+                ("en", "English"),
                 ("es", "Español"),
+                ("fr", "Français"),
                 ("it", "Italiano"),
-                ("pt", "Português"),
-                ("hi", "हिन्दी")
+                ("pt-BR", "Português (Brasil)"),
+                ("vi", "Tiếng Việt"),
+                ("be", "Беларуская"),
+                ("ru", "Русский"),
+                ("uk", "Українська"),
+                ("ur", "اردو"),
+                ("ar", "العربية"),
+                ("hi", "हिन्दी"),
+                ("bn", "বাংলা"),
+                ("ja", "日本語"),
+                ("zh", "简体中文")
             };
             foreach (var item in LanguageCombo.Items)
             {
@@ -2803,10 +2856,12 @@ namespace StormSwitchBox.Views
                             }
                         };
 
+                        dialog.PreviewKeyDown += (_, ke) => { if (ke.Key == Windows.System.VirtualKey.Escape) { ke.Handled = true; dialog.Hide(); } };
                         var result = await dialog.ShowAsync();
                         if (result == ContentDialogResult.Primary && !string.IsNullOrEmpty(bestDownloadUrl))
                         {
-                            await StartDownloadAndUpdateAsync(bestDownloadUrl, bestAssetName);
+                            string? expectedSha256 = ExtractAssetSha256FromReleaseBody(bestBody, bestAssetName);
+                            await StartDownloadAndUpdateAsync(bestDownloadUrl, bestAssetName, expectedSha256);
                         }
                         else if (result == ContentDialogResult.Secondary)
                         {
@@ -2849,7 +2904,39 @@ namespace StormSwitchBox.Views
             }
         }
 
-        private async System.Threading.Tasks.Task StartDownloadAndUpdateAsync(string url, string assetName)
+        private static readonly string[] AllowedUpdateHosts =
+        {
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+            "stormgamesworld.ru"
+        };
+
+        private static bool IsAllowedUpdateUrl(string url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+            if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+            string host = uri.Host.ToLowerInvariant();
+            foreach (var allowed in AllowedUpdateHosts)
+            {
+                if (host == allowed || host.EndsWith("." + allowed, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private static string? ExtractAssetSha256FromReleaseBody(string? body, string assetName)
+        {
+            if (string.IsNullOrWhiteSpace(body) || string.IsNullOrWhiteSpace(assetName)) return null;
+            string escaped = System.Text.RegularExpressions.Regex.Escape(assetName);
+            var m = System.Text.RegularExpressions.Regex.Match(
+                body,
+                escaped + @"[^\r\n]{0,120}?([0-9A-Fa-f]{64})",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value.ToUpperInvariant() : null;
+        }
+
+        private async System.Threading.Tasks.Task StartDownloadAndUpdateAsync(string url, string assetName, string? expectedSha256 = null)
         {
             var progressRing = new ProgressRing { IsActive = true, Width = 50, Height = 50, HorizontalAlignment = HorizontalAlignment.Center };
             var progressText = new TextBlock { Text = "Подготовка к скачиванию...", HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0,12,0,0) };
@@ -2866,11 +2953,20 @@ namespace StormSwitchBox.Views
 
             try
             {
+                if (!IsAllowedUpdateUrl(url))
+                {
+                    throw new InvalidOperationException(App.Localization["Updater_Error_Host"]);
+                }
+
                 using var client = new System.Net.Http.HttpClient();
                 client.DefaultRequestHeaders.Add("User-Agent", "StormSwitchBox-Updater");
 
                 using var response = await client.GetAsync(url, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
                 response.EnsureSuccessStatusCode();
+                if (response.RequestMessage?.RequestUri != null && !IsAllowedUpdateUrl(response.RequestMessage.RequestUri.ToString()))
+                {
+                    throw new InvalidOperationException(App.Localization["Updater_Error_Host"]);
+                }
 
                 var totalBytes = response.Content.Headers.ContentLength;
                 progressBar.Visibility = totalBytes.HasValue ? Visibility.Visible : Visibility.Collapsed;
@@ -2903,6 +2999,36 @@ namespace StormSwitchBox.Views
 
                 await fileStream.FlushAsync();
                 fileStream.Close();
+
+                // STORM Law 9 & 45: Verify PE (MZ) / ZIP (PK) magic bytes and SHA-256 digest before execution
+                progressText.Text = App.Localization["Updater_Verifying"];
+                byte[] magic = new byte[2];
+                using (var vfs = new System.IO.FileStream(tempPath, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.Read))
+                {
+                    int readMagic = await vfs.ReadAsync(magic, 0, 2);
+                    if (assetName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && (readMagic < 2 || magic[0] != 0x4D || magic[1] != 0x5A))
+                    {
+                        try { vfs.Close(); System.IO.File.Delete(tempPath); } catch { }
+                        throw new InvalidOperationException(App.Localization["Updater_Error_MagicMz"]);
+                    }
+                    if (assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && (readMagic < 2 || magic[0] != 0x50 || magic[1] != 0x4B))
+                    {
+                        try { vfs.Close(); System.IO.File.Delete(tempPath); } catch { }
+                        throw new InvalidOperationException(App.Localization["Updater_Error_MagicZip"]);
+                    }
+
+                    if (!string.IsNullOrEmpty(expectedSha256))
+                    {
+                        vfs.Position = 0;
+                        byte[] hashBytes = await System.Security.Cryptography.SHA256.HashDataAsync(vfs);
+                        string actualSha256 = Convert.ToHexString(hashBytes);
+                        if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { vfs.Close(); System.IO.File.Delete(tempPath); } catch { }
+                            throw new InvalidOperationException(App.Localization["Updater_Error_Sha256"]);
+                        }
+                    }
+                }
 
                 progressText.Text = "Скачивание завершено. Запуск обновления...";
                 await System.Threading.Tasks.Task.Delay(1000);
