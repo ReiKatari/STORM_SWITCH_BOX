@@ -1,3 +1,47 @@
+## **8.2.23** (24.12.2026)
+
+> 💡 **Релиз 8.2.23** - *Исправление смешанной темы оформления при старте и настройка сворачивания в трей (GitHub Issue #2), а также комплексное исправление определения версий игр в RuTracker*
+
+---
+
+### 🚀 Ключевые изменения и улучшения (STORM SWITCH BOX 8.2.23)
+
+- 🌟 **[Исправление темы оформления при запуске (`App.xaml`, `ThemeService.cs`, `MainWindow.xaml.cs`, `TasksPage.xaml`)]**:
+  - Устранена причина смешивания светлой и темной тем при первом старте (Issue #2): в `MainWindow()` тема применялась до присвоения `App.MainWindow`, из-за чего `NavigationView`, словари `ThemeDictionaries` и кнопки заголовка окна наследовали системную тему Windows. Теперь `ThemeService.ApplyTheme(..., this)` явно получает окно до и после загрузки визуального дерева, заполняет системные кисти `NavigationView`, `LayerFillColorDefaultBrush`, `SolidBackgroundFillColorBaseBrush` и цвета кнопок `TitleBar`, а заголовки таблицы задач в `TasksPage.xaml` привязаны к ресурсам активной темы вместо жестко заданных темных цветов.
+- 🌟 **[Опция «Сворачивать в трей при закрытии окна» (`AppSettings.cs`, `MainWindow.xaml.cs`, `SettingsPage.xaml`, `LocalizationService.cs`)]**:
+  - В раздел **Параметры -> Общие -> Оформление и звуковые уведомления** добавлен переключатель **«Сворачивать в трей при закрытии окна»** (`MinimizeToTrayOnClose`, по умолчанию включен) с переводом на все 11 языков интерфейса. При его отключении нажатие кнопки закрытия окна (`X`) полностью завершает работу программы.
+- 🌟 **[Полное исправление определения версий игр в RuTracker (`TitleDbService.cs`, `RuTrackerModService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`)]**:
+  - Устранен бесконечный цикл повторных запросов в `EnrichGameSlotsFromFilesAndTitleDb`, из-за которого неразрешенные версии навсегда зависали на `"..."` (добавлен `_completedOnlineVersionLookups` и флаг `_isTopicDetailsLoading`).
+  - Синхронизирован прогрев WebView2 (`_webViewMirrorReadyTcs`): первый клик по раздаче больше не падает с `NEED_NAV` раньше времени, а после входа на зеркало `rutracker.*` тема автоматически перечитывается для подстановки версии.
+  - Удалены нерабочие облачные прокси (`r.jina.ai` 451, `codetabs` 521, `corsproxy.io` подмена HTML); исправлено чтение кэша `SchemaVersion >= 2` и повторная проверка пустых кэш-записей через 2 минуты вместо блокировки на 24 часа.
+  - Расширен разбор версий до 2..6 сегментов (включая `1.9.13858.20.9`, `1.02.2021`, `2.7.7.92380`), исправлен фолбэк вырезания `post_body`, добавлено склеивание многострочных заголовков `Версия:
+1.4.2`, сопоставление сборок по `v:patchCode` и `name:normTitle`, а также фоновая предзагрузка карты версий Switch (`0100`) и Switch 2 (`0400`) из API `stormgamesworld.ru` (структурированные поля `serialId`, `codeName`, `version`).
+
+<details>
+
+<summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
+
+- 🔹 **[App.xaml & Services/ThemeService.cs & MainWindow.xaml.cs & Views/TasksPage.xaml]**: Добавлены `ThemeDictionaries` (`Dark`/`Light`), параметр `targetWindow` в `ThemeService`, повторное применение темы после `Loaded`, цвета `AppWindow.TitleBar` и тематические кисти для `NavigationView` и `DataGridColumnHeader`.
+- 🔹 **[Models/AppSettings.cs & Views/SettingsPage.xaml(.cs) & Services/LocalizationService.cs]**: Новая настройка `MinimizeToTrayOnClose` (по умолчанию `true`) и локализация на 11 языков (`ru`, `en`, `de`, `fr`, `zh`, `ko`, `ja`, `es`, `it`, `pt`, `hi`).
+- 🔹 **[Services/TitleDbService.cs]**: Поддержка 2..6-сегментных семантических версий, строгая фильтрация дат `DD.MM.YYYY`, структурированный разбор SGW JSON и фоновая предзагрузка индекса версий Switch/Switch 2 при старте.
+- 🔹 **[Services/RuTrackerModService.cs]**: Исправлена гидрация кэша `SchemaVersion >= 2`, повторный запрос пустых записей через 120 сек, улучшен парсер `ExtractGameVersionsFromTopicHtml` (фолбэк `post_body`, многострочные заголовки, ключи `v:N` и `name:norm`), увеличены таймауты `SameOrigin`/`Cloudflare` и удалены нерабочие прокси.
+- 🔹 **[Views/Dialogs/RuTrackerModDownloaderDialog.xaml.cs]**: Добавлены `_completedOnlineVersionLookups`, `_isTopicDetailsLoading` и `_webViewMirrorReadyTcs` с автоперепроверкой активной темы после прогрева WebView2.
+- 🔹 **[Релиз 8.2.23]**: Обновлены версии Windows (`8.2.23`) и Android (`versionCode = 8223`, `versionName = "8.2.23"`).
+
+</details>
+
+<details>
+
+<summary><b>🌐 English Changelog (click to expand)</b></summary>
+
+- 🔸 Fixed mixed light/dark theme on startup (GitHub Issue #2) by passing the `MainWindow` instance directly into `ThemeService.ApplyTheme`, defining explicit `ThemeDictionaries` in `App.xaml`, syncing `NavigationView`/`DataGridColumnHeader`/`TitleBar` brushes, and re-applying theme once the root visual tree loads.
+- 🔸 Added a **Minimize to tray on window close** toggle (`MinimizeToTrayOnClose`, default `true`) in **Settings -> General** with translations across all 11 languages so disabling it exits the app completely when clicking `X`.
+- 🔸 Fixed RuTracker game version resolution end-to-end: broke the infinite `"..."` lookup loop, synced WebView2 warmup via `_webViewMirrorReadyTcs` with automatic topic re-fetch, dropped dead cloud proxies, restored `SchemaVersion >= 2` cache hydration with 2-minute retries for empty entries, expanded semantic version parsing to 2..6 segments (plus multiline headers and `v:patchCode`/`name:norm` keys), and added background SGW Switch/Switch 2 version index preloading (`8.2.23`, `versionCode = 8223`).
+
+</details>
+
+---
+
 ## **8.2.22** (09.12.2026)
 
 > 💡 **Релиз 8.2.22** - *Прямое переименование игр (English и Русское названия) во вкладке «Информация», однотомное быстрое обновление NACP/SMDH без пересжатия и раздельные RU-слоты для Nintendo 3DS*

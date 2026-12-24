@@ -1182,6 +1182,9 @@ namespace StormSwitchBox.Views.Dialogs
         private CancellationTokenSource? _topicSelectionCts;
         private long _topicSelectionSeq;
         private readonly HashSet<string> _pendingOnlineVersionLookups = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _completedOnlineVersionLookups = new(StringComparer.OrdinalIgnoreCase);
+        private bool _isTopicDetailsLoading;
+        private TaskCompletionSource<bool> _webViewMirrorReadyTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private void TopicsListView_ItemClick(object sender, ItemClickEventArgs e)
         {
@@ -1230,7 +1233,9 @@ namespace StormSwitchBox.Views.Dialogs
             lock (_pendingOnlineVersionLookups)
             {
                 _pendingOnlineVersionLookups.Clear();
+                _completedOnlineVersionLookups.Clear();
             }
+            _isTopicDetailsLoading = true;
             _currentTopicTitle = topic.Title;
             _currentTopicUrl = topic.TopicUrl;
             _currentTopicPosterUrl = !RuTrackerModService.IsLikelyScreenshotThumbnailUrl(topic.PosterUrl)
@@ -1461,8 +1466,18 @@ namespace StormSwitchBox.Views.Dialogs
                 catch when (!ct.IsCancellationRequested)
                 {
                 }
+                finally
+                {
+                    if (mySeq == System.Threading.Interlocked.Read(ref _topicSelectionSeq))
+                        _isTopicDetailsLoading = false;
+                }
                 if (ct.IsCancellationRequested || mySeq != System.Threading.Interlocked.Read(ref _topicSelectionSeq))
                     return;
+
+                if (detailed == null)
+                {
+                    EnrichGameSlotsFromFilesAndTitleDb();
+                }
 
                 bool discoveredNewHash = false;
                 if (detailed != null)
@@ -2657,7 +2672,7 @@ namespace StormSwitchBox.Views.Dialogs
                 {
                     foreach (System.Text.RegularExpressions.Match comboMatch in System.Text.RegularExpressions.Regex.Matches(
                         srcText,
-                        @"\(\s*[vV]?\.?\s*(?<dv>\d{1,3}\.\d{1,4}(?:\.\d{1,6}){0,2}(?:[a-zA-Z]{1,2}|(?:[-_](?:hf|hotfix|fix|rev|rc)[0-9a-zA-Z]{0,4}))?)\s*-\s*(?<iv>\d{1,10})(?:\s*-\s*[0-9A-Fa-f]{16})?\s*\)"))
+                        @"\(\s*[vV]?\.?\s*(?<dv>\d{1,3}(?:\.\d{1,7}){1,5}(?:[a-zA-Z]{1,3}|(?:[-_](?:hf|hotfix|fix|rev|rc|r|beta|alpha|sp)[0-9a-zA-Z]{0,5}))?)\s*-\s*(?<iv>\d{1,10})(?:\s*-\s*[0-9A-Fa-f]{16})?\s*\)"))
                     {
                         bool hasIv = int.TryParse(comboMatch.Groups["iv"].Value, out int ivCombo);
                         if (scanPatchInt && hasIv && ivCombo > maxPatchVer)
@@ -2672,7 +2687,7 @@ namespace StormSwitchBox.Views.Dialogs
 
                     foreach (System.Text.RegularExpressions.Match vm in System.Text.RegularExpressions.Regex.Matches(
                         srcText,
-                        @"(?:[\[\(]\s*(?:[vV]\.?\s*)?|\b(?:[vV]\.?|Update|UPD|Patch)\s*)(?<sv>\d{1,3}\.\d{1,4}(?:\.\d{1,6}){0,2}(?:[a-zA-Z]{1,2}|(?:[-_](?:hf|hotfix|fix|rev|rc)[0-9a-zA-Z]{0,4}))?)(?!\.\d)(?=[\]\)\(\s,;/+\-:]|\.(?!\d)|$)",
+                        @"(?:[\[\(]\s*(?:[vV]\.?\s*)?|\b(?:[vV]\.?|Update|UPD|Patch)\s*)(?<sv>\d{1,3}(?:\.\d{1,7}){1,5}(?:[a-zA-Z]{1,3}|(?:[-_](?:hf|hotfix|fix|rev|rc|r|beta|alpha|sp)[0-9a-zA-Z]{0,5}))?)(?!\.\d)(?=[\]\)\(\s,;/+\-:]|\.(?!\d)|$)",
                         System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                     {
                         string cand = System.Text.RegularExpressions.Regex.Replace(vm.Groups["sv"].Value.Trim(), @"^[vV]+\.?\s*", "");
@@ -2715,12 +2730,26 @@ namespace StormSwitchBox.Views.Dialogs
                         cameFromTrustedSource = true;
                 }
 
-                // 3. Семантическая версия из HTML шапки темы RuTracker (per-TitleID или общая версия раздачи)
+                // 3. Семантическая версия из HTML шапки темы RuTracker (per-TitleID, v:patchCode, name:normTitle или общая версия раздачи)
                 if (string.IsNullOrEmpty(explicitSemanticVer) && !string.IsNullOrEmpty(bestTid) &&
                     _currentTopicParsedTitleVersions.TryGetValue(bestTid, out var parsedTidVer) &&
                     TitleDbService.IsValidSemanticVersion(parsedTidVer))
                 {
                     explicitSemanticVer = parsedTidVer;
+                    cameFromTrustedSource = true;
+                }
+                if (string.IsNullOrEmpty(explicitSemanticVer) && maxPatchVer > 0 &&
+                    _currentTopicParsedTitleVersions.TryGetValue($"v:{maxPatchVer}", out var parsedPatchVer) &&
+                    TitleDbService.IsValidSemanticVersion(parsedPatchVer))
+                {
+                    explicitSemanticVer = parsedPatchVer;
+                    cameFromTrustedSource = true;
+                }
+                if (string.IsNullOrEmpty(explicitSemanticVer) && !string.IsNullOrEmpty(onlineLookupNormKey) &&
+                    _currentTopicParsedTitleVersions.TryGetValue($"name:{onlineLookupNormKey}", out var parsedNameVer) &&
+                    TitleDbService.IsValidSemanticVersion(parsedNameVer))
+                {
+                    explicitSemanticVer = parsedNameVer;
                     cameFromTrustedSource = true;
                 }
                 if (string.IsNullOrEmpty(explicitSemanticVer) && _gameSlots.Count == 1 &&
@@ -2776,7 +2805,7 @@ namespace StormSwitchBox.Views.Dialogs
                     lock (_pendingOnlineVersionLookups)
                     {
                         if (shouldStartOnlineMetaLookup)
-                            shouldStartOnlineMetaLookup = _pendingOnlineVersionLookups.Add(metaLookupKey);
+                            shouldStartOnlineMetaLookup = !_completedOnlineVersionLookups.Contains(metaLookupKey) && _pendingOnlineVersionLookups.Add(metaLookupKey);
                         isOnlineMetaLookupInFlight = _pendingOnlineVersionLookups.Contains(metaLookupKey);
                     }
                 }
@@ -2791,7 +2820,7 @@ namespace StormSwitchBox.Views.Dialogs
                     lock (_pendingOnlineVersionLookups)
                     {
                         if (shouldStartOnlineLookup)
-                            shouldStartOnlineLookup = _pendingOnlineVersionLookups.Add(lookupKey);
+                            shouldStartOnlineLookup = !_completedOnlineVersionLookups.Contains(lookupKey) && _pendingOnlineVersionLookups.Add(lookupKey);
                         isOnlineLookupInFlight = _pendingOnlineVersionLookups.Contains(lookupKey);
                     }
                 }
@@ -2801,7 +2830,7 @@ namespace StormSwitchBox.Views.Dialogs
                 {
                     displayVer = System.Text.RegularExpressions.Regex.Replace(explicitSemanticVer.Trim(), @"^[vV]+\.?\s*", "");
                 }
-                else if (isOnlineLookupInFlight || isOnlineMetaLookupInFlight)
+                else if (isOnlineLookupInFlight || isOnlineMetaLookupInFlight || _isTopicDetailsLoading)
                 {
                     displayVer = "...";
                 }
@@ -2884,6 +2913,7 @@ namespace StormSwitchBox.Views.Dialogs
                                 lock (_pendingOnlineVersionLookups)
                                 {
                                     _pendingOnlineVersionLookups.Remove(capturedMetaKey);
+                                    _completedOnlineVersionLookups.Add(capturedMetaKey);
                                 }
                                 if (metaRes != null && !string.IsNullOrEmpty(capturedNormKey))
                                 {
@@ -2922,6 +2952,7 @@ namespace StormSwitchBox.Views.Dialogs
                                 lock (_pendingOnlineVersionLookups)
                                 {
                                     _pendingOnlineVersionLookups.Remove(capturedLookupKey);
+                                    _completedOnlineVersionLookups.Add(capturedLookupKey);
                                 }
                                 if (!capturedCt.IsCancellationRequested &&
                                     capturedSeq == System.Threading.Interlocked.Read(ref _topicSelectionSeq))
@@ -7111,6 +7142,42 @@ namespace StormSwitchBox.Views.Dialogs
                 string html = System.Text.RegularExpressions.Regex.Unescape((htmlRaw ?? "").Trim('"'));
 
                 bool hasForumTopics = html.Contains("viewtopic.php?t=");
+                bool mirrorReady = currentUrl.Contains("rutracker.", StringComparison.OrdinalIgnoreCase) &&
+                                   !html.Contains("Just a moment...") &&
+                                   !html.Contains("cf-turnstile");
+                if (mirrorReady)
+                {
+                    _webViewMirrorReadyTcs.TrySetResult(true);
+                    string retryTid = _activeLoadedTopicId;
+                    bool needsRetry = !string.IsNullOrWhiteSpace(retryTid) &&
+                                      (string.IsNullOrWhiteSpace(_currentTopicParsedGameVersion) ||
+                                       _gameSlots.Any(s => s.DisplayVersion == "?" || s.DisplayVersion == "..."));
+                    if (needsRetry)
+                    {
+                        long expectedSeq = System.Threading.Interlocked.Read(ref _topicSelectionSeq);
+                        CancellationToken retryCt = _topicSelectionCts?.Token ?? CancellationToken.None;
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var retried = await _service.FetchTopicDetailsAsync(retryTid, retryCt, includeCommentPages: false).ConfigureAwait(false);
+                                if (retried == null || retryCt.IsCancellationRequested) return;
+                                App.RunOnUI(() =>
+                                {
+                                    if (retryCt.IsCancellationRequested || expectedSeq != System.Threading.Interlocked.Read(ref _topicSelectionSeq))
+                                        return;
+                                    if (!string.IsNullOrWhiteSpace(retried.ParsedGameVersion))
+                                        _currentTopicParsedGameVersion = retried.ParsedGameVersion;
+                                    if (retried.ParsedTitleVersions != null && retried.ParsedTitleVersions.Count > 0)
+                                        _currentTopicParsedTitleVersions = new Dictionary<string, string>(retried.ParsedTitleVersions, StringComparer.OrdinalIgnoreCase);
+                                    _isTopicDetailsLoading = false;
+                                    EnrichGameSlotsFromFilesAndTitleDb();
+                                });
+                            }
+                            catch { }
+                        }, CancellationToken.None);
+                    }
+                }
                 if (hasForumTopics)
                 {
                     RuTrackerModService.ParseAndMergeForumTopicsHtml(html);
@@ -7164,6 +7231,11 @@ namespace StormSwitchBox.Views.Dialogs
         {
             bool ready = await EnsureWebViewInitializedAsync(ct).ConfigureAwait(false);
             if (!ready) return null;
+
+            if (!_webViewMirrorReadyTcs.Task.IsCompleted)
+            {
+                await Task.WhenAny(_webViewMirrorReadyTcs.Task, Task.Delay(3500, ct)).ConfigureAwait(false);
+            }
 
             var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
             App.RunOnUI(async () =>

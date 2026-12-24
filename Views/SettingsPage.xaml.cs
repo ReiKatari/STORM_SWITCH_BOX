@@ -1218,6 +1218,8 @@ namespace StormSwitchBox.Views
             if (AccentDescTxt != null) AccentDescTxt.Text = loc["Settings_General_Accent_Desc"];
             if (SoundTitleTxt != null) SoundTitleTxt.Text = loc["Settings_General_Sound_Title"];
             if (SoundDescTxt != null) SoundDescTxt.Text = loc["Settings_General_Sound_Desc"];
+            if (MinimizeToTrayTitleTxt != null) MinimizeToTrayTitleTxt.Text = loc["Settings_General_MinimizeToTray_Title"];
+            if (MinimizeToTrayDescTxt != null) MinimizeToTrayDescTxt.Text = loc["Settings_General_MinimizeToTray_Desc"];
 
             if (FilesHeaderTxt != null) FilesHeaderTxt.Text = loc["Settings_General_Files_Header"];
             if (ComplexTitleTxt != null) ComplexTitleTxt.Text = loc["Settings_General_Complex_Title"];

@@ -5,6 +5,10 @@
     xmlns:local="using:StormSwitchBox">
     <Application.Resources>
         <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark" />
+                <ResourceDictionary x:Key="Light" />
+            </ResourceDictionary.ThemeDictionaries>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
                 <!-- Другие словари ресурсов можно будет добавить здесь -->

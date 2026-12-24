@@ -187,6 +187,7 @@ namespace StormSwitchBox.Models
 
         // Уведомления и оформление
         public bool EnableSoundNotifications { get; set; } = true;
+        public bool MinimizeToTrayOnClose { get; set; } = true;
         public string AccentColorTheme { get; set; } = "Default";
         public string AppTheme { get; set; } = "STORM MIDNIGHT";
 

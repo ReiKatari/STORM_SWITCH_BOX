@@ -1475,7 +1475,7 @@ namespace StormSwitchBox.Services
             string tid = (topic.TopicId ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(tid)) return false;
 
-            if (!_topicParsedCache.TryGetValue(tid, out var cached) || cached == null || cached.SchemaVersion < 3)
+            if (!_topicParsedCache.TryGetValue(tid, out var cached) || cached == null || cached.SchemaVersion < 2)
                 return false;
 
             bool hydrated = false;
@@ -3025,9 +3025,27 @@ namespace StormSwitchBox.Services
             {
                 body = pbMatch.Groups[1].Value;
             }
-            else if (body.Length > 35000)
+            else
             {
-                body = body.Substring(0, 35000);
+                var pbOpenMatch = Regex.Match(html, @"<div[^>]+class=""[^""]*\bpost_body\b[^""]*""[^>]*>", RegexOptions.IgnoreCase);
+                if (pbOpenMatch.Success)
+                {
+                    int start = pbOpenMatch.Index + pbOpenMatch.Length;
+                    int maxLen = Math.Min(45000, html.Length - start);
+                    string slice = html.Substring(start, maxLen);
+                    int endIdx = -1;
+                    foreach (var stopPat in new[] { @"</td>", @"class=""attach", @"class=""post_links" })
+                    {
+                        var sm = Regex.Match(slice, stopPat, RegexOptions.IgnoreCase);
+                        if (sm.Success && (endIdx < 0 || sm.Index < endIdx))
+                            endIdx = sm.Index;
+                    }
+                    body = endIdx > 0 ? slice.Substring(0, endIdx) : slice;
+                }
+                else if (body.Length > 45000)
+                {
+                    body = body.Substring(0, 45000);
+                }
             }
 
             body = Regex.Replace(body, @"<br\s*/?>|</p>|</li>|</tr>|</div>|</h[1-6]>", "\n", RegexOptions.IgnoreCase);
@@ -3054,22 +3072,53 @@ namespace StormSwitchBox.Services
                 }
             }
 
-            var lines = body.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            foreach (var rawLine in lines)
+            void RecordPerTitleVer(string key, string candidate)
             {
-                string line = Regex.Replace(rawLine, @"[ \t\u00A0]+", " ").Trim();
+                if (string.IsNullOrWhiteSpace(key) || !TitleDbService.IsValidSemanticVersion(candidate)) return;
+                string cleanV = Regex.Replace(candidate.Trim(), @"^[vV]+\.?\s*", "");
+                if (!perTitleVersions.TryGetValue(key, out var existingTidVer) ||
+                    TitleDbService.CompareSemanticVersions(cleanV, existingTidVer) > 0)
+                {
+                    perTitleVersions[key] = cleanV;
+                }
+            }
+
+            var rawLines = body.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => Regex.Replace(l, @"[ \t\u00A0]+", " ").Trim())
+                .Where(l => l.Length > 0)
+                .ToList();
+
+            var lines = new List<string>(rawLines.Count);
+            for (int li = 0; li < rawLines.Count; li++)
+            {
+                string cur = rawLines[li];
+                if (cur.EndsWith(":", StringComparison.Ordinal) &&
+                    Regex.IsMatch(cur, @"(?:версия|version|обновление|update|патч|patch|билд|build)\s*:$", RegexOptions.IgnoreCase) &&
+                    !Regex.IsMatch(cur, @"\d") &&
+                    li + 1 < rawLines.Count &&
+                    rawLines[li + 1].Length <= 120)
+                {
+                    lines.Add(cur + " " + rawLines[++li]);
+                }
+                else
+                {
+                    lines.Add(cur);
+                }
+            }
+
+            foreach (var line in lines)
+            {
                 if (line.Length == 0 || line.Length > 400) continue;
 
-                const string verCore = @"(?<ver>\d{1,3}\.\d{1,4}(?:\.\d{1,6}){0,2}(?:[a-zA-Z]{1,2}|(?:[-_](?:hf|hotfix|fix|rev|rc)[0-9a-zA-Z]{0,4}))?)(?!\.\d)(?!\s*(?:GB|MB|KB|TB|GiB|MiB|KiB|ГБ|МБ|КБ|ТБ)\b)(?=$|[\s()\[\]/,;|+\-:!]|(?:\.(?!\d)))";
+                const string verCore = @"(?<ver>\d{1,3}(?:\.\d{1,7}){1,5}(?:[a-zA-Z]{1,3}|(?:[-_](?:hf|hotfix|fix|rev|rc|r|beta|alpha|sp)[0-9a-zA-Z]{0,5}))?)(?!\.\d)(?!\s*(?:GB|MB|KB|TB|GiB|MiB|KiB|ГБ|МБ|КБ|ТБ|Hz|FPS)\b)(?=$|[\s()\[\]/,;|+\-:!]|(?:\.(?!\d)))";
 
-                // 1. Primary header lines/segments: "Версия: 3.0.5b", "Год выпуска: 2020 Версия: 3.0.5b | Прошивка: 13.1.0"
+                // 1. Primary header lines/segments: "Версия: 3.0.5b", "Текущая версия: 1.9.13858.20.9", "Установлено обновление: 1.4.3"
                 foreach (Match headerMatch in Regex.Matches(
                     line,
-                    @"(?:^|(?<![\p{L}\d]))(?:[-*\u25AA\u25CF]\s*)?(?:актуальная\s+)?(?:(?!(?:версия\s+(?:прошивк|систем|перевод|русификатор|мод|эмулятор)))(?:версия(?:\s+(?:игры|обновления|патча|файла|сборки|релиза))?|(?:game\s+|current\s+|latest\s+)?version|update(?:\s+version)?|обновление|патч))(?:\s*[:\-=\u2013\u2014]\s*|\s+(?=[vV]?\.?\d))(?<val>[^|\r\n]+)",
+                    @"(?:^|(?<![\p{L}\d]))(?:[-*\u25AA\u25CF]\s*)?(?:(?:актуальная|текущая)\s+)?(?:(?!(?:версия\s+(?:прошивк|систем|перевод|русификатор|мод|эмулятор)))(?:версия(?:\s+(?:игры|обновления|патча|файла|сборки|релиза|образа))?|(?:game\s+|current\s+|latest\s+)?ver(?:sion|\.)?|update(?:\s+version)?|обновление|патч|билд|build|установлено?\s+(?:обновление|патч)))(?:\s*[:\-=\u2013\u2014]\s*|\s+(?=[vV]?\.?\d))(?<val>[^|\r\n]+)",
                     RegexOptions.IgnoreCase))
                 {
                     string val = headerMatch.Groups["val"].Value;
-                    // Truncate right before any inline firmware/system/translation/mod clause on the same line
                     var fwSplit = Regex.Match(val, @"(?i)(?:прошивк|firmware|\bhos\b|\bcfw\b|требуем|мин\.?\s*по|system\s+version|версия\s+(?:перевод|русификатор|мод|эмулятор))");
                     if (fwSplit.Success && fwSplit.Index > 0)
                         val = val.Substring(0, fwSplit.Index);
@@ -3079,7 +3128,7 @@ namespace StormSwitchBox.Services
                         string prefix = val.Substring(0, vm.Index);
                         int after = vm.Index + vm.Length;
                         string tail = after < val.Length ? val.Substring(after, Math.Min(10, val.Length - after)) : string.Empty;
-                        if (Regex.IsMatch(tail, @"^\s*(?:GB|MB|KB|TB|ГБ|МБ|КБ|ТБ)\b", RegexOptions.IgnoreCase))
+                        if (Regex.IsMatch(tail, @"^\s*(?:GB|MB|KB|TB|ГБ|МБ|КБ|ТБ|Hz|FPS)\b", RegexOptions.IgnoreCase))
                             continue;
                         if (IsSemanticGameVerLocal(vm.Groups["ver"].Value, prefix))
                             ConsiderMainVersion(vm.Groups["ver"].Value);
@@ -3094,36 +3143,64 @@ namespace StormSwitchBox.Services
                 {
                     int after = um.Index + um.Length;
                     string tail = after < line.Length ? line.Substring(after, Math.Min(10, line.Length - after)) : string.Empty;
-                    if (Regex.IsMatch(tail, @"^\s*(?:GB|MB|KB|TB|ГБ|МБ|КБ|ТБ)\b", RegexOptions.IgnoreCase))
+                    if (Regex.IsMatch(tail, @"^\s*(?:GB|MB|KB|TB|ГБ|МБ|КБ|ТБ|Hz|FPS)\b", RegexOptions.IgnoreCase))
                         continue;
                     if (TitleDbService.IsValidSemanticVersion(um.Groups["ver"].Value))
                         ConsiderMainVersion(um.Groups["ver"].Value);
                 }
 
-                // 3. Per-TitleID line mapping for multi-game packs (excluding Standalone lines)
+                // 3. Per-TitleID, per-patch-code (v:N) and multi-game name (name:norm) line mapping
                 if (!IsStandaloneBonusFile(line))
                 {
-                    var tidMatch = Regex.Match(line, @"\b(0[14]00[0-9A-Fa-f]{12})\b");
-                    if (tidMatch.Success)
+                    var lineVers = new List<string>();
+                    foreach (Match vm in Regex.Matches(line, @"(?:^|[\s(\[/]|[vV]\.?\s*)" + verCore))
                     {
-                        string baseTid = NormalizeSwitchBaseApplicationTitleId(tidMatch.Groups[1].Value);
-                        if (baseTid.Length == 16)
+                        string prefix = line.Substring(0, vm.Index);
+                        int after = vm.Index + vm.Length;
+                        string tail = after < line.Length ? line.Substring(after, Math.Min(10, line.Length - after)) : string.Empty;
+                        if (Regex.IsMatch(tail, @"^\s*(?:GB|MB|KB|TB|ГБ|МБ|КБ|ТБ|Hz|FPS)\b", RegexOptions.IgnoreCase))
+                            continue;
+                        if (IsSemanticGameVerLocal(vm.Groups["ver"].Value, prefix))
+                            lineVers.Add(vm.Groups["ver"].Value);
+                    }
+
+                    if (lineVers.Count > 0)
+                    {
+                        string bestLineVer = lineVers[0];
+                        for (int vi = 1; vi < lineVers.Count; vi++)
                         {
-                            foreach (Match vm in Regex.Matches(line, @"(?:^|[\s(\[/]|[vV]\.?\s*)" + verCore))
+                            if (TitleDbService.CompareSemanticVersions(lineVers[vi], bestLineVer) > 0)
+                                bestLineVer = lineVers[vi];
+                        }
+
+                        var tidMatch = Regex.Match(line, @"\b(0[14]00[0-9A-Fa-f]{12})\b");
+                        if (tidMatch.Success)
+                        {
+                            string baseTid = NormalizeSwitchBaseApplicationTitleId(tidMatch.Groups[1].Value);
+                            if (baseTid.Length == 16)
+                                RecordPerTitleVer(baseTid, bestLineVer);
+                        }
+
+                        foreach (Match ivm in Regex.Matches(line, @"\[v?(?<iv>\d{5,10})\]|(?<!\d)(?<iv>\d{5,10})(?!\d)", RegexOptions.IgnoreCase))
+                        {
+                            if (int.TryParse(ivm.Groups["iv"].Value, out int ivVal) && ivVal >= 65536 && ivVal % 65536 == 0)
                             {
-                                string prefix = line.Substring(0, vm.Index);
-                                int after = vm.Index + vm.Length;
-                                string tail = after < line.Length ? line.Substring(after, Math.Min(10, line.Length - after)) : string.Empty;
-                                if (Regex.IsMatch(tail, @"^\s*(?:GB|MB|KB|TB|ГБ|МБ|КБ|ТБ)\b", RegexOptions.IgnoreCase))
-                                    continue;
-                                if (IsSemanticGameVerLocal(vm.Groups["ver"].Value, prefix))
+                                RecordPerTitleVer($"v:{ivVal}", bestLineVer);
+                            }
+                        }
+
+                        var namePrefixMatch = Regex.Match(line, @"^(?<name>[^\-\u2013\u2014:\[\(]{4,80}?)\s*(?:[\-\u2013\u2014:\[\(])");
+                        if (namePrefixMatch.Success)
+                        {
+                            string candidateName = namePrefixMatch.Groups["name"].Value.Trim();
+                            if (!Regex.IsMatch(candidateName, @"^(?:версия|прошивка|год|жанр|разработчик|издатель|язык|описание|обновлено|обновление|патч|билд|build|version|update|patch|firmware|release|genre|publisher|developer|languages?)\b", RegexOptions.IgnoreCase))
+                            {
+                                int letterCount = candidateName.Count(char.IsLetter);
+                                if (letterCount >= 4)
                                 {
-                                    string cleanV = Regex.Replace(vm.Groups["ver"].Value.Trim(), @"^[vV]+\.?\s*", "");
-                                    if (!perTitleVersions.TryGetValue(baseTid, out var existingTidVer) ||
-                                        TitleDbService.CompareSemanticVersions(cleanV, existingTidVer) > 0)
-                                    {
-                                        perTitleVersions[baseTid] = cleanV;
-                                    }
+                                    string normName = TitleDbService.NormalizeTitleLookupKey(candidateName, stripEditionWords: true);
+                                    if (normName.Length >= 4)
+                                        RecordPerTitleVer($"name:{normName}", bestLineVer);
                                 }
                             }
                         }
@@ -3228,10 +3305,15 @@ namespace StormSwitchBox.Services
                 }
             }
 
-            if (_topicParsedCache.TryGetValue(tid, out var cachedParsed) &&
-                cachedParsed != null &&
+            _topicParsedCache.TryGetValue(tid, out var cachedParsed);
+            bool cacheHasVersion = cachedParsed != null &&
+                (!string.IsNullOrWhiteSpace(cachedParsed.ParsedGameVersion) ||
+                 (cachedParsed.ParsedTitleVersions != null && cachedParsed.ParsedTitleVersions.Count > 0));
+            long cacheAgeSec = cachedParsed != null ? (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - cachedParsed.UpdatedUnix) : long.MaxValue;
+
+            if (cachedParsed != null &&
                 cachedParsed.SchemaVersion >= 3 &&
-                (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - cachedParsed.UpdatedUnix) < 86400 &&
+                ((cacheHasVersion && cacheAgeSec < 86400) || (!cacheHasVersion && cacheAgeSec < 120)) &&
                 (!includeCommentPages || cachedParsed.CommentsScanned))
             {
                 if (!string.IsNullOrWhiteSpace(cachedParsed.Title)) item.Title = cachedParsed.Title;
@@ -3270,9 +3352,9 @@ namespace StormSwitchBox.Services
                 var (parsedMainVer, parsedPerTitleVers) = ExtractGameVersionsFromTopicHtml(topicHtml);
                 item.ParsedGameVersion = !string.IsNullOrWhiteSpace(parsedMainVer)
                     ? parsedMainVer
-                    : (cachedParsed != null && cachedParsed.SchemaVersion >= 3 ? (cachedParsed.ParsedGameVersion ?? string.Empty) : string.Empty);
+                    : (cachedParsed != null && cachedParsed.SchemaVersion >= 2 ? (cachedParsed.ParsedGameVersion ?? string.Empty) : string.Empty);
                 item.ParsedTitleVersions = parsedPerTitleVers;
-                if (cachedParsed != null && cachedParsed.SchemaVersion >= 3 && cachedParsed.ParsedTitleVersions != null)
+                if (cachedParsed != null && cachedParsed.SchemaVersion >= 2 && cachedParsed.ParsedTitleVersions != null)
                 {
                     foreach (var kv in cachedParsed.ParsedTitleVersions)
                     {
@@ -3347,7 +3429,7 @@ namespace StormSwitchBox.Services
                 };
                 ScheduleSaveTopicParsedCache();
             }
-            else if (cachedParsed != null && cachedParsed.SchemaVersion >= 3)
+            else if (cachedParsed != null && cachedParsed.SchemaVersion >= 2)
             {
                 if (!string.IsNullOrWhiteSpace(cachedParsed.Title) &&
                     (string.IsNullOrWhiteSpace(item.Title) || item.Title.StartsWith("Раздача RuTracker #", StringComparison.OrdinalIgnoreCase)))
@@ -10513,7 +10595,7 @@ namespace StormSwitchBox.Services
 
             using (var fastCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                fastCts.CancelAfter(TimeSpan.FromSeconds(5.5));
+                fastCts.CancelAfter(TimeSpan.FromSeconds(8.5));
                 var fct = fastCts.Token;
 
                 var raceTasks = new List<Task<string?>>();
@@ -10562,12 +10644,14 @@ namespace StormSwitchBox.Services
                         return null;
                     }, fct));
                 }
-
-                raceTasks.Add(Task.Run(async () =>
+                else
                 {
-                    try { return await FetchTopicHtmlViaCloudRaceAsync(tid, fct, startOffset).ConfigureAwait(false); }
-                    catch { return null; }
-                }, fct));
+                    raceTasks.Add(Task.Run(async () =>
+                    {
+                        try { return await FetchTopicHtmlViaCloudRaceAsync(tid, fct, startOffset).ConfigureAwait(false); }
+                        catch { return null; }
+                    }, fct));
+                }
 
                 while (raceTasks.Count > 0)
                 {
@@ -10612,7 +10696,7 @@ namespace StormSwitchBox.Services
                 try
                 {
                     using var cfCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    cfCts.CancelAfter(TimeSpan.FromSeconds(6.0));
+                    cfCts.CancelAfter(TimeSpan.FromSeconds(10.0));
                     string? challengeHtml = await CloudflareChallengeHandler(pageUrl, tid, cfCts.Token).ConfigureAwait(false);
                     if (IsValidRuTrackerTopicHtml(challengeHtml))
                     {
@@ -10667,19 +10751,8 @@ namespace StormSwitchBox.Services
 
             var tasks = new List<Task<string?>>
             {
-                TryProxyAsync("jina", async t =>
-                {
-                    using var req = new HttpRequestMessage(HttpMethod.Get, $"https://r.jina.ai/{targetUrl}");
-                    req.Headers.TryAddWithoutValidation("X-Return-Format", "html");
-                    using var resp = await StormHttpClientFactory.Shared.SendAsync(req, t).ConfigureAwait(false);
-                    return resp.IsSuccessStatusCode ? await resp.Content.ReadAsStringAsync(t).ConfigureAwait(false) : null;
-                }),
-                TryProxyAsync("codetabs", async t =>
-                    await StormHttpClientFactory.Shared.GetStringAsync($"https://api.codetabs.com/v1/proxy?quest={Uri.EscapeDataString(targetUrl)}", t).ConfigureAwait(false)),
                 TryProxyAsync("allorigins", async t =>
-                    await StormHttpClientFactory.Shared.GetStringAsync($"https://api.allorigins.win/raw?url={Uri.EscapeDataString(targetUrl)}", t).ConfigureAwait(false)),
-                TryProxyAsync("corsproxy", async t =>
-                    await StormHttpClientFactory.Shared.GetStringAsync($"https://corsproxy.io/?{Uri.EscapeDataString(targetUrl)}", t).ConfigureAwait(false))
+                    await StormHttpClientFactory.Shared.GetStringAsync($"https://api.allorigins.win/raw?url={Uri.EscapeDataString(targetUrl)}", t).ConfigureAwait(false))
             };
 
             while (tasks.Count > 0 && !lct.IsCancellationRequested)

@@ -1,21 +1,24 @@
-> 💡 **Релиз 8.2.22** - *Прямое переименование игр (English и Русское названия) во вкладке «Информация», однотомное быстрое обновление NACP/SMDH без пересжатия и раздельные RU-слоты для Nintendo 3DS*
+> 💡 **Релиз 8.2.23** - *Исправление смешанной темы оформления при старте и настройка сворачивания в трей (GitHub Issue #2), а также комплексное исправление определения версий игр в RuTracker*
 
 ---
 
 ## Русский
 
-### 🚀 Ключевые исправления и улучшения (STORM SWITCH BOX 8.2.22)
-- 🌟 **[Прямое переименование игр в «Информации» (`CatalogPage.xaml`, `CatalogPage.xaml.cs`)]**: Добавлены пункт контекстного меню карточки игры **«Переименовать игру (English / Русское)...»** и кнопка **«Переименовать игру (EN / RU)»** в карточке подробной информации. Поля **«Название игры (English / основное)»** и **«Название игры (Русское)»** записываются напрямую в `control.nacp` / 3DS `SMDH` без пересжатия игры и сразу обновляются на карточке.
-- 🌟 **[Однотомный быстрый патч метаданных (`ControlEditorService.cs`) и 3DS RU SMDH (`IconBadgeStudioService.cs`)]**: Временная пересборка контейнера при патче метаданных теперь выполняется на том же диске, что и целевой образ, исключая лишнее кросс-дисковое копирование крупных `.nsz` файлов; в `BuildSmdhBytes` добавлена раздельная запись английского и русского (`slot 10`) заголовков для Nintendo 3DS.
+### 🚀 Ключевые исправления и улучшения (STORM SWITCH BOX 8.2.23)
+- 🌟 **[Исправление темы оформления при запуске (Issue #2)]**: Устранено смешивание светлой и темной тем при старте программы - `ThemeService.ApplyTheme` теперь явно получает экземпляр окна до и после загрузки визуального дерева, обновляет `ThemeDictionaries`, кисти `NavigationView`, `DataGridColumnHeader` и цвета кнопок `TitleBar`.
+- 🌟 **[Настройка сворачивания в трей при закрытии окна (Issue #2)]**: В **Параметры -> Общие** добавлен переключатель **«Сворачивать в трей при закрытии окна»** (`MinimizeToTrayOnClose`, переведен на все 11 языков). Если выключить опцию, закрытие окна (`X`) полностью завершает приложение.
+- 🌟 **[Надежное определение версий игр в RuTracker]**: Устранен бесконечный цикл повторных онлайн-запросов (зависание на `"..."`), добавлено ожидание прогрева WebView2 с автоперепроверкой текущей темы, убраны нерабочие облачные прокси, исправлено чтение кэша и повторные попытки для пустых записей через 2 минуты. Парсер HTML и `TitleDbService` теперь поддерживают версии с 2..6 сегментами (включая `1.9.13858.20.9`, `1.02.2021`, `2.7.7.92380`), многострочные заголовки, ключи `v:patchCode`/`name:norm` и фоновую предзагрузку карты версий Switch/Switch 2 из `stormgamesworld.ru`.
 
 <details>
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[Views/CatalogPage.xaml & Views/CatalogPage.xaml.cs]**: Контекстное меню карточки `CardRenameGame_Click`, кнопка `DetailRenameGameButton` и `RenameCatalogItemAsync` для быстрого переименования Switch / Switch 2 / 3DS игр прямо из раздела «Информация».
-- 🔹 **[Services/ControlEditorService.cs]**: Размещение `.storm_ctrl_patch_*.tmp` на том же томе для быстрого обновления крупных контейнеров.
-- 🔹 **[Services/IconBadgeStudioService.cs]**: Раздельная запись `TitleNameEnglish` и `TitleNameRussian` (слот `10`) в 3DS SMDH.
-- 🔹 **[Релиз 8.2.22]**: Обновлены версии Windows (`8.2.22`) и Android (`versionCode = 8222`, `versionName = "8.2.22"`).
+- 🔹 **[App.xaml & Services/ThemeService.cs & MainWindow.xaml.cs & Views/TasksPage.xaml]**: Добавлены `ThemeDictionaries` (`Dark`/`Light`), `targetWindow` в `ThemeService`, повторное применение темы после `Loaded`, цвета `AppWindow.TitleBar` и тематические кисти для `NavigationView` и `DataGridColumnHeader`.
+- 🔹 **[Models/AppSettings.cs & Views/SettingsPage.xaml(.cs) & Services/LocalizationService.cs]**: Новая опция `MinimizeToTrayOnClose` (по умолчанию `true`) с локализацией на 11 языков.
+- 🔹 **[Services/TitleDbService.cs]**: Поддержка 2..6-сегментных версий, точная фильтрация дат `DD.MM.YYYY`, чтение структурированных полей SGW JSON и фоновая предзагрузка индекса версий Switch/Switch 2 при запуске.
+- 🔹 **[Services/RuTrackerModService.cs]**: Гидрация кэша `SchemaVersion >= 2`, повторный опрос пустых кэш-записей через 120 сек, улучшенный парсер `ExtractGameVersionsFromTopicHtml` (фолбэк `post_body`, многострочные заголовки, ключи `v:N` и `name:norm`), увеличенные таймауты и удаление нерабочих прокси.
+- 🔹 **[Views/Dialogs/RuTrackerModDownloaderDialog.xaml.cs]**: Добавлены `_completedOnlineVersionLookups`, `_isTopicDetailsLoading` и `_webViewMirrorReadyTcs` с автоперечитыванием версии после прогрева WebView2.
+- 🔹 **[Релиз 8.2.23]**: Обновлены версии Windows (`8.2.23`) и Android (`versionCode = 8223`, `versionName = "8.2.23"`).
 
 </details>
 
@@ -25,10 +28,11 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.2.22)
+### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.2.23)
 
-- 🔸 Added direct in-place renaming of **English / Primary** and **Russian** titles directly inside **Info (`CatalogPage`)** via card context menu and the detail view button, updating `control.nacp` (Base + Update Control NCA) or 3DS `SMDH` without recompression (`CatalogPage.xaml`, `CatalogPage.xaml.cs`).
-- 🔸 Staged rebuilt temporary `.tmp` containers on the same volume in `ControlEditorService.ApplyCustomMetadataAsync` to eliminate cross-volume transfers on large `.nsz` files, and added separate Russian (`slot 10`) title writing in `IconBadgeStudioService.BuildSmdhBytes` (`8.2.22`, `versionCode = 8222`).
+- 🔸 Fixed mixed light/dark startup theme (GitHub Issue #2) by passing the `MainWindow` reference directly to `ThemeService.ApplyTheme`, adding `ThemeDictionaries` in `App.xaml`, syncing `NavigationView`/`DataGridColumnHeader`/`TitleBar` brushes, and re-applying theme on root `Loaded`.
+- 🔸 Added **Minimize to tray on window close** (`MinimizeToTrayOnClose`, default `true`) in **Settings -> General** across all 11 languages so disabling it exits the app completely when closing the window.
+- 🔸 Fixed RuTracker DisplayVersion resolution end-to-end: eliminated the infinite `"..."` lookup loop, synchronized WebView2 warmup with automatic retry, removed dead cloud proxies, fixed `SchemaVersion >= 2` cache hydration with 2-minute retries for empty entries, upgraded semantic version parsing to 2..6 segments (multiline headers + `v:patchCode`/`name:norm` keys), and added background Switch/Switch 2 SGW version index preloading (`8.2.23`, `versionCode = 8223`).
 
 </details>
 
@@ -36,43 +40,43 @@
 
 ## English
 
-- Added direct in-place game renaming (English and Russian titles) directly inside the Info tab via card context menu and details panel, faster same-volume NACP container patching, and separate Russian SMDH title slot support (`8.2.22`, `versionCode = 8222`).
+- Fixed the mixed light/dark startup theme and added a Minimize to tray on close toggle (GitHub Issue #2), plus overhauled RuTracker game version detection with warmup sync, multi-segment parsing, and SGW version index preloading (`8.2.23`, `versionCode = 8223`).
 
 ## Deutsch
 
-- Direkte Umbenennung von Spielen (Englisch und Russisch) direkt im Tab Informationen per Kontextmenu und Detailansicht, schnelleres Same-Volume-Patching von NACP-Containern sowie getrennte russische SMDH-Titelslots hinzugefugt (`8.2.22`, `versionCode = 8222`).
+- Gemischtes Hell/Dunkel-Theme beim Start behoben, Option zum Minimieren in den Infobereich beim Schließen hinzugefugt (GitHub Issue #2) sowie die Spielversionserkennung in RuTracker grundlegend verbessert (`8.2.23`, `versionCode = 8223`).
 
 ## Français
 
-- Renommage direct des jeux (titres anglais et russe) dans l'onglet Informations via le menu contextuel et le panneau de details, patch plus rapide sur le meme volume et prise en charge separee du slot russe SMDH 3DS (`8.2.22`, `versionCode = 8222`).
+- Correction du theme clair/sombre melange au demarrage, ajout de l'option de reduction dans la zone de notification a la fermeture (GitHub Issue #2) et refonte complete de la detection des versions RuTracker (`8.2.23`, `versionCode = 8223`).
 
 ## 简体中文
 
-- 在“信息”页面新增直接重命名游戏（英语和俄语名称）功能（支持右键菜单与详情页按钮），优化同卷临时文件写入以加速大型镜像更新，并支持 3DS SMDH 独立俄语槽位 (`8.2.22`, `versionCode = 8222`)。
+- 修复启动时明暗主题混杂的问题，新增“关闭窗口时最小化到系统托盘”设置（GitHub Issue #2），并全面修复 RuTracker 游戏版本号识别与预加载 (`8.2.23`, `versionCode = 8223`)。
 
 ## 한국어
 
-- 정보 탭 카드 우클릭 메뉴 및 상세 창에서 게임의 영어 및 러시아어 제목을 직접 수정하는 기능을 추가하고, 동일 볼륨 임시 파일 패치 최적화 및 3DS SMDH 러시아어 슬롯 분리를 지원했습니다 (`8.2.22`, `versionCode = 8222`).
+- 시작 시 라이트/다크 테마가 섞여 보이던 문제를 수정하고 창 닫기 시 트레이 최소화 옵션을 추가했으며(GitHub Issue #2), RuTracker 게임 버전 인식을 전반적으로 개선했습니다 (`8.2.23`, `versionCode = 8223`).
 
 ## 日本語
 
-- 「情報」タブのカード右クリックメニューおよび詳細パネルから英語・ロシア語タイトルを直接変更する機能を追加し、同一ボリュームでの高速 NACP パッチと 3DS SMDH のロシア語スロット個別保存に対応しました (`8.2.22`, `versionCode = 8222`)。
+- 起動時にライト・ダークテーマが混在する不具合を修正し、ウィンドウ終了時のトレイ最小化設定を追加（GitHub Issue #2）、さらに RuTracker のゲームバージョン検出を全面改善しました (`8.2.23`, `versionCode = 8223`)。
 
 ## Español
 
-- Anadido renombrado directo de juegos (titulo en ingles y ruso) en la pestana Informacion mediante menu contextual y panel de detalles, parcheo NACP mas rapido en el mismo volumen y soporte separado de ranura rusa en SMDH (`8.2.22`, `versionCode = 8222`).
+- Corregido el tema claro/oscuro mezclado al iniciar, anadida la opcion para minimizar a la bandeja al cerrar (GitHub Issue #2) y mejorada por completo la deteccion de versiones en RuTracker (`8.2.23`, `versionCode = 8223`).
 
 ## Italiano
 
-- Aggiunta la rinomina diretta dei giochi (titolo inglese e russo) nella scheda Informazioni dal menu contestuale e dai dettagli, patching NACP piu rapido sullo stesso volume e supporto separato per lo slot russo SMDH 3DS (`8.2.22`, `versionCode = 8222`).
+- Risolto il tema chiaro/scuro misto all'avvio, aggiunta l'opzione per ridurre nell'area di notifica alla chiusura (GitHub Issue #2) e migliorato completamente il rilevamento delle versioni RuTracker (`8.2.23`, `versionCode = 8223`).
 
 ## Português
 
-- Adicionada renomeacao direta de jogos (titulo em ingles e russo) na aba Informacoes via menu de contexto e painel de detalhes, patch NACP mais rapido no mesmo volume e suporte separado ao slot russo SMDH 3DS (`8.2.22`, `versionCode = 8222`).
+- Corrigido o tema claro/escuro misturado na inicializacao, adicionada a opcao de minimizar para a bandeja ao fechar (GitHub Issue #2) e aprimorada a deteccao de versoes no RuTracker (`8.2.23`, `versionCode = 8223`).
 
 ## हिन्दी
 
-- Info टैब के कार्ड कॉन्टेक्स्ट मेनू और विवरण पैनल से सीधे अंग्रेजी और रूसी गेम शीर्षक बदलने की सुविधा, तेज़ सेम-वॉल्यूम NACP पैचिंग और 3DS SMDH अलग रूसी स्लॉट समर्थन जोड़ा गया (`8.2.22`, `versionCode = 8222`)।
+- स्टार्टअप पर लाइट/डार्क थीम मिश्रित होने की समस्या ठीक की गई, विंडो बंद करने पर ट्रे में छोटा करने का विकल्प जोड़ा गया (GitHub Issue #2) और RuTracker गेम संस्करण पहचान में सुधार किया गया (`8.2.23`, `versionCode = 8223`)।
 
 ---
 
@@ -80,9 +84,9 @@
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 🖥️ **`STORM_SWITCH_BOX_8.2.22_Setup.exe`** (`220,01 МБ`, SHA-256: `10C62C474E2D65FD923380E996CC878C79EE50C7071A2B1F1ADB19C67EFAB45B`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
-- 📦 **`STORM_SWITCH_BOX_8.2.22_win-x64.zip`** (`151,53 МБ`, SHA-256: `E2B6688FBE3DFCCAC1E330B7B20B66444505018114D08A6F4EC9BB288C980D40`) - портативная автономная сборка Windows x64 без установки.
-- 📱 **`STORM_SWITCH_BOX_8.2.22.apk`** (`14,50 МБ`, SHA-256: `484E43DFA3255B3C5B0318A0059BC94420C33FCD624CA2EEFCE77E92696B298A`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
+- 🖥️ **`STORM_SWITCH_BOX_8.2.23_Setup.exe`** (`220,02 МБ`, SHA-256: `43AD32D759D5D392C903E597924321023F92DF54555948AE4FF509A27C186B97`) - официальный установщик для Windows 10/11 x64 с цифровой подписью `CN=STORM TEAM` (включает `.NET` runtime, сертификат `STORM_Certificate.cer` и все инструменты).
+- 📦 **`STORM_SWITCH_BOX_8.2.23_win-x64.zip`** (`151,53 МБ`, SHA-256: `53F8D229C3921520DC4E37126D885CA64D3C2A3C73F59593FC59057ED6C8DC5E`) - портативная автономная сборка Windows x64 без установки.
+- 📱 **`STORM_SWITCH_BOX_8.2.23.apk`** (`14,50 МБ`, SHA-256: `06EBA3641A66BB09AEAA5A136967278030B3E90BE25CAEFEA06A1A0A2C17FDEB`) - сборка для Android 8.0+ (`minSdk 26`, `arm64-v8a` и `x86_64`, подпись `CN=STORM SERTIFICATE`).
 - 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны сертификатами проекта и проверены перед публикацией.
 
 </details>

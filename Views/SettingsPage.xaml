@@ -138,6 +138,17 @@
                                 <ToggleSwitch Grid.Column="1" x:Name="SoundToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.EnableSoundNotifications, Mode=TwoWay}" Toggled="Toggle_Changed"/>
                             </Grid>
 
+                            <Rectangle Fill="{ThemeResource CardStrokeColorDefaultBrush}" Height="1"/>
+
+                            <!-- Minimize to tray on close -->
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="MinimizeToTrayTitleTxt" Text="Сворачивать в трей при закрытии окна" FontWeight="Medium" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="MinimizeToTrayDescTxt" Text="При отключении нажатие кнопки закрытия окна полностью завершает работу приложения" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" x:Name="MinimizeToTrayToggle" HorizontalAlignment="Right" IsOn="{x:Bind Settings.MinimizeToTrayOnClose, Mode=TwoWay}" Toggled="Toggle_Changed"/>
+                            </Grid>
+
                         </StackPanel>
                     </Border>
                 </StackPanel>

@@ -15,6 +15,7 @@ namespace StormSwitchBox
         private System.Drawing.Font? _trayBaseFont;
         private System.Drawing.Font? _trayBoldFont;
         private Action? _langChangedHandler;
+        private bool _initialThemeAppliedAfterLoad;
 
         private static class Win32
         {
@@ -79,9 +80,17 @@ namespace StormSwitchBox
             InitializeTrayIcon();
             this.AppWindow.Closing += AppWindow_Closing;
 
-            // Применяем сохраненную тему и акцентный цвет
-            Services.ThemeService.ApplyTheme(App.Settings.Current.AppTheme);
-            Services.ThemeService.ApplyAccentColor(App.Settings.Current.AccentColorTheme);
+            // Применяем сохраненную тему и акцентный цвет с явной передачей текущего окна (пока App.MainWindow ещё null)
+            Services.ThemeService.ApplyTheme(App.Settings.Current.AppTheme, this);
+            if (this.Content is FrameworkElement rootFe)
+            {
+                rootFe.Loaded += (_, _) =>
+                {
+                    if (_initialThemeAppliedAfterLoad) return;
+                    _initialThemeAppliedAfterLoad = true;
+                    Services.ThemeService.ApplyTheme(App.Settings.Current.AppTheme, this);
+                };
+            }
 
             // Инициализация локализации
             UpdateLocalization();
@@ -379,9 +388,12 @@ namespace StormSwitchBox
 
         private void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
         {
-            args.Cancel = true;
             SaveWindowState();
-            MinimizeToTray();
+            if (App.Settings.Current.MinimizeToTrayOnClose)
+            {
+                args.Cancel = true;
+                MinimizeToTray();
+            }
         }
 
         public void MinimizeToTray()

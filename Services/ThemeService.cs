@@ -9,7 +9,7 @@ namespace StormSwitchBox.Services
 {
     public static class ThemeService
     {
-        public static void ApplyTheme(string themeName)
+        public static void ApplyTheme(string themeName, Window? targetWindow = null)
         {
             if (string.IsNullOrEmpty(themeName)) themeName = "STORM MIDNIGHT";
 
@@ -103,6 +103,12 @@ namespace StormSwitchBox.Services
 
             // Записываем ресурсы в глобальные словари
             SetResourceBrush("ApplicationPageBackgroundThemeBrush", bg);
+            SetResourceBrush("SolidBackgroundFillColorBaseBrush", bg);
+            SetResourceBrush("LayerFillColorDefaultBrush", cardBg);
+            SetResourceBrush("NavigationViewDefaultPaneBackground", bg);
+            SetResourceBrush("NavigationViewExpandedPaneBackground", bg);
+            SetResourceBrush("NavigationViewTopPaneBackground", bg);
+            SetResourceBrush("NavigationViewContentBackground", bg);
             SetResourceBrush("CardBackgroundFillColorDefaultBrush", cardBg);
             SetResourceBrush("CardBackgroundFillColorSecondaryBrush", cardSecBg);
             SetResourceBrush("CardStrokeColorDefaultBrush", cardBorder);
@@ -110,11 +116,35 @@ namespace StormSwitchBox.Services
             SetResourceBrush("TextFillColorPrimaryBrush", textPrimary);
             SetResourceBrush("TextFillColorSecondaryBrush", textSecondary);
             SetResourceBrush("TextFillColorTertiaryBrush", textTertiary);
+            SetResourceValue("DataGridColumnHeaderBackgroundColor", cardSecBg);
+            SetResourceBrush("DataGridColumnHeaderForegroundBrush", textPrimary);
 
-            // Применяем тему к окну и навигации
-            if (App.MainWindow != null)
+            // Применяем тему к окну, заголовку и навигации
+            var win = targetWindow ?? App.MainWindow;
+            if (win != null)
             {
-                if (App.MainWindow.Content is FrameworkElement root)
+                try
+                {
+                    if (Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported())
+                    {
+                        var tb = win.AppWindow.TitleBar;
+                        tb.ButtonBackgroundColor = Colors.Transparent;
+                        tb.ButtonInactiveBackgroundColor = Colors.Transparent;
+                        tb.ButtonForegroundColor = textPrimary;
+                        tb.ButtonHoverForegroundColor = textPrimary;
+                        tb.ButtonPressedForegroundColor = textPrimary;
+                        tb.ButtonInactiveForegroundColor = textSecondary;
+                        tb.ButtonHoverBackgroundColor = targetElementTheme == ElementTheme.Light
+                            ? Color.FromArgb(24, 0, 0, 0)
+                            : Color.FromArgb(28, 255, 255, 255);
+                        tb.ButtonPressedBackgroundColor = targetElementTheme == ElementTheme.Light
+                            ? Color.FromArgb(40, 0, 0, 0)
+                            : Color.FromArgb(44, 255, 255, 255);
+                    }
+                }
+                catch { }
+
+                if (win.Content is FrameworkElement root)
                 {
                     root.RequestedTheme = targetElementTheme;
 
@@ -134,10 +164,10 @@ namespace StormSwitchBox.Services
             }
 
             // Переприменяем акцентный цвет
-            ApplyAccentColor(App.Settings.Current.AccentColorTheme);
+            ApplyAccentColor(App.Settings.Current.AccentColorTheme, win);
         }
 
-        public static void ApplyAccentColor(string colorHex)
+        public static void ApplyAccentColor(string colorHex, Window? targetWindow = null)
         {
             Color accentColor;
             if (string.IsNullOrEmpty(colorHex) || colorHex == "Default")
@@ -184,29 +214,32 @@ namespace StormSwitchBox.Services
             SetResourceBrush("NavigationViewItemForegroundSelected", accentColor);
             SetResourceBrush("NavigationViewItemIconForegroundSelected", accentColor);
 
-            RefreshUI();
+            RefreshUI(targetWindow);
+        }
+
+        private static ResourceDictionary GetOrCreateThemeDict(string key)
+        {
+            if (Application.Current.Resources.ThemeDictionaries.TryGetValue(key, out var existing) && existing is ResourceDictionary rd)
+                return rd;
+            var created = new ResourceDictionary();
+            Application.Current.Resources.ThemeDictionaries[key] = created;
+            return created;
         }
 
         private static void SetResourceValue(string key, object value)
         {
             Application.Current.Resources[key] = value;
 
-            if (Application.Current.Resources.ThemeDictionaries.TryGetValue("Dark", out var darkObj) && darkObj is ResourceDictionary darkDict)
-                darkDict[key] = value;
-
-            if (Application.Current.Resources.ThemeDictionaries.TryGetValue("Light", out var lightObj) && lightObj is ResourceDictionary lightDict)
-                lightDict[key] = value;
+            GetOrCreateThemeDict("Dark")[key] = value;
+            GetOrCreateThemeDict("Light")[key] = value;
         }
 
         private static void SetResourceBrush(string key, Color color)
         {
             SetBrushInDictionary(Application.Current.Resources, key, color);
 
-            if (Application.Current.Resources.ThemeDictionaries.TryGetValue("Dark", out var darkObj) && darkObj is ResourceDictionary darkDict)
-                SetBrushInDictionary(darkDict, key, color);
-
-            if (Application.Current.Resources.ThemeDictionaries.TryGetValue("Light", out var lightObj) && lightObj is ResourceDictionary lightDict)
-                SetBrushInDictionary(lightDict, key, color);
+            SetBrushInDictionary(GetOrCreateThemeDict("Dark"), key, color);
+            SetBrushInDictionary(GetOrCreateThemeDict("Light"), key, color);
         }
 
         private static void SetBrushInDictionary(ResourceDictionary dict, string key, Color color)
@@ -222,9 +255,10 @@ namespace StormSwitchBox.Services
             return new SolidColorBrush(color);
         }
 
-        private static void RefreshUI()
+        private static void RefreshUI(Window? targetWindow = null)
         {
-            if (App.MainWindow?.Content is FrameworkElement root)
+            var win = targetWindow ?? App.MainWindow;
+            if (win?.Content is FrameworkElement root)
             {
                 var targetTheme = (App.Settings.Current.AppTheme == "STORM DAY") ? ElementTheme.Light : ElementTheme.Dark;
                 var oppositeTheme = (targetTheme == ElementTheme.Dark) ? ElementTheme.Light : ElementTheme.Dark;

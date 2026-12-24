@@ -144,7 +144,7 @@ namespace StormSwitchBox.Services
         private readonly ConcurrentDictionary<string, (string TitleId, string DisplayVersion, int InternalVersion, string CleanTitle)> _onlineTitleMetaCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, long> _onlineTitleMetaRetryAfterUnix = new(StringComparer.OrdinalIgnoreCase);
         private static readonly Regex StormTitleTripleRegex = new(
-            @"\(\s*[vV]?\.?\s*(?<dv>\d{1,3}\.\d{1,4}(?:\.\d{1,6}){0,2}(?:[a-zA-Z]{1,2}|(?:[-_](?:hf|hotfix|fix|rev|rc|beta|alpha)[0-9a-zA-Z]{0,4}))?)\s*-\s*(?<iv>\d{5,10})\s*-\s*(?<tid>[0-9A-Fa-f]{16})\s*\)",
+            @"\(\s*[vV]?\.?\s*(?<dv>\d{1,3}(?:\.\d{1,7}){1,5}(?:[a-zA-Z]{1,3}|(?:[-_](?:hf|hotfix|fix|rev|rc|r|beta|alpha|sp)[0-9a-zA-Z]{0,5}))?)\s*-\s*(?<iv>\d{1,10})\s*-\s*(?<tid>[0-9A-Fa-f]{16})\s*\)",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
         private static readonly Regex NormalizeBracketRegex = new(@"\[[^\]]*\]|\([^)]*\)", RegexOptions.Compiled);
         private static readonly Regex NormalizeEditionRegex = new(
@@ -160,8 +160,9 @@ namespace StormSwitchBox.Services
             _eShopService = new NintendoEShopService();
             LoadObservedDisplayVersions();
             
-            // Асинхронно загружаем базу из локального кэша
+            // Асинхронно загружаем базу из локального кэша и подгружаем карту версий Switch/Switch 2 из SGW
             _ = LoadLocalDbAsync();
+            _ = PreloadStormGamesWorldVersionIndexAsync();
         }
 
         public static string EnsureRussianDescription(CatalogItem item, TitleDbEntry? entry = null)
@@ -869,16 +870,24 @@ namespace StormSwitchBox.Services
             string v = Regex.Replace(version.Trim(), @"^[vV]+\.?\s*", "");
             var m = Regex.Match(
                 v,
-                @"^(?<maj>\d{1,3})\.(?<min>\d{1,4})(?:\.(?<pat>\d{1,6}))?(?:\.(?<bld>\d{1,6}))?(?<suf>[a-zA-Z]{1,2}|(?:[-_](?:hf|hotfix|fix|rev|rc|beta|alpha)[0-9a-zA-Z]{0,4}))?$",
+                @"^(?<maj>\d{1,3})(?<rest>(?:\.\d{1,7}){1,5})(?<suf>[a-zA-Z]{1,3}|(?:[-_](?:hf|hotfix|fix|rev|rc|r|beta|alpha|sp)[0-9a-zA-Z]{0,5}))?$",
                 RegexOptions.IgnoreCase);
             if (!m.Success) return false;
             string suf = m.Groups["suf"].Value.Trim().ToLowerInvariant();
-            if (suf == "gb" || suf == "mb" || suf == "kb" || suf == "tb" || suf == "hz" || suf == "px")
+            if (suf == "gb" || suf == "mb" || suf == "kb" || suf == "tb" || suf == "hz" || suf == "px" || suf == "fps")
                 return false;
             if (!int.TryParse(m.Groups["maj"].Value, out int maj) || maj >= 100) return false;
-            if (!m.Groups["bld"].Success && m.Groups["pat"].Success && m.Groups["pat"].Value.Length == 4 &&
-                int.TryParse(m.Groups["pat"].Value, out int y) && y >= 2015 && y <= 2099)
+
+            string numericPart = m.Groups["maj"].Value + m.Groups["rest"].Value;
+            string[] segs = numericPart.Split('.');
+            if (segs.Length == 3 &&
+                segs[2].Length == 4 &&
+                int.TryParse(segs[2], out int y) && y >= 2015 && y <= 2099 &&
+                int.TryParse(segs[1], out int mon) && mon >= 1 && mon <= 12 &&
+                (segs[0].Length == 2 || (int.TryParse(segs[0], out int day) && day >= 10 && day <= 31)))
+            {
                 return false;
+            }
             return true;
         }
 
@@ -1086,6 +1095,127 @@ namespace StormSwitchBox.Services
             return false;
         }
 
+        private static int _sgwPreloadStarted = 0;
+
+        public Task PreloadStormGamesWorldVersionIndexAsync(CancellationToken ct = default)
+        {
+            if (Interlocked.Exchange(ref _sgwPreloadStarted, 1) == 1)
+                return Task.CompletedTask;
+
+            return Task.Run(async () =>
+            {
+                string[] queries = { "0100", "0400" };
+                foreach (var q in queries)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    try
+                    {
+                        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        cts.CancelAfter(TimeSpan.FromSeconds(6));
+                        string url = $"https://stormgamesworld.ru/api/games?search={Uri.EscapeDataString(q)}";
+                        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                        req.Headers.TryAddWithoutValidation("Accept", "application/json");
+                        using var resp = await StormHttpClientFactory.Shared.SendAsync(req, cts.Token).ConfigureAwait(false);
+                        if (!resp.IsSuccessStatusCode) continue;
+                        string json = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+                        if (string.IsNullOrWhiteSpace(json)) continue;
+                        using var doc = JsonDocument.Parse(json);
+                        JsonElement arrayEl = ExtractGamesArray(doc.RootElement);
+                        if (arrayEl.ValueKind != JsonValueKind.Array) continue;
+
+                        foreach (var item in arrayEl.EnumerateArray())
+                        {
+                            IngestStormGameVersionItem(item, targetBaseTid: null, targetPatchCode: 0, out _);
+                        }
+                    }
+                    catch { }
+                }
+            }, CancellationToken.None);
+        }
+
+        private static JsonElement ExtractGamesArray(JsonElement root)
+        {
+            if (root.ValueKind == JsonValueKind.Array)
+                return root;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                if (root.TryGetProperty("games", out var gEl) && gEl.ValueKind == JsonValueKind.Array)
+                    return gEl;
+                if (root.TryGetProperty("items", out var iEl) && iEl.ValueKind == JsonValueKind.Array)
+                    return iEl;
+            }
+            return default;
+        }
+
+        private void IngestStormGameVersionItem(JsonElement item, string? targetBaseTid, int targetPatchCode, out string? matchedVersion)
+        {
+            matchedVersion = null;
+            if (item.ValueKind != JsonValueKind.Object) return;
+
+            string[] candidateFields = { "finalTitle", "title", "correctTitle", "correctTitle2" };
+
+            // 1. Структурированные поля SGW API (serialId, codeName, version)
+            string? serialIdStr = item.TryGetProperty("serialId", out var sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString() : null;
+            string? codeNameStr = item.TryGetProperty("codeName", out var cEl)
+                ? (cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : (cEl.ValueKind == JsonValueKind.Number ? cEl.GetRawText() : null))
+                : null;
+            string? verStr = item.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
+
+            if (!string.IsNullOrWhiteSpace(serialIdStr) && !string.IsNullOrWhiteSpace(codeNameStr) && !string.IsNullOrWhiteSpace(verStr))
+            {
+                string normTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(serialIdStr);
+                string cleanVer = verStr.Trim().TrimStart('v', 'V');
+                if (normTid.Length == 16 &&
+                    (normTid.StartsWith("0100", StringComparison.OrdinalIgnoreCase) || normTid.StartsWith("0400", StringComparison.OrdinalIgnoreCase)) &&
+                    int.TryParse(codeNameStr.Trim(), out int sgwIv) && sgwIv > 0 &&
+                    IsValidSemanticVersion(cleanVer))
+                {
+                    RecordObservedDisplayVersion(normTid, sgwIv.ToString(CultureInfo.InvariantCulture), cleanVer, isAuthoritative: false);
+                    if (!string.IsNullOrEmpty(targetBaseTid) &&
+                        string.Equals(normTid, targetBaseTid, StringComparison.OrdinalIgnoreCase) &&
+                        sgwIv == targetPatchCode)
+                    {
+                        if (string.IsNullOrEmpty(matchedVersion) || CompareSemanticVersions(cleanVer, matchedVersion) > 0)
+                            matchedVersion = cleanVer;
+                    }
+                }
+            }
+
+            // 2. Тройки (dv - iv - tid) внутри finalTitle / title / correctTitle*
+            foreach (var fieldName in candidateFields)
+            {
+                if (!item.TryGetProperty(fieldName, out var fieldEl) || fieldEl.ValueKind != JsonValueKind.String)
+                    continue;
+
+                string? titleVal = fieldEl.GetString();
+                if (string.IsNullOrWhiteSpace(titleVal)) continue;
+
+                foreach (Match m in StormTitleTripleRegex.Matches(titleVal))
+                {
+                    string foundTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(m.Groups["tid"].Value);
+                    if (foundTid.Length != 16 ||
+                        (!foundTid.StartsWith("0100", StringComparison.OrdinalIgnoreCase) && !foundTid.StartsWith("0400", StringComparison.OrdinalIgnoreCase)))
+                        continue;
+
+                    if (!int.TryParse(m.Groups["iv"].Value, out int foundIv) || foundIv <= 0)
+                        continue;
+
+                    string candVer = m.Groups["dv"].Value.Trim().TrimStart('v', 'V');
+                    if (!IsValidSemanticVersion(candVer))
+                        continue;
+
+                    RecordObservedDisplayVersion(foundTid, foundIv.ToString(CultureInfo.InvariantCulture), candVer, isAuthoritative: false);
+                    if (!string.IsNullOrEmpty(targetBaseTid) &&
+                        string.Equals(foundTid, targetBaseTid, StringComparison.OrdinalIgnoreCase) &&
+                        foundIv == targetPatchCode)
+                    {
+                        if (string.IsNullOrEmpty(matchedVersion) || CompareSemanticVersions(candVer, matchedVersion) > 0)
+                            matchedVersion = candVer;
+                    }
+                }
+            }
+        }
+
         public async Task<string?> TryResolveDisplayVersionOnlineAsync(
             string? titleId,
             int patchCode,
@@ -1126,7 +1256,6 @@ namespace StormSwitchBox.Services
             }
 
             string? bestVer = null;
-            string[] candidateFields = new[] { "finalTitle", "title", "correctTitle", "correctTitle2" };
 
             foreach (var q in queries)
             {
@@ -1134,7 +1263,7 @@ namespace StormSwitchBox.Services
                 try
                 {
                     using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    cts.CancelAfter(TimeSpan.FromSeconds(3.5));
+                    cts.CancelAfter(TimeSpan.FromSeconds(4.0));
 
                     string url = $"https://stormgamesworld.ru/api/games?search={Uri.EscapeDataString(q)}";
                     using var req = new HttpRequestMessage(HttpMethod.Get, url);
@@ -1148,54 +1277,17 @@ namespace StormSwitchBox.Services
                         continue;
 
                     using var doc = JsonDocument.Parse(json);
-                    JsonElement root = doc.RootElement;
-                    JsonElement arrayEl = default;
-                    if (root.ValueKind == JsonValueKind.Array)
-                    {
-                        arrayEl = root;
-                    }
-                    else if (root.ValueKind == JsonValueKind.Object)
-                    {
-                        if (root.TryGetProperty("games", out var gEl) && gEl.ValueKind == JsonValueKind.Array)
-                            arrayEl = gEl;
-                        else if (root.TryGetProperty("items", out var iEl) && iEl.ValueKind == JsonValueKind.Array)
-                            arrayEl = iEl;
-                        else
-                            continue;
-                    }
-                    else
-                    {
+                    JsonElement arrayEl = ExtractGamesArray(doc.RootElement);
+                    if (arrayEl.ValueKind != JsonValueKind.Array)
                         continue;
-                    }
 
                     foreach (var item in arrayEl.EnumerateArray())
                     {
-                        if (item.ValueKind != JsonValueKind.Object) continue;
-
-                        foreach (var fieldName in candidateFields)
+                        IngestStormGameVersionItem(item, baseTid, patchCode, out var matchedVer);
+                        if (!string.IsNullOrEmpty(matchedVer) &&
+                            (string.IsNullOrEmpty(bestVer) || CompareSemanticVersions(matchedVer, bestVer) > 0))
                         {
-                            if (!item.TryGetProperty(fieldName, out var fieldEl) || fieldEl.ValueKind != JsonValueKind.String)
-                                continue;
-
-                            string? titleVal = fieldEl.GetString();
-                            if (string.IsNullOrWhiteSpace(titleVal)) continue;
-
-                            foreach (Match m in StormTitleTripleRegex.Matches(titleVal))
-                            {
-                                string foundTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(m.Groups["tid"].Value);
-                                if (!string.Equals(foundTid, baseTid, StringComparison.OrdinalIgnoreCase))
-                                    continue;
-
-                                if (!int.TryParse(m.Groups["iv"].Value, out int foundIv) || foundIv != patchCode)
-                                    continue;
-
-                                string candVer = m.Groups["dv"].Value.Trim().TrimStart('v', 'V');
-                                if (!IsValidSemanticVersion(candVer))
-                                    continue;
-
-                                if (string.IsNullOrEmpty(bestVer) || CompareSemanticVersions(candVer, bestVer) > 0)
-                                    bestVer = candVer;
-                            }
+                            bestVer = matchedVer;
                         }
                     }
 
@@ -1248,7 +1340,7 @@ namespace StormSwitchBox.Services
             try
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                cts.CancelAfter(TimeSpan.FromSeconds(3.5));
+                cts.CancelAfter(TimeSpan.FromSeconds(4.0));
 
                 string url = $"https://stormgamesworld.ru/api/games?search={Uri.EscapeDataString(query)}";
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
@@ -1262,29 +1354,14 @@ namespace StormSwitchBox.Services
                     return null;
 
                 using var doc = JsonDocument.Parse(json);
-                JsonElement root = doc.RootElement;
-                JsonElement arrayEl = default;
-                if (root.ValueKind == JsonValueKind.Array)
-                {
-                    arrayEl = root;
-                }
-                else if (root.ValueKind == JsonValueKind.Object)
-                {
-                    if (root.TryGetProperty("games", out var gEl) && gEl.ValueKind == JsonValueKind.Array)
-                        arrayEl = gEl;
-                    else if (root.TryGetProperty("items", out var iEl) && iEl.ValueKind == JsonValueKind.Array)
-                        arrayEl = iEl;
-                    else
-                        return null;
-                }
-                else
-                {
+                JsonElement arrayEl = ExtractGamesArray(doc.RootElement);
+                if (arrayEl.ValueKind != JsonValueKind.Array)
                     return null;
-                }
 
                 foreach (var item in arrayEl.EnumerateArray())
                 {
                     if (item.ValueKind != JsonValueKind.Object) continue;
+                    IngestStormGameVersionItem(item, targetBaseTid: null, targetPatchCode: 0, out _);
 
                     foreach (var fieldName in candidateFields)
                     {
@@ -1322,6 +1399,40 @@ namespace StormSwitchBox.Services
                         var resolved = (TitleId: foundTid, DisplayVersion: candVer, InternalVersion: foundIv, CleanTitle: itemBaseTitle);
                         _onlineTitleMetaCache[normKey] = resolved;
                         return resolved;
+                    }
+
+                    // Fallback: структурированные поля SGW JSON (например Switch 2, где codeName = "1.1.0")
+                    string? serialIdStr = item.TryGetProperty("serialId", out var sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString() : null;
+                    string? titlePropStr = item.TryGetProperty("title", out var tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
+                    string? verPropStr = item.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
+                    string? codePropStr = item.TryGetProperty("codeName", out var cEl)
+                        ? (cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : (cEl.ValueKind == JsonValueKind.Number ? cEl.GetRawText() : null))
+                        : null;
+
+                    if (!string.IsNullOrWhiteSpace(serialIdStr) && !string.IsNullOrWhiteSpace(titlePropStr))
+                    {
+                        string foundTid = RuTrackerModService.NormalizeSwitchBaseApplicationTitleId(serialIdStr);
+                        if (foundTid.Length == 16 &&
+                            (foundTid.StartsWith("0100", StringComparison.OrdinalIgnoreCase) || foundTid.StartsWith("0400", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            string itemNorm = NormalizeTitleLookupKey(titlePropStr, stripEditionWords: true);
+                            string itemNormFull = NormalizeTitleLookupKey(titlePropStr, stripEditionWords: false);
+                            if (string.Equals(itemNorm, normKey, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(itemNormFull, normKey, StringComparison.OrdinalIgnoreCase))
+                            {
+                                string candVer = (verPropStr ?? string.Empty).Trim().TrimStart('v', 'V');
+                                if (!IsValidSemanticVersion(candVer)) candVer = "1.0.0";
+                                int foundIv = 0;
+                                if (!string.IsNullOrWhiteSpace(codePropStr))
+                                    int.TryParse(codePropStr.Trim(), out foundIv);
+                                if (foundIv > 0 && IsValidSemanticVersion(candVer))
+                                    RecordObservedDisplayVersion(foundTid, foundIv.ToString(CultureInfo.InvariantCulture), candVer, isAuthoritative: false);
+
+                                var resolved = (TitleId: foundTid, DisplayVersion: candVer, InternalVersion: foundIv, CleanTitle: titlePropStr.Trim());
+                                _onlineTitleMetaCache[normKey] = resolved;
+                                return resolved;
+                            }
+                        }
                     }
                 }
             }
