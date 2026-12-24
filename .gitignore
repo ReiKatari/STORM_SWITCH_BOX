@@ -6,6 +6,7 @@ build/
 out/
 target/
 Assembling/
+Files/
 publish/
 scratch/
 gar_data/
@@ -14,6 +15,7 @@ installer/StormInstaller/publish/
 *.exe
 *.dll
 *.obj
+*.pdb
 *.zip
 *.7z
 *.rar
@@ -29,9 +31,7 @@ installer/StormInstaller/publish/
 !tools/**/*.dll
 !tools/forwarder/**
 
-# Keep branding icons & screenshots
-!Files/Screenshots/*.png
-!Files/*.svg
+# Keep branding icons & screenshots (canonical copies live under Assets/)
 
 # IDE & Environment
 .vs/

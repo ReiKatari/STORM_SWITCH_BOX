@@ -10328,7 +10328,7 @@ namespace StormSwitchBox.Services
             Directory.CreateDirectory(fullExtractDir);
 
             string? tools7z = StormToolResolver.Resolve7Zip()
-                ?? StormToolResolver.ResolveTool(Path.Combine("tools", "7z", "7za.exe"));
+                ?? StormToolResolver.ResolveTool(Path.Combine("tools", "7z.exe"));
 
             if (string.IsNullOrEmpty(tools7z) || !File.Exists(tools7z))
             {
@@ -10350,7 +10350,7 @@ namespace StormSwitchBox.Services
                     }
                     return;
                 }
-                throw new FileNotFoundException($"Архиватор 7za.exe не найден в tools/7z.");
+                throw new FileNotFoundException($"Архиватор 7z.exe не найден в tools.");
             }
 
             var psi = new System.Diagnostics.ProcessStartInfo

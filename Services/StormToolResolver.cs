@@ -39,7 +39,7 @@ namespace StormSwitchBox.Services
             return null;
         }
 
-        public static string? Resolve7Zip() => ResolveTool(Path.Combine("tools", "7z", "7za.exe"), Path.Combine("tools", "7z.exe"));
+        public static string? Resolve7Zip() => ResolveTool(Path.Combine("tools", "7z.exe"), Path.Combine("tools", "7z", "7za.exe"));
         public static string? ResolveHacpack() => ResolveTool(Path.Combine("tools", "hacpack.exe"), Path.Combine("tools", "com.github.nozwock.yanu", "hacpack.exe"));
         public static string? ResolveHactoolnet() => ResolveTool(Path.Combine("tools", "hactoolnet.exe"), Path.Combine("tools", "com.github.nozwock.yanu", "hactoolnet.exe"));
         public static string? ResolveYanuCli() => ResolveTool(Path.Combine("tools", "yanu-cli.exe"));

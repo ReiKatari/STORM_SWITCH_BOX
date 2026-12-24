@@ -326,22 +326,13 @@ def main() -> None:
         logo_hi_res = render_svg(page, logo_svg)
         browser.close()
 
-    # Desktop master PNGs
+    # Desktop master PNG
     out_icon = ASSETS_DIR / "icon.png"
-    out_icon_128 = ASSETS_DIR / "icon_128.png"
-    out_store = ASSETS_DIR / "StoreLogo.png"
-    out_logo = ROOT / "logo.png"
-
     hi_res.resize((1024, 1024), Image.Resampling.LANCZOS).save(out_icon, format="PNG", optimize=True)
-    hi_res.resize((128, 128), Image.Resampling.LANCZOS).save(out_icon_128, format="PNG", optimize=True)
-    logo_hi_res.resize((1024, 1024), Image.Resampling.LANCZOS).save(out_store, format="PNG", optimize=True)
-    logo_hi_res.resize((512, 512), Image.Resampling.LANCZOS).save(out_logo, format="PNG", optimize=True)
 
-    # 9-layer Windows ICOs (both locations identical)
+    # 9-layer Windows ICO
     out_app_ico = ASSETS_DIR / "AppIcon.ico"
-    out_root_ico = ROOT / "storm_switch_box.ico"
     build_ico(hi_res, tray_hi_res, out_app_ico)
-    out_root_ico.write_bytes(out_app_ico.read_bytes())
 
     # Android launcher & drawable icons (crisp RGBA, zero posterization)
     drawable_logo = ANDROID_RES_DIR / "drawable" / "app_logo.png"
@@ -362,13 +353,12 @@ def main() -> None:
         make_round_icon(logo_hi_res, sz).save(d / "ic_launcher_round.png", format="PNG", optimize=True)
 
     # Verify ICO layers
-    for ico_path in (out_app_ico, out_root_ico):
-        raw = ico_path.read_bytes()
-        _, _, count = struct.unpack("<HHH", raw[:6])
-        layers = [struct.unpack("<BB", raw[6 + i * 16 : 8 + i * 16])[0] or 256 for i in range(count)]
-        print(f"ICO: {ico_path.relative_to(ROOT)} ({len(raw)} B) - {count} layers: {layers}")
+    raw = out_app_ico.read_bytes()
+    _, _, count = struct.unpack("<HHH", raw[:6])
+    layers = [struct.unpack("<BB", raw[6 + i * 16 : 8 + i * 16])[0] or 256 for i in range(count)]
+    print(f"ICO: {out_app_ico.relative_to(ROOT)} ({len(raw)} B) - {count} layers: {layers}")
 
-    for p_out in (out_icon, out_icon_128, out_store, out_logo, drawable_logo):
+    for p_out in (out_icon, drawable_logo):
         print(f"PNG: {p_out.relative_to(ROOT)} ({p_out.stat().st_size} B)")
 
 

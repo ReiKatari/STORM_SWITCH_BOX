@@ -24,19 +24,19 @@
 <summary><strong>Скриншоты интерфейса</strong></summary>
 
 <p align="center">
-  <img src="docs/screenshots/01_Queue_Converter.png" alt="Очередь задач и конвертер STORM SWITCH BOX" width="900"/>
+  <img src="Assets/Screenshots/01_Queue_Converter.png" alt="Очередь задач и конвертер STORM SWITCH BOX" width="900"/>
 </p>
 <p align="center">
-  <img src="docs/screenshots/02_Inspector_RomFS.png" alt="Виртуальный инспектор RomFS и ExeFS" width="900"/>
+  <img src="Assets/Screenshots/02_Inspector_RomFS.png" alt="Виртуальный инспектор RomFS и ExeFS" width="900"/>
 </p>
 <p align="center">
-  <img src="docs/screenshots/03_RuTracker_Forwarder.png" alt="RuTracker и загрузчик модов" width="900"/>
+  <img src="Assets/Screenshots/03_RuTracker_Forwarder.png" alt="RuTracker и загрузчик модов" width="900"/>
 </p>
 <p align="center">
-  <img src="docs/screenshots/04_TitleDB_Catalog.png" alt="Библиотека игр и каталог TitleDB" width="900"/>
+  <img src="Assets/Screenshots/04_TitleDB_Catalog.png" alt="Библиотека игр и каталог TitleDB" width="900"/>
 </p>
 <p align="center">
-  <img src="docs/screenshots/05_Settings_Keys.png" alt="Параметры, темы оформления и ключи" width="900"/>
+  <img src="Assets/Screenshots/05_Settings_Keys.png" alt="Параметры, темы оформления и ключи" width="900"/>
 </p>
 
 </details>

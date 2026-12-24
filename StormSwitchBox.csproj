@@ -21,8 +21,13 @@
     <Version>9.0.1</Version>
     <AssemblyVersion>9.0.1.0</AssemblyVersion>
     <FileVersion>9.0.1.0</FileVersion>
-    <ApplicationIcon>storm_switch_box.ico</ApplicationIcon>
-    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;bin\**;installer\**;Assembling\**;Files\**;publish\**;temp\**;*.bmp;*.zip;*.cer;*.pfx;*.log</DefaultItemExcludes>
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;bin\**;installer\**;Assembling\**;Files\**;publish\**;temp\**;scripts\**;*.bmp;*.zip;*.cer;*.pfx;*.log</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 
   <ItemGroup>
@@ -41,21 +46,19 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Remove="installer\**;Assembling\**;Files\**;publish\**;temp\**;*.bmp;*.zip;*.cer;*.pfx;*.log" />
-    <None Remove="installer\**;Assembling\**;Files\**;publish\**;temp\**;*.bmp;*.zip;*.cer;*.pfx;*.log" />
-    <Content Remove="installer\**;Assembling\**;Files\**;publish\**;temp\**;*.bmp;*.zip;*.cer;*.pfx;*.log" />
+    <Compile Remove="installer\**;Assembling\**;Files\**;publish\**;temp\**;scripts\**;*.bmp;*.zip;*.cer;*.pfx;*.log" />
+    <None Remove="installer\**;Assembling\**;Files\**;publish\**;temp\**;scripts\**;*.bmp;*.zip;*.cer;*.pfx;*.log" />
+    <Content Remove="installer\**;Assembling\**;Files\**;publish\**;temp\**;scripts\**;*.bmp;*.zip;*.cer;*.pfx;*.log" />
     <Compile Remove="test_*.cs;scratch_*.cs;test_xts_app\**;scratch_xts\**;test_unpack\**" />
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="tools\**\*" Exclude="tools\**\__pycache__\**;tools\**\*.pyc;tools\**\keys.dat" CopyToOutputDirectory="PreserveNewest" Link="tools\%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="tools\**\*" Exclude="tools\**\__pycache__\**;tools\**\*.pyc;tools\**\keys.dat;tools\**\test\**;tools\**\tests\**;tools\**\SelfTest\**;tools\**\Demos\**;tools\**\*.pdb" CopyToOutputDirectory="PreserveNewest" Link="tools\%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="storm_switch_box.ico" CopyToOutputDirectory="PreserveNewest" Link="assets\storm_switch_box.ico" TargetPath="assets\storm_switch_box.ico" />
-    <Content Include="logo.png" CopyToOutputDirectory="PreserveNewest" Link="Assets\logo.png" TargetPath="Assets\logo.png" />
+    <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" Link="Assets\AppIcon.ico" TargetPath="Assets\AppIcon.ico" />
     <Content Include="Assets\rutracker_switch_index.json.gz" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\StoreLogo.png" CopyToOutputDirectory="PreserveNewest" Link="Assets\StoreLogo.png" TargetPath="Assets\StoreLogo.png" />
     <Content Include="Assets\icon.png" CopyToOutputDirectory="PreserveNewest" Link="Assets\icon.png" TargetPath="Assets\icon.png" />
     <Content Include="Assets\Screenshots\*.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

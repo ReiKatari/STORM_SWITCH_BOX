@@ -25,7 +25,6 @@
 
   <ItemGroup>
     <EmbeddedResource Include="..\..\installer\Output\STORM_SWITCH_BOX_$(Version)_Portable.zip" Link="Payload.zip" Condition="Exists('..\..\installer\Output\STORM_SWITCH_BOX_$(Version)_Portable.zip')" />
-    <EmbeddedResource Include="..\..\Files\STORM_SWITCH_BOX_$(Version)_Portable.zip" Link="Payload.zip" Condition="!Exists('..\..\installer\Output\STORM_SWITCH_BOX_$(Version)_Portable.zip') and Exists('..\..\Files\STORM_SWITCH_BOX_$(Version)_Portable.zip')" />
     <EmbeddedResource Include="..\..\Assets\AppIcon.ico" Link="app.ico" />
     <EmbeddedResource Include="..\..\Assets\icon.png" Link="app_icon.png" Condition="Exists('..\..\Assets\icon.png')" />
     <EmbeddedResource Include="$(STORM_CERT_PATH)" Link="STORM_CERTIFICATE.cer" Condition="'$(STORM_CERT_PATH)' != '' and Exists('$(STORM_CERT_PATH)')" />

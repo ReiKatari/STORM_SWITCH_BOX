@@ -61,7 +61,7 @@ namespace StormSwitchBox
 
             var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hWnd);
             var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
-            appWindow.SetIcon(System.IO.Path.Combine(System.AppContext.BaseDirectory, "assets", "storm_switch_box.ico"));
+            appWindow.SetIcon(System.IO.Path.Combine(System.AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
             
             // Безопасное включение фонового эффекта в зависимости от ОС (Mica на Win11, Acrylic на Win10)
             if (Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported())
@@ -261,7 +261,7 @@ namespace StormSwitchBox
         private void InitializeTrayIcon()
         {
             _notifyIcon = new WinForms.NotifyIcon();
-            var iconPath = System.IO.Path.Combine(System.AppContext.BaseDirectory, "assets", "storm_switch_box.ico");
+            var iconPath = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Assets", "AppIcon.ico");
             if (System.IO.File.Exists(iconPath))
             {
                 _trayIcon = new System.Drawing.Icon(iconPath);
