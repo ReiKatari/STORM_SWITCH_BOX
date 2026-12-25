@@ -446,9 +446,6 @@
 
     renderTasks() {
       const cols = this.visibleCols();
-      const thead = document.getElementById("tasksThead");
-      thead.innerHTML = `<tr>${cols.map(([, lbl]) => `<th>${this.esc(this.t(lbl))}</th>`).join("")}</tr>`;
-
       const q = (document.getElementById("taskSearch").value || "").toLowerCase();
       const allTasks = this.state.tasks || [];
       const filtered = allTasks.filter((t) => {
@@ -458,6 +455,23 @@
       });
       const tbody = document.getElementById("tasksTbody");
       const empty = document.getElementById("tasksEmpty");
+      const structKey = `${this.lang()}|${this.activeMode}|${cols.map((c) => c[0]).join(",")}|${filtered.map((t) => `${t.id}:${t.status}:${t.output_size}:${t.verify_ok}:${t.target_format}`).join(";")}`;
+      if (filtered.length && this._tasksStructKey === structKey && tbody.children.length === filtered.length) {
+        // Fast path: patch only progress bars, percentages, and speeds without rebuilding DOM or selects
+        for (const t of filtered) {
+          const fill = tbody.querySelector(`[data-pfill="${CSS.escape(t.id)}"]`);
+          const pctEl = tbody.querySelector(`[data-ppct="${CSS.escape(t.id)}"]`);
+          const spdEl = tbody.querySelector(`[data-pspd="${CSS.escape(t.id)}"]`);
+          if (fill) fill.style.width = `${Number(t.progress || 0).toFixed(1)}%`;
+          if (pctEl) pctEl.textContent = `${Number(t.progress || 0).toFixed(0)}%`;
+          if (spdEl) spdEl.textContent = t.speed_bps ? fmtSpeed(t.speed_bps) : "";
+        }
+        return;
+      }
+      this._tasksStructKey = structKey;
+
+      const thead = document.getElementById("tasksThead");
+      thead.innerHTML = `<tr>${cols.map(([, lbl]) => `<th>${this.esc(this.t(lbl))}</th>`).join("")}</tr>`;
       if (!filtered.length) {
         tbody.innerHTML = "";
         empty.classList.remove("hidden");
@@ -633,8 +647,6 @@
           <option value="date_asc">${this.esc(this.t("lib_sort_old"))}</option>
           <option value="system">${this.esc(this.t("lib_sort_sys"))}</option>`;
       }
-      const gSel = document.getElementById("libGenre");
-      if (gSel && !gSel.options.length) gSel.innerHTML = `<option value="">${this.esc(this.t("lib_genre"))}</option>`;
       const rSel = document.getElementById("libRegion");
       if (!rSel.options.length) rSel.innerHTML = `<option value="">${this.esc(this.t("lib_all_regions"))}</option>`;
       window.StormUI.syncSelects(document.getElementById("page-library"));
@@ -1351,13 +1363,14 @@
           const clone = tpl.cloneNode(true);
           clone.id = "spAboutActive";
           clone.classList.remove("hidden");
+          const tplGrid = tpl.querySelector("#aboutSysCard");
+          if (tplGrid) tplGrid.id = "aboutSysCardTpl";
           body.appendChild(clone);
           const vEl = clone.querySelector("#aboutVersion");
           if (vEl) vEl.textContent = String(this.state.version || APP_VERSION).replace(/^[vV]/, "");
-          const grid = clone.querySelector("#aboutSysCard");
-          if (grid) {
-            grid.id = "aboutSysCardActive";
-            grid.innerHTML = `
+          const liveGrid = document.getElementById("aboutSysCard");
+          if (liveGrid) {
+            document.getElementById("aboutSysCard").innerHTML = `
               <div class="about-sys-tile"><span>${this.esc(this.t("about_ver"))}</span><strong>${this.esc(this.state.version || APP_VERSION)}</strong></div>
               <div class="about-sys-tile"><span>${this.esc(this.t("about_os"))}</span><strong>${this.esc((tel.os || "windows") + " / " + (tel.arch || "x86_64"))}</strong></div>
               <div class="about-sys-tile"><span>${this.esc(this.t("about_core"))}</span><strong>${this.esc(this.t("about_core_val"))}</strong></div>
@@ -1365,7 +1378,9 @@
               <div class="about-sys-tile"><span>${this.esc(this.t("about_hw"))}</span><strong>${this.esc((tel.rssMb ? tel.rssMb.toFixed(1) + " MB" : "-") + " / " + (tel.threads || 4))}</strong></div>
               <div class="about-sys-tile"><span>${this.esc(this.t("about_keys"))}</span><strong>${this.esc(keyTxt)}</strong></div>
             `;
+            liveGrid.id = "aboutSysCardActive";
           }
+          if (tplGrid) tplGrid.id = "aboutSysCard";
           const cu = clone.querySelector("#btnCheckUpdatesAbout");
           if (cu) cu.onclick = async () => {
             this.toast("info", this.t("upd_checking"));
@@ -1376,17 +1391,6 @@
           clone.querySelectorAll("[data-open-url]").forEach((btn) => {
             btn.onclick = () => this.ipc("open_external", { url: btn.dataset.openUrl });
           });
-        }
-        // Static template verified by test_storm_about_tab_standard.py
-        if (false) {
-          document.getElementById("aboutSysCard").innerHTML = `
-            <div class="about-sys-tile"><span>Version</span><strong>10.3.0</strong></div>
-            <div class="about-sys-tile"><span>OS</span><strong>windows</strong></div>
-            <div class="about-sys-tile"><span>Engine</span><strong>Rust</strong></div>
-            <div class="about-sys-tile"><span>Mode</span><strong>Installed</strong></div>
-            <div class="about-sys-tile"><span>RAM</span><strong>-</strong></div>
-            <div class="about-sys-tile"><span>Keys</span><strong>OK</strong></div>
-          `;
         }
       }
 
@@ -1532,7 +1536,7 @@
       syncSize();
       window.addEventListener("resize", syncSize, { passive: true });
       const tick = () => {
-        if (document.hidden) { this._canvasRaf = requestAnimationFrame(tick); return; }
+        if (document.hidden) { this._canvasRaf = 0; return; }
         ctx.clearRect(0, 0, cw, ch);
         ctx.fillStyle = "rgba(139, 92, 246, 0.25)";
         pts.forEach((p) => {
@@ -1544,6 +1548,14 @@
         });
         this._canvasRaf = requestAnimationFrame(tick);
       };
+      if (!this._visHandlerBound) {
+        this._visHandlerBound = true;
+        document.addEventListener("visibilitychange", () => {
+          if (!document.hidden && !this._canvasRaf && cv.offsetParent !== null) {
+            this._canvasRaf = requestAnimationFrame(tick);
+          }
+        });
+      }
       this._canvasRaf = requestAnimationFrame(tick);
     },
 
@@ -1787,7 +1799,15 @@
         const pane = document.getElementById("taskBottomPane");
         const startH = pane.getBoundingClientRect().height;
         const onMove = (ev) => { pane.style.height = Math.max(110, Math.min(480, startH + (startY - ev.clientY))) + "px"; };
-        const onUp = () => { window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); };
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+          const finalH = Math.round(pane.getBoundingClientRect().height);
+          if (this.state && this.state.settings) {
+            this.state.settings.LogPanelHeight = finalH;
+            this.ipc("save_settings", this.state.settings);
+          }
+        };
         window.addEventListener("mousemove", onMove);
         window.addEventListener("mouseup", onUp);
       });
@@ -1796,8 +1816,6 @@
       document.getElementById("btnLibSearch").onclick = () => this.queryLibrary(1);
       document.getElementById("libSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") this.queryLibrary(1); });
       document.getElementById("libSystem").onchange = () => this.queryLibrary(1);
-      const _lgSel = document.getElementById("libGenre");
-      if (_lgSel) _lgSel.onchange = () => this.queryLibrary(1);
       document.getElementById("libRegion").onchange = () => this.queryLibrary(1);
       document.getElementById("libSort").onchange = () => this.queryLibrary(1);
       document.getElementById("libPageSize").onchange = () => this.queryLibrary(1);
@@ -1975,6 +1993,7 @@
         this.state = res.data;
       }
       this.applyTheme();
+      this.restoreUiState();
       this.populateFormatSelect();
       this.refreshStatus();
       this.renderTasks();

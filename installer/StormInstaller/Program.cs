@@ -9,12 +9,11 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace StormSwitchBox.Installer
+namespace StormConnect.Installer
 {
     public sealed class VolumetricButton : Button
     {
@@ -1297,11 +1296,12 @@ namespace StormSwitchBox.Installer
     public sealed class InstallerForm : Form
     {
         private const string AppDisplayName = "STORM SWITCH BOX";
-        private const string AppVersion = "10.3.0";
+        private const string AppVersion = "10.4.0";
         private const string AppFolderName = "STORM SWITCH BOX";
         private const string ExeName = "STORM SWITCH BOX.exe";
-        private const string UninstallExeName = "Uninstall.exe";
+        private const string UninstallExeName = "Uninstall STORM SWITCH BOX.exe";
         private const string UninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM SWITCH BOX";
+        private const string LegacyUninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM_SWITCH_BOX";
 
         private static readonly LangPack[] Languages = BuildLanguages();
 
@@ -1344,11 +1344,6 @@ namespace StormSwitchBox.Installer
         private VolumetricButton btnInstall = null!;
 
         private Bitmap? _headerLogoBitmap;
-        private Bitmap? _stormLogoBitmap;
-        private Panel picLogo = null!;
-        private CancellationTokenSource? _installCts;
-        private bool _isRenderTest = false;
-        protected override bool ShowWithoutActivation => _isRenderTest || base.ShowWithoutActivation;
         private bool isInstalling = false;
         private bool isCompleted = false;
         private bool isDayTheme = false;
@@ -1797,7 +1792,7 @@ namespace StormSwitchBox.Installer
 
         public InstallerForm()
         {
-            try { SetCurrentProcessExplicitAppUserModelID("STORM.SWITCHBOX.INSTALLER"); } catch { }
+            try { SetCurrentProcessExplicitAppUserModelID("STORM.CONNECT.INSTALLER"); } catch { }
             detectedInstallLocation = DetectExistingInstall();
             LoadEmbeddedAssets();
             InitializeComponent();
@@ -1944,8 +1939,6 @@ namespace StormSwitchBox.Installer
                 _dropdownFontCache.Clear();
                 _headerLogoBitmap?.Dispose();
                 _headerLogoBitmap = null;
-                _stormLogoBitmap?.Dispose();
-                _stormLogoBitmap = null;
             }
             base.Dispose(disposing);
         }
@@ -1981,7 +1974,7 @@ namespace StormSwitchBox.Installer
 
         private static string? DetectExistingInstall()
         {
-            foreach (var sub in new[] { UninstallSubKey, @"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM_SWITCH_BOX" })
+            foreach (var sub in new[] { UninstallSubKey, LegacyUninstallSubKey })
             {
                 try
                 {
@@ -2011,22 +2004,6 @@ namespace StormSwitchBox.Installer
                     {
                         using var s = asm.GetManifestResourceStream(name);
                         if (s != null) this.Icon = new Icon(s);
-                    }
-                    else if (name.EndsWith("storm_logo.png", StringComparison.OrdinalIgnoreCase))
-                    {
-                        using var s = asm.GetManifestResourceStream(name);
-                        if (s != null)
-                        {
-                            using var ms = new MemoryStream();
-                            s.CopyTo(ms);
-                            ms.Position = 0;
-                            using var fullBmp = new Bitmap(ms);
-                            _stormLogoBitmap = new Bitmap(54, 54);
-                            using var g = Graphics.FromImage(_stormLogoBitmap);
-                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            g.SmoothingMode = SmoothingMode.AntiAlias;
-                            g.DrawImage(fullBmp, 0, 0, 54, 54);
-                        }
                     }
                     else if (name.EndsWith("app_icon.png", StringComparison.OrdinalIgnoreCase))
                     {
@@ -2269,26 +2246,13 @@ namespace StormSwitchBox.Installer
             lblModeTitle = new Label { Font = new Font("Century Gothic", 9.5f, FontStyle.Bold), Location = new Point(0, 0), UseMnemonic = false, AutoSize = false, Size = new Size(792, 22) };
             bodyPanel.Controls.Add(lblModeTitle);
 
-            rbStandard = new StormRadioButton { Checked = true, Location = new Point(8, 24), Size = new Size(718, 24), BackColor = Color.FromArgb(13, 11, 24), ForeColor = Color.White };
+            rbStandard = new StormRadioButton { Checked = true, Location = new Point(8, 24), Size = new Size(784, 24), BackColor = Color.FromArgb(13, 11, 24), ForeColor = Color.White };
             rbStandard.CheckedChanged += Mode_CheckedChanged;
             bodyPanel.Controls.Add(rbStandard);
 
-            rbPortable = new StormRadioButton { Checked = false, Location = new Point(8, 50), Size = new Size(718, 24), BackColor = Color.FromArgb(13, 11, 24), ForeColor = Color.White };
+            rbPortable = new StormRadioButton { Checked = false, Location = new Point(8, 50), Size = new Size(784, 24), BackColor = Color.FromArgb(13, 11, 24), ForeColor = Color.White };
             rbPortable.CheckedChanged += Mode_CheckedChanged;
             bodyPanel.Controls.Add(rbPortable);
-
-            picLogo = new Panel { Location = new Point(734, 20), Size = new Size(54, 54), BackColor = Color.FromArgb(13, 11, 24) };
-            picLogo.Paint += (s, e) =>
-            {
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                e.Graphics.Clear(ResolveOpaqueBackColor(picLogo, Color.FromArgb(13, 11, 24)));
-                if (_stormLogoBitmap != null)
-                {
-                    e.Graphics.DrawImage(_stormLogoBitmap, new Rectangle(0, 0, 54, 54));
-                }
-            };
-            bodyPanel.Controls.Add(picLogo);
 
             lblPathTitle = new Label { Font = new Font("Century Gothic", 9.5f, FontStyle.Bold), Location = new Point(0, 82), UseMnemonic = false, AutoSize = false, Size = new Size(792, 22) };
             bodyPanel.Controls.Add(lblPathTitle);
@@ -2366,7 +2330,7 @@ namespace StormSwitchBox.Installer
 
             bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.FromArgb(20, 16, 38) };
             btnCancel = new VolumetricButton { Location = new Point(516, 13), Size = new Size(130, 38), ForeColor = Color.White };
-            btnCancel.Click += (s, e) => { if (isInstalling && !isCompleted) { _installCts?.Cancel(); btnCancel.Enabled = false; } else { this.Close(); } };
+            btnCancel.Click += (s, e) => this.Close();
             bottomPanel.Controls.Add(btnCancel);
 
             btnInstall = new VolumetricButton { Location = new Point(658, 13), Size = new Size(160, 38), IsPrimary = true, ForeColor = Color.White, Font = new Font("Century Gothic", 9.8f, FontStyle.Bold) };
@@ -2444,7 +2408,6 @@ namespace StormSwitchBox.Installer
             this.BackColor = bg;
             headerPanel.BackColor = hdr;
             bodyPanel.BackColor = bg;
-            if (picLogo != null) { picLogo.BackColor = bg; picLogo.Invalidate(); }
             bottomPanel.BackColor = hdr;
             lblTitle.ForeColor = fg; lblModeTitle.ForeColor = fg; lblPathTitle.ForeColor = fg; lblOptionsTitle.ForeColor = fg;
             lblDropHint.ForeColor = isDayTheme ? Color.FromArgb(3, 105, 161) : Color.FromArgb(56, 189, 248);
@@ -2647,11 +2610,7 @@ namespace StormSwitchBox.Installer
             }
             if (isInstalling) return;
             isInstalling = true;
-            _installCts?.Dispose();
-            _installCts = new CancellationTokenSource();
-            var ct = _installCts.Token;
             btnInstall.Enabled = false;
-            btnCancel.Enabled = true;
             progressBar.ResetInstant(0);
             progressBar.Visible = true;
             lblPercent.Text = "0%";
@@ -2695,7 +2654,7 @@ namespace StormSwitchBox.Installer
                             };
                         }));
                     }
-                }), ct);
+                }));
 
                 string targetExe = Path.Combine(targetDir, ExeName);
                 progressBar.IsCompleted = true;
@@ -2706,8 +2665,7 @@ namespace StormSwitchBox.Installer
                 lblStatus.Text = currentPack.StepDone;
                 isCompleted = true;
                 btnInstall.Text = currentPack.DoneBtn;
-                btnInstall.Enabled = false;
-                btnCancel.Enabled = false;
+                btnInstall.Enabled = true;
                 btnCancel.Text = currentPack.CloseBtn;
                 btnInstall.Invalidate();
                 btnCancel.Invalidate();
@@ -2715,24 +2673,15 @@ namespace StormSwitchBox.Installer
                 if (chkRunAfter.Checked && File.Exists(targetExe))
                 {
                     Process.Start(new ProcessStartInfo { FileName = targetExe, WorkingDirectory = targetDir, UseShellExecute = true });
+                    await Task.Delay(350);
+                    this.Close();
                 }
-                await Task.Delay(650);
-                this.Close();
-            }
-            catch (OperationCanceledException)
-            {
-                lblStatus.ForeColor = isDayTheme ? Color.FromArgb(190, 18, 60) : Color.FromArgb(244, 63, 94);
-                lblStatus.Text = currentPack.Cancel;
-                btnInstall.Enabled = true;
-                btnCancel.Enabled = true;
-                isInstalling = false;
             }
             catch (Exception ex)
             {
                 lblStatus.ForeColor = isDayTheme ? Color.FromArgb(190, 18, 60) : Color.FromArgb(244, 63, 94);
                 lblStatus.Text = currentPack.ErrPrefix + ex.Message;
                 btnInstall.Enabled = true;
-                btnCancel.Enabled = true;
                 isInstalling = false;
             }
         }
@@ -2745,12 +2694,12 @@ namespace StormSwitchBox.Installer
             bool FirewallRules,
             bool InstallCert);
 
-        internal static void PerformInstall(InstallOptions opts, Action<int, string>? onProgress = null, CancellationToken ct = default)
+        internal static void PerformInstall(InstallOptions opts, Action<int, string>? onProgress = null)
         {
             Directory.CreateDirectory(opts.TargetDir);
             onProgress?.Invoke(10, "stop");
 
-            foreach (var pName in new[] { "STORM SWITCH BOX", "StormSwitchBox" })
+            foreach (var pName in new[] { AppDisplayName, "StormSwitchBox" })
             {
                 foreach (var p in Process.GetProcessesByName(pName))
                 {
@@ -2759,18 +2708,17 @@ namespace StormSwitchBox.Installer
             }
 
             string targetExe = Path.Combine(opts.TargetDir, ExeName);
-            string targetCer = Path.Combine(opts.TargetDir, "STORM_CERTIFICATE.cer");
+            string targetCer = Path.Combine(opts.TargetDir, "STORM_SERTIFICATE.cer");
 
             if (opts.InstallCert)
             {
                 onProgress?.Invoke(25, "cert");
-                ExtractResource("STORM_CERTIFICATE.cer", targetCer);
-                if (!File.Exists(targetCer)) ExtractResource("STORM_SERTIFICATE.cer", targetCer);
+                ExtractResource("STORM_SERTIFICATE.cer", targetCer);
                 if (File.Exists(targetCer))
                 {
                     try
                     {
-                        using var cert = new X509Certificate2(targetCer);
+                        using var cert = X509CertificateLoader.LoadCertificateFromFile(targetCer);
                         using var store = new X509Store(StoreName.Root, StoreLocation.LocalMachine);
                         store.Open(OpenFlags.ReadWrite);
                         store.Add(cert);
@@ -2792,9 +2740,8 @@ namespace StormSwitchBox.Installer
                 int done = 0;
                 foreach (var entry in zip.Entries)
                 {
-                    ct.ThrowIfCancellationRequested();
                     string outPath = Path.GetFullPath(Path.Combine(opts.TargetDir, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
-                    if (!outPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!outPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Blocked unsafe archive entry path: " + entry.FullName);
                     if (string.IsNullOrEmpty(entry.Name)) { Directory.CreateDirectory(outPath); continue; }
                     string? dir = Path.GetDirectoryName(outPath);
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -2813,8 +2760,26 @@ namespace StormSwitchBox.Installer
 
             if (opts.Portable)
             {
-                File.WriteAllText(Path.Combine(opts.TargetDir, ".portable"), "STORM SWITCH BOX\n");
+                File.WriteAllText(Path.Combine(opts.TargetDir, ".portable"), AppDisplayName + "\n");
                 Directory.CreateDirectory(Path.Combine(opts.TargetDir, "data"));
+            }
+            else
+            {
+                foreach (var marker in new[] { ".portable", "portable.marker" })
+                {
+                    try
+                    {
+                        string mp = Path.Combine(opts.TargetDir, marker);
+                        if (File.Exists(mp)) File.Delete(mp);
+                    }
+                    catch { }
+                }
+                try
+                {
+                    string legacyExe = Path.Combine(opts.TargetDir, "StormSwitchBox.exe");
+                    if (File.Exists(legacyExe)) File.Delete(legacyExe);
+                }
+                catch { }
             }
             try { DeleteFileW(targetExe + ":Zone.Identifier"); } catch { }
 
@@ -2845,19 +2810,13 @@ namespace StormSwitchBox.Installer
                 }
                 catch { }
 
-                try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM_SWITCH_BOX", throwOnMissingSubKey: false); } catch { }
-                try
-                {
-                    string legacyExe = Path.Combine(opts.TargetDir, "StormSwitchBox.exe");
-                    if (File.Exists(legacyExe)) File.Delete(legacyExe);
-                }
-                catch { }
                 try
                 {
                     string legacyStartLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), $"{AppDisplayName}.lnk");
                     if (File.Exists(legacyStartLnk)) File.Delete(legacyStartLnk);
                 }
                 catch { }
+                try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallSubKey, throwOnMissingSubKey: false); } catch { }
                 using var key = Registry.CurrentUser.CreateSubKey(UninstallSubKey);
                 key?.SetValue("DisplayName", AppDisplayName);
                 key?.SetValue("DisplayVersion", AppVersion);
@@ -2879,7 +2838,7 @@ namespace StormSwitchBox.Installer
         internal static void PerformUninstall(string installDir, bool silent)
         {
             var lp = FindPack(DetectOsLanguageCode());
-            foreach (var pName in new[] { "STORM SWITCH BOX", "StormSwitchBox" })
+            foreach (var pName in new[] { AppDisplayName, "StormSwitchBox" })
             {
                 foreach (var p in Process.GetProcessesByName(pName))
                 {
@@ -2903,11 +2862,13 @@ namespace StormSwitchBox.Installer
             try
             {
                 Registry.CurrentUser.DeleteSubKeyTree(UninstallSubKey, throwOnMissingSubKey: false);
+                Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallSubKey, throwOnMissingSubKey: false);
+                string legacyStartLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), $"{AppDisplayName}.lnk");
+                if (File.Exists(legacyStartLnk)) File.Delete(legacyStartLnk);
             }
             catch { }
             try
             {
-                Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM_SWITCH_BOX", throwOnMissingSubKey: false);
             }
             catch { }
 
@@ -2938,55 +2899,50 @@ namespace StormSwitchBox.Installer
             }
         }
 
+        private static void RunNetsh(params string[] args)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "netsh",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                foreach (var a in args) psi.ArgumentList.Add(a);
+                using var p = Process.Start(psi);
+                p?.WaitForExit(4000);
+            }
+            catch { }
+        }
+
         private static void AddFirewallRules(string exePath, string name)
         {
+            RemoveFirewallRules(name);
             foreach (var dir in new[] { "in", "out" })
             {
-                try
-                {
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = "netsh",
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    psi.ArgumentList.Add("advfirewall");
-                    psi.ArgumentList.Add("firewall");
-                    psi.ArgumentList.Add("add");
-                    psi.ArgumentList.Add("rule");
-                    psi.ArgumentList.Add($"name={name} ({dir})");
-                    psi.ArgumentList.Add($"dir={dir}");
-                    psi.ArgumentList.Add("action=allow");
-                    psi.ArgumentList.Add($"program={exePath}");
-                    psi.ArgumentList.Add("enable=yes");
-                    using var p = Process.Start(psi);
-                    p?.WaitForExit(4000);
-                }
-                catch { }
+                RunNetsh("advfirewall", "firewall", "add", "rule", $"name={name} ({dir})", $"dir={dir}", "action=allow", $"program={exePath}", "enable=yes");
             }
         }
 
         private static void RemoveFirewallRules(string name)
         {
-            foreach (var dir in new[] { "in", "out" })
+            string[] ruleNames =
             {
-                try
-                {
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = "netsh",
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    psi.ArgumentList.Add("advfirewall");
-                    psi.ArgumentList.Add("firewall");
-                    psi.ArgumentList.Add("delete");
-                    psi.ArgumentList.Add("rule");
-                    psi.ArgumentList.Add($"name={name} ({dir})");
-                    using var p = Process.Start(psi);
-                    p?.WaitForExit(4000);
-                }
-                catch { }
+                $"{name} (in)",
+                $"{name} (out)",
+                $"{name} TCP Ports In",
+                $"{name} TCP Ports Out",
+                $"{name} UDP Ports In",
+                $"{name} UDP Ports Out",
+                $"{name} Inbound",
+                $"{name} Outbound",
+                $"{name} TCP",
+                $"{name} UDP"
+            };
+            foreach (var rn in ruleNames)
+            {
+                RunNetsh("advfirewall", "firewall", "delete", "rule", $"name={rn}");
             }
         }
 
@@ -3028,38 +2984,6 @@ namespace StormSwitchBox.Installer
             }
             catch { }
         }
-
-        internal static void RunOffscreenRenderTest(string outDir)
-        {
-            Directory.CreateDirectory(outDir);
-            using var form = new InstallerForm();
-            form._isRenderTest = true;
-            form.ShowInTaskbar = false;
-            form.StartPosition = FormStartPosition.Manual;
-            form.Location = new Point(-32000, -32000);
-            form.Opacity = 0.0;
-            form.CreateControl();
-            form.Show();
-            form.progressBar.Visible = true;
-            form.progressBar.Value = 62;
-            form.progressBar.AdvanceAnimationForTest(12);
-            form.lblStatus.Visible = true;
-            form.lblStatus.Text = form.currentPack.StepExtract;
-            form.lblPercent.Visible = true;
-            form.lblPercent.Text = "62%";
-            foreach (var theme in new[] { "MIDNIGHT", "FANTASY", "DAY" })
-            {
-                form.ApplyTheme(theme, isPreview: false);
-                form.PerformLayout();
-                form.Refresh();
-                Application.DoEvents();
-                using var bmp = new Bitmap(form.Width, form.Height);
-                form.DrawToBitmap(bmp, new Rectangle(0, 0, form.Width, form.Height));
-                string p = Path.Combine(outDir, $"installer_{theme.ToLowerInvariant()}.png");
-                bmp.Save(p, System.Drawing.Imaging.ImageFormat.Png);
-            }
-            form.Close();
-        }
     }
 
     internal static class Program
@@ -3067,22 +2991,20 @@ namespace StormSwitchBox.Installer
         [STAThread]
         private static void Main(string[] args)
         {
+            using var mutex = new System.Threading.Mutex(true, @"Global\STORM_SWITCH_BOX_Installer_Mutex", out bool createdNew);
+            if (!createdNew) return;
             bool uninstall = false;
             bool silent = false;
-            string customDir = "";
-            string renderTestDir = "";
-            for (int i = 0; i < args.Length; i++)
+            string? customDir = null;
+            foreach (var a in args)
             {
-                var a = args[i];
                 if (a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase) || a.Equals("/uninstall", StringComparison.OrdinalIgnoreCase))
                     uninstall = true;
                 else if (a.Equals("/S", StringComparison.OrdinalIgnoreCase) || a.Equals("--silent", StringComparison.OrdinalIgnoreCase)
                     || a.Equals("/SILENT", StringComparison.OrdinalIgnoreCase) || a.Equals("/VERYSILENT", StringComparison.OrdinalIgnoreCase))
                     silent = true;
                 else if (a.StartsWith("/DIR=", StringComparison.OrdinalIgnoreCase))
-                    customDir = a.Substring(5).Trim().Trim('"');
-                else if (a.Equals("--render-test", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                    renderTestDir = args[++i];
+                    customDir = a.Substring(5).Trim('"');
             }
 
             if (uninstall)
@@ -3090,7 +3012,8 @@ namespace StormSwitchBox.Installer
                 string dir = "";
                 try
                 {
-                    using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM SWITCH BOX");
+                    using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM CONNECT")
+                                ?? Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM_CONNECT");
                     dir = k?.GetValue("InstallLocation") as string ?? "";
                 }
                 catch { }
@@ -3123,13 +3046,6 @@ namespace StormSwitchBox.Installer
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-            if (!string.IsNullOrWhiteSpace(renderTestDir))
-            {
-                InstallerForm.RunOffscreenRenderTest(renderTestDir);
-                return;
-            }
-            using var mutex = new Mutex(true, @"Global\STORM_SWITCH_BOX_Installer_Mutex", out bool createdNew);
-            if (!createdNew) return;
             Application.Run(new InstallerForm());
         }
     }

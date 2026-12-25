@@ -245,15 +245,15 @@ pub fn compress_nca_to_ncz_writer_ext<W: Write>(
         }
         Ok(true)
     } else {
-        let mut buf_out = Vec::new();
-        buf_out.extend_from_slice(&prefix);
-        buf_out.extend_from_slice(b"NCZSECTN");
-        buf_out.extend_from_slice(&(sections.len() as u64).to_le_bytes());
-        for s in &sections {
-            buf_out.extend_from_slice(&s.to_bytes());
-        }
-        {
-            let mut enc = zstd::stream::write::Encoder::new(&mut buf_out, level)?;
+        // Stream solid NCZ directly to a temp file (or straight to writer) to avoid multi-GB RAM buffering.
+        if !smart_size_guard {
+            out.write_all(&prefix)?;
+            out.write_all(b"NCZSECTN")?;
+            out.write_all(&(sections.len() as u64).to_le_bytes())?;
+            for s in &sections {
+                out.write_all(&s.to_bytes())?;
+            }
+            let mut enc = zstd::stream::write::Encoder::new(out, level)?;
             if threads > 0 {
                 let _ = enc.multithread(threads);
             }
@@ -273,12 +273,59 @@ pub fn compress_nca_to_ncz_writer_ext<W: Write>(
                 }
             }
             enc.finish()?;
+            return Ok(true);
         }
-        if smart_size_guard && (buf_out.len() as u64) >= total {
-            return Ok(false);
-        }
-        out.write_all(&buf_out)?;
-        Ok(true)
+
+        let tmp_path = std::env::temp_dir().join(format!("STORM_NCZ_SOLID_{}.tmp", rand::random::<u32>()));
+        let mut tmp_f = std::fs::File::create(&tmp_path)?;
+        let res = (|| -> Result<bool> {
+            tmp_f.write_all(&prefix)?;
+            tmp_f.write_all(b"NCZSECTN")?;
+            tmp_f.write_all(&(sections.len() as u64).to_le_bytes())?;
+            for s in &sections {
+                tmp_f.write_all(&s.to_bytes())?;
+            }
+            {
+                let mut enc = zstd::stream::write::Encoder::new(&mut tmp_f, level)?;
+                if threads > 0 {
+                    let _ = enc.multithread(threads);
+                }
+                let mut chunk = vec![0u8; 4 * 1024 * 1024];
+                let mut off = NCZ_UNCOMPRESSED_PREFIX as u64;
+                while off < total {
+                    let want = chunk.len().min((total - off) as usize);
+                    let n = nca_st.read_at(off, &mut chunk[..want])?;
+                    if n == 0 {
+                        break;
+                    }
+                    transform_section_slice(&sections, off, &mut chunk[..n]);
+                    enc.write_all(&chunk[..n])?;
+                    off += n as u64;
+                    if let Some(cb) = on_progress {
+                        cb(off - NCZ_UNCOMPRESSED_PREFIX as u64, body_size);
+                    }
+                }
+                enc.finish()?;
+            }
+            tmp_f.flush()?;
+            let comp_len = tmp_f.metadata()?.len();
+            if comp_len >= total {
+                return Ok(false);
+            }
+            drop(tmp_f);
+            let mut rf = std::fs::File::open(&tmp_path)?;
+            let mut copy_buf = vec![0u8; 4 * 1024 * 1024];
+            loop {
+                let n = rf.read(&mut copy_buf)?;
+                if n == 0 {
+                    break;
+                }
+                out.write_all(&copy_buf[..n])?;
+            }
+            Ok(true)
+        })();
+        let _ = std::fs::remove_file(&tmp_path);
+        res
     }
 }
 

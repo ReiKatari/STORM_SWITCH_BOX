@@ -219,7 +219,7 @@ pub fn extract_cloud_links(text: &str) -> Vec<CloudLink> {
     static PATTERNS: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
     let pats = PATTERNS.get_or_init(|| {
         vec![
-            ("Yandex.Disk", Regex::new(r#"https?://disk\.yandex\.[a-z]+/[^\s"'<>]+"#).unwrap()),
+            ("Yandex.Disk", Regex::new(r#"https?://(?:disk\.yandex\.[a-z]+|yadi\.sk)/[^\s"'<>]+"#).unwrap()),
             ("Google Drive", Regex::new(r#"https?://drive\.google\.com/[^\s"'<>]+"#).unwrap()),
             ("MEGA", Regex::new(r#"https?://mega\.nz/[^\s"'<>]+"#).unwrap()),
             ("MediaFire", Regex::new(r#"https?://(?:www\.)?mediafire\.com/[^\s"'<>]+"#).unwrap()),
@@ -229,6 +229,11 @@ pub fn extract_cloud_links(text: &str) -> Vec<CloudLink> {
             ("WDfiles", Regex::new(r#"https?://wdfiles\.ru/[^\s"'<>]+"#).unwrap()),
             ("WorkUpload", Regex::new(r#"https?://workupload\.com/file/[^\s"'<>]+"#).unwrap()),
             ("GitHub Releases", Regex::new(r#"https?://github\.com/[^/\s]+/[^/\s]+/releases/[^\s"'<>]+"#).unwrap()),
+            ("GoFile", Regex::new(r#"https?://gofile\.io/d/[^\s"'<>]+"#).unwrap()),
+            ("Catbox", Regex::new(r#"https?://files\.catbox\.moe/[^\s"'<>]+"#).unwrap()),
+            ("1fichier", Regex::new(r#"https?://1fichier\.com/\?[^\s"'<>]+"#).unwrap()),
+            ("ModsFire", Regex::new(r#"https?://modsfire\.com/[^\s"'<>]+"#).unwrap()),
+            ("Send.cm", Regex::new(r#"https?://send\.cm/[^\s"'<>]+"#).unwrap()),
         ]
     });
     let mut out = Vec::new();
@@ -249,7 +254,11 @@ pub async fn resolve_cloud_direct_url(client: &reqwest::Client, url: &str) -> Re
         let id = url.split("/u/").nth(1).unwrap_or("").split(['?', '#']).next().unwrap_or("");
         return Ok(format!("https://pixeldrain.com/api/file/{id}?download"));
     }
-    if low.contains("disk.yandex.") {
+    if low.contains("pixeldrain.com/l/") {
+        let id = url.split("/l/").nth(1).unwrap_or("").split(['?', '#', '/']).next().unwrap_or("");
+        return Ok(format!("https://pixeldrain.com/api/list/{id}/zip"));
+    }
+    if low.contains("disk.yandex.") || low.contains("yadi.sk/") {
         let api = format!(
             "https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key={}",
             url::form_urlencoded::byte_serialize(url.as_bytes()).collect::<String>()
@@ -257,6 +266,62 @@ pub async fn resolve_cloud_direct_url(client: &reqwest::Client, url: &str) -> Re
         let val: Value = client.get(api).send().await?.json().await?;
         if let Some(href) = val.get("href").and_then(|v| v.as_str()) {
             return Ok(href.to_string());
+        }
+    }
+    if low.contains("files.catbox.moe/") {
+        return Ok(url.to_string());
+    }
+    if low.contains("gofile.io/d/") {
+        let id = url.split("/d/").nth(1).unwrap_or("").split(['?', '#', '/']).next().unwrap_or("");
+        if !id.is_empty() {
+            if let Ok(acc) = client.post("https://api.gofile.io/accounts").send().await {
+                if let Ok(av) = acc.json::<Value>().await {
+                    if let Some(tok) = av.pointer("/data/token").and_then(|v| v.as_str()) {
+                        let content_url = format!("https://api.gofile.io/contents/{id}?wt=4fd6sg89d7s6");
+                        if let Ok(cv) = client.get(&content_url).bearer_auth(tok).send().await {
+                            if let Ok(cvj) = cv.json::<Value>().await {
+                                if let Some(children) = cvj.pointer("/data/children").and_then(|v| v.as_object()) {
+                                    if let Some(first) = children.values().next() {
+                                        if let Some(link) = first.get("link").and_then(|v| v.as_str()) {
+                                            return Ok(link.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if low.contains("modsfire.com/") {
+        if let Ok(html) = client.get(url).send().await.and_then(|r| Ok(r)).map(|r| r) {
+            if let Ok(text) = html.text().await {
+                let re = Regex::new(r#"https?://[^"'\s<>]*modsfire\.com/d/[^"'\s<>]+"#)?;
+                if let Some(m) = re.find(&text) {
+                    return Ok(m.as_str().to_string());
+                }
+            }
+        }
+    }
+    if low.contains("send.cm/") {
+        if let Ok(resp) = client.get(url).send().await {
+            if let Ok(text) = resp.text().await {
+                let re = Regex::new(r#"https?://[^"'\s<>]*send\.cm/[^"'\s<>]*\.(?:zip|7z|rar|nsp|nsz|xci|xcz)"#)?;
+                if let Some(m) = re.find(&text) {
+                    return Ok(m.as_str().to_string());
+                }
+            }
+        }
+    }
+    if low.contains("1fichier.com/") {
+        if let Ok(resp) = client.get(url).send().await {
+            if let Ok(text) = resp.text().await {
+                let re = Regex::new(r#"https?://[a-z0-9\-]+\.1fichier\.com/[A-Za-z0-9]+"#)?;
+                if let Some(m) = re.find(&text) {
+                    return Ok(m.as_str().to_string());
+                }
+            }
         }
     }
     if low.contains("drive.google.com/file/d/") {

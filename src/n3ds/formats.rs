@@ -199,12 +199,152 @@ pub fn rgba48_to_png(rgba: &[u8]) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
-/// Injects a BCWAV audio buffer into a CBMD banner.bin container, updating offset at 0x84 (32B aligned).
+/// Converts a RIFF/WAVE PCM16 or PCM8 mono/stereo buffer (max 3s) into a valid Nintendo 3DS CWAV (BCWAV) v2.1.0.0 container.
+pub fn wav_to_bcwav(wav: &[u8]) -> Result<Vec<u8>> {
+    if wav.len() >= 0x40 && &wav[0..4] == b"CWAV" {
+        return Ok(wav.to_vec());
+    }
+    if wav.len() < 44 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return Err(anyhow!("Unsupported banner audio format (expected CWAV or RIFF/WAVE PCM)"));
+    }
+    let mut pos = 12usize;
+    let mut channels: u16 = 1;
+    let mut sample_rate: u32 = 32728;
+    let mut bits_per_sample: u16 = 16;
+    let mut audio_format: u16 = 1;
+    let mut data_slice: Option<&[u8]> = None;
+
+    while pos + 8 <= wav.len() {
+        let id = &wav[pos..pos + 4];
+        let sz = read_u32_le(wav, pos + 4) as usize;
+        pos += 8;
+        if pos + sz > wav.len() {
+            break;
+        }
+        if id == b"fmt " && sz >= 16 {
+            audio_format = u16::from_le_bytes([wav[pos], wav[pos + 1]]);
+            channels = u16::from_le_bytes([wav[pos + 2], wav[pos + 3]]).clamp(1, 2);
+            sample_rate = read_u32_le(wav, pos + 4).max(8000);
+            bits_per_sample = u16::from_le_bytes([wav[pos + 14], wav[pos + 15]]);
+        } else if id == b"data" {
+            data_slice = Some(&wav[pos..pos + sz]);
+            break;
+        }
+        pos += (sz + 1) & !1;
+    }
+
+    if audio_format != 1 || !matches!(bits_per_sample, 8 | 16) {
+        return Err(anyhow!("WAV must be uncompressed PCM (8-bit or 16-bit)"));
+    }
+    let raw = data_slice.ok_or_else(|| anyhow!("WAV missing data chunk"))?;
+    let bytes_per_sample = (bits_per_sample / 8) as usize;
+    let frame_sz = bytes_per_sample * channels as usize;
+    if frame_sz == 0 {
+        return Err(anyhow!("Invalid WAV frame size"));
+    }
+    // Limit 3DS banner audio to 3 seconds matching Nintendo specifications
+    let total_frames = (raw.len() / frame_sz).min((sample_rate as usize) * 3);
+    let mut ch_pcm: Vec<Vec<u8>> = (0..channels as usize)
+        .map(|_| Vec::with_capacity(total_frames * 2))
+        .collect();
+    for fi in 0..total_frames {
+        for ci in 0..channels as usize {
+            let off = fi * frame_sz + ci * bytes_per_sample;
+            let sample: i16 = if bits_per_sample == 16 {
+                i16::from_le_bytes([raw[off], raw[off + 1]])
+            } else {
+                ((raw[off] as i16) - 128) * 256
+            };
+            ch_pcm[ci].extend_from_slice(&sample.to_le_bytes());
+        }
+    }
+
+    let ch_count = ch_pcm.len() as u32;
+    let ch_data_len = ch_pcm[0].len() as u32;
+    let ch_stride = align_up(ch_data_len as u64, 0x20) as usize;
+
+    // Build INFO block (size aligned to 0x20)
+    // Layout: "INFO"(4) + size(4) + ref_table(4+4+8*ch_count) + sound_info(0x1C) + ch_infos(0x14*ch_count)
+    let info_hdr_sz = 8usize;
+    let ref_table_sz = 4 + (ch_count as usize) * 8;
+    let info_meta_rel = ref_table_sz;
+    let mut info = Vec::new();
+    info.extend_from_slice(b"INFO");
+    info.extend_from_slice(&0u32.to_le_bytes()); // placeholder size
+    info.extend_from_slice(&1u8.to_le_bytes()); // encoding: PCM16 (1)
+    info.push(0); // non-looped
+    info.extend_from_slice(&0u16.to_le_bytes());
+    info.extend_from_slice(&sample_rate.to_le_bytes());
+    info.extend_from_slice(&0u32.to_le_bytes()); // loop start
+    info.extend_from_slice(&(total_frames as u32).to_le_bytes()); // loop end / sample count
+    info.extend_from_slice(&0u32.to_le_bytes()); // reserved
+    info.extend_from_slice(&ch_count.to_le_bytes());
+    let ch_info_base = 0x1Cusize + (ch_count as usize) * 8;
+    for ci in 0..ch_count as usize {
+        info.extend_from_slice(&0x7100u32.to_le_bytes()); // channel info ref type
+        info.extend_from_slice(&((ch_info_base + ci * 0x14) as u32).to_le_bytes());
+    }
+    let _ = (info_hdr_sz, info_meta_rel);
+    // Per-channel info (0x14 bytes each): samples ref (0x1F00) + offset inside DATA body (from DATA+8)
+    for ci in 0..ch_count as usize {
+        info.extend_from_slice(&0x1F00u32.to_le_bytes()); // samples ref type
+        info.extend_from_slice(&((ci * ch_stride) as u32).to_le_bytes());
+        info.extend_from_slice(&0u32.to_le_bytes()); // adpcm info ref (none)
+        info.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        info.extend_from_slice(&0u32.to_le_bytes());
+    }
+    let info_aligned_sz = align_up(info.len() as u64, 0x20) as usize;
+    info.resize(info_aligned_sz, 0);
+    info[4..8].copy_from_slice(&(info_aligned_sz as u32).to_le_bytes());
+
+    // Build DATA block (0x08 header + padded PCM16 channels)
+    let mut data_blk = Vec::with_capacity(8 + ch_stride * ch_count as usize);
+    data_blk.extend_from_slice(b"DATA");
+    let data_sz = align_up((8 + ch_stride * ch_count as usize) as u64, 0x20) as usize;
+    data_blk.extend_from_slice(&(data_sz as u32).to_le_bytes());
+    for pcm in &ch_pcm {
+        data_blk.extend_from_slice(pcm);
+        data_blk.resize(data_blk.len() + (ch_stride - pcm.len()), 0);
+    }
+    data_blk.resize(data_sz, 0);
+
+    // Build CWAV file header (0x40 bytes, 2 blocks: INFO 0x7000 + DATA 0x7001)
+    let total_sz = 0x40 + info.len() + data_blk.len();
+    let mut out = Vec::with_capacity(total_sz);
+    out.extend_from_slice(b"CWAV");
+    out.extend_from_slice(&0xFEFFu16.to_le_bytes()); // LE BOM
+    out.extend_from_slice(&0x0040u16.to_le_bytes()); // header size
+    out.extend_from_slice(&0x0201_0000u32.to_le_bytes()); // version 2.1.0.0
+    out.extend_from_slice(&(total_sz as u32).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes()); // num blocks
+    out.extend_from_slice(&0u16.to_le_bytes());
+    // Block 0: INFO
+    out.extend_from_slice(&0x7000u32.to_le_bytes());
+    out.extend_from_slice(&0x0040u32.to_le_bytes());
+    out.extend_from_slice(&(info.len() as u32).to_le_bytes());
+    // Block 1: DATA
+    out.extend_from_slice(&0x7001u32.to_le_bytes());
+    out.extend_from_slice(&((0x0040 + info.len()) as u32).to_le_bytes());
+    out.extend_from_slice(&(data_blk.len() as u32).to_le_bytes());
+    out.resize(0x40, 0);
+    out.extend_from_slice(&info);
+    out.extend_from_slice(&data_blk);
+    Ok(out)
+}
+
+/// Injects a BCWAV (or auto-converted RIFF/WAVE PCM) audio buffer into a CBMD banner.bin container, updating offset at 0x84 (32B aligned).
 pub fn patch_cbmd_bcwav(banner_bin: &[u8], bcwav: &[u8]) -> Result<Vec<u8>> {
     if banner_bin.len() < 0x90 || &banner_bin[0..4] != b"CBMD" {
         return Err(anyhow!("Invalid CBMD banner magic"));
     }
-    if bcwav.len() < 0x40 || &bcwav[0..4] != b"CWAV" {
+    let converted;
+    let cwav_bytes: &[u8] = if bcwav.len() >= 12 && &bcwav[0..4] == b"RIFF" && &bcwav[8..12] == b"WAVE" {
+        converted = wav_to_bcwav(bcwav)?;
+        &converted
+    } else {
+        bcwav
+    };
+    if cwav_bytes.len() < 0x40 || &cwav_bytes[0..4] != b"CWAV" {
         return Err(anyhow!("Invalid BCWAV magic"));
     }
     let old_cwav_off = read_u32_le(banner_bin, 0x84) as usize;
@@ -214,10 +354,10 @@ pub fn patch_cbmd_bcwav(banner_bin: &[u8], bcwav: &[u8]) -> Result<Vec<u8>> {
         banner_bin.len()
     };
     let new_off = align_up(base_end as u64, 0x20) as usize;
-    let mut out = Vec::with_capacity(new_off + bcwav.len());
+    let mut out = Vec::with_capacity(new_off + cwav_bytes.len());
     out.extend_from_slice(&banner_bin[..base_end]);
     out.resize(new_off, 0);
-    out.extend_from_slice(bcwav);
+    out.extend_from_slice(cwav_bytes);
     out[0x84..0x88].copy_from_slice(&(new_off as u32).to_le_bytes());
     Ok(out)
 }
@@ -463,9 +603,17 @@ pub fn trim_3ds_rom(src: &Path, dst: &Path) -> Result<u64> {
     if trim_end >= orig {
         return Ok(0);
     }
-    if let Some(p) = dst.parent() { fs::create_dir_all(p)?; }
+    let same = crate::storage::same_disk_path(src, dst);
+    let tmp_dst = if same {
+        dst.with_extension(format!("trim_tmp.{}", rand::random::<u32>()))
+    } else {
+        dst.to_path_buf()
+    };
+    if let Some(p) = tmp_dst.parent() {
+        if !p.as_os_str().is_empty() { fs::create_dir_all(p)?; }
+    }
     f.seek(SeekFrom::Start(0))?;
-    let mut out = File::create(dst)?;
+    let mut out = File::create(&tmp_dst)?;
     let mut left = trim_end;
     while left > 0 {
         let want = buf.len().min(left as usize);
@@ -475,6 +623,12 @@ pub fn trim_3ds_rom(src: &Path, dst: &Path) -> Result<u64> {
         left -= n as u64;
     }
     out.flush()?;
+    drop(out);
+    drop(f);
+    if same {
+        if dst.exists() { let _ = fs::remove_file(dst); }
+        fs::rename(&tmp_dst, dst)?;
+    }
     Ok(orig - trim_end)
 }
 
@@ -826,5 +980,37 @@ mod tests {
         assert_eq!(info.publisher, "Nintendo");
         assert_eq!(info.icon_48_rgba[0], 255);
         assert_eq!(info.icon_48_rgba[3], 255);
+    }
+
+    #[test]
+    fn wav_to_bcwav_and_cbmd_patch_roundtrip() {
+        let mut wav = Vec::new();
+        let samples: Vec<i16> = (0..1000).map(|i| ((i * 50) % 10000) as i16).collect();
+        let data_sz = (samples.len() * 2) as u32;
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_sz).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&32728u32.to_le_bytes());
+        wav.extend_from_slice(&(32728u32 * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_sz.to_le_bytes());
+        for s in samples { wav.extend_from_slice(&s.to_le_bytes()); }
+
+        let cwav = wav_to_bcwav(&wav).unwrap();
+        assert_eq!(&cwav[0..4], b"CWAV");
+        assert_eq!(read_u32_le(&cwav, 0x08), 0x0201_0000);
+        assert_eq!(read_u32_le(&cwav, 0x0C) as usize, cwav.len());
+
+        let mut banner = vec![0u8; 0x100];
+        banner[0..4].copy_from_slice(b"CBMD");
+        banner[0x84..0x88].copy_from_slice(&0xE0u32.to_le_bytes());
+        let patched = patch_cbmd_bcwav(&banner, &wav).unwrap();
+        assert_eq!(read_u32_le(&patched, 0x84), 0xE0);
+        assert_eq!(&patched[0xE0..0xE4], b"CWAV");
     }
 }

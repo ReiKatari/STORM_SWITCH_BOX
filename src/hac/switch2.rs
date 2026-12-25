@@ -156,19 +156,35 @@ pub fn compile_switch2_to_container(
             BTreeMap::new()
         };
 
-        // Optional Zstd RomFS handling (transparently unwrap Zstd-compressed .zst assets when enabled)
+        // Real Zstd RomFS handling: stream-decompress .zst frames and strip .zst suffix for emulator compatibility
         if opts.zstd_romfs {
-            let zst_keys: Vec<String> = romfs_files
-                .keys()
-                .filter(|k| k.to_ascii_lowercase().ends_with(".zst"))
-                .cloned()
+            let zst_dir = work_dir.join("_unzst");
+            let zst_entries: Vec<(String, std::path::PathBuf)> = romfs_files
+                .iter()
+                .filter(|(k, _)| k.to_ascii_lowercase().ends_with(".zst"))
+                .filter_map(|(k, v)| match v {
+                    RomFsInputSource::File(p, _) => Some((k.clone(), p.clone())),
+                    _ => None,
+                })
                 .collect();
-            for k in zst_keys {
-                if let Some(RomFsInputSource::File(p, _)) = romfs_files.get(&k) {
-                    if let Ok(raw) = fs::read(p) {
-                        if raw.len() >= 4 && raw[0..4] == [0x28, 0xB5, 0x2F, 0xFD] {
-                            // Keep intact (already valid Zstd frame); record verified frame
-                            let _ = raw.len();
+            for (idx, (k, p)) in zst_entries.into_iter().enumerate() {
+                if let Ok(mut rf) = fs::File::open(&p) {
+                    use std::io::Read;
+                    let mut magic = [0u8; 4];
+                    if rf.read_exact(&mut magic).is_ok() && magic == [0x28, 0xB5, 0x2F, 0xFD] {
+                        let _ = fs::create_dir_all(&zst_dir);
+                        let out_p = zst_dir.join(format!("asset_{idx}.bin"));
+                        if let Ok(src_f) = fs::File::open(&p) {
+                            if let (Ok(mut dec), Ok(mut dst_f)) = (
+                                zstd::stream::read::Decoder::new(std::io::BufReader::new(src_f)),
+                                fs::File::create(&out_p),
+                            ) {
+                                if let Ok(written) = std::io::copy(&mut dec, &mut dst_f) {
+                                    let new_key = k[..k.len() - 4].to_string();
+                                    romfs_files.remove(&k);
+                                    romfs_files.insert(new_key, RomFsInputSource::File(out_p, written));
+                                }
+                            }
                         }
                     }
                 }
@@ -239,8 +255,10 @@ pub fn compile_switch2_to_container(
             compress_level: opts.compress_level,
             rsv_cap: opts.patch_min_required_os.then_some(268_435_656),
             strip_titlerights: opts.strip_personalized_tickets,
+            block_compression: opts.block_compression,
+            block_size_mb: opts.block_size_mb.max(1) as u32,
+            threads: opts.threads.max(0) as u32,
         };
-        let _ = RomFsInputSource::Bytes(Vec::new());
         hacpack::pack_game_container(&pack_opts, keys, on_progress)?;
 
         // Wire pack_dlc_unlocker_nsp when requested (companion DLC unlocker NSP for base TitleID)

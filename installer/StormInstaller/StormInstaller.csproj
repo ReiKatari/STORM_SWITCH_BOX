@@ -2,36 +2,37 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
-    <ApplicationIcon>..\..\Assets\AppIcon.ico</ApplicationIcon>
-    <ApplicationManifest>app.manifest</ApplicationManifest>
-    <AssemblyName>StormInstaller</AssemblyName>
-    <AssemblyTitle>STORM SWITCH BOX</AssemblyTitle>
-    <Title>STORM SWITCH BOX</Title>
-    <RootNamespace>StormSwitchBox.Installer</RootNamespace>
-    <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>10.3.0</Version>
-    <AssemblyVersion>10.3.0.0</AssemblyVersion>
-    <FileVersion>10.3.0.0</FileVersion>
-    <Product>STORM SWITCH BOX</Product>
-    <Company>STORM TEAM</Company>
-    <Copyright>Copyright (c) 2026 STORM TEAM. All rights reserved.</Copyright>
-    <Description>STORM SWITCH BOX</Description>
+    <ImplicitUsings>enable</ImplicitUsings>
     <NoWarn>$(NoWarn);WFO1000;SYSLIB0057</NoWarn>
+    <ApplicationIcon>..\..\Assets\AppIcon.ico</ApplicationIcon>
+    <AssemblyName>STORM_SWITCH_BOX_10.4.0_Setup</AssemblyName>
+    <Version>10.4.0</Version>
+    <AssemblyVersion>10.4.0.0</AssemblyVersion>
+    <FileVersion>10.4.0.0</FileVersion>
+    <AssemblyTitle>STORM SWITCH BOX</AssemblyTitle>
+    <Product>STORM SWITCH BOX</Product>
+    <Title>STORM SWITCH BOX</Title>
+    <Description>STORM SWITCH BOX</Description>
+    <Company>STORM TEAM</Company>
+    <Authors>STORM TEAM</Authors>
+    <Copyright>Copyright (c) 2026 STORM TEAM. All rights reserved.</Copyright>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="..\..\installer\Output\STORM_SWITCH_BOX_$(Version)_Portable.zip" Link="Payload.zip" Condition="Exists('..\..\installer\Output\STORM_SWITCH_BOX_$(Version)_Portable.zip')" />
+    <EmbeddedResource Include="Payload\Payload.zip" Link="Payload.zip" Condition="Exists('Payload\Payload.zip')" />
     <EmbeddedResource Include="..\..\Assets\fonts\ttf\*.ttf" />
-    <EmbeddedResource Include="..\..\Assets\AppIcon.ico" Link="app.ico" />
+    <EmbeddedResource Include="..\..\Assets\AppIcon.ico" Link="app.ico" Condition="Exists('..\..\Assets\AppIcon.ico')" />
     <EmbeddedResource Include="..\..\Assets\icon.png" Link="app_icon.png" Condition="Exists('..\..\Assets\icon.png')" />
-    <EmbeddedResource Include="..\..\Assets\StormLogo.png" Link="storm_logo.png" Condition="Exists('..\..\Assets\StormLogo.png')" />
-    <EmbeddedResource Include="$(STORM_CERT_PATH)" Link="STORM_CERTIFICATE.cer" Condition="'$(STORM_CERT_PATH)' != '' and Exists('$(STORM_CERT_PATH)')" />
-    <EmbeddedResource Include="..\STORM_Certificate.cer" Link="STORM_CERTIFICATE.cer" Condition="('$(STORM_CERT_PATH)' == '' or !Exists('$(STORM_CERT_PATH)')) and Exists('..\STORM_Certificate.cer')" />
-    <EmbeddedResource Include="F:\STORM ALL PROJECTS\.storm-secrets\STORM_SERTIFICATE.cer" Link="STORM_SERTIFICATE.cer" Condition="('$(STORM_CERT_PATH)' == '' or !Exists('$(STORM_CERT_PATH)')) and !Exists('..\STORM_Certificate.cer') and Exists('F:\STORM ALL PROJECTS\.storm-secrets\STORM_SERTIFICATE.cer')" />
+    <EmbeddedResource Include="Payload\STORM_SERTIFICATE.cer" Link="STORM_SERTIFICATE.cer" Condition="Exists('Payload\STORM_SERTIFICATE.cer')" />
   </ItemGroup>
 
 </Project>

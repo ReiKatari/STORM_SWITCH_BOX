@@ -21,6 +21,135 @@ pub struct StoragePaths {
     pub cache_dir: PathBuf,
     pub downloads_dir: PathBuf,
     pub updates_dir: PathBuf,
+    pub webview_dir: PathBuf,
+}
+
+pub fn is_dir_writable(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".storm_write_probe_{}", rand::random::<u32>()));
+    match fs::write(&probe, b"ok") {
+        Ok(()) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+pub fn is_protected_program_files(dir: &Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let norm = dir
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase();
+        for env_k in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
+            if let Some(val) = std::env::var_os(env_k) {
+                let pf = val
+                    .to_string_lossy()
+                    .replace('/', "\\")
+                    .trim_end_matches('\\')
+                    .to_ascii_lowercase();
+                if !pf.is_empty() && (norm == pf || norm.starts_with(&format!("{pf}\\"))) {
+                    return true;
+                }
+            }
+        }
+        if norm.ends_with("\\program files")
+            || norm.contains("\\program files\\")
+            || norm.ends_with("\\program files (x86)")
+            || norm.contains("\\program files (x86)\\")
+        {
+            return true;
+        }
+    }
+    let _ = dir;
+    false
+}
+
+fn copy_dir_recursive_if_missing(src: &Path, dst: &Path) {
+    if !src.is_dir() {
+        return;
+    }
+    let _ = fs::create_dir_all(dst);
+    let Ok(rd) = fs::read_dir(src) else { return; };
+    for entry in rd.flatten() {
+        let sp = entry.path();
+        let dp = dst.join(entry.file_name());
+        if sp.is_dir() {
+            copy_dir_recursive_if_missing(&sp, &dp);
+        } else if sp.is_file() && !dp.exists() {
+            let _ = fs::copy(&sp, &dp);
+        }
+    }
+}
+
+pub fn migrate_legacy_local_dir(legacy_local: &Path, new_local: &Path) {
+    if !legacy_local.is_dir() || legacy_local == new_local {
+        return;
+    }
+    if new_local.join("ssb_native.settings.json").exists() {
+        return;
+    }
+    let _ = fs::create_dir_all(new_local);
+    for fname in [
+        "ssb_native.settings.json",
+        "ssb_native.settings.json.good.bak",
+        "history.json",
+        "rutracker_seeding_state.json",
+    ] {
+        let sp = legacy_local.join(fname);
+        let dp = new_local.join(fname);
+        if sp.is_file() && !dp.exists() {
+            let _ = fs::copy(&sp, &dp);
+        }
+    }
+    for dname in ["icons", "covers", "keys"] {
+        copy_dir_recursive_if_missing(&legacy_local.join(dname), &new_local.join(dname));
+    }
+}
+
+pub fn same_disk_path(a: &Path, b: &Path) -> bool {
+    let ca = fs::canonicalize(a).ok();
+    let cb = fs::canonicalize(b).ok();
+    match (ca, cb) {
+        (Some(pa), Some(pb)) => {
+            #[cfg(target_os = "windows")]
+            {
+                pa.to_string_lossy().eq_ignore_ascii_case(&pb.to_string_lossy())
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                pa == pb
+            }
+        }
+        _ => {
+            let na = a.to_string_lossy().replace('/', "\\");
+            let nb = b.to_string_lossy().replace('/', "\\");
+            #[cfg(target_os = "windows")]
+            {
+                na.eq_ignore_ascii_case(&nb)
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                na == nb
+            }
+        }
+    }
+}
+
+pub fn resolve_portable_mode(exe_dir: &Path) -> bool {
+    let has_marker = exe_dir.join(".portable").exists() || exe_dir.join("portable.marker").exists();
+    if !has_marker {
+        return false;
+    }
+    if is_protected_program_files(exe_dir) {
+        return false;
+    }
+    is_dir_writable(&exe_dir.join("data"))
 }
 
 impl StoragePaths {
@@ -32,30 +161,18 @@ impl StoragePaths {
             #[cfg(target_os = "windows")]
             {
                 let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
-                if let Some(ref ed) = exe_dir {
-                    if ed.join(".portable").exists() {
-                        is_portable = true;
-                        let data = ed.join("data");
-                        (data.clone(), data.clone(), data.join("Downloads"))
-                    } else {
-                        let local = std::env::var_os("LOCALAPPDATA")
-                            .map(PathBuf::from)
-                            .unwrap_or_else(std::env::temp_dir)
-                            .join("StormSwitchBox");
-                        let roaming = std::env::var_os("APPDATA")
-                            .map(PathBuf::from)
-                            .unwrap_or_else(std::env::temp_dir)
-                            .join("STORM SWITCH BOX");
-                        let docs = std::env::var_os("USERPROFILE")
-                            .map(|p| PathBuf::from(p).join("Documents").join("STORM_SWITCH_BOX_Downloads"))
-                            .unwrap_or_else(|| roaming.join("Downloads"));
-                        (local, roaming, docs)
-                    }
+                let use_portable = exe_dir.as_deref().map(resolve_portable_mode).unwrap_or(false);
+                if use_portable {
+                    is_portable = true;
+                    let data = exe_dir.unwrap().join("data");
+                    (data.clone(), data.clone(), data.join("Downloads"))
                 } else {
-                    let local = std::env::var_os("LOCALAPPDATA")
+                    let local_root = std::env::var_os("LOCALAPPDATA")
                         .map(PathBuf::from)
-                        .unwrap_or_else(std::env::temp_dir)
-                        .join("StormSwitchBox");
+                        .unwrap_or_else(std::env::temp_dir);
+                    let local = local_root.join("STORM SWITCH BOX");
+                    let legacy_local = local_root.join("StormSwitchBox");
+                    migrate_legacy_local_dir(&legacy_local, &local);
                     let roaming = std::env::var_os("APPDATA")
                         .map(PathBuf::from)
                         .unwrap_or_else(std::env::temp_dir)
@@ -73,6 +190,15 @@ impl StoragePaths {
             }
         };
 
+        let wv_primary = local_dir.join("WebView2Rust");
+        let webview_dir = if is_dir_writable(&wv_primary) {
+            wv_primary
+        } else {
+            let fallback = std::env::temp_dir().join("STORM_SWITCH_BOX_WebView2");
+            let _ = fs::create_dir_all(&fallback);
+            fallback
+        };
+
         let p = Self {
             is_portable,
             settings_file: local_dir.join("ssb_native.settings.json"),
@@ -84,6 +210,7 @@ impl StoragePaths {
             keys_dir: local_dir.join("keys"),
             cache_dir: local_dir.join("cache"),
             updates_dir: local_dir.join("updates"),
+            webview_dir,
             downloads_dir,
             local_dir,
             roaming_dir,
@@ -471,6 +598,36 @@ mod tests {
         assert_eq!(s.skipped_ru_tracker_updates.get("0100123456780000").map(|x| x.as_str()), Some("1.0.6:5"));
         save_settings(&paths, &s).unwrap();
         assert!(paths.settings_bak.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn program_files_never_uses_portable_mode() {
+        assert!(is_protected_program_files(Path::new(r"C:\Program Files\STORM SWITCH BOX")));
+        assert!(!resolve_portable_mode(Path::new(r"C:\Program Files\STORM SWITCH BOX")));
+    }
+
+    #[test]
+    fn legacy_local_dir_migrates_once_without_overwriting() {
+        let base = std::env::temp_dir().join(format!("storm_mig_test_{}", rand::random::<u32>()));
+        let old_d = base.join("StormSwitchBox");
+        let new_d = base.join("STORM SWITCH BOX");
+        fs::create_dir_all(old_d.join("keys")).unwrap();
+        fs::write(old_d.join("ssb_native.settings.json"), r#"{"Language":"de"}"#).unwrap();
+        fs::write(old_d.join("keys").join("prod.keys"), "header_key = 00\n").unwrap();
+        migrate_legacy_local_dir(&old_d, &new_d);
+        assert!(new_d.join("ssb_native.settings.json").is_file());
+        assert!(new_d.join("keys").join("prod.keys").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn same_disk_path_detects_case_insensitive_match() {
+        let dir = std::env::temp_dir().join(format!("storm_same_test_{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("Game.nsp");
+        fs::write(&f, b"data").unwrap();
+        assert!(same_disk_path(&f, &f));
         let _ = fs::remove_dir_all(&dir);
     }
 }

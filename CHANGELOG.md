@@ -1,3 +1,21 @@
+## 10.4.0 (2026-12-25)
+
+### Русский
+- **Исправление ошибки WebView2 в `C:\Program Files`**: разделены чистый `Payload.zip` (без `.portable`) для установщика и `Portable.zip` (с `.portable`); стандартная установка очищает устаревшие маркеры `.portable`/`portable.marker` и легаси `StormSwitchBox.exe`. В `src/storage.rs` добавлены проверка прав записи, защита `Program Files`, миграция `%LOCALAPPDATA%\StormSwitchBox` -> `%LOCALAPPDATA%\STORM SWITCH BOX` и резервный каталог `webview_dir` в `%TEMP%`.
+- **Эталонный установщик 1-в-1 с `STORM CONNECT` (Закон 65)**: переведен на `net10.0-windows` (`STORM_SWITCH_BOX_10.4.0_Setup`), удален лишний логотип в теле окна (полная ширина `784px` у радиокнопок), добавлены `RunNetsh` + `RemoveFirewallRules`, `LegacyUninstallSubKey`, `X509CertificateLoader`, Zip-Slip-защита, все 4 `<supportedOS>` GUID и `Global\STORM_SWITCH_BOX_Installer_Mutex`.
+- **Целостность данных и отмена задач**: устранен критичный баг усечения при `input_path == output_path` (`patch_container_control_in_place_ext`, `execute_task_with_control`, `trim_3ds_rom`, `convert_3ds_format`), добавлен поштучный `TaskControl` (`cancel_flags`).
+- **Switch 1/2, 3DS и RomFS Inspector**: потоковый Solid `.ncz`, `pack_program_nca_streaming` в `pack_game_container`, реальная распаковка `.zst` при `zstd_romfs`, конвертация контейнеров Switch в `.nup`, честный SHA-256 при проверке, парсер NRO `ASET` (иконка, NACP, детерминированный `TitleID`), чистый Rust `WAV -> BCWAV` (`CWAV v2.1.0.0`), потоковый `decompress_z3ds`, очистка флагов `0x01`/`0x20`/`flags[3]` в `decrypt_ncch_in_place`, явные ошибки 3DS HardPatch и поддержка 3DS/`.ncz`/потокового извлечения в инспекторе.
+- **RuTracker, Console Sender, Android и UI**: распаковка `.zip`/`.7z`/`.rar` (`7z.exe`), 10-слотовый `spawn_auto_build_job` с `ru_tracker_max_concurrent_builds`, авто-возобновление очереди торрентов, редактор слота (метаданные/бейдж/иконка/звук), 7 новых облачных резолверов (`yadi.sk`, PixelDrain `/l/`, `gofile.io`, `catbox.moe`, `1fichier`, `modsfire`, `send.cm`), проверка кодов ответов FTP и `CREATE_NO_WINDOW` в DBI USB; полная проброска `onlyFiles`/`torrentPath`/`startPaused`/`pause_all`/`resume_all`/`torrentLimits` и RSS `/proc/self/statm` на Android; `restoreUiState()`, сохранение `LogPanelHeight`, дифф-обновление таблицы задач и пауза Canvas при `document.hidden`.
+
+### English
+- **WebView2 `C:\Program Files` fix**: split clean `Payload.zip` (no `.portable`) from `Portable.zip`, remove stale `.portable`/`portable.marker` and legacy `StormSwitchBox.exe` on Standard installs, add writeability probing, `%LOCALAPPDATA%\STORM SWITCH BOX` migration, and `%TEMP%` `webview_dir` fallback.
+- **`STORM CONNECT` 1-to-1 installer (Law 65)**: upgraded to `net10.0-windows`, removed body logo (`784px` radio buttons), added `RunNetsh` + `RemoveFirewallRules`, `LegacyUninstallSubKey`, `X509CertificateLoader`, Zip-Slip guard, 4 Windows `<supportedOS>` GUIDs, and single-instance mutex.
+- **Data safety and cancellation**: fixed `input == output` truncation across Control Studio and converters, added per-task `TaskControl` cancellation flags.
+- **Switch 1/2, 3DS, and RomFS Inspector**: streaming solid NCZ, `pack_program_nca_streaming` in `pack_game_container`, real `.zst` unwrapping, Switch-to-`NUP` conversion, full streaming SHA-256 verification, NRO `ASET` icon/NACP/TitleID parser, pure-Rust `WAV -> BCWAV`, streaming `decompress_z3ds`, proper 3DS NCCH decrypt flags and HardPatch errors, and 3DS/`.ncz`/streaming extraction in inspector.
+- **RuTracker, Console Sender, Android, and UI**: `.zip`/`.7z`/`.rar` extraction, 10-slot `spawn_auto_build_job` with `ru_tracker_max_concurrent_builds`, queued torrent auto-resume, in-modal slot studio editor, 7 new cloud resolvers, strict FTP status checking, `CREATE_NO_WINDOW` fixes, complete Android torrent bridge (`onlyFiles`/`torrentPath`/`startPaused`/`torrentLimits`/`/proc/self/statm` RSS), `restoreUiState()`, `LogPanelHeight` persistence, task table DOM diffing, and hidden-tab Canvas pause.
+
+---
+
 ## 10.3.0 (2026-12-25)
 
 ### Русский

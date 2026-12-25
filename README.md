@@ -67,7 +67,7 @@
 
 ## **Поддерживаемые платформы и форматы**
 
-- **Операционные системы**: Windows (64-bit, x64) и Android (`arm64-v8a`, `x86_64`).
+- **Операционные системы**: Windows (64-bit, x64) и Android (`arm64-v8a`, `x86_64`, а также LEGACY для `armeabi-v7a`, `x86` начиная с Android 5.0 / API 21).
 - **Форматы Nintendo Switch и Nintendo Switch 2**: `NUP`, `NSP`, `NSZ`, `XCI`, `XCZ`, `NRO`, `NCA`, `CNMT`.
 - **Форматы Nintendo 3DS**: `BCCI`, `BCXI`, `BCIA`, `ZCCI`, `ZCXI`, `ZCIA`, `Z3DSX`, `Z3DS`, `3DS`, `CCI`, `CXI`, `CIA`, `CFA`, `APP`, `3DSX`, `ELF`, `AXF`, `ARTIC`.
 - **Совместимые эмуляторы**: STORM SWITCH, Eden, Citron, Eglantine, PokeDinner, Selevet, Sudachi, Yuzu, Ryujinx, Suyu, Torzu, Citra, Lime3DS, Azahar, STORM 3DS.
@@ -75,9 +75,9 @@
 
 ## **Установка и запуск**
 
-- **Windows (Стандартная установка)**: скачайте файл `Setup.exe` со страницы релизов GitHub или STORM GAMES WORLD и запустите мастер установки. Каталог по умолчанию: `C:\Program Files\STORM SWITCH BOX` (чистое имя без суффиксов и версий). Включает ярлыки, правила брандмауэра, полный деинсталлятор (`uninstall.cmd`) и сертификат `STORM_Certificate.cer`.
-- **Windows (Портативный режим)**: скачайте архив `Portable.zip`, распакуйте в любую удобную папку и запустите `STORM SWITCH BOX.exe` (полный функционал без записей в реестр).
-- **Android (APK)**: скачайте файл `.apk` со страницы релизов GitHub или STORM GAMES WORLD и установите на смартфон или планшет (единый ключ подписи обеспечивает бесшовное обновление поверх предыдущей установки).
+- **Windows (Стандартная установка)**: скачайте файл `STORM_SWITCH_BOX_10.4.0_Setup.exe` со страницы релизов GitHub или STORM GAMES WORLD и запустите мастер установки. Каталог по умолчанию: `C:\Program Files\STORM SWITCH BOX` (чистое имя без суффиксов и версий). Включает ярлыки, правила брандмауэра, полный деинсталлятор (`Uninstall STORM SWITCH BOX.exe`) и сертификат `STORM_SERTIFICATE.cer`.
+- **Windows (Портативный режим)**: скачайте архив `STORM_SWITCH_BOX_10.4.0_Portable.zip`, распакуйте в любую удобную папку и запустите `STORM SWITCH BOX.exe` (полный функционал без записей в реестр).
+- **Android (APK)**: скачайте файл `STORM_SWITCH_BOX_10.4.0.apk` (современные устройства, Android 8.0+, `arm64-v8a`/`x86_64`) или `STORM_SWITCH_BOX_10.4.0_LEGACY.apk` (Android 5.0+, `armeabi-v7a`/`x86`) со страницы релизов GitHub или STORM GAMES WORLD и установите на смартфон или планшет (единый ключ подписи обеспечивает бесшовное обновление поверх предыдущей установки).
 - **Первый запуск и трей**: при первом запуске автоматически выбирается язык ОС, доступна встроенная интерактивная инструкция, а сворачивание в трей при закрытии настраивается в разделе параметров.
 
 ## **Благодарности**

@@ -434,12 +434,19 @@ class MainActivity : Activity() {
                         Toast.makeText(this@MainActivity, StormAndroidL10n.copied(), Toast.LENGTH_SHORT).show()
                     }
                     "torrentAdd" -> {
+                        val onlyArr = obj.optJSONArray("onlyFiles")
+                        val onlyInt = if (onlyArr != null && onlyArr.length() > 0) {
+                            IntArray(onlyArr.length()) { i -> onlyArr.optInt(i) }
+                        } else null
                         AndroidTorrentEngine.addMagnet(
                             obj.optString("id"),
                             obj.optString("magnet"),
                             obj.optString("saveDir"),
                             obj.optBoolean("autoSeed", false),
                             activeDataDir(),
+                            onlyInt,
+                            obj.optString("torrentPath", ""),
+                            obj.optBoolean("startPaused", false),
                         )
                     }
                     "torrentAction" -> {

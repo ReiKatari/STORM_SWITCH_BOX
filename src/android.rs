@@ -173,7 +173,9 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onFolderPicked(
             return;
         }
         "add_dir_task" => {
-            h.ctrl.add_paths_as_tasks(vec![p], "pack", "nsp", None);
+            let (hint_plat, hint_fmt) = h.ctrl.take_pick_hint();
+            let fmt = if hint_fmt.is_empty() { "nsp".to_string() } else { hint_fmt };
+            h.ctrl.add_paths_as_tasks(vec![p], "pack", &fmt, hint_plat.as_deref());
             return;
         }
         _ => {}
@@ -287,18 +289,25 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onAndroidTorrentUpdate(
                     tr.paused = st == "paused";
                     if (st == "seeding" || st == "completed") && tr.auto_build && !tr.auto_built {
                         tr.auto_built = true;
-                        to_auto_build.push((tr.save_dir.clone(), tr.target_format.clone()));
+                        to_auto_build.push((
+                            tr.save_dir.clone(),
+                            tr.target_format.clone(),
+                            tr.delete_source,
+                            tr.cloud_paths.clone(),
+                            tr.local_paths.clone(),
+                            tr.slots_json.clone(),
+                            tr.file_slot_map.clone(),
+                        ));
                     }
                 }
             }
         }
     }
     h.ctrl.emit_transfers();
-    for (dir, fmt) in to_auto_build {
-        let p = PathBuf::from(dir);
-        if p.exists() {
-            h.ctrl.add_paths_as_tasks(vec![p.to_string_lossy().to_string()], "multi", &fmt, None);
-            h.ctrl.start_all_tasks();
-        }
+    for (dir, fmt, del_src, cloud_paths, local_paths, slots_json, file_slot_map) in to_auto_build {
+        let ctrl_c = h.ctrl.clone();
+        h.ctrl.rt.spawn(async move {
+            ctrl_c.spawn_auto_build_job(dir, fmt, del_src, cloud_paths, local_paths, slots_json, file_slot_map).await;
+        });
     }
 }

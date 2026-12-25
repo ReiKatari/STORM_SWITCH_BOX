@@ -204,8 +204,10 @@ pub fn decrypt_ncch_in_place(ncch: &mut [u8], keys: &ThreeDsKeySet) -> Result<bo
     if romfs_sz > 0 && romfs_off + romfs_sz <= ncch.len() {
         apply_ncch_ctr(&key1, part_id, 3, &mut ncch[romfs_off..romfs_off + romfs_sz]);
     }
-    // Mark NoCrypto flag
+    // Mark NoCrypto flag, clear FixedCryptoKey (0x01) & SeedCrypto (0x20), and zero secondary key slot
+    ncch[0x18F] &= !(0x01 | 0x20);
     ncch[0x18F] |= 0x04;
+    ncch[0x18B] = 0;
     Ok(true)
 }
 
@@ -366,5 +368,18 @@ mod tests {
         ks.load_boot9(&b9);
         assert!(ks.slot_keys_x.contains_key(&0x2C));
         assert!(ks.is_valid());
+    }
+
+    #[test]
+    fn decrypt_ncch_clears_fixed_and_seed_flags() {
+        let mut ncch = vec![0u8; 0x400];
+        ncch[0x100..0x104].copy_from_slice(b"NCCH");
+        ncch[0x18B] = 0x0A; // secondary slot
+        ncch[0x18F] = 0x01 | 0x20; // FixedCryptoKey | SeedCrypto
+        let ks = ThreeDsKeySet::default();
+        assert!(decrypt_ncch_in_place(&mut ncch, &ks).unwrap());
+        assert_eq!(ncch[0x18F] & 0x04, 0x04);
+        assert_eq!(ncch[0x18F] & (0x01 | 0x20), 0);
+        assert_eq!(ncch[0x18B], 0);
     }
 }

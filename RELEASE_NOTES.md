@@ -1,85 +1,94 @@
-> 💡 **Релиз 10.3.0** - *Полный редизайн установщика StormInstaller (Законы 62 и 65, 11 встроенных шрифтов, hover-preview), полный паритет ядра Rust и всех 21 настроек, нативный 3DS (распаковка, дешифровка, иконки/бейджи, баннер CBMD/BCWAV), онлайн-ключи Switch, облачные провайдеры MEGA/Mail.ru/GitHub, Android Legacy APK (minSdk 21) с libtorrent4j и 7-Zip-JBinding, вкладка О программе (Закон 66) и глубокая оптимизация UI*
+> 💡 **Релиз 10.4.0** - *Устранение ошибки каталога WebView2 в `C:\Program Files`, эталонный установщик 1-в-1 с `STORM CONNECT` (Закон 65), исправление усечения файлов при перезаписи `input == output`, реальная отмена задач, 100% паритет Switch 1/2, 3DS (WAV -> BCWAV), RuTracker 10-слотовых сборок, Android-моста и оптимизация потоков/памяти/UI*
 
 ---
 
 ### 🚀 Ключевые изменения и улучшения
 
-- 🌟 **Новый установщик StormInstaller (Законы 62 и 65)**: полная переработка на 1-колоночной базе `STORM LIMITS` с `StormTextBox` (`656x32`), 60 FPS `StormProgressBar` с анимированной молнией, `StormComboBox` с hover-preview (`cmbLang`, `cmbTheme`, `cmbAccent`, `cmbFont`), 11 встроенными шрифтами (`Century Gothic` по умолчанию), автовыбором языка ОС (16 языков, RTL), непрозрачным `bodyPanel` и логотипом `STORM SOFT`.
-- 🌟 **Полный паритет Rust и 21 активная настройка**: явное ветвление `build_mode` (`Smart`/`MultiContent`/`HardPatch`), потоковый `hard_patch_game_ext` (NSP/NSZ/XCI/XCZ, мульти-обновления, 60 FPS патчи, фильтр языков, `pack_program_nca_streaming`), `convert_to_standard_crypto`, все 12 опций `switch2_*` (вкл. `pack_dlc_unlocker_nsp`), `used_cores`, `sdmc_archive_folder`, `complex_folders`, фоновый `TicketHarvester` и снятие `Zone.Identifier`.
-- 🌟 **Нативный 3DS и студия метаданных**: чистая Rust-распаковка NCCH/NCSD/CIA/Z3DS без `ctrtool.exe`, дешифровка 3DS (`Decrypt 3DS`), нативная конвертация `CCI/3DS <-> CIA` и `Z3DS`/`B3DS`, кодирование иконок/бейджей `SMDH` и запись `CBMD/BCWAV` звука с проверкой ошибок, справочник 16 + 3 форматов 3DS.
-- 🌟 **RuTracker, консоль, библиотека и оптимизация**: резолверы MEGA (AES-CTR), Mail.ru и GitHub Releases, реальный `reannounce`, персистентное сидирование `rutracker_seeding_state.json`, 10-слотовый `rtFootBuild`, `AutoHeadroom` (`reserve_mbps`), стриминг `serve_range_file` без обрезки 8 MiB, DBI `5: MicroSD` / `6: NAND` и сброс на SD/USB, `SupersededUpdate` + `UnmergedSet` + удаление старых патчей, онлайн-ключи Switch (`23.0.0..19.0.1` + 6 ячеек), 19 чипов систем, мульти-фильтры, галерея скриншотов, eShop поиск, вкладка `О программе` (Закон 66), 34 встроенных шрифта WOFF2 и оптимизация Canvas/SSE.
-- 🌟 **Android Modern + Legacy APK (minSdk 21)**: восстановлена сборка `STORM_SWITCH_BOX_10.3.0_LEGACY.apk` (`armeabi-v7a`, `x86`, защита API 21-24), добавлены встроенные `libtorrent4j` (`AndroidTorrentEngine`) и `7-Zip-JBinding-4Android` (`AndroidArchiveExtractor`).
+- 🌟 **Исправление ошибки WebView2 в `C:\Program Files`**: разделены чистый `Payload.zip` (без `.portable`) для установщика и `Portable.zip` (с `.portable`); `StormInstaller` при стандартной установке очищает устаревшие маркеры `.portable`/`portable.marker` и легаси `StormSwitchBox.exe`. В `src/storage.rs` добавлена проверка прав записи (`is_dir_writable`), защита `Program Files`, миграция `%LOCALAPPDATA%\StormSwitchBox` -> `%LOCALAPPDATA%\STORM SWITCH BOX` и резервный каталог `webview_dir` в `%TEMP%`.
+- 🌟 **Эталонный установщик 1-в-1 с `STORM CONNECT` (Закон 65)**: переведен на `net10.0-windows` (`STORM_SWITCH_BOX_10.4.0_Setup`), удален лишний логотип в теле окна (полная ширина `784px` у радиокнопок), добавлены `RunNetsh` + `RemoveFirewallRules(name)` перед созданием правил, `LegacyUninstallSubKey` с очисткой старых ярлыков, `X509CertificateLoader`, Zip-Slip-защита, все 4 `<supportedOS>` GUID в `app.manifest` и `Global\STORM_SWITCH_BOX_Installer_Mutex`.
+- 🌟 **Защита данных и реальная отмена/пауза задач**: исправлен критичный баг усечения файла при `input_path == output_path` в Control Studio (`patch_container_control_in_place_ext`), `execute_task_with_control`, `trim_3ds_rom` и `convert_3ds_format`. Добавлен `TaskControl` с поштучными `cancel_flags` (отмененная задача больше не перезаписывается в `completed`).
+- 🌟 **Паритет и потоковая оптимизация Switch 1/2, 3DS и инспектора**: потоковый Solid `.ncz` (без буфера в ОЗУ), `pack_program_nca_streaming` в `pack_game_container`, реальная распаковка `.zst` при `zstd_romfs`, конвертация контейнеров Switch в `.nup`, честный SHA-256 в `verify_switch_container`, парсер NRO `ASET` (иконка, NACP, детерминированный `TitleID`), чистый Rust `WAV -> BCWAV` (`CWAV v2.1.0.0`) для баннеров 3DS, потоковый `decompress_z3ds`, очистка флагов `0x01`/`0x20`/`flags[3]` в `decrypt_ncch_in_place`, явные ошибки 3DS HardPatch с `-exefs`/`-logo`/`-plain`, а также поддержка 3DS, `.ncz` и потокового извлечения в RomFS Inspector.
+- 🌟 **RuTracker, облачные провайдеры, Console Sender, Android и UI**: распаковка `.zip`/`.7z`/`.rar` (`7z.exe` с `CREATE_NO_WINDOW`), 10-слотовый `spawn_auto_build_job` с `ru_tracker_max_concurrent_builds`, авто-возобновление очереди торрентов, встроенный редактор метаданных/бейджа/иконки/звука слота, резолверы `yadi.sk`, PixelDrain `/l/`, `gofile.io`, `catbox.moe`, `1fichier.com`, `modsfire.com`, `send.cm`; проверка кодов ответов FTP и `CREATE_NO_WINDOW` в DBI USB; полная проброска `onlyFiles`/`torrentPath`/`startPaused`/`pause_all`/`resume_all`/`torrentLimits` и чтение RSS `/proc/self/statm` на Android; восстановление `restoreUiState()`, сохранение `LogPanelHeight`, дифф-обновление таблицы задач без перерисовки DOM и пауза Canvas при `document.hidden`.
 
 <details>
 
 <summary><b>📋 Полный список изменений (16 языков)</b></summary>
 
 ### Deutsch
-- Neuer `StormInstaller` (Gesetze 62/65), 11 eingebettete Schriften, `Century Gothic`, 60-FPS-Fortschrittsbalken, Hover-Preview-Auswahlfelder, `StormLogo`, Einzelinstanz-Mutex.
-- Vollstaendiger Rust-Kern: `build_mode`, Streaming-`hard_patch_game_ext` (NSP/NSZ/XCI/XCZ), alle 21 Einstellungen inkl. `switch2_*`, `TicketHarvester`, `Zone.Identifier`.
-- Natives 3DS-Entpacken, Entschluesseln, `CCI <-> CIA`, `SMDH`-Icons/Badges, `CBMD/BCWAV`-Banner-Audio, 16+3-Formatguide.
-- RuTracker MEGA/Mail.ru/GitHub, echtes `reannounce`, persistentes Seeding, 10-Slot-Build, Online-Switch-Keys, DBI MicroSD/NAND + SD/USB, Auditor-Bereinigung, 19 System-Chips, Mehrfachfilter, Screenshots, Law-66-Info-Tab.
-- Android `modern` + `legacy` (`minSdk 21`) mit `libtorrent4j` und `7-Zip-JBinding-4Android`.
+- Behebt den WebView2-Schreibfehler in `C:\Program Files` durch getrenntes `Payload.zip` ohne `.portable` und Schreibbarkeitspruefung in `storage.rs`.
+- `StormInstaller` 1:1 wie `STORM CONNECT` (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`, `X509CertificateLoader`, 11 Schriften, 16 Sprachen).
+- Behebt `input == output`-Dateiabschneidung, echte `TaskControl`-Abbrueche, Streaming-NCZ/`Z3DS`/`pack_program_nca_streaming`, `WAV -> BCWAV`, NRO-`ASET`, 3DS-HardPatch, RuTracker-10-Slot-Builds, 7 neue Cloud-Hoster, FTP-Statuspruefung, vollstaendige Android-Torrent-Bruecke und UI-Diff-Rendering.
 
 ### English
-- Rebuilt `StormInstaller` (Laws 62/65): single-column `STORM LIMITS` layout, `StormTextBox` (`656x32`), 60 FPS `StormProgressBar`, hover-preview `StormComboBox` grid, 11 embedded fonts (`Century Gothic` default), OS-auto 16 languages, opaque `bodyPanel`, single-instance mutex.
-- Complete Rust core parity and all 21 wired settings: explicit `build_mode`, streaming `hard_patch_game_ext` (NSP/NSZ/XCI/XCZ, multi-update, 60 FPS auto-patches, language filter), `convert_to_standard_crypto`, all 12 `switch2_*` options (`pack_dlc_unlocker_nsp`), `used_cores`, `sdmc_archive_folder`, `complex_folders`, background `TicketHarvester`, startup `Zone.Identifier` unblocking.
-- Native 3DS unpack/decrypt/convert (`CCI/3DS <-> CIA`, `Z3DS`/`B3DS`), `SMDH` icon/badge encoding, `CBMD/BCWAV` audio patching with error reporting, and 16+3 format guide modal.
-- RuTracker MEGA (AES-CTR), Mail.ru and GitHub Releases resolvers, real `reannounce`, persistent seeding (`rutracker_seeding_state.json`), 10-slot payloads, `AutoHeadroom` (`reserve_mbps`), full non-Range HTTP streaming, DBI `5: MicroSD` / `6: NAND` + SD/USB copy, Auditor `SupersededUpdate`/`UnmergedSet` + 1-click delete, online Switch keys (`23.0.0..19.0.1` + 6-cell boxes), 19 system chips, searchable multi-select filters, fullscreen screenshots, eShop lookup, Law 66 About tab, 34 embedded WOFF2 fonts, and Canvas/SSE optimizations.
-- Android `modern` + `legacy` (`minSdk 21`, `armeabi-v7a`, `x86`) with `libtorrent4j` and `7-Zip-JBinding-4Android`.
+- Fixes the `C:\Program Files\STORM SWITCH BOX\data\WebView2Rust\EBWebView` error by splitting clean `Payload.zip` (no `.portable`) from `Portable.zip`, deleting stale `.portable` markers on Standard installs, adding writeability probing and `%LOCALAPPDATA%\STORM SWITCH BOX` migration in `storage.rs`, and fallback `webview_dir` in `%TEMP%`.
+- Rebuilds `StormInstaller` strictly 1-to-1 with canonical `STORM CONNECT` (`net10.0-windows`, no body logo, `784px` radio buttons, `RunNetsh` + `RemoveFirewallRules`, `LegacyUninstallSubKey`, `X509CertificateLoader`, Zip-Slip guard, 4 Windows `<supportedOS>` GUIDs, single-instance mutex).
+- Fixes critical `input == output` truncation in Control Studio and converters, adds real per-task `TaskControl` cancellation, streaming solid NCZ and `decompress_z3ds`, `pack_program_nca_streaming` in `pack_game_container`, real Switch 2 `.zst` unwrapping and container-to-`NUP` conversion, NRO `ASET` icon/NACP/TitleID parser, pure-Rust `WAV -> BCWAV` (`CWAV v2.1.0.0`) banner audio, proper 3DS NCCH decrypt flags and HardPatch errors, and 3DS/`.ncz`/streaming extraction in RomFS Inspector.
+- Wires `.zip`/`.7z`/`.rar` extraction and 10-slot `spawn_auto_build_job` with `ru_tracker_max_concurrent_builds`, queued torrent auto-resume, in-modal slot studio editor, 7 new cloud resolvers (`yadi.sk`, PixelDrain `/l/`, `gofile.io`, `catbox.moe`, `1fichier`, `modsfire`, `send.cm`), strict FTP status checking, `CREATE_NO_WINDOW` fixes, complete Android torrent bridge (`onlyFiles`/`torrentPath`/`startPaused`/`torrentLimits`/`/proc/self/statm` RSS), `restoreUiState()`, `LogPanelHeight` persistence, in-place task table DOM diffing, and hidden-tab Canvas pause.
 
 ### Español
-- Nuevo `StormInstaller` (Leyes 62/65), 11 fuentes integradas, barra 60 FPS, vista previa al pasar el cursor, 16 idiomas automaticos y `StormLogo`.
-- Nucleo Rust completo con las 21 opciones activas (`build_mode`, `hard_patch_game_ext` streaming, `switch2_*`, `TicketHarvester`, `Zone.Identifier`).
-- 3DS nativo: extraccion, descifrado, `CCI <-> CIA`, iconos/insignias `SMDH`, audio `CBMD/BCWAV` y guia 16+3.
-- RuTracker MEGA/Mail.ru/GitHub, `reannounce` real, seeding persistente, claves online, DBI MicroSD/NAND + SD/USB, limpieza de parches antiguos, 19 chips de sistema, galeria de capturas, pestana Acerca de (Ley 66) y mejoras de fluidez.
-- Android `modern` + `legacy` (`minSdk 21`) con `libtorrent4j` y `7-Zip-JBinding-4Android`.
+- Corrige el error de escritura de WebView2 en `C:\Program Files` (`Payload.zip` limpio sin `.portable` y verificacion de permisos en `storage.rs`).
+- `StormInstaller` 1-a-1 con `STORM CONNECT` (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`, `X509CertificateLoader`, 16 idiomas).
+- Proteccion contra truncamiento `input == output`, cancelacion real `TaskControl`, NCZ/`Z3DS` en streaming, `WAV -> BCWAV`, parser NRO `ASET`, RuTracker de 10 ranuras, nuevos proveedores en la nube, verificacion FTP, puente Android completo y optimizacion UI.
 
 ### Français
-- Nouveau `StormInstaller` (Lois 62/65), 11 polices embarquees, barre 60 FPS, apercu au survol et 16 langues.
-- Coeur Rust complet avec les 21 parametres actifs (`build_mode`, `hard_patch_game_ext` streaming, `switch2_*`, `TicketHarvester`).
-- 3DS natif: extraction, dechiffrement, `CCI <-> CIA`, icones/badges `SMDH`, audio `CBMD/BCWAV` et guide 16+3.
-- RuTracker MEGA/Mail.ru/GitHub, `reannounce` reel, seeding persistant, cles en ligne, DBI MicroSD/NAND + SD/USB, suppression des anciens patchs, onglet A propos (Loi 66) et optimisations UI.
-- Android `modern` + `legacy` (`minSdk 21`) avec `libtorrent4j` et `7-Zip-JBinding-4Android`.
+- Corrige l'erreur WebView2 dans `C:\Program Files` (`Payload.zip` propre sans `.portable`, verification d'ecriture et migration dans `storage.rs`).
+- `StormInstaller` 1-pour-1 avec `STORM CONNECT` (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`, `X509CertificateLoader`, 16 langues).
+- Protection `input == output`, annulation `TaskControl` reelle, streaming NCZ/`Z3DS`, `WAV -> BCWAV`, NRO `ASET`, RuTracker 10 emplacements, nouveaux hebergeurs cloud, verification FTP, pont Android complet et optimisation du rendu UI.
 
 ### Italiano
-- Nuovo `StormInstaller` (Leggi 62/65), 11 font incorporati, barra 60 FPS e anteprima al passaggio.
-- Core Rust completo con tutte le 21 impostazioni attive (`build_mode`, `hard_patch_game_ext` streaming, `switch2_*`, `TicketHarvester`).
-- 3DS nativo: estrazione, decifratura, `CCI <-> CIA`, icone `SMDH`, audio `CBMD/BCWAV` e guida 16+3.
-- RuTracker MEGA/Mail.ru/GitHub, `reannounce` reale, seeding persistente, chiavi online, DBI MicroSD/NAND + SD/USB, galleria screenshot, scheda Info (Legge 66) e ottimizzazioni UI.
-- Android `modern` + `legacy` (`minSdk 21`) con `libtorrent4j` e `7-Zip-JBinding-4Android`.
+- Risolve l'errore WebView2 in `C:\Program Files` (`Payload.zip` pulito senza `.portable`, controllo permessi e migrazione in `storage.rs`).
+- `StormInstaller` 1-a-1 con `STORM CONNECT` (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`, `X509CertificateLoader`, 16 lingue).
+- Protezione `input == output`, annullamento reale `TaskControl`, streaming NCZ/`Z3DS`, `WAV -> BCWAV`, NRO `ASET`, RuTracker 10 slot, nuovi host cloud, controllo FTP, bridge Android completo e rendering UI ottimizzato.
 
 ### Português (Brasil)
-- Novo `StormInstaller` (Leis 62/65), 11 fontes integradas, barra 60 FPS e previa ao passar o mouse.
-- Nucleo Rust completo com todas as 21 configuracoes ativas, 3DS nativo (`SMDH`/`CBMD/BCWAV`/extracao/descriptografia), resolvedores MEGA/Mail.ru/GitHub, chaves online, DBI MicroSD/NAND + SD/USB, 19 sistemas, aba Sobre (Lei 66) e Android `legacy` (`minSdk 21`) com `libtorrent4j` e `7-Zip-JBinding-4Android`.
+- Corrige o erro WebView2 em `C:\Program Files` (`Payload.zip` limpo sem `.portable`, teste de gravacao e migracao em `storage.rs`).
+- `StormInstaller` 1-para-1 com `STORM CONNECT` (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`, `X509CertificateLoader`, 16 idiomas).
+- Correcao de truncamento `input == output`, cancelamento real `TaskControl`, streaming NCZ/`Z3DS`, `WAV -> BCWAV`, NRO `ASET`, RuTracker 10 slots, novos provedores cloud, validacao FTP, integracao Android completa e otimizacao UI.
 
 ### Tiếng Việt
-- `StormInstaller` moi (Luat 62/65), 11 phong chu nhung, thanh tien trinh 60 FPS, xem truoc khi re chuot.
-- Nhan Rust day du voi 21 thiet lap hoat dong, 3DS goc (`SMDH`/`CBMD/BCWAV`/giai ma/chuyen doi), MEGA/Mail.ru/GitHub, khoa truc tuyen, DBI MicroSD/NAND + SD/USB, 19 chip he may, anh chup man hinh, tab Gioi thieu (Luat 66) va Android `legacy` (`minSdk 21`) voi `libtorrent4j` va `7-Zip-JBinding-4Android`.
+- Sua loi ghi WebView2 trong `C:\Program Files` (`Payload.zip` sach khong co `.portable`, kiem tra quyen ghi trong `storage.rs`).
+- `StormInstaller` 1-1 voi `STORM CONNECT` (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`, `X509CertificateLoader`, 16 ngon ngu).
+- Sua loi ghi de `input == output`, huy tac vu `TaskControl` thuc su, streaming NCZ/`Z3DS`, `WAV -> BCWAV`, NRO `ASET`, RuTracker 10 slot, them cloud host, kiem tra ma FTP, ket noi Android day du va toi uu UI.
 
 ### Беларуская
-- Новы `StormInstaller` (Законы 62 і 65), 11 убудаваных шрыфтоў, прагрэс-бар 60 FPS, поўны парытэт ядра Rust і 21 налады, натыўны 3DS, MEGA/Mail.ru/GitHub, онлайн-ключы, DBI MicroSD/NAND і Android `legacy` (`minSdk 21`).
+- Выпраўлена памылка WebView2 у `C:\Program Files` (чысты `Payload.zip` без `.portable`, праверка запісу ў `storage.rs`).
+- `StormInstaller` 1-у-1 з `STORM CONNECT` (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`, `X509CertificateLoader`, 16 моў).
+- Абарона ад абразання `input == output`, рэальная адмена `TaskControl`, струменевы NCZ/`Z3DS`, `WAV -> BCWAV`, NRO `ASET`, 10-слотавы RuTracker, новыя воблачныя правайдэры, праверка FTP, поўны мост Android і аптымізацыя UI.
 
 ### Українська
-- Новий `StormInstaller` (Закони 62 і 65), 11 вбудованих шрифтів, прогрес-бар 60 FPS, повний паритет ядра Rust і 21 налаштування, нативний 3DS, MEGA/Mail.ru/GitHub, онлайн-ключі, DBI MicroSD/NAND та Android `legacy` (`minSdk 21`).
+- Виправлено помилку WebView2 у `C:\Program Files` (чистий `Payload.zip` без `.portable`, перевірка запису в `storage.rs`).
+- `StormInstaller` 1-в-1 із `STORM CONNECT` (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`, `X509CertificateLoader`, 16 мов).
+- Захист від обрізання `input == output`, реальне скасування `TaskControl`, потоковий NCZ/`Z3DS`, `WAV -> BCWAV`, NRO `ASET`, 10-слотовий RuTracker, нові хмарні сервіси, перевірка FTP, повний міст Android і оптимізація UI.
 
 ### اردو
-- نیا `StormInstaller`، 11 ایمبیڈڈ فونٹس، مکمل Rust کور، 21 فعال ترتیبات، مقامی 3DS ٹولز، MEGA/Mail.ru/GitHub، آن لائن کلیدیں، DBI MicroSD/NAND اور Android `legacy` (`minSdk 21`)۔
+- `C:\Program Files` میں WebView2 کی خرابی درست کر دی گئی (`Payload.zip` بغیر `.portable` اور `storage.rs` میں لکھنے کی جانچ)۔
+- `StormInstaller` کو `STORM CONNECT` کے مطابق 1-to-1 بنایا گیا (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`)۔
+- `input == output` کی حفاظت، حقیقی منسوخی `TaskControl`، اسٹریمنگ NCZ/`Z3DS`، `WAV -> BCWAV`، Android مکمل ربط اور UI بہتر بنایا گیا۔
 
 ### العربية
-- مثبت `StormInstaller` جديد (القانونان 62 و65)، 11 خطا مدمجا، شريط 60 FPS، نواة Rust كاملة مع 21 اعدادا نشطا، دعم 3DS اصلي، MEGA/Mail.ru/GitHub، مفاتيح عبر الإنترنت، DBI MicroSD/NAND وAndroid `legacy` (`minSdk 21`).
+- اصلاح خطا WebView2 في `C:\Program Files` عبر فصل `Payload.zip` النظيف بدون `.portable` وفحص الصلاحيات في `storage.rs`.
+- اعادة بناء `StormInstaller` مطابقا لـ `STORM CONNECT` (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`, 16 لغة).
+- حماية `input == output`، الغاء `TaskControl` الحقيقي، بث NCZ/`Z3DS`، `WAV -> BCWAV`، RuTracker بـ 10 خانات، ربط Android الكامل وتحسين اداء الواجهة.
 
 ### हिन्दी
-- नया `StormInstaller` (नियम 62 और 65), 11 एम्बेडेड फ़ॉन्ट, 60 FPS प्रगति पट्टी, पूर्ण Rust कोर, 21 सक्रिय सेटिंग्स, देशी 3DS, MEGA/Mail.ru/GitHub, ऑनलाइन कुंजियाँ, DBI MicroSD/NAND और Android `legacy` (`minSdk 21`)।
+- `C:\Program Files` में WebView2 त्रुटि ठीक की गई (बिना `.portable` का साफ़ `Payload.zip` और `storage.rs` में लिखने की जांच)।
+- `StormInstaller` को `STORM CONNECT` के 1-to-1 मानक पर बनाया गया (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`)।
+- `input == output` सुरक्षा, वास्तविक रद्दीकरण `TaskControl`, स्ट्रीमिंग NCZ/`Z3DS`, `WAV -> BCWAV`, RuTracker 10-स्लॉट, पूर्ण Android ब्रिज और UI अनुकूलन।
 
 ### বাংলা
-- নতুন `StormInstaller` (আইন 62 ও 65), 11টি এমবেডেড ফন্ট, সম্পূর্ণ Rust কোর, 21টি সক্রিয় সেটিং, নেটিভ 3DS, MEGA/Mail.ru/GitHub, অনলাইন কী, DBI MicroSD/NAND ও Android `legacy` (`minSdk 21`)।
+- `C:\Program Files`-এ WebView2 ত্রুটি ঠিক করা হয়েছে (`.portable` ছাড়া পরিষ্কার `Payload.zip` ও `storage.rs`-এ লেখার অনুমতি যাচাই)।
+- `StormInstaller` তৈরি `STORM CONNECT`-এর সাথে 1-to-1 (`net10.0-windows`, `RunNetsh`, `LegacyUninstallSubKey`)।
+- `input == output` সুরক্ষা, প্রকৃত বাতিলকরণ `TaskControl`, স্ট্রিমিং NCZ/`Z3DS`, `WAV -> BCWAV`, RuTracker 10-স্লট, পূর্ণ Android ব্রিজ ও UI অপটিমাইজেশন।
 
 ### 日本語
-- 新設計 `StormInstaller` (法則62/65)、11種の内蔵フォント、60 FPSプログレスバー、全21設定連動のRustコア、ネイティブ3DS処理、MEGA/Mail.ru/GitHub対応、オンラインキー取得、DBI MicroSD/NAND + SD/USB、19機種チップ、Law 66概要タブ、Android `legacy` (`minSdk 21`) + `libtorrent4j` / `7-Zip-JBinding-4Android`。
+- `C:\Program Files` での WebView2 書き込みエラーを解消（`.portable` を除外した `Payload.zip` 分離と `storage.rs` の書き込み権限検証・移行処理）。
+- `StormInstaller` を `STORM CONNECT` と完全1対1準拠で再構築（`net10.0-windows`、`RunNetsh`、`LegacyUninstallSubKey`、`X509CertificateLoader`、16言語）。
+- `input == output` ファイル破損防止、`TaskControl` 実キャンセル、NCZ/`Z3DS` ストリーミング、`WAV -> BCWAV`、NRO `ASET`、RuTracker 10スロット構築、新クラウド対応、FTP応答検証、Android トレント連携完全化、UI描画最適化。
 
 ### 简体中文
-- 全新 `StormInstaller` (规范62/65)，11款内置字体、60 FPS进度条、悬停预览、全21项设置生效的Rust核心、原生3DS解包/解密/转换、MEGA/Mail.ru/GitHub解析、在线密钥下载、DBI MicroSD/NAND与SD/USB复制、19平台筛选芯片、Law 66关于页、Android `legacy` (`minSdk 21`) 及 `libtorrent4j` / `7-Zip-JBinding-4Android`。
+- 修复 `C:\Program Files` 下 WebView2 写入错误（拆分不含 `.portable` 的纯净 `Payload.zip`，并在 `storage.rs` 增加可写性检测、旧目录迁移与临时目录回退）。
+- `StormInstaller` 严格 1:1 对齐 `STORM CONNECT`（`net10.0-windows`、`RunNetsh`、`LegacyUninstallSubKey`、`X509CertificateLoader`、16 种语言）。
+- 修复 `input == output` 截断风险，新增 `TaskControl` 实时取消、流式 NCZ/`Z3DS`、`pack_program_nca_streaming`、`WAV -> BCWAV`、NRO `ASET` 解析、3DS/NCZ 检查器、RuTracker 10 槽位自动构建、7 个新网盘解析器、FTP 状态码校验、Android 完整桥接及 UI 局部刷新与后台暂停优化。
 
 </details>
 
@@ -87,10 +96,10 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-- 🔸 Rebuilt `StormInstaller` 1-to-1 with `STORM LIMITS` (`StormTextBox`, `StormProgressBar`, `StormComboBox` hover preview, 11 embedded TTF fonts, OS-auto 16 languages, `StormLogo`, single-instance mutex).
-- 🔸 Wired explicit `build_mode`, streaming `hard_patch_game_ext`, all 12 `switch2_*` options (`pack_dlc_unlocker_nsp`), `TicketHarvester`, `Zone.Identifier` unblocking, native 3DS unpack/decrypt/convert/`SMDH`/`CBMD/BCWAV`.
-- 🔸 Added MEGA (AES-CTR), Mail.ru and GitHub Releases resolvers, real `reannounce`, persistent seeding, 10-slot payloads, full non-Range HTTP streaming, DBI MicroSD/NAND + SD/USB copy, Auditor `SupersededUpdate`/`UnmergedSet` + 1-click delete, online Switch keys (`23.0.0..19.0.1` + 6-cell version boxes), 19 system chips, searchable multi-select filters, fullscreen screenshots, eShop info lookup, Law 66 About tab, 34 embedded WOFF2 fonts, and Canvas/SSE optimizations.
-- 🔸 Added Android `legacy` APK (`minSdk 21`, `armeabi-v7a`, `x86`) with `libtorrent4j` and `7-Zip-JBinding-4Android` plus API 21-24 guards.
+- 🔸 Fixed the `C:\Program Files\STORM SWITCH BOX\data\WebView2Rust\EBWebView` permission error by separating clean `Payload.zip` (no `.portable`) from `Portable.zip`, removing stale `.portable` markers on Standard installs, adding writeability probing and `%LOCALAPPDATA%\STORM SWITCH BOX` migration, and falling back to `%TEMP%\STORM_SWITCH_BOX_WebView2` when needed.
+- 🔸 Rebuilt `StormInstaller` 1-to-1 with `STORM CONNECT` (`net10.0-windows`, `784px` radio buttons without body logo, `RunNetsh` + `RemoveFirewallRules`, `LegacyUninstallSubKey`, `X509CertificateLoader`, Zip-Slip guard, 4 Windows `<supportedOS>` GUIDs, single-instance mutex).
+- 🔸 Fixed `input == output` truncation across Control Studio and converters, added real `TaskControl` cancellation, streaming solid NCZ and `decompress_z3ds`, `pack_program_nca_streaming` in `pack_game_container`, real `.zst` unwrapping and Switch-to-`NUP` conversion, NRO `ASET` icon/NACP/TitleID parsing, pure-Rust `WAV -> BCWAV`, proper 3DS NCCH decrypt flags and HardPatch errors, and 3DS/`.ncz`/streaming extraction in RomFS Inspector.
+- 🔸 Wired `.zip`/`.7z`/`.rar` extraction, 10-slot `spawn_auto_build_job` with `ru_tracker_max_concurrent_builds`, queued torrent auto-resume, in-modal slot studio editor, 7 new cloud resolvers, strict FTP status checking, `CREATE_NO_WINDOW` fixes, complete Android torrent bridge (`onlyFiles`/`torrentPath`/`startPaused`/`torrentLimits`/`/proc/self/statm` RSS), `restoreUiState()`, `LogPanelHeight` persistence, task table DOM diffing, and hidden-tab Canvas pause.
 
 </details>
 
@@ -98,8 +107,8 @@
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 📁 **Прикреплённые файлы**: `STORM_SWITCH_BOX_10.3.0_Setup.exe`, `STORM_SWITCH_BOX_10.3.0_Portable.zip`, `STORM_SWITCH_BOX_10.3.0.apk` (Android 8+, arm64-v8a / x86_64) и `STORM_SWITCH_BOX_10.3.0_LEGACY.apk` (Android 5.0+, armeabi-v7a / x86) доступны в секции **Assets** ниже.
-- 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны сертификатом `CN=STORM TEAM` и проверены перед публикацией.
-- 💻 **Установка**: Скачайте соответствующий архив, инсталлятор или APK из списка Assets и следуйте стандартным инструкциям.
+- 📁 **Прикреплённые файлы**: Исполняемые файлы, инсталляторы и архивы доступны в секции **Assets** ниже.
+- 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода и проверены перед публикацией.
+- 💻 **Установка**: Скачайте соответствующий архив/инсталлятор из списка Assets и следуйте стандартным инструкциям.
 
 </details>

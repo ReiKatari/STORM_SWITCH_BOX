@@ -221,28 +221,74 @@ pub fn ftp_upload_file(host: &str, port: u16, remote_path: &str, local_path: &Pa
     if remote_path.contains(['\r', '\n']) {
         return Err(anyhow!("Invalid FTP remote path (CRLF rejected)"));
     }
-    let mut ctrl = TcpStream::connect((host, port))?;
-    let mut rbuf = [0u8; 1024];
-    let _ = ctrl.read(&mut rbuf)?;
-    let send_cmd = |s: &mut TcpStream, cmd: &str| -> Result<String> {
-        s.write_all(format!("{cmd}\r\n").as_bytes())?;
+    let read_reply = |s: &mut TcpStream| -> Result<(u16, String)> {
+        let mut out = String::new();
         let mut b = [0u8; 1024];
-        let n = s.read(&mut b)?;
-        Ok(String::from_utf8_lossy(&b[..n]).to_string())
+        loop {
+            let n = s.read(&mut b)?;
+            if n == 0 {
+                break;
+            }
+            out.push_str(&String::from_utf8_lossy(&b[..n]));
+            // Complete when last non-empty line matches "DDD "
+            if let Some(last) = out.lines().rev().find(|l| !l.trim().is_empty()) {
+                let lb = last.as_bytes();
+                if lb.len() >= 4 && lb[0].is_ascii_digit() && lb[1].is_ascii_digit() && lb[2].is_ascii_digit() && lb[3] == b' ' {
+                    let code = last[..3].parse::<u16>().unwrap_or(0);
+                    return Ok((code, out));
+                }
+            }
+            if out.len() > 8192 {
+                break;
+            }
+        }
+        let code = out.get(..3).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
+        Ok((code, out))
     };
-    let _ = send_cmd(&mut ctrl, "USER anonymous")?;
-    let _ = send_cmd(&mut ctrl, "PASS storm@switch")?;
-    let _ = send_cmd(&mut ctrl, "TYPE I")?;
-    let pasv = send_cmd(&mut ctrl, "PASV")?;
+    let send_cmd = |s: &mut TcpStream, cmd: &str| -> Result<(u16, String)> {
+        s.write_all(format!("{cmd}\r\n").as_bytes())?;
+        read_reply(s)
+    };
+    let mut ctrl = TcpStream::connect((host, port))?;
+    let _ = ctrl.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+    let (bc, bmsg) = read_reply(&mut ctrl)?;
+    if bc >= 400 || bc == 0 {
+        return Err(anyhow!("FTP greeting rejected ({bc}): {}", bmsg.trim()));
+    }
+    let (uc, umsg) = send_cmd(&mut ctrl, "USER anonymous")?;
+    if uc >= 400 {
+        return Err(anyhow!("FTP USER failed ({uc}): {}", umsg.trim()));
+    }
+    if uc == 331 {
+        let (pc, pmsg) = send_cmd(&mut ctrl, "PASS storm@switch")?;
+        if pc >= 400 {
+            return Err(anyhow!("FTP PASS failed ({pc}): {}", pmsg.trim()));
+        }
+    }
+    let (tc, tmsg) = send_cmd(&mut ctrl, "TYPE I")?;
+    if tc >= 400 {
+        return Err(anyhow!("FTP TYPE I failed ({tc}): {}", tmsg.trim()));
+    }
+    let (pvc, pasv) = send_cmd(&mut ctrl, "PASV")?;
+    if pvc != 227 {
+        return Err(anyhow!("FTP PASV failed ({pvc}): {}", pasv.trim()));
+    }
     let nums_str = pasv.split('(').nth(1).and_then(|s| s.split(')').next()).ok_or_else(|| anyhow!("Invalid PASV reply"))?;
     let nums: Vec<u16> = nums_str.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     if nums.len() != 6 { return Err(anyhow!("Invalid PASV tuple")); }
     let data_port = nums[4] * 256 + nums[5];
     let mut data_conn = TcpStream::connect((host, data_port))?;
-    let _ = send_cmd(&mut ctrl, &format!("STOR {remote_path}"))?;
+    let (sc, smsg) = send_cmd(&mut ctrl, &format!("STOR {remote_path}"))?;
+    if sc != 150 && sc != 125 && !(200..300).contains(&sc) {
+        return Err(anyhow!("FTP STOR rejected ({sc}): {}", smsg.trim()));
+    }
     let mut f = std::fs::File::open(local_path)?;
     std::io::copy(&mut f, &mut data_conn)?;
     drop(data_conn);
+    let (fc, fmsg) = read_reply(&mut ctrl)?;
+    if fc != 226 && fc != 250 {
+        return Err(anyhow!("FTP transfer did not complete cleanly ({fc}): {}", fmsg.trim()));
+    }
     let _ = send_cmd(&mut ctrl, "QUIT");
     Ok(())
 }
@@ -295,7 +341,9 @@ pub fn dbi_usb_install(local_path: &Path, target: &str) -> Result<String> {
              $folder.GetFolder.CopyHere('{escaped}', 16); \
              Write-Output ('OK:' + $sw.Name + ' -> {label}')"
         );
+        use std::os::windows::process::CommandExt;
         let out = std::process::Command::new("powershell")
+            .creation_flags(0x0800_0000)
             .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
             .output()?;
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();

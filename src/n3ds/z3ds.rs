@@ -210,32 +210,60 @@ trait WriteU8Ext: Write {
 }
 impl<T: Write> WriteU8Ext for T {}
 
-/// Decompresses a Z3DS v1 file back into its original raw 3DS/CCI/CXI/CIA/3DSX image.
+/// Decompresses a Z3DS v1 file back into its original raw 3DS/CCI/CXI/CIA/3DSX image (streaming, low RAM).
 pub fn decompress_z3ds(input_path: &Path, output_path: &Path) -> Result<Z3dsHeader> {
     let zh = read_z3ds_header(input_path)?;
     let mut src = File::open(input_path)?;
     let data_start = Z3DS_HEADER_SIZE as u64 + zh.metadata_size as u64;
-    src.seek(SeekFrom::Start(data_start))?;
     let file_len = src.metadata()?.len();
-    let payload_len = (file_len - data_start).min(zh.compressed_size) as usize;
-    let mut payload = vec![0u8; payload_len];
-    src.read_exact(&mut payload)?;
+    let mut payload_len = (file_len.saturating_sub(data_start)).min(zh.compressed_size);
 
-    // Strip trailing Zstd skippable seek table if present
-    let mut frame_slice = payload.as_slice();
-    if payload.len() >= 17 && read_u32_le(&payload, payload.len() - 4) == SEEK_TABLE_FOOTER_MAGIC {
-        let frame_cnt = read_u32_le(&payload, payload.len() - 9) as usize;
-        let seek_total = 8 + frame_cnt * 8 + 9;
-        if seek_total <= payload.len() {
-            frame_slice = &payload[..payload.len() - seek_total];
+    // Strip trailing Zstd skippable seek table footer without loading the payload into RAM
+    if payload_len >= 17 {
+        src.seek(SeekFrom::Start(data_start + payload_len - 17))?;
+        let mut foot = [0u8; 17];
+        if src.read_exact(&mut foot).is_ok() && read_u32_le(&foot, 13) == SEEK_TABLE_FOOTER_MAGIC {
+            let frame_cnt = read_u32_le(&foot, 8) as u64;
+            let seek_total = 8 + frame_cnt * 8 + 9;
+            if seek_total <= payload_len {
+                payload_len -= seek_total;
+            }
         }
     }
 
-    if let Some(p) = output_path.parent() { fs::create_dir_all(p)?; }
-    let mut dst = File::create(output_path)?;
-    let mut decoder = zstd::stream::read::Decoder::new(std::io::Cursor::new(frame_slice))?;
-    std::io::copy(&mut decoder, &mut dst)?;
+    src.seek(SeekFrom::Start(data_start))?;
+    let limited = std::io::BufReader::with_capacity(1024 * 1024, src.take(payload_len));
+
+    let same = crate::storage::same_disk_path(input_path, output_path);
+    let tmp_out = if same {
+        output_path.with_extension(format!("z3ds_tmp.{}", rand::random::<u32>()))
+    } else {
+        output_path.to_path_buf()
+    };
+    if let Some(p) = tmp_out.parent() {
+        if !p.as_os_str().is_empty() {
+            fs::create_dir_all(p)?;
+        }
+    }
+    let mut dst = File::create(&tmp_out)?;
+    let mut decoder = zstd::stream::read::Decoder::new(limited)?;
+    let mut buf = vec![0u8; 4 * 1024 * 1024];
+    loop {
+        let n = decoder.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        dst.write_all(&buf[..n])?;
+    }
     dst.flush()?;
+    drop(dst);
+    drop(decoder);
+    if same {
+        if output_path.exists() {
+            let _ = fs::remove_file(output_path);
+        }
+        fs::rename(&tmp_out, output_path)?;
+    }
     Ok(zh)
 }
 

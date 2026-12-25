@@ -226,16 +226,18 @@ pub fn convert_3ds_format(
             return Err(anyhow!("Cannot convert commercial {b_ext} directly into homebrew 3DSX executable."));
         }
 
-        // Same format trim/copy
+        // Same format trim/copy (safe when input == output)
         if (b_ext == "3ds" || b_ext == "cci") && (tgt == "3ds" || tgt == "cci") {
             let saved = trim_3ds_rom(&base_in, out_path).unwrap_or(0);
-            if saved == 0 && base_in != out_path {
+            if saved == 0 && !crate::storage::same_disk_path(&base_in, out_path) {
                 fs::copy(&base_in, out_path)?;
             }
             return Ok(format!("Trimmed {tgt} (saved {saved} bytes)."));
         }
         if b_ext == tgt {
-            fs::copy(&base_in, out_path)?;
+            if !crate::storage::same_disk_path(&base_in, out_path) {
+                fs::copy(&base_in, out_path)?;
+            }
             return Ok(format!("Copied {tgt}."));
         }
 

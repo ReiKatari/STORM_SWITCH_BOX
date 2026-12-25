@@ -207,8 +207,10 @@ impl HostBridge for WindowsHostBridge {
     }
 
     fn set_clipboard(&self, text: String) {
+        use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new("cmd")
             .args(["/C", "clip"])
+            .creation_flags(0x0800_0000)
             .stdin(std::process::Stdio::piped())
             .spawn()
             .and_then(|mut c| {
@@ -261,6 +263,9 @@ impl HostBridge for HeadlessHostBridge {
 }
 
 fn unblock_zone_identifier_async(exe_dir: std::path::PathBuf) {
+    if storage::is_protected_program_files(&exe_dir) || !storage::is_dir_writable(&exe_dir) {
+        return;
+    }
     std::thread::spawn(move || {
         use windows_sys::Win32::Storage::FileSystem::DeleteFileW;
         let strip = |p: &std::path::Path| {
@@ -410,7 +415,7 @@ fn main() {
     let tb = taskbar::TaskbarController::new();
     let tray_handle = tray::TrayHandle::spawn(proxy.clone(), init_settings.language.clone());
 
-    let wv2_dir = paths.local_dir.join("WebView2Rust");
+    let wv2_dir = paths.webview_dir.clone();
     let _ = std::fs::create_dir_all(&wv2_dir);
     let mut web_ctx = WebContext::new(Some(wv2_dir));
     let url = format!("http://127.0.0.1:{port}/?token={token}");
@@ -436,7 +441,7 @@ fn main() {
 
     let win_arc = Arc::new(Mutex::new(window));
     let mut auth_win: Option<(tao::window::WindowId, tao::window::Window, wry::WebView, String)> = None;
-    let wv2_auth_dir = paths.local_dir.join("WebView2Rust");
+    let wv2_auth_dir = paths.webview_dir.clone();
     let mut last_geom_save = std::time::Instant::now();
     event_loop.run(move |event, el_target, flow| {
         *flow = ControlFlow::Wait;
@@ -529,6 +534,7 @@ fn main() {
                 let bg = ctrl.clone();
                 ctrl.rt.spawn(async move {
                     let info = storm_switch_core::services::updater::check_for_updates().await;
+                    bg.inner.lock().unwrap_or_else(|e| e.into_inner()).last_update = Some(info.clone());
                     bg.host.emit_event(UserEvent::UpdateCheckDone(info));
                 });
             }

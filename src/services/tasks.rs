@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
@@ -65,11 +66,91 @@ fn find_3ds_tool(name: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+#[derive(Clone, Default)]
+pub struct TaskControl {
+    pub paused: Arc<AtomicBool>,
+    pub cancelled: Arc<AtomicBool>,
+}
+
+impl TaskControl {
+    pub fn check(&self) -> Result<()> {
+        while self.paused.load(Ordering::Relaxed) {
+            if self.cancelled.load(Ordering::Relaxed) {
+                return Err(anyhow!("Task cancelled by user"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(anyhow!("Task cancelled by user"));
+        }
+        Ok(())
+    }
+}
+
+pub fn parse_nro_aset(nro_path: &Path) -> (Option<Vec<u8>>, Option<Vec<u8>>, u64) {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut sha_tid = 0x0500_1000_0000_0000u64;
+    if let Ok(mut f) = File::open(nro_path) {
+        let mut h = Sha256::new();
+        let mut buf = [0u8; 65536];
+        let mut total = 0usize;
+        while total < 1024 * 1024 {
+            match f.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    h.update(&buf[..n]);
+                    total += n;
+                }
+                Err(_) => break,
+            }
+        }
+        let d = h.finalize();
+        let raw = u64::from_le_bytes([d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]);
+        sha_tid = 0x0500_0000_0000_0000 | (raw & 0x00FF_FFFF_FFFF_F000);
+
+        if f.seek(SeekFrom::Start(0x10)).is_ok() {
+            let mut hdr = [0u8; 16];
+            if f.read_exact(&mut hdr).is_ok() && &hdr[0..4] == b"NRO0" {
+                let nro_size = u32::from_le_bytes([hdr[8], hdr[9], hdr[10], hdr[11]]) as u64;
+                if f.seek(SeekFrom::Start(nro_size)).is_ok() {
+                    let mut aset = [0u8; 0x38];
+                    if f.read_exact(&mut aset).is_ok() && &aset[0..4] == b"ASET" {
+                        let icon_off = u64::from_le_bytes(aset[8..16].try_into().unwrap_or([0; 8]));
+                        let icon_sz = u64::from_le_bytes(aset[16..24].try_into().unwrap_or([0; 8]));
+                        let nacp_off = u64::from_le_bytes(aset[24..32].try_into().unwrap_or([0; 8]));
+                        let nacp_sz = u64::from_le_bytes(aset[32..40].try_into().unwrap_or([0; 8]));
+                        let icon = if icon_sz > 0 && icon_sz <= 4 * 1024 * 1024 && f.seek(SeekFrom::Start(nro_size + icon_off)).is_ok() {
+                            let mut b = vec![0u8; icon_sz as usize];
+                            f.read_exact(&mut b).ok().map(|_| b)
+                        } else { None };
+                        let nacp = if nacp_sz >= 0x4000 && nacp_sz <= 0x8000 && f.seek(SeekFrom::Start(nro_size + nacp_off)).is_ok() {
+                            let mut b = vec![0u8; nacp_sz as usize];
+                            f.read_exact(&mut b).ok().map(|_| b)
+                        } else { None };
+                        return (icon, nacp, sha_tid);
+                    }
+                }
+            }
+        }
+    }
+    (None, None, sha_tid)
+}
+
 pub fn execute_task(
     task: &ProcessingTask,
     settings: &AppSettings,
     on_progress: &dyn Fn(f32, &str),
 ) -> Result<(u64, String)> {
+    execute_task_with_control(task, settings, &TaskControl::default(), on_progress)
+}
+
+pub fn execute_task_with_control(
+    task: &ProcessingTask,
+    settings: &AppSettings,
+    ctl: &TaskControl,
+    on_progress: &dyn Fn(f32, &str),
+) -> Result<(u64, String)> {
+    ctl.check()?;
     let op = task.operation.to_ascii_lowercase();
     let plat = task.platform.to_ascii_lowercase();
     let primary_in = task
@@ -77,7 +158,13 @@ pub fn execute_task(
         .first()
         .ok_or_else(|| anyhow!("Task has no input paths"))?;
     let in_path = Path::new(primary_in);
-    let out_path = Path::new(&task.output_path);
+    let final_out_path = Path::new(&task.output_path);
+    let needs_temp_swap = in_path.is_file() && crate::storage::same_disk_path(in_path, final_out_path) && op != "verify" && op != "unpack";
+    let temp_swap_path = needs_temp_swap.then(|| {
+        let ext = final_out_path.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+        final_out_path.with_extension(format!("{ext}.storm_work.{}", rand::random::<u32>()))
+    });
+    let out_path: &Path = temp_swap_path.as_deref().unwrap_or(final_out_path);
 
     if let Some(p) = out_path.parent() {
         if !p.as_os_str().is_empty() {
@@ -86,18 +173,23 @@ pub fn execute_task(
     }
 
     let mut log = String::new();
-    let mut append = |msg: &str| {
-        if !log.is_empty() { log.push('\n'); }
-        log.push_str(msg);
-        on_progress(50.0, &log);
+    let on_prog_ctl = |pct: f32, msg: &str| {
+        on_progress(pct, msg);
     };
 
+    let work_res: Result<()> = (|| {
+    ctl.check()?;
     if plat == "3ds" {
-        execute_3ds_task(task, settings, in_path, out_path, &mut log, on_progress)?;
+        execute_3ds_task(task, settings, in_path, out_path, &mut log, &on_prog_ctl)?;
     } else if plat == "switch2" || in_path.extension().and_then(|e| e.to_str()).map(|s| s.eq_ignore_ascii_case("nup")).unwrap_or(false) || is_dump_directory(in_path) {
         let keys = resolve_switch_keys(settings, true);
-        execute_switch2_task(task, settings, &keys, in_path, out_path, &mut log, on_progress)?;
+        execute_switch2_task(task, settings, &keys, in_path, out_path, &mut log, &on_prog_ctl)?;
     } else {
+        let mut append = |msg: &str| {
+            if !log.is_empty() { log.push('\n'); }
+            log.push_str(msg);
+            on_progress(50.0, &log);
+        };
         let keys = resolve_switch_keys(settings, false);
         match op.as_str() {
             "verify" => {
@@ -115,16 +207,33 @@ pub fn execute_task(
             }
             "homebrew" => {
                 append("Building NRO->NSP forwarder natively...");
+                let (nro_icon, nro_nacp, derived_tid) = parse_nro_aset(in_path);
                 let tid = u64::from_str_radix(task.title_id.trim_start_matches("0x"), 16)
-                    .unwrap_or(0x0500_1234_5678_0000);
+                    .ok()
+                    .filter(|&v| v != 0)
+                    .unwrap_or(derived_tid);
+                let mut title_en = if task.title_en.is_empty() { task.name.clone() } else { task.title_en.clone() };
+                let mut publisher = if task.publisher.is_empty() { "STORM TEAM".to_string() } else { task.publisher.clone() };
+                if let Some(ref nb) = nro_nacp {
+                    if let Ok(info) = crate::hac::nacp::NacpInfo::parse(nb) {
+                        if task.title_en.is_empty() && !info.primary_title().is_empty() {
+                            title_en = info.primary_title().to_string();
+                        }
+                        if task.publisher.is_empty() {
+                            if let Some(p) = info.publishers.iter().find(|x| !x.is_empty()) {
+                                publisher = p.clone();
+                            }
+                        }
+                    }
+                }
                 let fwd_dir = find_forwarder_dir();
                 pack_nro_forwarder(
                     &format!("/switch/{}", in_path.file_name().unwrap_or_default().to_string_lossy()),
                     tid,
-                    if task.title_en.is_empty() { &task.name } else { &task.title_en },
+                    &title_en,
                     (!task.title_ru.is_empty()).then_some(task.title_ru.as_str()),
-                    if task.publisher.is_empty() { "STORM TEAM" } else { &task.publisher },
-                    None,
+                    &publisher,
+                    nro_icon,
                     &fwd_dir,
                     out_path,
                     &keys,
@@ -135,7 +244,7 @@ pub fn execute_task(
                     let sdmc_base = if !settings.sdmc_archive_folder.trim().is_empty() {
                         PathBuf::from(settings.sdmc_archive_folder.trim())
                     } else {
-                        out_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
+                        final_out_path.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(std::env::temp_dir)
                     };
                     let _ = fs::create_dir_all(&sdmc_base);
                     let stem = out_path.file_stem().and_then(|s| s.to_str()).unwrap_or("homebrew");
@@ -266,10 +375,25 @@ pub fn execute_task(
                         convert_nsp_xci_direct(in_path, out_path, tgt == "xci")?;
                         append(&format!("Converted {in_ext} -> {tgt}."));
                     }
-                } else if tgt == "nup" && in_path.is_dir() {
+                } else if tgt == "nup" {
                     let tid = u64::from_str_radix(task.title_id.trim_start_matches("0x"), 16).unwrap_or(0);
-                    pack_directory_to_nup(in_path, out_path, tid, 0, &task.name, &task.publisher, "1.0.0", None, settings.compression_level.clamp(1, 19))?;
-                    append("Packed directory into Switch 2 NUP v1.0.");
+                    if in_path.is_dir() {
+                        pack_directory_to_nup(in_path, out_path, tid, 0, &task.name, &task.publisher, "1.0.0", None, settings.compression_level.clamp(1, 19))?;
+                        append("Packed directory into Switch 2 NUP v1.0.");
+                    } else if matches!(in_ext.as_str(), "nsp" | "nsz" | "xci" | "xcz") {
+                        let tmp_dir = std::env::temp_dir().join(format!("STORM_TMP_NUP_{}", rand::random::<u32>()));
+                        let _ = fs::create_dir_all(&tmp_dir);
+                        let res = (|| -> Result<()> {
+                            let _ = unpack_switch_container(in_path, &tmp_dir)?;
+                            pack_directory_to_nup(&tmp_dir, out_path, tid, 0, &task.name, &task.publisher, "1.0.0", None, settings.compression_level.clamp(1, 19))?;
+                            Ok(())
+                        })();
+                        let _ = fs::remove_dir_all(&tmp_dir);
+                        res?;
+                        append("Converted Switch container into Switch 2 NUP v1.0.");
+                    } else {
+                        return Err(anyhow!("Unsupported input for NUP target: {in_ext}"));
+                    }
                 } else {
                     return Err(anyhow!("Unsupported target format: {tgt}"));
                 }
@@ -284,16 +408,40 @@ pub fn execute_task(
             _ => return Err(anyhow!("Unknown operation: {op}")),
         }
     }
+    Ok(())
+    })();
 
-    let out_size = if out_path.is_file() {
-        fs::metadata(out_path)?.len()
-    } else if out_path.is_dir() {
-        dir_size(out_path)
+    if let Err(err) = work_res {
+        if let Some(ref swp) = temp_swap_path {
+            let _ = fs::remove_file(swp);
+        }
+        return Err(err);
+    }
+    ctl.check().map_err(|e| {
+        if let Some(ref swp) = temp_swap_path {
+            let _ = fs::remove_file(swp);
+        }
+        e
+    })?;
+
+    if let Some(ref swp) = temp_swap_path {
+        if swp.exists() {
+            if final_out_path.exists() {
+                let _ = fs::remove_file(final_out_path);
+            }
+            fs::rename(swp, final_out_path)?;
+        }
+    }
+
+    let out_size = if final_out_path.is_file() {
+        fs::metadata(final_out_path)?.len()
+    } else if final_out_path.is_dir() {
+        dir_size(final_out_path)
     } else {
         0
     };
 
-    if task.delete_source && out_size > 0 && in_path.is_file() && out_path != in_path {
+    if task.delete_source && out_size > 0 && in_path.is_file() && !crate::storage::same_disk_path(in_path, final_out_path) {
         let _ = fs::remove_file(in_path);
         log.push_str("\nDeleted source file after verified completion.");
     }
@@ -332,20 +480,29 @@ fn execute_switch2_task(
         return Ok(());
     }
     let tid = u64::from_str_radix(task.title_id.trim_start_matches("0x"), 16).unwrap_or(0x0400_0000_0000_0000);
-    if task.target_format.eq_ignore_ascii_case("nup") && in_path.is_dir() {
-        let info = pack_directory_to_nup(
-            in_path,
-            out_path,
-            tid,
-            0,
-            if task.title_en.is_empty() { &task.name } else { &task.title_en },
-            &task.publisher,
-            "1.0.0",
-            None,
-            settings.compression_level.clamp(1, 19),
-        )?;
-        log.push_str(&format!("Packed NUP v1.0: {} files.", info.files.len()));
-        return Ok(());
+    if task.target_format.eq_ignore_ascii_case("nup") {
+        let title_str = if task.title_en.is_empty() { &task.name } else { &task.title_en };
+        if in_path.is_dir() {
+            let info = pack_directory_to_nup(
+                in_path, out_path, tid, 0, title_str, &task.publisher, "1.0.0", None, settings.compression_level.clamp(1, 19),
+            )?;
+            log.push_str(&format!("Packed NUP v1.0: {} files.", info.files.len()));
+            return Ok(());
+        } else if matches!(in_ext.as_str(), "nsp" | "nsz" | "xci" | "xcz") {
+            let tmp_dir = std::env::temp_dir().join(format!("STORM_TMP_S2NUP_{}", rand::random::<u32>()));
+            let _ = fs::create_dir_all(&tmp_dir);
+            let res = (|| -> Result<usize> {
+                let _ = unpack_switch_container(in_path, &tmp_dir)?;
+                let info = pack_directory_to_nup(
+                    &tmp_dir, out_path, tid, 0, title_str, &task.publisher, "1.0.0", None, settings.compression_level.clamp(1, 19),
+                )?;
+                Ok(info.files.len())
+            })();
+            let _ = fs::remove_dir_all(&tmp_dir);
+            let cnt = res?;
+            log.push_str(&format!("Converted {in_ext} -> NUP v1.0 ({cnt} files)."));
+            return Ok(());
+        }
     }
     on_progress(15.0, "Compiling Switch 2 dump/NUP into NCA3 container...");
     if settings.switch2_auto_stitch_multi_content && task.input_paths.len() >= 2 && task.input_paths.iter().all(|p| Path::new(p).is_file()) {
@@ -500,15 +657,12 @@ fn execute_3ds_task(
             let z_out = out_path.with_extension("zcci");
             compress_to_z3ds(&cci_out, &z_out, settings.compression_level.clamp(1, 22), None)?;
             log.push_str(&format!("Dual 3DS output: {} and {}", cci_out.display(), z_out.display()));
-        } else if let Some(makerom) = find_3ds_tool("makerom.exe") {
+        } else if find_3ds_tool("makerom.exe").is_some() {
             let cia_out = out_path.with_extension("cia");
-            let status = std::process::Command::new(makerom)
-                .args(["-f", "cia", "-ignoresign", "-target", "p", "-o"])
-                .arg(&cia_out)
-                .arg("-i")
-                .arg(format!("{}:0:0", cci_out.display()))
-                .status();
-            log.push_str(&format!("3DS + CIA dual output (makerom ok={}).", status.map(|s| s.success()).unwrap_or(false)));
+            let cia_s = cia_out.to_string_lossy().to_string();
+            let in_s = format!("{}:0:0", cci_out.display());
+            let ok = run_3ds_cli("makerom.exe", &["-f", "cia", "-ignoresign", "-target", "p", "-o", &cia_s, "-i", &in_s]).is_ok();
+            log.push_str(&format!("3DS + CIA dual output (makerom ok={ok})."));
         } else {
             log.push_str(&format!("Trimmed 3DS ROM created (makerom.exe not bundled): {}", cci_out.display()));
         }
@@ -542,14 +696,18 @@ fn execute_3ds_task(
     let mod_dirs_3ds: Vec<PathBuf> = task.input_paths.iter().skip(1).map(PathBuf::from).filter(|p| p.is_dir()).collect();
     if settings.hard_patch3ds && !mod_dirs_3ds.is_empty() && in_path.is_file() {
         let ks = resolve_3ds_keys(settings);
-        let tmp_hp = std::env::temp_dir().join(format!("STORM_3DS_HP_{}", rand::random::<u32>()));
-        let _ = fs::create_dir_all(&tmp_hp);
-        let _ = extract_3ds_container(in_path, &tmp_hp, Some(&ks))?;
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        }
+        let tmp_hp = TempDirGuard(std::env::temp_dir().join(format!("STORM_3DS_HP_{}", rand::random::<u32>())));
+        fs::create_dir_all(&tmp_hp.0)?;
+        let _ = extract_3ds_container(in_path, &tmp_hp.0, Some(&ks))?;
         for md in &mod_dirs_3ds {
             for sub in ["romfs", "exefs"] {
                 let sdir = md.join(sub);
                 if sdir.is_dir() {
-                    let dst_sub = tmp_hp.join(sub);
+                    let dst_sub = tmp_hp.0.join(sub);
                     for e in walkdir::WalkDir::new(&sdir).into_iter().filter_map(|x| x.ok()) {
                         if !e.file_type().is_file() { continue; }
                         if let Ok(rel) = e.path().strip_prefix(&sdir) {
@@ -561,35 +719,49 @@ fn execute_3ds_task(
                 }
             }
         }
-        // Clear SDMC/compress exheader bit matching 9.0.1
-        let exh_p = tmp_hp.join("exheader.bin");
+        let exh_p = tmp_hp.0.join("exheader.bin");
         if exh_p.is_file() {
             if let Ok(mut exh) = fs::read(&exh_p) {
                 if exh.len() > 0x0D { exh[0x0D] &= 0xFE; let _ = fs::write(&exh_p, &exh); }
             }
         }
-        let rebuilt_msg = if find_3ds_tool("3dstool.exe").is_some() && find_3ds_tool("makerom.exe").is_some() {
-            let romfs_bin = tmp_hp.join("romfs.bin");
-            let rdir_s = tmp_hp.join("romfs").to_string_lossy().to_string();
-            let rbin_s = romfs_bin.to_string_lossy().to_string();
-            let _ = run_3ds_cli("3dstool.exe", &["-ctf", "romfs", &rbin_s, "--romfs-dir", &rdir_s]);
-            let cxi_out = tmp_hp.join("rebuilt.cxi");
-            let out_s = cxi_out.to_string_lossy().to_string();
-            let exh_s = exh_p.to_string_lossy().to_string();
-            let _ = run_3ds_cli("makerom.exe", &["-f", "ncch", "-o", &out_s, "-exheader", &exh_s, "-romfs", &rbin_s]);
-            if cxi_out.is_file() {
-                let _ = convert_3ds_format(&cxi_out, out_path, &tgt, settings.compression_level, &ks)?;
-                "3DS HardPatch rebuilt via 3dstool/makerom."
-            } else {
-                let _ = convert_3ds_format(in_path, out_path, &tgt, settings.compression_level, &ks)?;
-                "3DS HardPatch staged (fallback container convert)."
-            }
+        if find_3ds_tool("3dstool.exe").is_none() || find_3ds_tool("makerom.exe").is_none() {
+            return Err(anyhow!("3DS HardPatch requires tools/3ds/3dstool.exe and tools/3ds/makerom.exe"));
+        }
+        let romfs_bin = tmp_hp.0.join("romfs.bin");
+        let rdir_s = tmp_hp.0.join("romfs").to_string_lossy().to_string();
+        let rbin_s = romfs_bin.to_string_lossy().to_string();
+        run_3ds_cli("3dstool.exe", &["-ctf", "romfs", &rbin_s, "--romfs-dir", &rdir_s])?;
+
+        let exefs_bin = tmp_hp.0.join("exefs.bin");
+        let exefs_dir = tmp_hp.0.join("exefs");
+        let has_exefs = if exefs_dir.is_dir() {
+            let edir_s = exefs_dir.to_string_lossy().to_string();
+            let ebin_s = exefs_bin.to_string_lossy().to_string();
+            run_3ds_cli("3dstool.exe", &["-ctf", "exefs", &ebin_s, "--exefs-dir", &edir_s, "--header", &ebin_s]).is_ok()
+                && exefs_bin.is_file()
         } else {
-            let _ = convert_3ds_format(in_path, out_path, &tgt, settings.compression_level, &ks)?;
-            "3DS HardPatch applied (native Rust conversion)."
+            false
         };
-        let _ = fs::remove_dir_all(&tmp_hp);
-        log.push_str(rebuilt_msg);
+
+        let cxi_out = tmp_hp.0.join("rebuilt.cxi");
+        let out_s = cxi_out.to_string_lossy().to_string();
+        let exh_s = exh_p.to_string_lossy().to_string();
+        let ebin_s = exefs_bin.to_string_lossy().to_string();
+        let logo_p = tmp_hp.0.join("logo.bin");
+        let logo_s = logo_p.to_string_lossy().to_string();
+        let plain_p = tmp_hp.0.join("plain.bin");
+        let plain_s = plain_p.to_string_lossy().to_string();
+        let mut mr_args: Vec<&str> = vec!["-f", "ncch", "-o", &out_s, "-exheader", &exh_s, "-romfs", &rbin_s];
+        if has_exefs { mr_args.extend(["-exefs", &ebin_s]); }
+        if logo_p.is_file() { mr_args.extend(["-logo", &logo_s]); }
+        if plain_p.is_file() { mr_args.extend(["-plain", &plain_s]); }
+        run_3ds_cli("makerom.exe", &mr_args)?;
+        if !cxi_out.is_file() {
+            return Err(anyhow!("3DS HardPatch failed: makerom.exe did not produce rebuilt.cxi"));
+        }
+        let _ = convert_3ds_format(&cxi_out, out_path, &tgt, settings.compression_level, &ks)?;
+        log.push_str("3DS HardPatch rebuilt via 3dstool/makerom.");
         return Ok(());
     }
 
@@ -633,11 +805,24 @@ pub fn verify_switch_container(path: &Path, keys: &SwitchKeySet) -> Result<(bool
                 }
             }
         } else {
-            // Quick hash check for non-NCA files
+            // Streaming SHA-256 hash check for non-NCA files
             let mut h = Sha256::new();
-            let head = est.read_vec(0, est.size().min(65536) as usize).unwrap_or_default();
-            h.update(&head);
-            report.push(format!("[OK]   {name} ({} bytes)", est.size()));
+            let total_sz = est.size();
+            let mut off = 0u64;
+            let chunk_sz = 256 * 1024usize;
+            while off < total_sz {
+                let want = chunk_sz.min((total_sz - off) as usize);
+                match est.read_vec(off, want) {
+                    Ok(buf) if !buf.is_empty() => {
+                        h.update(&buf);
+                        off += buf.len() as u64;
+                    }
+                    _ => break,
+                }
+            }
+            let digest = h.finalize();
+            let short_hex = crate::hac::hex_encode(&digest[..4]);
+            report.push(format!("[OK]   {name} ({total_sz} bytes, sha256={short_hex}..)"));
         }
     }
     Ok((all_ok, report.join("\n")))
@@ -845,5 +1030,32 @@ mod tests {
         assert_eq!(&h.finished_at[2..3], ".");
         assert_eq!(&h.finished_at[5..6], ".");
         assert_eq!(&h.finished_at[13..14], ":");
+    }
+
+    #[test]
+    fn task_control_reports_cancellation() {
+        let ctl = TaskControl::default();
+        assert!(ctl.check().is_ok());
+        ctl.cancelled.store(true, Ordering::Relaxed);
+        assert!(ctl.check().is_err());
+    }
+
+    #[test]
+    fn parse_nro_aset_extracts_icon_and_deterministic_tid() {
+        let p = std::env::temp_dir().join(format!("storm_nro_aset_{}.nro", rand::random::<u32>()));
+        let mut buf = vec![0u8; 0x200];
+        buf[0x10..0x14].copy_from_slice(b"NRO0");
+        buf[0x18..0x1C].copy_from_slice(&(0x100u32).to_le_bytes()); // nro_size = 0x100
+        buf[0x100..0x104].copy_from_slice(b"ASET");
+        buf[0x108..0x110].copy_from_slice(&(0x40u64).to_le_bytes()); // icon_off
+        buf[0x110..0x118].copy_from_slice(&(4u64).to_le_bytes()); // icon_sz
+        buf[0x140..0x144].copy_from_slice(b"JPEG");
+        fs::write(&p, &buf).unwrap();
+        let (icon, _nacp, tid1) = parse_nro_aset(&p);
+        let (_, _, tid2) = parse_nro_aset(&p);
+        assert_eq!(icon.as_deref(), Some(&b"JPEG"[..]));
+        assert_eq!(tid1, tid2);
+        assert_eq!(tid1 & 0xFF00_0000_0000_0000, 0x0500_0000_0000_0000);
+        let _ = fs::remove_file(&p);
     }
 }

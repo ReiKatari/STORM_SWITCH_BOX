@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
 # Read version from Cargo.toml
 $cargoTxt = Get-Content (Join-Path $baseDir "Cargo.toml") -Raw
-$appVersion = "10.3.0"
+$appVersion = "10.4.0"
 if ($cargoTxt -match '(?m)^version\s*=\s*"([^"]+)"') { $appVersion = $Matches[1] }
 
 $portableZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Portable.zip"
@@ -41,6 +41,10 @@ foreach ($loc in @('CurrentUser', 'LocalMachine')) {
 }
 if (-not $cert) { throw "CRITICAL: CN=STORM TEAM certificate not found in store!" }
 $certThumb = $cert.Thumbprint
+$payloadDir = Join-Path $installerProjDir "Payload"
+New-Item -ItemType Directory -Path $payloadDir -Force | Out-Null
+$cerPayload = Join-Path $payloadDir "STORM_SERTIFICATE.cer"
+[System.IO.File]::WriteAllBytes($cerPayload, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
 $cerInstaller = Join-Path $baseDir "installer\STORM_Certificate.cer"
 [System.IO.File]::WriteAllBytes($cerInstaller, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
 
@@ -73,11 +77,10 @@ try {
     $winExe = Join-Path $baseDir "target\release\StormSwitchBox.exe"
     if (-not (Test-Path $winExe)) { throw "StormSwitchBox.exe not found!" }
 
-    # Step 2: Stage Portable layout (clean STORM SWITCH BOX.exe, ZERO pdb, ZERO gen_icon.py, ZERO Python nsz bloat)
-    Write-Host "[2/5] Staging clean Portable package..." -ForegroundColor Yellow
+    # Step 2: Stage clean binaries, pack CLEAN Payload.zip (NO .portable!), THEN add .portable for Portable.zip
+    Write-Host "[2/5] Staging clean Standard Payload.zip and Portable package..." -ForegroundColor Yellow
     $stagedExe = Join-Path $stageDir "STORM SWITCH BOX.exe"
     Copy-Item $winExe $stagedExe -Force
-    New-Item -ItemType File -Path (Join-Path $stageDir ".portable") -Force | Out-Null
     Copy-Item (Join-Path $baseDir "Assets") (Join-Path $stageDir "Assets") -Recurse -Force
 
     $stageTools = Join-Path $stageDir "tools"
@@ -94,17 +97,24 @@ try {
     Invoke-StormSign $stagedExe
     Get-ChildItem $stageTools -Recurse -Filter *.exe | ForEach-Object { Invoke-StormSign $_.FullName }
 
-    # Pack canonical Portable.zip
+    # Pack CLEAN installer Payload.zip WITHOUT .portable marker (critical: prevents Program Files write error!)
+    $payloadZipPath = Join-Path $payloadDir "Payload.zip"
+    if (Test-Path $payloadZipPath) { Remove-Item $payloadZipPath -Force }
+    & (Join-Path $baseDir "tools\7z.exe") a -tzip -mx=7 -mmt=2 "-xr!*.pdb" "-xr!.portable" "-xr!portable.marker" $payloadZipPath "$stageDir\*"
+    if ($LASTEXITCODE -ne 0) { throw "7z Payload.zip packaging failed" }
+
+    # Now add .portable marker ONLY for Portable.zip
+    New-Item -ItemType File -Path (Join-Path $stageDir ".portable") -Force | Out-Null
     if (Test-Path $portableZipPath) { Remove-Item $portableZipPath -Force }
     & (Join-Path $baseDir "tools\7z.exe") a -tzip -mx=7 -mmt=2 "-xr!*.pdb" $portableZipPath "$stageDir\*"
-    if ($LASTEXITCODE -ne 0) { throw "7z packaging failed" }
+    if ($LASTEXITCODE -ne 0) { throw "7z Portable.zip packaging failed" }
 
-    # Step 3: Build & sign StormInstaller
-    Write-Host "[3/5] Building and signing StormInstaller..." -ForegroundColor Yellow
+    # Step 3: Build & sign StormInstaller (net10.0-windows, 1-to-1 STORM CONNECT)
+    Write-Host "[3/5] Building and signing StormInstaller (net10.0-windows)..." -ForegroundColor Yellow
     if (Test-Path $outputSetupExePath) { Remove-Item $outputSetupExePath -Force }
-    dotnet publish "$installerProjDir\StormInstaller.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -m:1 /nr:false
+    dotnet publish "$installerProjDir\StormInstaller.csproj" -c Release -m:1 /nr:false
     if ($LASTEXITCODE -ne 0) { throw "StormInstaller publish failed" }
-    $instExe = "$installerProjDir\bin\Release\net8.0-windows\win-x64\publish\StormInstaller.exe"
+    $instExe = "$installerProjDir\bin\Release\net10.0-windows\win-x64\publish\STORM_SWITCH_BOX_${appVersion}_Setup.exe"
     Copy-Item $instExe $outputSetupExePath -Force
     Invoke-StormSign $outputSetupExePath
 

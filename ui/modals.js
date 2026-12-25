@@ -649,8 +649,45 @@
       fb.querySelectorAll("[data-rtslot-fmt]").forEach((sel) => { sel.onchange = () => { gameSlots[Number(sel.dataset.rtslotFmt)].format = sel.value; }; });
       fb.querySelectorAll("[data-rtslot-studio]").forEach((b) => {
         b.onclick = () => {
-          const sl = gameSlots[Number(b.dataset.rtslotStudio)];
-          openControlStudio("", sl.title || "", "", sl.publisher || "");
+          const si = Number(b.dataset.rtslotStudio);
+          const sl = gameSlots[si];
+          if (!sl) return;
+          const old = fb.querySelector("#rtSlotStudioBox");
+          if (old) old.remove();
+          const box = document.createElement("div");
+          box.id = "rtSlotStudioBox";
+          box.style.cssText = "margin-top:6px;padding:10px;border-radius:10px;border:1px solid var(--accent);background:var(--surface-2);display:grid;grid-template-columns:1fr 1fr;gap:8px";
+          box.innerHTML = `
+            <div style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;font-weight:800;font-size:12px">
+              <span>${app.esc(app.t("rt_slot_prefix"))} #${si + 1} - ${app.esc(app.t("tool_studio"))}</span>
+              <button class="btn-3d btn-sm btn-ghost" id="rssClose" type="button">${app.esc(app.t("btn_close"))}</button>
+            </div>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Title EN<input class="storm-input" id="rssEn" value="${app.esc(sl.titleEn || sl.title || "")}"/></label>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Title RU<input class="storm-input" id="rssRu" value="${app.esc(sl.titleRu || "")}"/></label>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Publisher<input class="storm-input" id="rssPub" value="${app.esc(sl.publisher || "")}"/></label>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Badge<select class="storm-select compact" id="rssBadge">
+              ${["", "RUS", "RUS+MOD", "60FPS", "HD", "FULL", "UPD", "DLC"].map((bg) => `<option value="${bg}" ${(sl.badgePreset || "") === bg ? "selected" : ""}>${bg || "-"}</option>`).join("")}
+            </select></label>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Icon path<input class="storm-input" id="rssIcon" value="${app.esc(sl.iconPath || "")}" placeholder="icon.png / jpg"/></label>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Banner audio<input class="storm-input" id="rssAudio" value="${app.esc(sl.audioPath || "")}" placeholder="audio.wav / bcwav"/></label>
+            <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:6px">
+              <button class="btn-3d btn-sm btn-primary" id="rssSave" type="button">${app.esc(app.t("btn_save"))}</button>
+            </div>`;
+          fb.prepend(box);
+          window.StormUI.syncSelects(box);
+          box.querySelector("#rssClose").onclick = () => box.remove();
+          box.querySelector("#rssSave").onclick = () => {
+            sl.titleEn = box.querySelector("#rssEn").value.trim();
+            sl.title = sl.titleEn || sl.title;
+            sl.titleRu = box.querySelector("#rssRu").value.trim();
+            sl.publisher = box.querySelector("#rssPub").value.trim();
+            sl.badgePreset = box.querySelector("#rssBadge").value;
+            sl.iconPath = box.querySelector("#rssIcon").value.trim();
+            sl.audioPath = box.querySelector("#rssAudio").value.trim();
+            box.remove();
+            renderFiles();
+            app.toast("ok", app.t("btn_saved"));
+          };
         };
       });
       fb.querySelectorAll("[data-rmlocal]").forEach((b) => {

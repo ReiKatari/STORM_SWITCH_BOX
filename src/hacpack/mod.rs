@@ -47,6 +47,9 @@ pub struct PackGameOptions {
     pub compress_level: i32,
     pub rsv_cap: Option<u32>,
     pub strip_titlerights: bool,
+    pub block_compression: bool,
+    pub block_size_mb: u32,
+    pub threads: u32,
 }
 
 fn finalize_nca(
@@ -283,10 +286,15 @@ pub fn pack_game_container(
     on_progress: Option<&dyn Fn(u64, u64)>,
 ) -> Result<()> {
     let mut built_ncas = Vec::new();
+    let mut stream_ncas: Vec<(String, PathBuf)> = Vec::new();
     let mut records = Vec::new();
+    let tmp_dir = std::env::temp_dir().join(format!("STORM_PACK_{}", rand::random::<u32>()));
 
+    let res = (|| -> Result<()> {
     if let Some(cb) = on_progress { cb(1, 5); }
-    let prog = if !opts.romfs_files.is_empty() || !opts.exefs_files.is_empty() {
+    let has_prog = !opts.romfs_files.is_empty() || !opts.exefs_files.is_empty();
+    let total_romfs: u64 = opts.romfs_files.values().map(|s| s.size()).sum();
+    if has_prog {
         let mut rmap = BTreeMap::new();
         for (k, v) in &opts.romfs_files {
             match v {
@@ -295,19 +303,36 @@ pub fn pack_game_container(
                 RomFsInputSource::Storage(st) => { rmap.insert(k.clone(), RomFsInputSource::Storage(st.clone())); }
             }
         }
-        Some(pack_program_nca(opts.title_id, opts.key_generation, opts.exefs_files.clone(), rmap, keys)?)
-    } else {
-        None
-    };
-    if let Some(p) = prog {
-        records.push(CnmtContentRecord {
-            hash: p.sha256,
-            nca_id: p.nca_id,
-            size: p.size,
-            content_type: CONTENT_PROGRAM,
-            id_offset: 0,
-        });
-        built_ncas.push(p);
+        if total_romfs > 32 * 1024 * 1024 {
+            fs::create_dir_all(&tmp_dir)?;
+            let out_nca = tmp_dir.join("program.nca");
+            let (nca_id, sha256, size, file_name) = pack_program_nca_streaming(
+                opts.title_id,
+                opts.key_generation,
+                opts.exefs_files.clone(),
+                rmap,
+                &out_nca,
+                keys,
+            )?;
+            records.push(CnmtContentRecord {
+                hash: sha256,
+                nca_id,
+                size,
+                content_type: CONTENT_PROGRAM,
+                id_offset: 0,
+            });
+            stream_ncas.push((file_name, out_nca));
+        } else {
+            let p = pack_program_nca(opts.title_id, opts.key_generation, opts.exefs_files.clone(), rmap, keys)?;
+            records.push(CnmtContentRecord {
+                hash: p.sha256,
+                nca_id: p.nca_id,
+                size: p.size,
+                content_type: CONTENT_PROGRAM,
+                id_offset: 0,
+            });
+            built_ncas.push(p);
+        }
     }
 
     if let Some(cb) = on_progress { cb(2, 5); }
@@ -343,14 +368,17 @@ pub fn pack_game_container(
     let meta = pack_meta_nca(&cnmt, opts.key_generation, keys)?;
     built_ncas.push(meta);
 
-    let sources: Vec<Pfs0WriteSource> = built_ncas
-        .into_iter()
-        .map(|n| Pfs0WriteSource::Bytes(n.file_name, n.bytes))
-        .collect();
+    let mut sources: Vec<Pfs0WriteSource> = Vec::with_capacity(stream_ncas.len() + built_ncas.len());
+    for (fname, fpath) in stream_ncas {
+        sources.push(Pfs0WriteSource::Storage(fname, Arc::new(FileStorage::open(&fpath)?)));
+    }
+    for n in built_ncas {
+        sources.push(Pfs0WriteSource::Bytes(n.file_name, n.bytes));
+    }
 
     if let Some(cb) = on_progress { cb(4, 5); }
     if let Some(p) = opts.output_path.parent() {
-        fs::create_dir_all(p)?;
+        if !p.as_os_str().is_empty() { fs::create_dir_all(p)?; }
     }
 
     let fmt = opts.output_format.to_ascii_lowercase();
@@ -363,15 +391,16 @@ pub fn pack_game_container(
             write_pfs0_to_writer(&mut f, &sources, None)?;
         }
         drop(f);
+        drop(sources);
         let res = compress_container_to_nsz_or_xcz_ext(
             &tmp_base,
             &opts.output_path,
             keys,
             fmt == "xcz",
             opts.compress_level.clamp(1, 22),
-            true,
-            1,
-            0,
+            opts.block_compression,
+            opts.block_size_mb.max(1),
+            opts.threads,
             true,
             None,
         );
@@ -387,6 +416,9 @@ pub fn pack_game_container(
     }
     if let Some(cb) = on_progress { cb(5, 5); }
     Ok(())
+    })();
+    let _ = fs::remove_dir_all(&tmp_dir);
+    res
 }
 
 /// Builds a DLC unlocker NSP container (`AddOnContent` 0x82 CNMT + empty PublicData NCA).
@@ -474,6 +506,9 @@ pub fn pack_nro_forwarder(
             compress_level: 1,
             rsv_cap: None,
             strip_titlerights: true,
+            block_compression: true,
+            block_size_mb: 1,
+            threads: 0,
         },
         keys,
         None,
@@ -721,14 +756,30 @@ pub fn patch_container_control_in_place_ext(
         }
     }
 
-    if let Some(p) = output_path.parent() {
-        fs::create_dir_all(p)?;
+    let same = crate::storage::same_disk_path(input_path, output_path);
+    let write_path = if same {
+        output_path.with_extension(format!("storm_tmp.{}", rand::random::<u32>()))
+    } else {
+        output_path.to_path_buf()
+    };
+    if let Some(p) = write_path.parent() {
+        if !p.as_os_str().is_empty() {
+            fs::create_dir_all(p)?;
+        }
     }
-    let mut out_f = File::create(output_path)?;
+    let mut out_f = File::create(&write_path)?;
     if is_xci {
         write_xci_to_writer(&mut out_f, &out_sources, None)?;
     } else {
         write_pfs0_to_writer(&mut out_f, &out_sources, None)?;
+    }
+    drop(out_f);
+    drop(out_sources);
+    if same {
+        if output_path.exists() {
+            let _ = fs::remove_file(output_path);
+        }
+        fs::rename(&write_path, output_path)?;
     }
     Ok(())
 }
@@ -1197,6 +1248,9 @@ mod tests {
                 compress_level: 3,
                 rsv_cap: None,
                 strip_titlerights: true,
+                block_compression: true,
+                block_size_mb: 1,
+                threads: 0,
             },
             &ks,
             None,

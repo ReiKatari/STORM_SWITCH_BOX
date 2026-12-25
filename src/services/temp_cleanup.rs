@@ -1,28 +1,20 @@
-//! Stale temporary directory cleanup (scans %TEMP%, <appDir>\temp, Q:\STORM_TMP, retryable read-only removal).
+//! Stale temporary directory cleanup (scans %TEMP% and writable <appDir>\temp, retryable read-only removal).
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 const STALE_PREFIXES: &[&str] = &[
-    "STORM_TMP_", "StormDecomp_", "StormSwitch2_", "STORM_SW2_", "storm_nup_test_", "storm_z3ds_",
+    "STORM_TMP_", "STORM_3DS_HP_", "StormDecomp_", "StormSwitch2_", "STORM_SW2_", "storm_nup_test_", "storm_z3ds_",
 ];
 
 pub fn purge_stale_temp_directories() -> usize {
     let mut roots: Vec<PathBuf> = vec![std::env::temp_dir()];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(d) = exe.parent() {
-            roots.push(d.join("temp"));
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let q_tmp = PathBuf::from(r"Q:\STORM_TMP");
-        if q_tmp.is_dir() {
-            roots.push(q_tmp);
-        }
-        let q_root = PathBuf::from(r"Q:\");
-        if q_root.is_dir() {
-            roots.push(q_root);
+            let local_tmp = d.join("temp");
+            if local_tmp.is_dir() && !crate::storage::is_protected_program_files(d) {
+                roots.push(local_tmp);
+            }
         }
     }
 

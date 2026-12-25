@@ -56,18 +56,62 @@ object AndroidTorrentEngine {
         }
     }
 
-    fun addMagnet(id: String, magnet: String, saveDir: String, autoSeed: Boolean, dataDir: File) {
+    fun addMagnet(
+        id: String,
+        magnet: String,
+        saveDir: String,
+        autoSeed: Boolean,
+        dataDir: File,
+        onlyFiles: IntArray? = null,
+        torrentPath: String = "",
+        startPaused: Boolean = false,
+    ) {
         ensureStarted(dataDir)
         executor.execute {
             runCatching {
                 val outDir = File(saveDir).apply { mkdirs() }
                 val hashMatch = Regex("btih:([0-9a-fA-F]{40})").find(magnet)?.groupValues?.get(1)?.lowercase()
-                session.download(magnet, outDir, org.libtorrent4j.TorrentFlags.AUTO_MANAGED)
-                if (hashMatch != null) {
-                    infoHashToId[hashMatch] = id
-                    session.find(org.libtorrent4j.Sha1Hash.parseHex(hashMatch))?.let { th ->
+                val baseFlags = if (startPaused) {
+                    org.libtorrent4j.TorrentFlags.PAUSED
+                } else {
+                    org.libtorrent4j.TorrentFlags.AUTO_MANAGED
+                }
+                val tf = File(torrentPath)
+                if (torrentPath.isNotBlank() && tf.isFile) {
+                    val ti = org.libtorrent4j.TorrentInfo(tf)
+                    val prio = if (onlyFiles != null && onlyFiles.isNotEmpty()) {
+                        val set = onlyFiles.toSet()
+                        Array(ti.numFiles()) { idx ->
+                            if (set.contains(idx)) org.libtorrent4j.Priority.DEFAULT else org.libtorrent4j.Priority.IGNORE
+                        }
+                    } else null
+                    session.download(ti, outDir, null, prio, null, baseFlags)
+                    val ih = ti.infoHash().toHex().lowercase()
+                    infoHashToId[ih] = id
+                    session.find(ti.infoHash())?.let { th ->
                         handles[id] = th
-                        if (autoSeed) persistSeeding(hashMatch, saveDir)
+                        if (startPaused) th.pause()
+                        if (autoSeed) persistSeeding(ih, saveDir)
+                    }
+                } else {
+                    session.download(magnet, outDir, baseFlags)
+                    if (hashMatch != null) {
+                        infoHashToId[hashMatch] = id
+                        session.find(org.libtorrent4j.Sha1Hash.parseHex(hashMatch))?.let { th ->
+                            handles[id] = th
+                            if (startPaused) th.pause()
+                            if (onlyFiles != null && onlyFiles.isNotEmpty()) {
+                                val ti = th.torrentFile()
+                                if (ti != null) {
+                                    val set = onlyFiles.toSet()
+                                    val prios = Array(ti.numFiles()) { idx ->
+                                        if (set.contains(idx)) org.libtorrent4j.Priority.DEFAULT else org.libtorrent4j.Priority.IGNORE
+                                    }
+                                    th.prioritizeFiles(prios)
+                                }
+                            }
+                            if (autoSeed) persistSeeding(hashMatch, saveDir)
+                        }
                     }
                 }
             }
@@ -76,18 +120,24 @@ object AndroidTorrentEngine {
 
     fun action(cmd: String, id: String) {
         executor.execute {
-            val th = handles[id] ?: return@execute
             runCatching {
                 when (cmd) {
-                    "pause" -> th.pause()
-                    "resume" -> th.resume()
-                    "reannounce" -> {
-                        th.forceReannounce()
-                        th.forceDHTAnnounce()
-                    }
-                    "remove" -> {
-                        session.remove(th)
-                        handles.remove(id)
+                    "pause_all" -> handles.values.forEach { if (it.isValid) it.pause() }
+                    "resume_all" -> handles.values.forEach { if (it.isValid) it.resume() }
+                    else -> {
+                        val th = handles[id] ?: return@execute
+                        when (cmd) {
+                            "pause" -> th.pause()
+                            "resume" -> th.resume()
+                            "reannounce" -> {
+                                th.forceReannounce()
+                                th.forceDHTAnnounce()
+                            }
+                            "remove" -> {
+                                session.remove(th)
+                                handles.remove(id)
+                            }
+                        }
                     }
                 }
             }
