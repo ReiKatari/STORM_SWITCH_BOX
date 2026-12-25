@@ -14,8 +14,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -27,12 +29,19 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
 
@@ -40,6 +49,11 @@ class MainActivity : Activity() {
         private const val REQ_PICK_FILES = 2001
         private const val REQ_PICK_FOLDER = 2002
         private const val REQ_NOTIFY = 1002
+        private val SINGLE_PICK_MODES = setOf(
+            "keys", "keys_switch2", "keys_s2_title", "keys_3ds",
+            "icon", "audio", "torrent", "inspector", "control_in",
+            "cat_cover_file", "cover_replace"
+        )
     }
 
     private lateinit var webView: WebView
@@ -47,6 +61,7 @@ class MainActivity : Activity() {
     private var sessionToken: String = ""
     private var pendingPickMode: String = "convert"
     private var pendingFolderTarget: String = "output"
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private val stormRoot: File
         get() = File(Environment.getExternalStorageDirectory(), "STORM SWITCH BOX")
@@ -67,12 +82,20 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun detectOsLanguage(): String {
-        val loc = Locale.getDefault().language.lowercase(Locale.ROOT)
-        return when (loc) {
-            "de", "en", "es", "fr", "it", "vi", "be", "ru", "uk", "ur", "ar", "hi", "bn", "ja", "zh" -> loc
-            "pt" -> "pt-BR"
-            else -> "en"
+    private fun detectOsLanguage(): String = StormAndroidL10n.detectOsLang()
+
+    private fun extractForwarderAssets(dataDir: File) {
+        val dstDir = File(dataDir, "tools/forwarder")
+        dstDir.mkdirs()
+        for (name in listOf("main", "main.npdm")) {
+            val outFile = File(dstDir, name)
+            if (!outFile.exists() || outFile.length() == 0L) {
+                runCatching {
+                    assets.open("forwarder/$name").use { input ->
+                        FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                    }
+                }
+            }
         }
     }
 
@@ -90,6 +113,7 @@ class MainActivity : Activity() {
         }
 
         val dataDir = activeDataDir()
+        extractForwarderAssets(dataDir)
         val endpoint = RustCore.startServer(dataDir.absolutePath, detectOsLanguage())
         val parts = endpoint.split(":", limit = 2)
         serverPort = parts.getOrNull(0)?.toIntOrNull() ?: 0
@@ -113,7 +137,10 @@ class MainActivity : Activity() {
         ws.allowContentAccess = false
         ws.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         ws.useWideViewPort = true
-        ws.loadWithOverviewMode = true
+        ws.loadWithOverviewMode = false
+        ws.setSupportZoom(false)
+        ws.builtInZoomControls = false
+        ws.textZoom = 100
 
         CookieManager.getInstance().setAcceptCookie(true)
         val originPrefix = "http://127.0.0.1:$serverPort/"
@@ -141,6 +168,233 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun launchFilePicker(allowMultiple: Boolean) {
+        val openDoc = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(openDoc, REQ_PICK_FILES)
+            return
+        } catch (_: Throwable) {
+            // Fallback 1: ACTION_GET_CONTENT for MIUI / Redmi / custom ROMs lacking DocumentsUI (Issue #3)
+        }
+        val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+        }
+        try {
+            startActivityForResult(Intent.createChooser(getContent, StormAndroidL10n.pickFiles()), REQ_PICK_FILES)
+            return
+        } catch (_: Throwable) {
+            // Fallback 2: Built-in native multi-select file browser
+        }
+        Toast.makeText(this, StormAndroidL10n.noSafFallback(), Toast.LENGTH_LONG).show()
+        showBuiltinFileBrowser(allowMultiple)
+    }
+
+    private fun launchFolderPicker() {
+        val treeIntent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+        try {
+            startActivityForResult(treeIntent, REQ_PICK_FOLDER)
+            return
+        } catch (_: Throwable) {
+            // Fallback for devices without DocumentsUI / SAF (Redmi 10C / MIUI)
+        }
+        Toast.makeText(this, StormAndroidL10n.noSafFallback(), Toast.LENGTH_LONG).show()
+        showBuiltinFolderBrowser()
+    }
+
+    private fun availableStorageRoots(): List<File> {
+        val roots = mutableListOf<File>()
+        val primary = Environment.getExternalStorageDirectory()
+        if (primary.exists() && primary.canRead()) roots.add(primary)
+        val storageDir = File("/storage")
+        storageDir.listFiles()?.forEach { f ->
+            if (f.isDirectory && f.canRead() &&
+                f.name != "emulated" && f.name != "self" &&
+                f.absolutePath != primary.absolutePath
+            ) {
+                roots.add(f)
+            }
+        }
+        if (roots.isEmpty()) roots.add(activeDataDir())
+        return roots
+    }
+
+    private fun showBuiltinFileBrowser(allowMultiple: Boolean) {
+        val lang = detectOsLanguage()
+        val roots = availableStorageRoots()
+        var currentDir = roots.first()
+        val selected = linkedSetOf<String>()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 16, 24, 8)
+        }
+        val pathText = TextView(this).apply {
+            textSize = 12f
+            setPadding(0, 0, 0, 12)
+        }
+        val rootsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+        }
+        val listWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply { addView(listWrap) }
+
+        container.addView(rootsRow)
+        container.addView(pathText)
+        container.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 780))
+
+        lateinit var dialog: AlertDialog
+
+        fun render() {
+            pathText.text = currentDir.absolutePath
+            listWrap.removeAllViews()
+            currentDir.parentFile?.takeIf { it.canRead() }?.let { parent ->
+                val upBtn = Button(this).apply {
+                    text = ".. (${parent.name.ifBlank { "/" }})"
+                    isAllCaps = false
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    setOnClickListener { currentDir = parent; render() }
+                }
+                listWrap.addView(upBtn)
+            }
+            val children = currentDir.listFiles()
+                ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+                ?: emptyList()
+            if (children.isEmpty()) {
+                listWrap.addView(TextView(this).apply {
+                    text = StormAndroidL10n.emptyDir(lang)
+                    setPadding(8, 24, 8, 24)
+                })
+                return
+            }
+            for (f in children) {
+                if (f.isDirectory) {
+                    val dirBtn = Button(this).apply {
+                        text = "[DIR] ${f.name}"
+                        isAllCaps = false
+                        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                        setOnClickListener { currentDir = f; render() }
+                    }
+                    listWrap.addView(dirBtn)
+                } else {
+                    val cb = CheckBox(this).apply {
+                        text = "${f.name} (${f.length() / (1024 * 1024)} MB)"
+                        isChecked = selected.contains(f.absolutePath)
+                        setOnCheckedChangeListener { _, checked ->
+                            if (checked) {
+                                if (!allowMultiple) selected.clear()
+                                selected.add(f.absolutePath)
+                                if (!allowMultiple) {
+                                    val arr = JSONArray().apply { put(f.absolutePath) }
+                                    RustCore.onFilesPicked(arr.toString(), pendingPickMode)
+                                    dialog.dismiss()
+                                }
+                            } else {
+                                selected.remove(f.absolutePath)
+                            }
+                        }
+                    }
+                    listWrap.addView(cb)
+                }
+            }
+        }
+
+        roots.forEachIndexed { idx, r ->
+            rootsRow.addView(Button(this).apply {
+                text = if (idx == 0) StormAndroidL10n.storage(lang) else r.name
+                isAllCaps = false
+                setOnClickListener { currentDir = r; render() }
+            })
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle(StormAndroidL10n.pickFiles(lang))
+            .setView(container)
+            .setNegativeButton(StormAndroidL10n.cancel(lang), null)
+        if (allowMultiple) {
+            builder.setPositiveButton(StormAndroidL10n.confirm(lang)) { _, _ ->
+                if (selected.isNotEmpty()) {
+                    val arr = JSONArray()
+                    selected.forEach { arr.put(it) }
+                    RustCore.onFilesPicked(arr.toString(), pendingPickMode)
+                }
+            }
+        }
+        dialog = builder.create()
+        render()
+        dialog.show()
+    }
+
+    private fun showBuiltinFolderBrowser() {
+        val lang = detectOsLanguage()
+        val roots = availableStorageRoots()
+        var currentDir = roots.first()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 16, 24, 8)
+        }
+        val pathText = TextView(this).apply {
+            textSize = 12f
+            setPadding(0, 0, 0, 12)
+        }
+        val rootsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val listView = ListView(this)
+        container.addView(rootsRow)
+        container.addView(pathText)
+        container.addView(listView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 760))
+
+        var entries: List<Pair<String, File>> = emptyList()
+        fun render() {
+            pathText.text = currentDir.absolutePath
+            val items = mutableListOf<Pair<String, File>>()
+            currentDir.parentFile?.takeIf { it.canRead() }?.let { items.add(".." to it) }
+            currentDir.listFiles()
+                ?.filter { it.isDirectory }
+                ?.sortedBy { it.name.lowercase() }
+                ?.forEach { items.add("[DIR] ${it.name}" to it) }
+            entries = items
+            listView.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, items.map { it.first })
+        }
+
+        listView.setOnItemClickListener { _, _, pos, _ ->
+            entries.getOrNull(pos)?.second?.let { next ->
+                currentDir = next
+                render()
+            }
+        }
+        roots.forEachIndexed { idx, r ->
+            rootsRow.addView(Button(this).apply {
+                text = if (idx == 0) StormAndroidL10n.storage(lang) else r.name
+                isAllCaps = false
+                setOnClickListener { currentDir = r; render() }
+            })
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(StormAndroidL10n.pickFolder(lang))
+            .setView(container)
+            .setPositiveButton(StormAndroidL10n.selectHere(lang)) { _, _ ->
+                RustCore.onFolderPicked(currentDir.absolutePath, pendingFolderTarget)
+            }
+            .setNegativeButton(StormAndroidL10n.cancel(lang), null)
+            .show()
+        render()
+    }
+
     inner class AndroidBridge {
         @JavascriptInterface
         fun onAction(jsonStr: String) {
@@ -149,21 +403,15 @@ class MainActivity : Activity() {
                 when (obj.optString("action")) {
                     "pickFiles" -> {
                         pendingPickMode = obj.optString("mode", "convert")
-                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "*/*"
-                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, pendingPickMode != "keys")
-                        }
-                        startActivityForResult(intent, REQ_PICK_FILES)
+                        launchFilePicker(!SINGLE_PICK_MODES.contains(pendingPickMode))
                     }
                     "pickFolder" -> {
                         pendingFolderTarget = obj.optString("target", "output")
-                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                        startActivityForResult(intent, REQ_PICK_FOLDER)
+                        launchFolderPicker()
                     }
                     "openExternal" -> {
                         val u = obj.optString("url")
-                        if (u.startsWith("https://") || u.startsWith("http://")) {
+                        if (u.startsWith("https://") || u.startsWith("http://") || u.startsWith("magnet:")) {
                             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
                         }
                     }
@@ -171,7 +419,7 @@ class MainActivity : Activity() {
                     "copyText" -> {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("STORM", obj.optString("text")))
-                        Toast.makeText(this@MainActivity, "Copied", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, StormAndroidL10n.copied(), Toast.LENGTH_SHORT).show()
                     }
                     "installApk" -> {
                         val path = obj.optString("path")
@@ -185,6 +433,17 @@ class MainActivity : Activity() {
                             runCatching { startActivity(inst) }
                         }
                     }
+                    "sharePath" -> {
+                        val path = obj.optString("path")
+                        val f = File(path)
+                        if (f.exists()) {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("STORM", f.absolutePath))
+                            Toast.makeText(this@MainActivity, f.absolutePath, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    "fullscreen" -> applyImmersiveFullscreen()
+                    "minimizeToBack" -> moveTaskToBack(true)
                 }
             }
         }
@@ -192,21 +451,22 @@ class MainActivity : Activity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun showTurnstileDialog(url: String) {
+        val lang = detectOsLanguage()
         val wv = WebView(this)
         wv.settings.javaScriptEnabled = true
         wv.settings.domStorageEnabled = true
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Cloudflare Verification")
+            .setTitle(StormAndroidL10n.cfTitle(lang))
             .setView(wv)
-            .setNegativeButton("Close", null)
+            .setNegativeButton(StormAndroidL10n.close(lang), null)
             .create()
         wv.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, curUrl: String?) {
                 val cookies = CookieManager.getInstance().getCookie(curUrl ?: url) ?: ""
                 if (cookies.contains("cf_clearance=")) {
                     RustCore.onTurnstileCookies(cookies, wv.settings.userAgentString ?: "")
-                    Toast.makeText(this@MainActivity, "Cloudflare cookies saved", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, StormAndroidL10n.cfSaved(lang), Toast.LENGTH_SHORT).show()
                     dialog.dismiss()
                 }
             }
@@ -215,30 +475,83 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    private fun resolveTreeUriToDirectory(treeUri: Uri): File? {
+        return runCatching {
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            if (docId.startsWith("raw:", ignoreCase = true)) {
+                return File(docId.substring(4))
+            }
+            val parts = docId.split(":", limit = 2)
+            if (parts.size == 2) {
+                if (parts[0].equals("primary", ignoreCase = true)) {
+                    File(Environment.getExternalStorageDirectory(), parts[1])
+                } else {
+                    File("/storage/${parts[0]}/${parts[1]}")
+                }
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun resolveDocumentUriToFile(uri: Uri): File? {
+        return runCatching {
+            if (uri.scheme.equals("file", ignoreCase = true)) {
+                val f = File(uri.path ?: return null)
+                if (f.exists() && f.canRead()) return f
+            }
+            if (DocumentsContract.isDocumentUri(this, uri)) {
+                val docId = DocumentsContract.getDocumentId(uri)
+                if (docId.startsWith("raw:", ignoreCase = true)) {
+                    val f = File(docId.substring(4))
+                    if (f.exists() && f.canRead()) return f
+                }
+                val parts = docId.split(":", limit = 2)
+                if (parts.size == 2) {
+                    val candidate = if (parts[0].equals("primary", ignoreCase = true)) {
+                        File(Environment.getExternalStorageDirectory(), parts[1])
+                    } else {
+                        File("/storage/${parts[0]}/${parts[1]}")
+                    }
+                    if (candidate.exists() && candidate.canRead()) return candidate
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) return
         if (requestCode == REQ_PICK_FILES) {
-            val out = JSONArray()
+            val uris = mutableListOf<Uri>()
             val clip = data.clipData
             if (clip != null) {
                 for (i in 0 until clip.itemCount) {
-                    copyUriToCache(clip.getItemAt(i).uri)?.let { out.put(it) }
+                    clip.getItemAt(i).uri?.let { uris.add(it) }
                 }
             } else {
-                data.data?.let { copyUriToCache(it)?.let { p -> out.put(p) } }
+                data.data?.let { uris.add(it) }
             }
-            if (out.length() > 0) {
-                RustCore.onFilesPicked(out.toString(), pendingPickMode)
+            if (uris.isEmpty()) return
+            val modeSnap = pendingPickMode
+            // Resolve directly (zero copy) first; only fall back to background streaming copy when needed
+            Toast.makeText(this, StormAndroidL10n.importing(), Toast.LENGTH_SHORT).show()
+            ioExecutor.execute {
+                val out = JSONArray()
+                for (u in uris) {
+                    val direct = resolveDocumentUriToFile(u)
+                    val resolvedPath = direct?.absolutePath ?: copyUriToCache(u)
+                    if (!resolvedPath.isNullOrBlank()) out.put(resolvedPath)
+                }
+                if (out.length() > 0) {
+                    runOnUiThread { RustCore.onFilesPicked(out.toString(), modeSnap) }
+                }
             }
         } else if (requestCode == REQ_PICK_FOLDER) {
             val uri = data.data ?: return
-            val docPath = uri.path ?: return
-            val clean = if (docPath.contains("primary:")) {
-                File(Environment.getExternalStorageDirectory(), docPath.substringAfter("primary:")).absolutePath
-            } else {
-                activeDataDir().absolutePath
-            }
+            val resolved = resolveTreeUriToDirectory(uri)
+            val clean = resolved?.absolutePath ?: activeDataDir().absolutePath
             RustCore.onFolderPicked(clean, pendingFolderTarget)
         }
     }
@@ -246,7 +559,13 @@ class MainActivity : Activity() {
     private fun copyUriToCache(uri: Uri): String? {
         var name = "imported_${System.currentTimeMillis()}"
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) name = c.getString(0) ?: name
+            if (c.moveToFirst()) {
+                val raw = c.getString(0) ?: ""
+                val safe = File(raw.replace('\\', '/')).name.trim()
+                if (safe.isNotEmpty() && safe != "." && safe != "..") {
+                    name = safe
+                }
+            }
         }
         val dest = File(activeDataDir(), "imports/$name")
         dest.parentFile?.mkdirs()
@@ -311,7 +630,21 @@ class MainActivity : Activity() {
         }
     }
 
+    @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        moveTaskToBack(true) // Keep foreground processing alive when backing out
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript("window.__stormOnBack ? window.__stormOnBack() : 'root'") { res ->
+                if (res == null || res.contains("root")) {
+                    moveTaskToBack(true)
+                }
+            }
+        } else {
+            moveTaskToBack(true)
+        }
+    }
+
+    override fun onDestroy() {
+        ioExecutor.shutdownNow()
+        super.onDestroy()
     }
 }

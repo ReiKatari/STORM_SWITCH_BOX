@@ -77,7 +77,7 @@ public sealed class VolumetricButton : Button
 public sealed class InstallerForm : Form
 {
     private const string AppDisplayName = "STORM SWITCH BOX";
-    private static readonly string AppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "10.1.0";
+    private static readonly string AppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "10.2.0";
     private const string AppFolderName = "STORM SWITCH BOX";
     private const string ExeName = "STORM SWITCH BOX.exe";
     private const string LegacyExeName = "StormSwitchBox.exe";
@@ -208,12 +208,12 @@ public sealed class InstallerForm : Form
             $"Desktop-Verknüpfung erstellen ({AppDisplayName}.lnk)",
             "Im Startmenü und in der App-Liste registrieren",
             "Windows-Firewall-Ausnahmen hinzufügen (Ein- und Ausgehend)",
-            "Einheitliches Zertifikat STORM SERTIFICATE (SIGNATURE) installieren",
+            "Einheitliches Zertifikat STORM CERTIFICATE (SIGNATURE) installieren",
             $"{AppDisplayName} sofort nach der Installation starten",
             "Abbrechen",
             "Installieren",
             $"Laufende Prozesse von {AppDisplayName} werden beendet...",
-            "Einheitliches Zertifikat STORM SERTIFICATE (SIGNATURE) wird registriert...",
+            "Einheitliches Zertifikat STORM CERTIFICATE (SIGNATURE) wird registriert...",
             $"Dateien von {AppDisplayName} {AppVersion} werden entpackt...",
             "Verknüpfungen werden erstellt und in Windows registriert...",
             "Windows-Firewall-Regeln werden konfiguriert...",
@@ -235,12 +235,12 @@ public sealed class InstallerForm : Form
             $"Create Desktop shortcut ({AppDisplayName}.lnk)",
             "Add to Windows Start Menu and installed apps",
             "Add Windows Firewall inbound and outbound exceptions",
-            "Install unified trust certificate STORM SERTIFICATE (SIGNATURE)",
+            "Install unified trust certificate STORM CERTIFICATE (SIGNATURE)",
             $"Launch {AppDisplayName} immediately after installation",
             "Cancel",
             "Install",
             $"Stopping running {AppDisplayName} processes...",
-            "Registering unified certificate STORM SERTIFICATE (SIGNATURE)...",
+            "Registering unified certificate STORM CERTIFICATE (SIGNATURE)...",
             $"Extracting {AppDisplayName} {AppVersion} files...",
             "Creating shortcuts and registering in Windows...",
             "Configuring Windows Firewall rules (inbound and outbound)...",
@@ -262,12 +262,12 @@ public sealed class InstallerForm : Form
             $"Crear acceso directo en el Escritorio ({AppDisplayName}.lnk)",
             "Añadir al menú Inicio de Windows",
             "Añadir excepciones al Firewall de Windows (entrada y salida)",
-            "Instalar certificado unificado STORM SERTIFICATE (SIGNATURE)",
+            "Instalar certificado unificado STORM CERTIFICATE (SIGNATURE)",
             $"Iniciar {AppDisplayName} inmediatamente al finalizar",
             "Cancelar",
             "Instalar",
             $"Deteniendo procesos activos de {AppDisplayName}...",
-            "Registrando certificado unificado STORM SERTIFICATE (SIGNATURE)...",
+            "Registrando certificado unificado STORM CERTIFICATE (SIGNATURE)...",
             $"Extrayendo archivos de {AppDisplayName} {AppVersion}...",
             "Creando accesos directos y registrando en Windows...",
             "Configurando reglas del Firewall de Windows...",
@@ -289,12 +289,12 @@ public sealed class InstallerForm : Form
             $"Créer un raccourci sur le Bureau ({AppDisplayName}.lnk)",
             "Ajouter au menu Démarrer de Windows",
             "Ajouter aux exceptions du Pare-feu Windows (entrant et sortant)",
-            "Installer le certificat unifié STORM SERTIFICATE (SIGNATURE)",
+            "Installer le certificat unifié STORM CERTIFICATE (SIGNATURE)",
             $"Lancer {AppDisplayName} immédiatement après l'installation",
             "Annuler",
             "Installer",
             $"Arrêt des processus {AppDisplayName} en cours...",
-            "Enregistrement du certificat unifié STORM SERTIFICATE (SIGNATURE)...",
+            "Enregistrement du certificat unifié STORM CERTIFICATE (SIGNATURE)...",
             $"Extraction des fichiers de {AppDisplayName} {AppVersion}...",
             "Création des raccourcis et enregistrement dans Windows...",
             "Configuration des règles du Pare-feu Windows...",
@@ -316,12 +316,12 @@ public sealed class InstallerForm : Form
             $"Crea collegamento sul Desktop ({AppDisplayName}.lnk)",
             "Aggiungi al menu Start di Windows",
             "Aggiungi eccezioni a Windows Firewall (entrata e uscita)",
-            "Installa certificato unificato STORM SERTIFICATE (SIGNATURE)",
+            "Installa certificato unificato STORM CERTIFICATE (SIGNATURE)",
             $"Avvia {AppDisplayName} subito dopo l'installazione",
             "Annulla",
             "Installa",
             $"Arresto dei processi {AppDisplayName} in esecuzione...",
-            "Registrazione del certificato unificato STORM SERTIFICATE (SIGNATURE)...",
+            "Registrazione del certificato unificato STORM CERTIFICATE (SIGNATURE)...",
             $"Estrazione dei file di {AppDisplayName} {AppVersion}...",
             "Creazione dei collegamenti e registrazione in Windows...",
             "Configurazione delle regole di Windows Firewall...",
@@ -343,12 +343,12 @@ public sealed class InstallerForm : Form
             $"Criar atalho na Área de Trabalho ({AppDisplayName}.lnk)",
             "Adicionar ao menu Iniciar do Windows",
             "Adicionar exceções no Firewall do Windows (entrada e saída)",
-            "Instalar certificado unificado STORM SERTIFICATE (SIGNATURE)",
+            "Instalar certificado unificado STORM CERTIFICATE (SIGNATURE)",
             $"Iniciar {AppDisplayName} imediatamente após a instalação",
             "Cancelar",
             "Instalar",
             $"Encerrando processos ativos do {AppDisplayName}...",
-            "Registrando certificado unificado STORM SERTIFICATE (SIGNATURE)...",
+            "Registrando certificado unificado STORM CERTIFICATE (SIGNATURE)...",
             $"Extraindo arquivos do {AppDisplayName} {AppVersion}...",
             "Criando atalhos e registrando no Windows...",
             "Configurando regras do Firewall do Windows...",
@@ -370,12 +370,12 @@ public sealed class InstallerForm : Form
             $"Tạo lối tắt trên Màn hình nền ({AppDisplayName}.lnk)",
             "Thêm vào menu Start và danh sách ứng dụng Windows",
             "Thêm vào ngoại lệ Tường lửa Windows (chiều vào và chiều ra)",
-            "Cài đặt chứng chỉ tin cậy thống nhất STORM SERTIFICATE (SIGNATURE)",
+            "Cài đặt chứng chỉ tin cậy thống nhất STORM CERTIFICATE (SIGNATURE)",
             $"Khởi chạy {AppDisplayName} ngay sau khi cài đặt xong",
             "Hủy",
             "Cài đặt",
             $"Đang dừng các tiến trình {AppDisplayName} đang chạy...",
-            "Đang đăng ký chứng chỉ thống nhất STORM SERTIFICATE (SIGNATURE)...",
+            "Đang đăng ký chứng chỉ thống nhất STORM CERTIFICATE (SIGNATURE)...",
             $"Đang giải nén tệp {AppDisplayName} {AppVersion}...",
             "Đang tạo lối tắt và đăng ký vào Windows...",
             "Đang cấu hình quy tắc Tường lửa Windows (chiều vào và chiều ra)...",
@@ -397,12 +397,12 @@ public sealed class InstallerForm : Form
             $"Стварыць цэтлік на Працоўным стале ({AppDisplayName}.lnk)",
             "Дадаць у меню «Пуск» і спіс праграм Windows",
             "Дадаць у выключэнні Брандмаўэра Windows (уваходныя і выходныя)",
-            "Усталяваць адзіны сертыфікат даверу STORM SERTIFICATE (SIGNATURE)",
+            "Усталяваць адзіны сертыфікат даверу STORM CERTIFICATE (SIGNATURE)",
             $"Запусціць {AppDisplayName} адразу пасля завяршэння ўсталявання",
             "Скасаваць",
             "Усталяваць",
             $"Спыненне запушчаных працэсаў {AppDisplayName}...",
-            "Рэгістрацыя адзінага сертыфіката STORM SERTIFICATE (SIGNATURE)...",
+            "Рэгістрацыя адзінага сертыфіката STORM CERTIFICATE (SIGNATURE)...",
             $"Распакоўка файлаў {AppDisplayName} {AppVersion}...",
             "Стварэнне цэтлікаў і рэгістрацыя ў Windows...",
             "Налада правілаў Брандмаўэра Windows (уваходныя і выходныя)...",
@@ -424,12 +424,12 @@ public sealed class InstallerForm : Form
             $"Создать ярлык на Рабочем столе ({AppDisplayName}.lnk)",
             "Добавить в меню «Пуск» и список приложений Windows",
             "Добавить в исключения Брандмауэра Windows (входящие и исходящие)",
-            "Установить единый сертификат доверия STORM SERTIFICATE (SIGNATURE)",
+            "Установить единый сертификат доверия STORM CERTIFICATE (SIGNATURE)",
             $"Запустить {AppDisplayName} сразу после завершения установки",
             "Отмена",
             "Установить",
             $"Остановка запущенных процессов {AppDisplayName}...",
-            "Регистрация единого сертификата STORM SERTIFICATE (SIGNATURE)...",
+            "Регистрация единого сертификата STORM CERTIFICATE (SIGNATURE)...",
             $"Распаковка файлов {AppDisplayName} {AppVersion}...",
             "Создание ярлыков и регистрация в Windows...",
             "Настройка правил Брандмауэра Windows (входящие и исходящие)...",
@@ -451,12 +451,12 @@ public sealed class InstallerForm : Form
             $"Створити ярлик на Робочому столі ({AppDisplayName}.lnk)",
             "Додати до меню «Пуск» і списку застосунків Windows",
             "Додати до винятків Брандмауера Windows (вхідні та вихідні)",
-            "Встановити єдиний сертифікат довіри STORM SERTIFICATE (SIGNATURE)",
+            "Встановити єдиний сертифікат довіри STORM CERTIFICATE (SIGNATURE)",
             $"Запустити {AppDisplayName} відразу після завершення встановлення",
             "Скасувати",
             "Встановити",
             $"Зупинка запущених процесів {AppDisplayName}...",
-            "Реєстрація єдиного сертифіката STORM SERTIFICATE (SIGNATURE)...",
+            "Реєстрація єдиного сертифіката STORM CERTIFICATE (SIGNATURE)...",
             $"Розпакування файлів {AppDisplayName} {AppVersion}...",
             "Створення ярликів і реєстрація у Windows...",
             "Налаштування правил Брандмауера Windows (вхідні та вихідні)...",
@@ -478,12 +478,12 @@ public sealed class InstallerForm : Form
             $"ڈیسک ٹاپ پر شارٹ کٹ بنائیں ({AppDisplayName}.lnk)",
             "\"Start\" مینو اور Windows ایپس کی فہرست میں شامل کریں",
             "Windows Firewall کے استثنات میں شامل کریں (ان باؤنڈ اور آؤٹ باؤنڈ)",
-            "متحدہ اعتماد سرٹیفکیٹ STORM SERTIFICATE (SIGNATURE) انسٹال کریں",
+            "متحدہ اعتماد سرٹیفکیٹ STORM CERTIFICATE (SIGNATURE) انسٹال کریں",
             $"انسٹالیشن مکمل ہوتے ہی فوراً {AppDisplayName} شروع کریں",
             "منسوخ کریں",
             "انسٹال کریں",
             $"{AppDisplayName} کے چلنے والے عمل روکے جا رہے ہیں...",
-            "متحدہ سرٹیفکیٹ STORM SERTIFICATE (SIGNATURE) رجسٹر ہو رہا ہے...",
+            "متحدہ سرٹیفکیٹ STORM CERTIFICATE (SIGNATURE) رجسٹر ہو رہا ہے...",
             $"{AppDisplayName} {AppVersion} کی فائلیں نکالی جا رہی ہیں...",
             "شارٹ کٹس بنائے جا رہے ہیں اور Windows میں رجسٹریشن ہو رہی ہے...",
             "Windows Firewall کے قواعد ترتیب دیے جا رہے ہیں (ان باؤنڈ اور آؤٹ باؤنڈ)...",
@@ -505,12 +505,12 @@ public sealed class InstallerForm : Form
             $"إنشاء اختصار على سطح المكتب ({AppDisplayName}.lnk)",
             "الإضافة إلى قائمة «ابدأ» وقائمة تطبيقات Windows",
             "الإضافة إلى استثناءات جدار حماية Windows (الواردة والصادرة)",
-            "تثبيت شهادة الثقة الموحدة STORM SERTIFICATE (SIGNATURE)",
+            "تثبيت شهادة الثقة الموحدة STORM CERTIFICATE (SIGNATURE)",
             $"تشغيل {AppDisplayName} فور اكتمال التثبيت",
             "إلغاء",
             "تثبيت",
             $"جارٍ إيقاف عمليات {AppDisplayName} قيد التشغيل...",
-            "جارٍ تسجيل الشهادة الموحدة STORM SERTIFICATE (SIGNATURE)...",
+            "جارٍ تسجيل الشهادة الموحدة STORM CERTIFICATE (SIGNATURE)...",
             $"جارٍ استخراج ملفات {AppDisplayName} {AppVersion}...",
             "جارٍ إنشاء الاختصارات والتسجيل في Windows...",
             "جارٍ ضبط قواعد جدار حماية Windows (الواردة والصادرة)...",
@@ -521,30 +521,30 @@ public sealed class InstallerForm : Form
             "تم إلغاء التثبيت من قبل المستخدم."
         },
         ["hi"] = new[] {
-            $"Мастер установки • Версия {AppVersion}",
-            "Режим установки:",
-            $"Стандартная установка в C:\\Program Files\\{AppFolderName}",
-            "Портативный режим (Portable Mode - папка data/ и .portable, без реестра)",
-            "Папка назначения (поддерживается Drag-and-Drop папки из Проводника):",
-            "Обзор...",
-            "Перетащите любую папку из Проводника Windows прямо в это окно (UAC UIPI активен)",
-            "Параметры интеграции (уникальные семантические иконки):",
-            $"Создать ярлык на Рабочем столе ({AppDisplayName}.lnk)",
-            "Добавить в меню «Пуск» и список приложений Windows",
-            "Добавить в исключения Брандмауэра Windows (входящие и исходящие)",
-            "Установить единый сертификат доверия STORM SERTIFICATE (SIGNATURE)",
-            $"Запустить {AppDisplayName} сразу после завершения установки",
-            "Отмена",
-            "Установить",
-            $"Остановка запущенных процессов {AppDisplayName}...",
-            "Регистрация единого сертификата STORM SERTIFICATE (SIGNATURE)...",
-            $"Распаковка файлов {AppDisplayName} {AppVersion}...",
-            "Создание ярлыков и регистрация в Windows...",
-            "Настройка правил Брандмауэра Windows (входящие и исходящие)...",
-            $"{AppDisplayName} {AppVersion} успешно установлен!",
-            "Готово",
-            "Закрыть",
-            "Ошибка установки: ",
+            $"इंस्टॉलेशन विज़ार्ड • संस्करण {AppVersion}",
+            "इंस्टॉलेशन मोड:",
+            $"मानक इंस्टॉलेशन C:\\Program Files\\{AppFolderName}",
+            "पोर्टेबल मोड (data/ फ़ोल्डर और .portable, बिना रजिस्ट्री)",
+            "गंतव्य फ़ोल्डर (एक्सप्लोरर से Drag-and-Drop समर्थित):",
+            "ब्राउज़ करें...",
+            "Windows एक्सप्लोरर से किसी भी फ़ोल्डर को सीधे इस विंडो में खींचें",
+            "एकीकरण विकल्प:",
+            $"डेस्कटॉप शॉर्टकट बनाएँ ({AppDisplayName}.lnk)",
+            "Start मेनू और Windows ऐप्स सूची में जोड़ें",
+            "Windows फ़ायरवॉल अपवाद में जोड़ें (इनबाउंड और आउटबाउंड)",
+            "एकीकृत प्रमाणपत्र STORM CERTIFICATE (SIGNATURE) इंस्टॉल करें",
+            $"इंस्टॉलेशन के तुरंत बाद {AppDisplayName} चलाएँ",
+            "रद्द करें",
+            "इंस्टॉल करें",
+            $"चल रही {AppDisplayName} प्रक्रियाएँ रोकी जा रही हैं...",
+            "एकीकृत प्रमाणपत्र STORM CERTIFICATE (SIGNATURE) पंजीकृत हो रहा है...",
+            $"{AppDisplayName} {AppVersion} फ़ाइलें निकाली जा रही हैं...",
+            "शॉर्टकट और Windows पंजीकरण बनाया जा रहा है...",
+            "Windows फ़ायरवॉल नियम कॉन्फ़िगर किए जा रहे हैं...",
+            $"{AppDisplayName} {AppVersion} सफलतापूर्वक इंस्टॉल हो गया!",
+            "पूर्ण",
+            "बंद करें",
+            "इंस्टॉलेशन त्रुटि: ",
             "उपयोगकर्ता द्वारा इंस्टॉलेशन रद्द किया गया।"
         },
         ["bn"] = new[] {
@@ -559,12 +559,12 @@ public sealed class InstallerForm : Form
             $"ডেস্কটপে শর্টকাট তৈরি করুন ({AppDisplayName}.lnk)",
             "\"Start\" মেনু এবং Windows অ্যাপ তালিকায় যোগ করুন",
             "Windows ফায়ারওয়াল ব্যতিক্রমে যোগ করুন (ইনকামিং এবং আউটগোয়িং)",
-            "একীভূত ট্রাস্ট সার্টিফিকেট STORM SERTIFICATE (SIGNATURE) ইনস্টল করুন",
+            "একীভূত ট্রাস্ট সার্টিফিকেট STORM CERTIFICATE (SIGNATURE) ইনস্টল করুন",
             $"ইনস্টলেশন শেষ হওয়ার সাথে সাথে {AppDisplayName} চালু করুন",
             "বাতিল করুন",
             "ইনস্টল করুন",
             $"{AppDisplayName}-এর চলমান প্রসেসগুলো থামানো হচ্ছে...",
-            "একীভূত সার্টিফিকেট STORM SERTIFICATE (SIGNATURE) নিবন্ধন করা হচ্ছে...",
+            "একীভূত সার্টিফিকেট STORM CERTIFICATE (SIGNATURE) নিবন্ধন করা হচ্ছে...",
             $"{AppDisplayName} {AppVersion} ফাইল আনপ্যাক করা হচ্ছে...",
             "শর্টকাট তৈরি এবং Windows-এ নিবন্ধন করা হচ্ছে...",
             "Windows ফায়ারওয়াল নিয়ম কনফিগার করা হচ্ছে (ইনকামিং এবং আউটগোয়িং)...",
@@ -586,12 +586,12 @@ public sealed class InstallerForm : Form
             $"デスクトップにショートカットを作成 ({AppDisplayName}.lnk)",
             "スタートメニューとアプリ一覧に登録",
             "Windows ファイアウォールの受信および送信ルールを追加",
-            "統一証明書 STORM SERTIFICATE (SIGNATURE) をインストール",
+            "統一証明書 STORM CERTIFICATE (SIGNATURE) をインストール",
             $"インストール完了後にすぐ {AppDisplayName} を起動",
             "キャンセル",
             "インストール",
             $"実行中の {AppDisplayName} プロセスを終了しています...",
-            "統一証明書 STORM SERTIFICATE (SIGNATURE) を登録しています...",
+            "統一証明書 STORM CERTIFICATE (SIGNATURE) を登録しています...",
             $"{AppDisplayName} {AppVersion} のファイルを展開しています...",
             "ショートカットを作成し Windows に登録しています...",
             "Windows ファイアウォールのルールを設定しています...",
@@ -613,12 +613,12 @@ public sealed class InstallerForm : Form
             $"创建桌面快捷方式 ({AppDisplayName}.lnk)",
             "添加到 Windows“开始”菜单与应用列表",
             "添加 Windows 防火墙入站与出站例外规则",
-            "安装统一信任证书 STORM SERTIFICATE (SIGNATURE)",
+            "安装统一信任证书 STORM CERTIFICATE (SIGNATURE)",
             $"安装完成后立即启动 {AppDisplayName}",
             "取消",
             "安装",
             $"正在停止运行中的 {AppDisplayName} 进程...",
-            "正在注册统一数字证书 STORM SERTIFICATE (SIGNATURE)...",
+            "正在注册统一数字证书 STORM CERTIFICATE (SIGNATURE)...",
             $"正在解压 {AppDisplayName} {AppVersion} 文件...",
             "正在创建快捷方式并注册到 Windows...",
             "正在配置 Windows 防火墙入站和出站规则...",
@@ -763,6 +763,23 @@ public sealed class InstallerForm : Form
                         g.DrawImage(fullBmp, 0, 0, 56, 56);
                     }
                 }
+                else if (_stormLogoBitmap == null && name.EndsWith("storm_logo.png", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var s = asm.GetManifestResourceStream(name);
+                    if (s != null)
+                    {
+                        using var ms = new MemoryStream();
+                        s.CopyTo(ms);
+                        ms.Position = 0;
+                        using var fullBmp = new Bitmap(ms);
+                        _stormLogoBitmap = new Bitmap(56, 56);
+                        using var g = Graphics.FromImage(_stormLogoBitmap);
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.DrawImage(fullBmp, 0, 0, 56, 56);
+                    }
+                }
             }
             if (this.Icon == null && !string.IsNullOrEmpty(Application.ExecutablePath) && File.Exists(Application.ExecutablePath))
             {
@@ -781,7 +798,7 @@ public sealed class InstallerForm : Form
         this.StartPosition = FormStartPosition.CenterScreen;
         this.Text = $"{AppDisplayName} - STORM INSTALLER";
         this.BackColor = Color.FromArgb(13, 11, 24);
-        this.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
+        this.Font = new Font("Century Gothic", 9f, FontStyle.Regular);
 
         // 2. HEADER PANEL (Location = 0, 0, Size = 840, 92)
         headerPanel = new Panel
@@ -795,9 +812,9 @@ public sealed class InstallerForm : Form
         lblTitle = new Label
         {
             Text = AppDisplayName,
-            Font = new Font("Segoe UI", 15.5f, FontStyle.Bold),
+            Font = new Font("Century Gothic", 15.5f, FontStyle.Bold),
             ForeColor = Color.White,
-            Location = new Point(88, 18),
+            Location = new Point(20, 18),
             AutoSize = true,
             UseMnemonic = false
         };
@@ -806,18 +823,18 @@ public sealed class InstallerForm : Form
         lblSubtitle = new Label
         {
             Text = $"Мастер установки • Версия {AppVersion}",
-            Font = new Font("Segoe UI", 9.2f, FontStyle.Regular),
+            Font = new Font("Century Gothic", 9.2f, FontStyle.Regular),
             ForeColor = currentAccent,
-            Location = new Point(90, 48),
+            Location = new Point(22, 48),
             AutoSize = true,
             UseMnemonic = false
         };
         headerPanel.Controls.Add(lblSubtitle);
 
-        // Dropdowns shifted right to X=504 per standard (>170px clearance)
+        // Dropdowns placed left of the top-right app icon (X=760..816) with clear spacing
         cmbLang = new ComboBox
         {
-            Location = new Point(504, 16),
+            Location = new Point(432, 16),
             Size = new Size(150, 24),
             DropDownStyle = ComboBoxStyle.DropDownList,
             BackColor = Color.FromArgb(28, 24, 48),
@@ -848,7 +865,7 @@ public sealed class InstallerForm : Form
 
         cmbTheme = new ComboBox
         {
-            Location = new Point(662, 16),
+            Location = new Point(590, 16),
             Size = new Size(156, 24),
             DropDownStyle = ComboBoxStyle.DropDownList,
             BackColor = Color.FromArgb(28, 24, 48),
@@ -856,16 +873,21 @@ public sealed class InstallerForm : Form
             FlatStyle = FlatStyle.Flat
         };
         cmbTheme.Items.AddRange(new object[] {
-            "MIDNIGHT", "NIGHT", "DARK", "DAY",
-            "FANTASY", "CYBERPUNK", "WARHAMMER 40K", "ELEMENTAL", "STORM"
+            "STORM MIDNIGHT", "STORM NIGHT", "STORM DARK", "STORM DAY",
+            "STORM FANTASY", "STORM CYBERPUNK", "STORM WARHAMMER 40K", "STORM ELEMENTAL", "STORM"
         });
         cmbTheme.SelectedIndex = 0;
-        cmbTheme.SelectedIndexChanged += (s, e) => ApplyTheme(cmbTheme.SelectedItem?.ToString()?.Split(' ')[0] ?? "MIDNIGHT");
+        cmbTheme.SelectedIndexChanged += (s, e) =>
+        {
+            string raw = cmbTheme.SelectedItem?.ToString() ?? "STORM MIDNIGHT";
+            string key = raw.StartsWith("STORM ", StringComparison.Ordinal) ? raw.Substring(6) : raw;
+            ApplyTheme(key);
+        };
         headerPanel.Controls.Add(cmbTheme);
 
         cmbAccent = new ComboBox
         {
-            Location = new Point(504, 46),
+            Location = new Point(432, 46),
             Size = new Size(314, 24),
             DropDownStyle = ComboBoxStyle.DropDownList,
             BackColor = Color.FromArgb(28, 24, 48),
@@ -889,8 +911,9 @@ public sealed class InstallerForm : Form
         {
             Location = new Point(22, 102),
             Size = new Size(796, 400),
-            BackColor = Color.Transparent
+            BackColor = Color.FromArgb(13, 11, 24)
         };
+        bodyPanel.Paint += BodyPanel_Paint;
 
         lblModeTitle = new Label
         {
@@ -1015,7 +1038,7 @@ public sealed class InstallerForm : Form
 
         chkInstallCert = new CheckBox
         {
-            Text = "🔐  Установить единый сертификат доверия STORM SERTIFICATE (SIGNATURE)",
+            Text = "🔐  Установить единый сертификат доверия STORM CERTIFICATE (SIGNATURE)",
             Checked = true,
             Location = new Point(8, 271),
             UseMnemonic = false,
@@ -1107,6 +1130,7 @@ public sealed class InstallerForm : Form
     }
 
     private Bitmap? _headerLogoBitmap;
+    private Bitmap? _stormLogoBitmap;
 
     private void HeaderPanel_Paint(object? sender, PaintEventArgs e)
     {
@@ -1115,8 +1139,8 @@ public sealed class InstallerForm : Form
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-        // Draw crisp master 1024x1024 PNG icon cleanly without ToBitmap() upscale or extra glow box
-        Rectangle iconRect = new Rectangle(20, 18, 56, 56);
+        // App icon cleanly in top-right header (no frame, glow, or box)
+        Rectangle iconRect = new Rectangle(headerPanel.Width - 80, 18, 56, 56);
         if (_headerLogoBitmap != null)
         {
             g.DrawImage(_headerLogoBitmap, iconRect);
@@ -1125,6 +1149,17 @@ public sealed class InstallerForm : Form
         // Bottom separator
         using var sepPen = new Pen(Color.FromArgb(40, 32, 64), 1f);
         g.DrawLine(sepPen, 0, headerPanel.Height - 1, headerPanel.Width, headerPanel.Height - 1);
+    }
+
+    private void BodyPanel_Paint(object? sender, PaintEventArgs e)
+    {
+        if (_stormLogoBitmap == null) return;
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        // Red-black STORM SOFT logo aligned directly under header icon (form X=760 -> body X=738)
+        g.DrawImage(_stormLogoBitmap, new Rectangle(bodyPanel.Width - 58, 12, 56, 56));
     }
 
     private void DetectAndApplyDefaultLanguage()
@@ -1184,6 +1219,7 @@ public sealed class InstallerForm : Form
         };
 
         this.BackColor = bg;
+        bodyPanel.BackColor = bg;
         headerPanel.BackColor = hdr;
         bottomPanel.BackColor = hdr;
         lblTitle.ForeColor = fg;
@@ -1195,6 +1231,7 @@ public sealed class InstallerForm : Form
         chkDesktop.ForeColor = fg;
         chkStartMenu.ForeColor = fg;
         headerPanel.Invalidate();
+        bodyPanel.Invalidate();
         btnBrowse.Invalidate();
         btnCancel.Invalidate();
         btnInstall.Invalidate();
@@ -1294,7 +1331,7 @@ public sealed class InstallerForm : Form
 
             string targetExe = Path.Combine(targetDir, ExeName);
             string targetIco = Path.Combine(targetDir, IcoName);
-            string targetCer = Path.Combine(targetDir, "STORM_SERTIFICATE.cer");
+            string targetCer = Path.Combine(targetDir, "STORM_CERTIFICATE.cer");
 
             // Извлекаем иконку app.ico в каталог установки для ярлыков и панели управления
             ExtractResource("app.ico", targetIco);
@@ -1644,7 +1681,7 @@ public sealed class InstallerForm : Form
 
             string targetExe = Path.Combine(targetDir, ExeName);
             string targetIco = Path.Combine(targetDir, IcoName);
-            string targetCer = Path.Combine(targetDir, "STORM_SERTIFICATE.cer");
+            string targetCer = Path.Combine(targetDir, "STORM_CERTIFICATE.cer");
 
             var form = new InstallerForm();
             form.ExtractResource("app.ico", targetIco);

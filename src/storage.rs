@@ -154,17 +154,157 @@ pub fn detect_os_language() -> String {
     "en".to_string()
 }
 
-pub fn load_settings(paths: &StoragePaths, fallback_lang: Option<&str>) -> AppSettings {
-    for cand in [&paths.settings_file, &paths.settings_bak] {
-        if let Ok(text) = fs::read_to_string(cand) {
-            let clean = text.trim_start_matches('\u{feff}');
-            if let Ok(mut s) = serde_json::from_str::<AppSettings>(clean) {
-                s.version = crate::models::APP_VERSION.to_string();
-                s.language = normalize_os_lang(&s.language);
-                if s.ru_tracker_download_folder.is_empty() {
-                    s.ru_tracker_download_folder = paths.downloads_dir.to_string_lossy().to_string();
+pub fn normalize_theme_id(raw: &str) -> String {
+    let low = raw.trim().to_ascii_lowercase();
+    match low.as_str() {
+        "storm midnight" | "midnight" => "midnight",
+        "storm night" | "night" | "oled" => "night",
+        "storm dark" | "dark" => "dark",
+        "storm day" | "day" | "light" => "day",
+        "storm fantasy" | "fantasy" => "fantasy",
+        "storm cyberpunk" | "cyberpunk" => "cyberpunk",
+        "storm warhammer 40k" | "storm warhammer" | "warhammer 40k" | "warhammer" => "warhammer",
+        "storm elemental" | "elemental" => "elemental",
+        "storm" | "storm aurora" | "aurora" => "storm",
+        _ => "midnight",
+    }
+    .to_string()
+}
+
+pub fn normalize_accent_id(raw: &str) -> String {
+    let low = raw.trim().to_ascii_lowercase();
+    match low.as_str() {
+        "violet" | "default" | "#8b5cf6" => "violet",
+        "cyan" | "#06b6d4" => "cyan",
+        "electric blue" | "blue" | "#3b82f6" => "blue",
+        "royal indigo" | "indigo" | "#6366f1" => "indigo",
+        "teal mint" | "teal" | "#14b8a6" => "teal",
+        "emerald green" | "emerald" | "#10b981" => "emerald",
+        "neon lime" | "lime" | "#84cc16" => "lime",
+        "amber gold" | "amber" | "#f59e0b" => "amber",
+        "solar orange" | "orange" | "#f97316" => "orange",
+        "crimson red" | "crimson" | "#ef4444" | "#dc2626" => "crimson",
+        "rose pink" | "rose" | "#f43f5e" => "rose",
+        "magenta fuchsia" | "magenta" | "pink" | "#ec4899" => "pink",
+        "platinum silver" | "platinum" | "silver" | "gold" | "#e2e8f0" | "#d4af37" => {
+            if low == "gold" || low == "#d4af37" { "gold" } else { "platinum" }
+        }
+        _ => "violet",
+    }
+    .to_string()
+}
+
+fn normalize_legacy_901_json(mut val: serde_json::Value) -> serde_json::Value {
+    let Some(obj) = val.as_object_mut() else { return val; };
+    // Renamed field aliases from 9.0.1 C# AppSettings
+    let renames = [
+        ("AppVersion", "Version"),
+        ("Switch2DefaultFormat", "Switch2OutputFormat"),
+        ("Switch2ZstdRomFsHandling", "Switch2ZstdRomfs"),
+        ("RuTrackerAutoBuildTaskV2", "RuTrackerAutoBuildTask"),
+        ("RuTrackerGlobalSpeedLimitMbPerSec", "RuTrackerMaxDownloadMbps"),
+        ("RuTrackerAutoHeadroomReserveMbPerSec", "RuTrackerReserveMbps"),
+    ];
+    for (old_k, new_k) in renames {
+        if !obj.contains_key(new_k) {
+            if let Some(v) = obj.remove(old_k) {
+                obj.insert(new_k.to_string(), v);
+            }
+        }
+    }
+    if let Some(ws) = obj.get("WindowState").and_then(|v| v.as_str()) {
+        if !obj.contains_key("WindowMaximized") {
+            obj.insert("WindowMaximized".into(), serde_json::Value::Bool(ws.eq_ignore_ascii_case("Maximized")));
+        }
+    }
+    // Integer enum migrations from 9.0.1
+    if let Some(n) = obj.get("MultiContentBuildMode").and_then(|v| v.as_i64()) {
+        let s = match n { 1 => "HardPatch", 2 => "MultiContent", _ => "Smart" };
+        obj.insert("MultiContentBuildMode".into(), serde_json::Value::String(s.into()));
+    }
+    for k in ["WatchFolderActionSwitch", "WatchFolderAction3ds"] {
+        if let Some(n) = obj.get(k).and_then(|v| v.as_i64()) {
+            let s = match n { 1 => "multi", 2 => "update", _ => "convert" };
+            obj.insert(k.into(), serde_json::Value::String(s.into()));
+        }
+    }
+    if let Some(n) = obj.get("WatchFolderFormatSwitch").and_then(|v| v.as_i64()) {
+        let s = match n { 1 => "nsp", 2 => "xcz", 3 => "xci", _ => "nsz" };
+        obj.insert("WatchFolderFormatSwitch".into(), serde_json::Value::String(s.into()));
+    }
+    if let Some(n) = obj.get("WatchFolderFormat3ds").and_then(|v| v.as_i64()) {
+        let s = match n { 1 => "zcxi", 2 => "zcia", 3 => "cci", 4 => "cia", 5 => "3dsx", _ => "zcci" };
+        obj.insert("WatchFolderFormat3ds".into(), serde_json::Value::String(s.into()));
+    }
+    // Float -> i32 for LogPanelHeight
+    if let Some(f) = obj.get("LogPanelHeight").and_then(|v| v.as_f64()) {
+        obj.insert("LogPanelHeight".into(), serde_json::json!(f.round() as i32));
+    }
+    // Float -> i32 for RuTrackerMaxDownloadMbps if needed
+    if let Some(f) = obj.get("RuTrackerMaxDownloadMbps").and_then(|v| v.as_f64()) {
+        obj.insert("RuTrackerMaxDownloadMbps".into(), serde_json::json!(f.round() as i32));
+    }
+    // Object -> "Version:DlcCount" string in SkippedRuTrackerUpdates
+    if let Some(sk) = obj.get_mut("SkippedRuTrackerUpdates").and_then(|v| v.as_object_mut()) {
+        for (_, entry) in sk.iter_mut() {
+            if let Some(eo) = entry.as_object() {
+                let ver = eo.get("Version").and_then(|x| x.as_str()).unwrap_or("");
+                let dlc = eo.get("DlcCount").and_then(|x| x.as_u64()).unwrap_or(0);
+                *entry = serde_json::Value::String(format!("{ver}:{dlc}"));
+            } else if let Some(s) = entry.as_str() {
+                if s.contains('|') {
+                    *entry = serde_json::Value::String(s.replace('|', ":"));
                 }
-                return s;
+            }
+        }
+    }
+    // Theme & Accent normalization
+    if let Some(t) = obj.get("AppTheme").and_then(|v| v.as_str()).map(normalize_theme_id) {
+        obj.insert("AppTheme".into(), serde_json::Value::String(t));
+    }
+    if let Some(a) = obj.get("AccentColorTheme").and_then(|v| v.as_str()).map(normalize_accent_id) {
+        obj.insert("AccentColorTheme".into(), serde_json::Value::String(a));
+    }
+    if let Some(f) = obj.get("AppFont").and_then(|v| v.as_str()) {
+        if f.eq_ignore_ascii_case("Century Gothic") {
+            obj.insert("AppFont".into(), serde_json::Value::String("century".into()));
+        }
+    }
+    val
+}
+
+pub fn load_settings(paths: &StoragePaths, fallback_lang: Option<&str>) -> AppSettings {
+    let mut cands = vec![paths.settings_file.clone(), paths.settings_bak.clone()];
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(d) = exe.parent() {
+                let beside = d.join("ssb_native.settings.json");
+                if beside != paths.settings_file { cands.push(beside); }
+            }
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let legacy_local = PathBuf::from(local).join("StormSwitchBox").join("ssb_native.settings.json");
+            if legacy_local != paths.settings_file { cands.push(legacy_local); }
+        }
+        if let Ok(app) = std::env::var("APPDATA") {
+            let legacy_roam = PathBuf::from(app).join("STORM SWITCH BOX").join("settings.json");
+            if legacy_roam != paths.settings_file { cands.push(legacy_roam); }
+        }
+    }
+    for cand in cands {
+        if let Ok(text) = fs::read_to_string(&cand) {
+            let clean = text.trim_start_matches('\u{feff}');
+            if let Ok(raw_val) = serde_json::from_str::<serde_json::Value>(clean) {
+                let norm = normalize_legacy_901_json(raw_val);
+                if let Ok(mut s) = serde_json::from_value::<AppSettings>(norm) {
+                    s.version = crate::models::APP_VERSION.to_string();
+                    s.language = normalize_os_lang(&s.language);
+                    if s.ru_tracker_download_folder.is_empty() {
+                        s.ru_tracker_download_folder = paths.downloads_dir.to_string_lossy().to_string();
+                    }
+                    return s;
+                }
             }
         }
     }
@@ -262,14 +402,40 @@ mod tests {
     fn settings_migrate_from_901_json_and_persist() {
         let dir = std::env::temp_dir().join(format!("storm_settings_test_{}", rand::random::<u32>()));
         let paths = StoragePaths::resolve(Some(&dir));
-        let legacy = r#"{"Version":"9.0.1","Language":"ru","AppTheme":"cyberpunk","CompressionLevel":22,"SkippedRuTrackerUpdates":{"0100123456780000":"1.0.6"}}"#;
+        let legacy = r##"{
+            "AppVersion":"9.0.1",
+            "Language":"ru",
+            "AppTheme":"STORM MIDNIGHT",
+            "AccentColorTheme":"#8B5CF6",
+            "WindowState":"Maximized",
+            "MultiContentBuildMode":2,
+            "WatchFolderActionSwitch":1,
+            "WatchFolderFormatSwitch":0,
+            "WatchFolderAction3ds":0,
+            "WatchFolderFormat3ds":2,
+            "LogPanelHeight":145.5,
+            "CompressionLevel":22,
+            "Switch2DefaultFormat":"nsz",
+            "RuTrackerAutoBuildTaskV2":true,
+            "RuTrackerGlobalSpeedLimitMbPerSec":12.0,
+            "SkippedRuTrackerUpdates":{"0100123456780000":{"Version":"1.0.6","DlcCount":5}}
+        }"##;
         fs::write(&paths.settings_file, legacy).unwrap();
         let s = load_settings(&paths, None);
         assert_eq!(s.language, "ru");
-        assert_eq!(s.app_theme, "cyberpunk");
+        assert_eq!(s.app_theme, "midnight");
+        assert_eq!(s.accent_color_theme, "violet");
+        assert!(s.window_maximized);
+        assert_eq!(s.multi_content_build_mode, "MultiContent");
+        assert_eq!(s.watch_folder_action_switch, "multi");
+        assert_eq!(s.watch_folder_format_switch, "nsz");
+        assert_eq!(s.watch_folder_format3ds, "zcia");
+        assert_eq!(s.log_panel_height, 146);
+        assert_eq!(s.ru_tracker_max_download_mbps, 12);
+        assert!(s.ru_tracker_auto_build_task);
         assert_eq!(s.compression_level, 22);
         assert_eq!(s.version, crate::models::APP_VERSION);
-        assert_eq!(s.skipped_ru_tracker_updates.get("0100123456780000").map(|x| x.as_str()), Some("1.0.6"));
+        assert_eq!(s.skipped_ru_tracker_updates.get("0100123456780000").map(|x| x.as_str()), Some("1.0.6:5"));
         save_settings(&paths, &s).unwrap();
         assert!(paths.settings_bak.exists());
         let _ = fs::remove_dir_all(&dir);

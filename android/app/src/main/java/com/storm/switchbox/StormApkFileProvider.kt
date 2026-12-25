@@ -37,6 +37,8 @@ class StormApkFileProvider : ContentProvider() {
             val allowedRoots = listOfNotNull(
                 context.externalCacheDir,
                 context.cacheDir,
+                File(context.filesDir, "storm_switch_box/updates"),
+                File(Environment.getExternalStorageDirectory(), "STORM SWITCH BOX/updates"),
                 File(Environment.getExternalStorageDirectory(), "STORM SWITCH BOX/downloads")
             )
             for (root in allowedRoots) {

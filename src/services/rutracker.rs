@@ -1,21 +1,119 @@
-//! RuTracker offline gzip index (7,275+ Switch releases), live CP1251 search, DoH helper,
-//! 10 cloud link resolvers, and catalog update matcher with Skip Update.
+//! RuTracker offline gzip index (7,301 Switch releases, auto-enriched), live CP1251 search,
+//! Cloudflare/Google DoH resolver, mirror fallback, login, cascading `.torrent`/viewtorrent file fetching,
+//! multi-game slot splitter, 10 cloud link resolvers, and catalog update matcher.
+use std::collections::HashMap;
 use std::io::Read;
-use std::sync::OnceLock;
+use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use flate2::read::GzDecoder;
 use regex::Regex;
-use serde_json::Value;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use serde_json::{json, Value};
 
-use crate::models::{CatalogItem, CloudLink, RuTrackerFile, RuTrackerTopic};
+use crate::models::{AppSettings, CatalogItem, CloudLink, RuTrackerFile, RuTrackerTopic};
 
 const EMBEDDED_INDEX_GZ: &[u8] = include_bytes!("../../Assets/rutracker_switch_index.json.gz");
+const MIRRORS: [&str; 3] = ["https://rutracker.org", "https://rutracker.net", "https://rutracker.nl"];
 
 static OFFLINE_INDEX: OnceLock<Vec<RuTrackerTopic>> = OnceLock::new();
+static DOH_CACHE: OnceLock<RwLock<HashMap<String, Vec<IpAddr>>>> = OnceLock::new();
+
+fn doh_cache() -> &'static RwLock<HashMap<String, Vec<IpAddr>>> {
+    DOH_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+struct StormDohResolver;
+
+impl Resolve for StormDohResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            if let Ok(ip) = host.parse::<IpAddr>() {
+                let addrs: Addrs = Box::new(vec![SocketAddr::new(ip, 0)].into_iter());
+                return Ok(addrs);
+            }
+            if let Ok(g) = doh_cache().read() {
+                if let Some(ips) = g.get(&host) {
+                    if !ips.is_empty() {
+                        let addrs: Addrs = Box::new(ips.iter().map(|&ip| SocketAddr::new(ip, 0)).collect::<Vec<_>>().into_iter());
+                        return Ok(addrs);
+                    }
+                }
+            }
+            if let Ok(c) = reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
+                let urls = [
+                    format!("https://cloudflare-dns.com/dns-query?name={host}&type=A"),
+                    format!("https://dns.google/resolve?name={host}&type=A"),
+                ];
+                for u in urls {
+                    if let Ok(resp) = c.get(&u).header("Accept", "application/dns-json").send().await {
+                        if let Ok(val) = resp.json::<Value>().await {
+                            let ips: Vec<IpAddr> = val
+                                .get("Answer")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter(|a| a.get("type").and_then(|t| t.as_u64()) == Some(1))
+                                        .filter_map(|a| a.get("data").and_then(|d| d.as_str()).and_then(|s| s.parse().ok()))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            if !ips.is_empty() {
+                                if let Ok(mut w) = doh_cache().write() {
+                                    w.insert(host.clone(), ips.clone());
+                                }
+                                let addrs: Addrs = Box::new(ips.into_iter().map(|ip| SocketAddr::new(ip, 0)).collect::<Vec<_>>().into_iter());
+                                return Ok(addrs);
+                            }
+                        }
+                    }
+                }
+            }
+            let sys: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            let addrs: Addrs = Box::new(sys.into_iter());
+            Ok(addrs)
+        })
+    }
+}
 
 pub fn cached_offline_index() -> &'static [RuTrackerTopic] {
     OFFLINE_INDEX.get_or_init(load_offline_index)
+}
+
+fn sanitize_dashes(s: &str) -> String {
+    if !s.chars().any(|c| matches!(c, '\u{2012}'..='\u{2015}')) {
+        return s.to_string();
+    }
+    s.chars()
+        .map(|c| if matches!(c, '\u{2012}'..='\u{2015}') { '-' } else { c })
+        .collect()
+}
+
+pub fn clean_title_to_game(raw: &str) -> String {
+    static BRACKET_RE: OnceLock<Regex> = OnceLock::new();
+    let re = BRACKET_RE.get_or_init(|| Regex::new(r"\[[^\]]*\]|\([^)]*\)").expect("bracket regex"));
+    let stripped = re.replace_all(raw, " ");
+    let cleaned = stripped
+        .split(['/', '|'])
+        .next()
+        .unwrap_or(&stripped)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    sanitize_dashes(if cleaned.is_empty() { raw } else { &cleaned })
+}
+
+pub fn extract_title_id(text: &str) -> String {
+    static TID_RE: OnceLock<Regex> = OnceLock::new();
+    let re = TID_RE.get_or_init(|| Regex::new(r"\b(0[14][0-9A-Fa-f]{14})\b").expect("tid regex"));
+    re.captures(text)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().to_ascii_uppercase())
+        .unwrap_or_default()
 }
 
 pub fn load_offline_index() -> Vec<RuTrackerTopic> {
@@ -32,53 +130,49 @@ pub fn load_offline_index() -> Vec<RuTrackerTopic> {
     };
     arr.iter()
         .map(|t| {
-            let sanitize = |s: &str| -> String {
-                s.chars()
-                    .map(|c| if matches!(c, '\u{2012}'..='\u{2015}') { '-' } else { c })
-                    .collect()
-            };
-            let tt = sanitize(t.get("tt").or_else(|| t.get("n")).and_then(|x| x.as_str()).unwrap_or(""));
-            let g = sanitize(t.get("g").and_then(|x| x.as_str()).unwrap_or(&tt));
+            let tt = sanitize_dashes(t.get("tt").or_else(|| t.get("n")).and_then(|x| x.as_str()).unwrap_or(""));
+            let g_raw = t.get("g").and_then(|x| x.as_str()).unwrap_or("");
+            let g = if g_raw.is_empty() { clean_title_to_game(&tt) } else { sanitize_dashes(g_raw) };
             let files: Vec<RuTrackerFile> = t
                 .get("f")
                 .and_then(|x| x.as_array())
                 .map(|fa| {
                     fa.iter()
-                        .map(|fe| {
+                        .filter_map(|fe| {
+                            if let Some(arr) = fe.as_array() {
+                                let path = arr.first().and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                if path.is_empty() { return None; }
+                                let sz = arr.get(1).and_then(|x| x.as_u64()).unwrap_or(0);
+                                let tid = arr.get(2).and_then(|x| x.as_str()).unwrap_or("").to_ascii_uppercase();
+                                let kind = arr.get(3).and_then(|x| x.as_str()).unwrap_or_else(|| classify_file_kind(&path)).to_string();
+                                return Some(RuTrackerFile { path, size: sz, title_id: tid, kind });
+                            }
                             let path = fe.get("p").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                            let upper = path.to_ascii_uppercase();
-                            let kind = if upper.contains("DLC") || upper.contains("[DLC") {
-                                "DLC"
-                            } else if upper.contains("[MOD") || upper.contains("RUS") && upper.contains("PATCH") {
-                                "MOD"
-                            } else if upper.contains("[V") && !upper.contains("[V0]") {
-                                "UPDATE"
-                            } else if upper.ends_with(".NSP") || upper.ends_with(".NSZ") || upper.ends_with(".XCI") || upper.ends_with(".XCZ") {
-                                "BASE"
-                            } else {
-                                "OTHER"
-                            };
-                            RuTrackerFile {
-                                path,
+                            if path.is_empty() { return None; }
+                            Some(RuTrackerFile {
+                                kind: classify_file_kind(&path).into(),
                                 size: fe.get("s").and_then(|x| x.as_u64()).unwrap_or(0),
                                 title_id: fe.get("t").and_then(|x| x.as_str()).unwrap_or("").to_ascii_uppercase(),
-                                kind: kind.into(),
-                            }
+                                path,
+                            })
                         })
                         .collect()
                 })
                 .unwrap_or_default();
+            let raw_tid = t.get("tid").and_then(|x| x.as_str()).unwrap_or("");
+            let title_id = if raw_tid.is_empty() { extract_title_id(&tt) } else { raw_tid.to_ascii_uppercase() };
             let display_version = extract_display_version(&tt);
+            let up = tt.to_ascii_uppercase();
             RuTrackerTopic {
                 topic_id: t.get("t").map(|x| x.to_string().trim_matches('"').to_string()).unwrap_or_default(),
                 info_hash: t.get("h").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 seeds: t.get("sd").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
                 size_bytes: t.get("sz").and_then(|x| x.as_u64()).unwrap_or(0),
                 reg_time: t.get("rt").and_then(|x| x.as_i64()).unwrap_or(0),
-                has_rus: tt.to_ascii_uppercase().contains("RUS") || tt.contains("Рус"),
+                has_rus: up.contains("RUS") || tt.contains("Рус") || tt.contains("рус"),
                 title: tt,
                 game_name: g,
-                title_id: t.get("tid").and_then(|x| x.as_str()).unwrap_or("").to_ascii_uppercase(),
+                title_id,
                 display_version,
                 files,
                 cloud_links: Vec::new(),
@@ -104,49 +198,51 @@ pub fn search_topics(topics: &[RuTrackerTopic], query: &str, limit: usize) -> Ve
     hits
 }
 
-pub fn extract_display_version(title: &str) -> String {
+pub fn extract_display_version(text: &str) -> String {
     static VER_RE: OnceLock<Regex> = OnceLock::new();
     let re = VER_RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:v|ver\.?|version|upd\.?|update)\s*(\d+(?:\.\d+)+)").expect("valid version regex")
+        Regex::new(r"(?i)\b(?:v|ver\.?|version|upd\.?|update|версия)\s*[:.]?\s*(\d+(?:\.\d+){1,5})").expect("valid version regex")
     });
-    re.captures(title)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str().to_string())
-        .unwrap_or_default()
+    for line in text.lines() {
+        let low = line.to_ascii_lowercase();
+        if low.contains("hos ") || low.contains("atmosphere") || low.contains("yuzu") || low.contains("ryujinx") || low.contains("eden") || low.contains("citron") {
+            continue;
+        }
+        if let Some(m) = re.captures(line).and_then(|c| c.get(1)) {
+            return m.as_str().to_string();
+        }
+    }
+    String::new()
 }
 
 pub fn extract_cloud_links(text: &str) -> Vec<CloudLink> {
-    let patterns = [
-        ("Yandex.Disk", r#"https?://disk\.yandex\.[a-z]+/[^\s"'<>]+"#),
-        ("Google Drive", r#"https?://drive\.google\.com/[^\s"'<>]+"#),
-        ("MEGA", r#"https?://mega\.nz/[^\s"'<>]+"#),
-        ("MediaFire", r#"https?://(?:www\.)?mediafire\.com/[^\s"'<>]+"#),
-        ("Dropbox", r#"https?://(?:www\.)?dropbox\.com/[^\s"'<>]+"#),
-        ("PixelDrain", r#"https?://pixeldrain\.com/[^\s"'<>]+"#),
-        ("Mail.ru Cloud", r#"https?://cloud\.mail\.ru/public/[^\s"'<>]+"#),
-        ("WDfiles", r#"https?://wdfiles\.ru/[^\s"'<>]+"#),
-        ("WorkUpload", r#"https?://workupload\.com/file/[^\s"'<>]+"#),
-        ("GitHub Releases", r#"https?://github\.com/[^/\s]+/[^/\s]+/releases/[^\s"'<>]+"#),
-    ];
+    static PATTERNS: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
+    let pats = PATTERNS.get_or_init(|| {
+        vec![
+            ("Yandex.Disk", Regex::new(r#"https?://disk\.yandex\.[a-z]+/[^\s"'<>]+"#).unwrap()),
+            ("Google Drive", Regex::new(r#"https?://drive\.google\.com/[^\s"'<>]+"#).unwrap()),
+            ("MEGA", Regex::new(r#"https?://mega\.nz/[^\s"'<>]+"#).unwrap()),
+            ("MediaFire", Regex::new(r#"https?://(?:www\.)?mediafire\.com/[^\s"'<>]+"#).unwrap()),
+            ("Dropbox", Regex::new(r#"https?://(?:www\.)?dropbox\.com/[^\s"'<>]+"#).unwrap()),
+            ("PixelDrain", Regex::new(r#"https?://pixeldrain\.com/[^\s"'<>]+"#).unwrap()),
+            ("Mail.ru Cloud", Regex::new(r#"https?://cloud\.mail\.ru/public/[^\s"'<>]+"#).unwrap()),
+            ("WDfiles", Regex::new(r#"https?://wdfiles\.ru/[^\s"'<>]+"#).unwrap()),
+            ("WorkUpload", Regex::new(r#"https?://workupload\.com/file/[^\s"'<>]+"#).unwrap()),
+            ("GitHub Releases", Regex::new(r#"https?://github\.com/[^/\s]+/[^/\s]+/releases/[^\s"'<>]+"#).unwrap()),
+        ]
+    });
     let mut out = Vec::new();
-    for (provider, pat) in patterns {
-        if let Ok(re) = Regex::new(pat) {
-            for m in re.find_iter(text) {
-                let u = m.as_str().to_string();
-                if !out.iter().any(|l: &CloudLink| l.url == u) {
-                    out.push(CloudLink {
-                        provider: provider.into(),
-                        url: u,
-                        label: provider.into(),
-                    });
-                }
+    for (provider, re) in pats {
+        for m in re.find_iter(text) {
+            let u = m.as_str().trim_end_matches([')', ']', ',', '.', ';']).to_string();
+            if !out.iter().any(|l: &CloudLink| l.url == u) {
+                out.push(CloudLink { provider: (*provider).into(), url: u, label: (*provider).into() });
             }
         }
     }
     out
 }
 
-/// Resolves direct download URL for supported cloud hosters.
 pub async fn resolve_cloud_direct_url(client: &reqwest::Client, url: &str) -> Result<String> {
     let low = url.to_ascii_lowercase();
     if low.contains("pixeldrain.com/u/") {
@@ -200,7 +296,7 @@ pub async fn resolve_cloud_direct_url(client: &reqwest::Client, url: &str) -> Re
 pub fn check_catalog_updates(
     catalog: &mut [CatalogItem],
     topics: &[RuTrackerTopic],
-    skipped: &std::collections::HashMap<String, String>,
+    skipped: &HashMap<String, String>,
 ) -> usize {
     let mut found = 0usize;
     for item in catalog.iter_mut() {
@@ -210,7 +306,15 @@ pub fn check_catalog_updates(
         item.update_skipped = false;
         if item.title_id.is_empty() { continue; }
         let tid_up = item.title_id.to_ascii_uppercase();
-        if let Some(topic) = topics.iter().filter(|t| t.title_id == tid_up).max_by_key(|t| t.reg_time) {
+        let norm_game = item.title_en.to_ascii_lowercase();
+        let matched = topics
+            .iter()
+            .filter(|t| {
+                (!t.title_id.is_empty() && t.title_id == tid_up)
+                    || (!norm_game.is_empty() && norm_game.len() >= 5 && t.game_name.to_ascii_lowercase() == norm_game)
+            })
+            .max_by_key(|t| t.reg_time);
+        if let Some(topic) = matched {
             let dlc_in_topic = topic.files.iter().filter(|f| f.kind == "DLC").count() as u32;
             let newer_ver = !topic.display_version.is_empty()
                 && topic.display_version != item.display_version
@@ -218,7 +322,7 @@ pub fn check_catalog_updates(
             let newer_dlc = dlc_in_topic > item.dlc_count;
             if newer_ver || newer_dlc {
                 let sig = format!("{}:{dlc_in_topic}", topic.display_version);
-                if skipped.get(&tid_up).map(|s| s == &sig).unwrap_or(false) {
+                if skipped.get(&tid_up).map(|s| s == &sig || s.replace('|', ":") == sig).unwrap_or(false) {
                     item.update_skipped = true;
                 } else {
                     item.available_update_version = topic.display_version.clone();
@@ -239,17 +343,18 @@ fn compare_dotted_versions(a: &str, b: &str) -> i32 {
     for i in 0..len {
         let va = pa.get(i).copied().unwrap_or(0);
         let vb = pb.get(i).copied().unwrap_or(0);
-        if va != vb {
-            return if va > vb { 1 } else { -1 };
-        }
+        if va != vb { return if va > vb { 1 } else { -1 }; }
     }
     0
 }
 
-fn build_rt_client(settings: &crate::models::AppSettings) -> Result<reqwest::Client> {
+pub fn build_rt_client(settings: &AppSettings) -> Result<reqwest::Client> {
     let mut b = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(18))
+        .timeout(Duration::from_secs(18))
         .user_agent(&settings.ru_tracker_user_agent);
+    if settings.ru_tracker_use_doh && settings.ru_tracker_proxy.trim().is_empty() {
+        b = b.dns_resolver(Arc::new(StormDohResolver));
+    }
     if !settings.ru_tracker_proxy.trim().is_empty() {
         if let Ok(p) = reqwest::Proxy::all(settings.ru_tracker_proxy.trim()) {
             b = b.proxy(p);
@@ -258,84 +363,307 @@ fn build_rt_client(settings: &crate::models::AppSettings) -> Result<reqwest::Cli
     Ok(b.build()?)
 }
 
+fn cookie_header_value(settings: &AppSettings) -> String {
+    let mut parts = Vec::new();
+    let ck = crate::storage::unprotect_secret(&settings.ru_tracker_cookie);
+    let cf = crate::storage::unprotect_secret(&settings.ru_tracker_cf_clearance);
+    let ck_t = ck.trim();
+    if !ck_t.is_empty() {
+        if ck_t.contains('=') { parts.push(ck_t.to_string()); } else { parts.push(format!("bb_session={ck_t}")); }
+    }
+    let cf_t = cf.trim();
+    if !cf_t.is_empty() {
+        if cf_t.contains('=') { parts.push(cf_t.to_string()); } else { parts.push(format!("cf_clearance={cf_t}")); }
+    }
+    parts.join("; ")
+}
+
+fn mirror_list(settings: &AppSettings) -> Vec<String> {
+    let mut list = Vec::new();
+    let pref = settings.ru_tracker_mirror.trim().trim_end_matches('/');
+    if !pref.is_empty() { list.push(pref.to_string()); }
+    for m in MIRRORS {
+        if !list.iter().any(|x| x.eq_ignore_ascii_case(m)) {
+            list.push(m.to_string());
+        }
+    }
+    list
+}
+
 fn decode_cp1251(bytes: &[u8]) -> String {
     let (cow, _, _) = encoding_rs::WINDOWS_1251.decode(bytes);
-    cow.chars()
-        .map(|c| if matches!(c, '\u{2012}'..='\u{2015}') { '-' } else { c })
-        .collect()
+    sanitize_dashes(&cow)
 }
 
 pub fn classify_file_kind(path: &str) -> &'static str {
     let upper = path.to_ascii_uppercase();
-    if upper.contains("UNLOCKER") {
-        "UNLOCKER"
-    } else if upper.contains("DLC") || upper.contains("[DLC") {
-        "DLC"
-    } else if upper.contains("SAVE") || upper.contains("СЭЙВ") || upper.contains("СОХРАН") {
-        "SAVES"
-    } else if upper.ends_with(".TXT") || upper.ends_with(".NFO") || upper.ends_with(".MD") || upper.ends_with(".PDF") {
-        "INFO"
-    } else if upper.contains("[MOD") || upper.contains("ROMFS") || upper.contains("EXEFS") || upper.contains("RUS") && upper.contains("PATCH") {
-        "MOD"
-    } else if upper.contains("[V") && !upper.contains("[V0]") && !upper.contains("[0]") {
-        "UPDATE"
-    } else if upper.ends_with(".NSP") || upper.ends_with(".NSZ") || upper.ends_with(".XCI") || upper.ends_with(".XCZ") || upper.ends_with(".NUP") {
-        "BASE"
-    } else {
-        "OTHER"
-    }
+    if upper.contains("UNLOCKER") { "UNLOCKER" }
+    else if upper.contains("DLC") || upper.contains("[DLC") { "DLC" }
+    else if upper.contains("SAVE") || upper.contains("СЭЙВ") || upper.contains("СОХРАН") { "SAVES" }
+    else if upper.ends_with(".TXT") || upper.ends_with(".NFO") || upper.ends_with(".MD") || upper.ends_with(".PDF") { "INFO" }
+    else if upper.contains("[MOD") || upper.contains("ROMFS") || upper.contains("EXEFS") || (upper.contains("RUS") && upper.contains("PATCH")) || upper.contains("РУСИФИК") { "MOD" }
+    else if upper.contains("[V") && !upper.contains("[V0]") && !upper.contains("[0]") { "UPDATE" }
+    else if upper.ends_with(".NSP") || upper.ends_with(".NSZ") || upper.ends_with(".XCI") || upper.ends_with(".XCZ") || upper.ends_with(".NUP") { "BASE" }
+    else { "OTHER" }
 }
 
-/// Live inspection of a RuTracker topic HTML page: extracts version, poster URL, and cloud mod/update links.
-pub async fn inspect_topic_live(topic_id: &str, settings: &crate::models::AppSettings) -> Result<serde_json::Value> {
-    let tid = topic_id.trim().trim_start_matches('t');
-    let mirror = if settings.ru_tracker_mirror.trim().is_empty() {
-        "https://rutracker.org"
-    } else {
-        settings.ru_tracker_mirror.trim_end_matches('/')
-    };
-    let url = format!("{mirror}/forum/viewtopic.php?t={tid}");
+/// Performs CP1251 login POST to RuTracker and returns `bb_session` cookie value if successful.
+pub async fn login_rutracker(username: &str, password: &str, settings: &AppSettings) -> Result<String> {
     let client = build_rt_client(settings)?;
-    let mut req = client.get(&url);
-    let mut cookies = Vec::new();
-    let ck = crate::storage::unprotect_secret(&settings.ru_tracker_cookie);
-    let cf = crate::storage::unprotect_secret(&settings.ru_tracker_cf_clearance);
-    if !ck.trim().is_empty() { cookies.push(ck); }
-    if !cf.trim().is_empty() { cookies.push(cf); }
-    if !cookies.is_empty() {
-        req = req.header("Cookie", cookies.join("; "));
+    let (eu, _, _) = encoding_rs::WINDOWS_1251.encode(username.trim());
+    let (ep, _, _) = encoding_rs::WINDOWS_1251.encode(password);
+    let enc = |b: &[u8]| b.iter().map(|x| format!("%{x:02X}")).collect::<String>();
+    let body = format!("login_username={}&login_password={}&login=%C2%F5%EE%E4", enc(&eu), enc(&ep));
+    for mirror in mirror_list(settings) {
+        let url = format!("{mirror}/forum/login.php");
+        let mut req = client.post(&url)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .header("Referer", format!("{mirror}/forum/index.php"))
+            .body(body.clone());
+        let ck = cookie_header_value(settings);
+        if !ck.is_empty() { req = req.header("Cookie", ck); }
+        if let Ok(resp) = req.send().await {
+            for hv in resp.headers().get_all(reqwest::header::SET_COOKIE).iter() {
+                if let Ok(s) = hv.to_str() {
+                    if let Some(pair) = s.split(';').next() {
+                        if pair.trim().starts_with("bb_session=") {
+                            return Ok(pair.trim().to_string());
+                        }
+                    }
+                }
+            }
+        }
     }
-    let resp = req.send().await?;
-    let status = resp.status().as_u16();
-    let raw = resp.bytes().await?;
-    let html = decode_cp1251(&raw);
-    let cloud_links = extract_cloud_links(&html);
-    let ver = extract_display_version(&html);
-    let poster = Regex::new(r#"class="postImg[^"]*"\s+title="([^"]+)""#)
-        .ok()
-        .and_then(|r| r.captures(&html))
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str().to_string())
-        .unwrap_or_default();
-    let cf_challenge = status == 403 || status == 503 || html.contains("cf-challenge") || html.contains("Just a moment...");
-    Ok(serde_json::json!({
-        "topicId": tid,
-        "url": url,
-        "httpStatus": status,
-        "cfChallenge": cf_challenge,
-        "displayVersion": ver,
-        "posterUrl": poster,
-        "cloudLinks": cloud_links,
-    }))
+    Err(anyhow!("RuTracker login failed: bb_session not returned (check credentials or complete Cloudflare check)"))
 }
 
-/// Live search against RuTracker forum (CP1251), falling back gracefully if blocked/offline.
-pub async fn search_live(query: &str, category: &str, settings: &crate::models::AppSettings) -> Result<Vec<RuTrackerTopic>> {
-    let mirror = if settings.ru_tracker_mirror.trim().is_empty() {
-        "https://rutracker.org"
-    } else {
-        settings.ru_tracker_mirror.trim_end_matches('/')
-    };
+fn isolate_post_body_before_spoilers(html: &str) -> &str {
+    let start = html.find(r#"class="post_body""#).or_else(|| html.find("class='post_body'")).unwrap_or(0);
+    let slice = &html[start..];
+    let end = slice.find(r#"class="sp-wrap""#).or_else(|| slice.find("class=\"post-align")).unwrap_or(slice.len().min(32_000));
+    &slice[..end]
+}
+
+fn strip_html_tags(s: &str) -> String {
+    static TAG_RE: OnceLock<Regex> = OnceLock::new();
+    let re = TAG_RE.get_or_init(|| Regex::new(r"<[^>]+>").expect("tag regex"));
+    re.replace_all(s, " ").replace("&nbsp;", " ").replace("&amp;", "&")
+}
+
+fn extract_poster_url(body_html: &str) -> String {
+    static POSTER_RE1: OnceLock<Regex> = OnceLock::new();
+    static POSTER_RE2: OnceLock<Regex> = OnceLock::new();
+    let r1 = POSTER_RE1.get_or_init(|| Regex::new(r#"class="postImg[^"]*"[^>]*title="([^"]+)""#).unwrap());
+    let r2 = POSTER_RE2.get_or_init(|| Regex::new(r#"title="([^"]+)"[^>]*class="postImg[^"]*""#).unwrap());
+    for cap in r1.captures_iter(body_html).chain(r2.captures_iter(body_html)) {
+        let u = cap[1].trim();
+        let low = u.to_ascii_lowercase();
+        if u.starts_with("http") && !low.contains("avatar") && !low.contains("smile") && !low.contains("static.rutracker") {
+            return u.to_string();
+        }
+    }
+    String::new()
+}
+
+/// Live inspection of RuTracker topic HTML (body + comment pages) and optional `.torrent`/`viewtorrent` file list.
+pub async fn inspect_topic_live(topic_id: &str, settings: &AppSettings) -> Result<Value> {
+    let tid = topic_id.trim().trim_start_matches('t');
+    let client = build_rt_client(settings)?;
+    let ck = cookie_header_value(settings);
+    let mut last_err = String::new();
+    for mirror in mirror_list(settings) {
+        let url = format!("{mirror}/forum/viewtopic.php?t={tid}");
+        let mut req = client.get(&url);
+        if !ck.is_empty() { req = req.header("Cookie", &ck); }
+        match req.send().await {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                let html = decode_cp1251(&resp.bytes().await.unwrap_or_default());
+                let cf_challenge = status == 403 || status == 503 || html.contains("cf-challenge") || html.contains("Just a moment...");
+                let body_head = isolate_post_body_before_spoilers(&html);
+                let poster = extract_poster_url(body_head);
+                let plain_head = strip_html_tags(body_head);
+                let ver = extract_display_version(&plain_head);
+                let mut cloud_links = extract_cloud_links(&html);
+
+                // Scan up to last 2 comment pages for updated mod/RUS cloud links
+                if !cf_challenge && status == 200 {
+                    static OFF_RE: OnceLock<Regex> = OnceLock::new();
+                    let ore = OFF_RE.get_or_init(|| Regex::new(r"viewtopic\.php\?t=\d+&amp;start=(\d+)").unwrap());
+                    let mut offsets: Vec<u32> = ore.captures_iter(&html).filter_map(|c| c[1].parse().ok()).collect();
+                    offsets.sort_unstable();
+                    offsets.dedup();
+                    for off in offsets.into_iter().rev().take(2) {
+                        let purl = format!("{mirror}/forum/viewtopic.php?t={tid}&start={off}");
+                        let mut pr = client.get(&purl);
+                        if !ck.is_empty() { pr = pr.header("Cookie", &ck); }
+                        if let Ok(resp2) = pr.send().await {
+                            let h2 = decode_cp1251(&resp2.bytes().await.unwrap_or_default());
+                            for cl in extract_cloud_links(&h2) {
+                                if !cloud_links.iter().any(|x| x.url == cl.url) {
+                                    cloud_links.push(cl);
+                                }
+                            }
+                        }
+                    }
+                }
+                return Ok(json!({
+                    "topicId": tid,
+                    "url": url,
+                    "httpStatus": status,
+                    "cfChallenge": cf_challenge,
+                    "displayVersion": ver,
+                    "posterUrl": poster,
+                    "cloudLinks": cloud_links,
+                }));
+            }
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    Err(anyhow!("All RuTracker mirrors failed: {last_err}"))
+}
+
+/// Fetches `.torrent` bytes or `viewtorrent.php` HTML file list with local disk caching.
+pub async fn fetch_topic_files(
+    topic_id: &str,
+    info_hash: &str,
+    settings: &AppSettings,
+    cache_dir: &Path,
+) -> Result<(Vec<RuTrackerFile>, String)> {
+    let tid = topic_id.trim().trim_start_matches('t');
+    let t_dir = cache_dir.join("torrents");
+    let _ = std::fs::create_dir_all(&t_dir);
+    let cache_key = if !info_hash.is_empty() { info_hash.to_ascii_uppercase() } else { format!("t_{tid}") };
+    let cached_torrent = t_dir.join(format!("{cache_key}.torrent"));
+    if cached_torrent.is_file() {
+        if let Ok(v) = parse_torrent_file(&cached_torrent) {
+            let files: Vec<RuTrackerFile> = serde_json::from_value(v.get("files").cloned().unwrap_or(json!([]))).unwrap_or_default();
+            if !files.is_empty() {
+                return Ok((files, cached_torrent.to_string_lossy().to_string()));
+            }
+        }
+    }
+
+    let client = build_rt_client(settings)?;
+    let ck = cookie_header_value(settings);
+    for mirror in mirror_list(settings) {
+        // 1. Try dl.php?t={tid}
+        let dl_url = format!("{mirror}/forum/dl.php?t={tid}");
+        let mut req = client.get(&dl_url).header("Referer", format!("{mirror}/forum/viewtopic.php?t={tid}"));
+        if !ck.is_empty() { req = req.header("Cookie", &ck); }
+        if let Ok(resp) = req.send().await {
+            if resp.status().is_success() {
+                if let Ok(bytes) = resp.bytes().await {
+                    if bytes.starts_with(b"d8:announce") || bytes.starts_with(b"d") && bytes.windows(6).any(|w| w == b"4:info") {
+                        let _ = std::fs::write(&cached_torrent, &bytes);
+                        if let Ok(v) = parse_torrent_file(&cached_torrent) {
+                            let files: Vec<RuTrackerFile> = serde_json::from_value(v.get("files").cloned().unwrap_or(json!([]))).unwrap_or_default();
+                            if !files.is_empty() {
+                                return Ok((files, cached_torrent.to_string_lossy().to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // 2. Try viewtorrent.php
+        let vt_url = format!("{mirror}/forum/viewtorrent.php");
+        let mut req2 = client.post(&vt_url)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .header("Referer", format!("{mirror}/forum/viewtopic.php?t={tid}"))
+            .body(format!("t={tid}"));
+        if !ck.is_empty() { req2 = req2.header("Cookie", &ck); }
+        if let Ok(resp2) = req2.send().await {
+            if resp2.status().is_success() {
+                let html = decode_cp1251(&resp2.bytes().await.unwrap_or_default());
+                let parsed = parse_viewtorrent_html(&html);
+                if !parsed.is_empty() {
+                    return Ok((parsed, String::new()));
+                }
+            }
+        }
+    }
+    Err(anyhow!("Could not fetch torrent file list (auth cookies or peers needed)"))
+}
+
+fn parse_viewtorrent_html(html: &str) -> Vec<RuTrackerFile> {
+    static ITEM_RE: OnceLock<Regex> = OnceLock::new();
+    let re = ITEM_RE.get_or_init(|| Regex::new(r"<b>([^<]+)</b>\s*<i>([^<]+)</i>").unwrap());
+    let mut out = Vec::new();
+    for cap in re.captures_iter(html) {
+        let name = cap[1].trim().to_string();
+        if name.is_empty() { continue; }
+        let sz = cap[2].trim().parse::<u64>().unwrap_or(0);
+        out.push(RuTrackerFile {
+            kind: classify_file_kind(&name).into(),
+            title_id: extract_title_id(&name),
+            size: sz,
+            path: sanitize_dashes(&name),
+        });
+    }
+    out
+}
+
+/// Groups resolved files into Multi-Game Slots (`#1`, `#2`...) enriched from NUTDB.
+pub fn build_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<Value> {
+    let titledb = crate::services::catalog::cached_titledb_names();
+    let mut slots: Vec<(String, String, Vec<usize>)> = Vec::new(); // (base_tid, title, file_idxs)
+    for (i, f) in files.iter().enumerate() {
+        let raw_tid = if !f.title_id.is_empty() { f.title_id.clone() } else { extract_title_id(&f.path) };
+        let base_tid = if raw_tid.len() == 16 {
+            if let Ok(v) = u64::from_str_radix(&raw_tid, 16) {
+                format!("{:016X}", v & 0xFFFF_FFFF_FFFF_E000)
+            } else { raw_tid }
+        } else { String::new() };
+        let folder_key = f.path.split(['/', '\\']).next().unwrap_or("").to_string();
+        let match_idx = if !base_tid.is_empty() {
+            slots.iter().position(|(t, _, _)| t == &base_tid)
+        } else if !folder_key.is_empty() && folder_key.contains(' ') {
+            slots.iter().position(|(_, n, _)| n.eq_ignore_ascii_case(&folder_key))
+        } else {
+            (!slots.is_empty()).then_some(0)
+        };
+        if let Some(si) = match_idx {
+            slots[si].2.push(i);
+        } else {
+            let label = if !base_tid.is_empty() {
+                titledb.get(&base_tid).map(|x| x.0.clone()).unwrap_or_else(|| clean_title_to_game(&folder_key))
+            } else if !folder_key.is_empty() {
+                clean_title_to_game(&folder_key)
+            } else {
+                clean_title_to_game(topic_title)
+            };
+            slots.push((base_tid, label, vec![i]));
+        }
+    }
+    if slots.is_empty() {
+        let base_tid = extract_title_id(topic_title);
+        slots.push((base_tid, clean_title_to_game(topic_title), Vec::new()));
+    }
+    slots
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (tid, title, fidxs))| {
+            let ver = extract_display_version(topic_title);
+            let pub_name = titledb.get(&tid).map(|x| x.1.clone()).unwrap_or_default();
+            let icon_url = titledb.get(&tid).map(|x| x.3.clone()).unwrap_or_default();
+            json!({
+                "slotIndex": idx + 1,
+                "title": if title.is_empty() { format!("Game #{}", idx + 1) } else { title },
+                "titleId": tid,
+                "version": ver,
+                "publisher": pub_name,
+                "iconUrl": icon_url,
+                "format": "NSZ",
+                "fileIndices": fidxs,
+                "enabled": true,
+            })
+        })
+        .collect()
+}
+
+/// Live search against RuTracker forum (CP1251) with mirror fallback and offline hash merge.
+pub async fn search_live(query: &str, category: &str, settings: &AppSettings) -> Result<Vec<RuTrackerTopic>> {
     let f_id = match category {
         "games" => "1605",
         "mods" => "2481",
@@ -343,51 +671,71 @@ pub async fn search_live(query: &str, category: &str, settings: &crate::models::
     };
     let (enc, _, _) = encoding_rs::WINDOWS_1251.encode(query.trim());
     let nm: String = enc.iter().map(|b| format!("%{b:02X}")).collect();
-    let url = format!("{mirror}/forum/tracker.php?f={f_id}&nm={nm}");
     let client = build_rt_client(settings)?;
-    let mut req = client.get(&url);
-    let ck = crate::storage::unprotect_secret(&settings.ru_tracker_cookie);
-    let cf = crate::storage::unprotect_secret(&settings.ru_tracker_cf_clearance);
-    let mut cookies = Vec::new();
-    if !ck.trim().is_empty() { cookies.push(ck); }
-    if !cf.trim().is_empty() { cookies.push(cf); }
-    if !cookies.is_empty() {
-        req = req.header("Cookie", cookies.join("; "));
-    }
-    let resp = req.send().await?;
-    if !resp.status().is_success() {
-        return Err(anyhow!("RuTracker HTTP {}", resp.status()));
-    }
-    let html = decode_cp1251(&resp.bytes().await?);
-    let re = Regex::new(r#"href="viewtopic\.php\?t=(\d+)"[^>]*>([^<]+)</a>"#)?;
-    let mut out = Vec::new();
-    for cap in re.captures_iter(&html).take(80) {
-        let tid = cap[1].to_string();
-        let title = cap[2].trim().to_string();
-        if title.is_empty() || out.iter().any(|x: &RuTrackerTopic| x.topic_id == tid) {
-            continue;
+    let ck = cookie_header_value(settings);
+    let offline = cached_offline_index();
+    let mut last_err = String::new();
+
+    for mirror in mirror_list(settings) {
+        let url = format!("{mirror}/forum/tracker.php?f={f_id}&nm={nm}");
+        let mut req = client.get(&url);
+        if !ck.is_empty() { req = req.header("Cookie", &ck); }
+        match req.send().await {
+            Ok(resp) => {
+                if !resp.status().is_success() {
+                    last_err = format!("HTTP {}", resp.status());
+                    continue;
+                }
+                let html = decode_cp1251(&resp.bytes().await.unwrap_or_default());
+                if html.contains("name=\"login_username\"") || html.contains("login.php") && !html.contains("trs-tr-") {
+                    return Err(anyhow!("RuTracker auth required (sign in or paste bb_session cookie)"));
+                }
+                static TR_RE: OnceLock<Regex> = OnceLock::new();
+                static LINK_RE: OnceLock<Regex> = OnceLock::new();
+                static SEED_RE: OnceLock<Regex> = OnceLock::new();
+                static SZ_RE: OnceLock<Regex> = OnceLock::new();
+                let tr_re = TR_RE.get_or_init(|| Regex::new(r#"(?s)id="trs-tr-(\d+)".*?</tr>"#).unwrap());
+                let link_re = LINK_RE.get_or_init(|| Regex::new(r#"href="viewtopic\.php\?t=\d+"[^>]*>([^<]+)</a>"#).unwrap());
+                let seed_re = SEED_RE.get_or_init(|| Regex::new(r#"class="seedmed"[^>]*><b>(\d+)</b>"#).unwrap());
+                let sz_re = SZ_RE.get_or_init(|| Regex::new(r#"data-ts_text="(\d+)""#).unwrap());
+
+                let mut out = Vec::new();
+                for cap in tr_re.captures_iter(&html).take(80) {
+                    let tid = cap[1].to_string();
+                    let row = &cap[0];
+                    let title = link_re.captures(row).map(|c| sanitize_dashes(c[1].trim())).unwrap_or_default();
+                    if title.is_empty() { continue; }
+                    let seeds = seed_re.captures(row).and_then(|c| c[1].parse().ok()).unwrap_or(0u32);
+                    let size_bytes = sz_re.captures(row).and_then(|c| c[1].parse().ok()).unwrap_or(0u64);
+                    let info_hash = offline.iter().find(|o| o.topic_id == tid).map(|o| o.info_hash.clone()).unwrap_or_default();
+                    out.push(RuTrackerTopic {
+                        topic_id: tid,
+                        info_hash,
+                        seeds,
+                        size_bytes,
+                        reg_time: 0,
+                        has_rus: title.to_ascii_uppercase().contains("RUS") || title.contains("Рус"),
+                        game_name: clean_title_to_game(&title),
+                        title_id: extract_title_id(&title),
+                        display_version: extract_display_version(&title),
+                        title,
+                        files: Vec::new(),
+                        cloud_links: Vec::new(),
+                    });
+                }
+                if !out.is_empty() {
+                    return Ok(out);
+                }
+                last_err = "empty_results".into();
+            }
+            Err(e) => last_err = e.to_string(),
         }
-        let ver = extract_display_version(&title);
-        out.push(RuTrackerTopic {
-            topic_id: tid,
-            info_hash: String::new(),
-            seeds: 0,
-            size_bytes: 0,
-            reg_time: 0,
-            has_rus: title.to_ascii_uppercase().contains("RUS") || title.contains("Рус"),
-            game_name: title.clone(),
-            title,
-            title_id: String::new(),
-            display_version: ver,
-            files: Vec::new(),
-            cloud_links: Vec::new(),
-        });
     }
-    Ok(out)
+    Err(anyhow!("Live search unavailable: {last_err}"))
 }
 
 /// Minimal bencode parser extracting info-hash, torrent name, and file list from local `.torrent` files.
-pub fn parse_torrent_file(path: &std::path::Path) -> Result<serde_json::Value> {
+pub fn parse_torrent_file(path: &Path) -> Result<Value> {
     let data = std::fs::read(path)?;
     let (info_start, info_end) = find_bencode_dict_value_span(&data, b"info")
         .ok_or_else(|| anyhow!("Missing info dictionary in .torrent file"))?;
@@ -401,6 +749,7 @@ pub fn parse_torrent_file(path: &std::path::Path) -> Result<serde_json::Value> {
         path.file_stem().unwrap_or_default().to_string_lossy().to_string()
     });
     let mut files = Vec::new();
+    let mut total_size = 0u64;
     if let Some((f_start, f_end)) = find_bencode_dict_value_span(info_bytes, b"files") {
         let mut pos = f_start + 1;
         while pos < f_end && info_bytes[pos] == b'd' {
@@ -410,9 +759,10 @@ pub fn parse_torrent_file(path: &std::path::Path) -> Result<serde_json::Value> {
             let p_parts = find_bencode_string_list(entry, b"path");
             let rel = p_parts.join("/");
             if !rel.is_empty() {
+                total_size += sz;
                 files.push(RuTrackerFile {
                     kind: classify_file_kind(&rel).into(),
-                    title_id: String::new(),
+                    title_id: extract_title_id(&rel),
                     size: sz,
                     path: rel,
                 });
@@ -420,16 +770,18 @@ pub fn parse_torrent_file(path: &std::path::Path) -> Result<serde_json::Value> {
             pos = d_end;
         }
     } else if let Some(sz) = find_bencode_int(info_bytes, b"length") {
+        total_size = sz as u64;
         files.push(RuTrackerFile {
             kind: classify_file_kind(&name).into(),
-            title_id: String::new(),
-            size: sz as u64,
+            title_id: extract_title_id(&name),
+            size: total_size,
             path: name.clone(),
         });
     }
-    Ok(serde_json::json!({
+    Ok(json!({
         "name": name,
         "infoHash": hash_hex,
+        "totalSize": total_size,
         "files": files,
     }))
 }
@@ -469,9 +821,7 @@ fn find_bencode_dict_value_span(dict: &[u8], key: &[u8]) -> Option<(usize, usize
     while p < dict.len() && dict[p] != b'e' {
         let (k, next_p) = bencode_read_str(dict, p)?;
         let val_end = bencode_skip(dict, next_p)?;
-        if k == key {
-            return Some((next_p, val_end));
-        }
+        if k == key { return Some((next_p, val_end)); }
         p = val_end;
     }
     None
@@ -498,9 +848,7 @@ fn find_bencode_string_list(dict: &[u8], key: &[u8]) -> Vec<String> {
         if let Some((b, np)) = bencode_read_str(dict, p) {
             out.push(String::from_utf8_lossy(&b).to_string());
             p = np;
-        } else {
-            break;
-        }
+        } else { break; }
     }
     out
 }
@@ -515,6 +863,7 @@ mod tests {
         assert!(idx.len() > 7000, "expected >7000 topics, got {}", idx.len());
         let zelda = search_topics(idx, "Zelda", 50);
         assert!(zelda.len() >= 15, "expected >=15 Zelda hits, got {}", zelda.len());
+        assert!(zelda.iter().any(|t| !t.game_name.is_empty() && t.game_name != t.title));
         assert!(idx.iter().all(|t| {
             !t.title.chars().any(|c| matches!(c, '\u{2012}'..='\u{2015}'))
                 && !t.game_name.chars().any(|c| matches!(c, '\u{2012}'..='\u{2015}'))

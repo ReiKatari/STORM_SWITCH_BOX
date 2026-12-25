@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"/>
   <title>STORM SWITCH BOX</title>
   <link rel="stylesheet" href="/styles.css"/>
 </head>
-<body class="theme-midnight font-inter">
+<body class="theme-midnight font-century">
   <canvas id="storm-canvas" aria-hidden="true"></canvas>
 
   <div class="resize-grip n" data-resize="resize_n"></div>
@@ -24,16 +24,16 @@
         <button class="storm-sq-btn storm-sq-sm" id="btnToggleSidebar" type="button" data-i18n-title="tip_toggle_sidebar" data-icon="burger"></button>
         <img src="/assets/icon.png" alt="STORM" class="title-icon"/>
         <span class="title-text">STORM SWITCH BOX</span>
-        <span class="title-ver tabular" id="titleVer">10.1.0</span>
+        <span class="title-ver tabular" id="titleVer">10.2.0</span>
         <span class="live-pill"><span class="pulse-dot" id="liveDot"></span><span id="liveText" data-i18n="live_ready">READY</span></span>
       </div>
       <div class="tb-drag" data-drag="1"></div>
       <div class="titlebar-tools">
         <button class="tb-chip upd-pill hidden" id="btnUpdatePill" type="button"><span data-icon="download"></span><span id="updPillText"></span></button>
-        <button class="tb-chip" id="btnQuickRuTracker" type="button" data-i18n-title="tool_rutracker"><span data-icon="rutracker"></span><span class="tb-chip-lbl">RuTracker</span></button>
-        <button class="tb-chip" id="btnQuickSender" type="button" data-i18n-title="tool_sender"><span data-icon="sender"></span><span class="tb-chip-lbl">DBI / QR</span></button>
-        <button class="tb-chip" id="btnQuickAuditor" type="button" data-i18n-title="tool_auditor"><span data-icon="auditor"></span><span class="tb-chip-lbl" data-i18n="btn_audit_short">Audit</span></button>
-        <button class="storm-sq-btn storm-sq-sm" id="btnQuickSettings" type="button" data-i18n-title="nav_settings" data-icon="settings"></button>
+        <button class="tb-chip" id="btnQuickRuTracker" type="button" data-i18n-title="tip_rutracker"><span data-icon="rutracker"></span><span class="tb-chip-lbl">RuTracker</span></button>
+        <button class="tb-chip" id="btnQuickSender" type="button" data-i18n-title="tip_sender"><span data-icon="sender"></span><span class="tb-chip-lbl">DBI / QR</span></button>
+        <button class="tb-chip" id="btnQuickAuditor" type="button" data-i18n-title="tip_auditor"><span data-icon="auditor"></span><span class="tb-chip-lbl" data-i18n="btn_audit_short">Audit</span></button>
+        <button class="storm-sq-btn storm-sq-sm" id="btnQuickSettings" type="button" data-i18n-title="tip_settings" data-icon="settings"></button>
         <div class="win-controls">
           <button class="win-btn" id="btnWinMin" type="button" data-i18n-title="tip_minimize" data-icon="win_min"></button>
           <button class="win-btn" id="btnWinMax" type="button" data-i18n-title="tip_maximize" data-icon="win_max"></button>
@@ -43,6 +43,7 @@
     </header>
 
     <div class="workspace">
+      <div class="sidebar-scrim hidden" id="sidebarScrim"></div>
       <aside class="sidebar" id="sidebar">
         <div class="brand-block">
           <div class="brand-logo-wrap"><img src="/assets/icon.png" alt="STORM" class="brand-logo"/></div>
@@ -67,7 +68,7 @@
           <div class="sidebar-section-head" data-i18n="sec_workspace">WORKSPACE</div>
           <div class="nav-group">
             <button class="nav-pill" type="button" data-page="guide"><span data-icon="guide"></span><span class="nav-lbl" data-i18n="nav_guide">Guide</span></button>
-            <button class="nav-pill" type="button" data-page="library"><span data-icon="library"></span><span class="nav-lbl" data-i18n="nav_library">Game Library</span></button>
+            <button class="nav-pill" type="button" data-page="library"><span data-icon="library"></span><span class="nav-lbl" data-i18n="nav_library">Game library</span></button>
             <button class="nav-pill" type="button" data-page="catalog"><span data-icon="catalog"></span><span class="nav-lbl" data-i18n="nav_catalog">Information</span><span class="nav-badge" id="catBadge">0</span></button>
             <button class="nav-pill" type="button" data-page="history"><span data-icon="history"></span><span class="nav-lbl" data-i18n="nav_history">History</span><span class="nav-badge" id="histBadge">0</span></button>
             <button class="nav-pill" type="button" id="navOpenSettings"><span data-icon="settings"></span><span class="nav-lbl" data-i18n="nav_settings">Settings</span></button>
@@ -92,25 +93,25 @@
         <!-- TASKS PAGE -->
         <section class="page active" id="page-tasks">
           <div class="toolbar">
-            <button class="btn-3d btn-emerald" id="btnAddFiles" type="button"><span data-icon="add_file"></span><span data-i18n="btn_add_files">Add files</span></button>
-            <button class="btn-3d btn-ghost" id="btnAddFolder" type="button"><span data-icon="add_folder"></span><span data-i18n="btn_add_folder">Add folder</span></button>
-            <select id="selPlatform" class="storm-select" style="width:136px">
+            <button class="btn-3d btn-emerald" id="btnAddFiles" type="button" data-i18n-title="tip_add_files"><span data-icon="add_file"></span><span data-i18n="btn_add_files">Add files</span></button>
+            <button class="btn-3d btn-ghost" id="btnAddFolder" type="button" data-i18n-title="tip_add_folder"><span data-icon="add_folder"></span><span data-i18n="btn_add_folder">Add folder</span></button>
+            <select id="selPlatform" class="storm-select tb-sel-plat" data-i18n-title="tip_platform">
               <option value="switch">Nintendo Switch</option>
               <option value="switch2">Nintendo Switch 2</option>
               <option value="3ds">Nintendo 3DS</option>
             </select>
-            <select id="selTargetFmt" class="storm-select" style="width:80px"></select>
+            <select id="selTargetFmt" class="storm-select tb-sel-fmt" data-i18n-title="tip_target_fmt"></select>
             <span class="tool-sep"></span>
-            <button class="btn-3d btn-primary" id="btnStartAll" type="button"><span data-icon="play"></span><span data-i18n="btn_start_all">Start all</span></button>
-            <button class="btn-3d btn-amber" id="btnPauseAll" type="button"><span data-icon="pause"></span><span data-i18n="btn_pause_all">Pause</span></button>
-            <button class="btn-3d btn-danger" id="btnCancelAll" type="button"><span data-icon="stop"></span><span data-i18n="btn_stop_all">Stop all</span></button>
+            <button class="btn-3d btn-primary" id="btnStartAll" type="button" data-i18n-title="tip_start_all"><span data-icon="play"></span><span data-i18n="btn_start_all">Start all</span></button>
+            <button class="btn-3d btn-amber" id="btnPauseAll" type="button" data-i18n-title="tip_pause_all"><span data-icon="pause"></span><span data-i18n="btn_pause_all">Pause</span></button>
+            <button class="btn-3d btn-danger" id="btnCancelAll" type="button" data-i18n-title="tip_stop_all"><span data-icon="stop"></span><span data-i18n="btn_stop_all">Stop all</span></button>
             <div class="grow"></div>
             <button class="storm-sq-btn" id="btnColumns" type="button" data-i18n-title="btn_columns" data-icon="columns"></button>
-            <button class="storm-sq-btn" id="btnTogglePane" type="button" data-i18n-title="tab_task_params" data-icon="collapse"></button>
+            <button class="storm-sq-btn" id="btnTogglePane" type="button" data-i18n-title="tip_toggle_pane" data-icon="collapse"></button>
             <button class="storm-sq-btn" id="btnToTray" type="button" data-i18n-title="btn_to_tray" data-icon="tray"></button>
             <button class="storm-sq-btn danger" id="btnClearTasks" type="button" data-i18n-title="btn_clear" data-icon="trash"></button>
-            <button class="btn-3d btn-ghost" id="btnStudioMenu" type="button"><span data-icon="wrench"></span><span data-i18n="btn_studio_net">Studio and Network</span></button>
-            <input type="text" class="storm-input search" id="taskSearch" style="width:130px" data-i18n-placeholder="search_ph" placeholder="Search..."/>
+            <button class="btn-3d btn-ghost" id="btnStudioMenu" type="button" data-i18n-title="tip_studio_net"><span data-icon="wrench"></span><span data-i18n="btn_studio_net">Studio and network</span></button>
+            <input type="text" class="storm-input search tb-search-input" id="taskSearch" data-i18n-title="tip_search_input" data-i18n-placeholder="search_ph" placeholder="Search..."/>
           </div>
 
           <div class="storm-table-wrap">
@@ -130,6 +131,7 @@
               <button class="bp-tab active" type="button" data-bptab="params"><span data-icon="sliders"></span><span data-i18n="tab_task_params">Task parameters and log</span></button>
               <button class="bp-tab" type="button" data-bptab="events"><span data-icon="logs"></span><span data-i18n="tab_event_log">Event log</span></button>
               <div class="grow"></div>
+              <button class="btn-3d btn-sm btn-ghost hidden" id="btnClearEventLog" type="button"><span data-icon="trash"></span><span data-i18n="ev_clear">Clear log</span></button>
               <button class="btn-3d btn-sm btn-ghost hidden" id="btnCopyLog" type="button"><span data-icon="copy"></span><span data-i18n="btn_copy">Copy</span></button>
             </div>
             <div class="bp-body" id="bpParamsWrap">
@@ -139,7 +141,7 @@
               </div>
             </div>
             <div class="bp-body hidden" id="bpEventsWrap">
-              <pre class="log-view" id="bpEventLog" style="height:100%"></pre>
+              <div class="log-view ev-log" id="bpEventLog" style="height:100%"></div>
             </div>
           </div>
         </section>
@@ -151,19 +153,29 @@
 
         <!-- GAME LIBRARY PAGE -->
         <section class="page" id="page-library">
-          <div class="toolbar">
-            <select id="libSystem" class="storm-select" style="width:190px"></select>
-            <select id="libGenre" class="storm-select" style="width:170px"></select>
-            <select id="libSort" class="storm-select" style="width:155px"></select>
-            <input type="text" class="storm-input search grow" id="libSearch" data-i18n-placeholder="search_ph" placeholder="Search..."/>
+          <div class="toolbar lib-toolbar">
+            <select id="libSystem" class="storm-select lib-sel-sys"></select>
+            <select id="libGenre" class="storm-select lib-sel-genre"></select>
+            <select id="libRegion" class="storm-select lib-sel-region"></select>
+            <select id="libSort" class="storm-select lib-sel-sort"></select>
+            <input type="text" class="storm-input search grow lib-search-input" id="libSearch" data-i18n-title="tip_search_input" data-i18n-placeholder="search_ph" placeholder="Search..."/>
             <button class="btn-3d btn-primary" id="btnLibSearch" type="button"><span data-icon="search"></span><span data-i18n="btn_search">Search</span></button>
             <span class="badge accent tabular" id="libTotalBadge">0</span>
           </div>
           <div class="card-grid" id="libGrid"></div>
           <div class="pagination-bar" id="libPager">
+            <button class="btn-3d btn-sm btn-ghost" id="btnLibFirst" type="button" data-i18n="lib_first">First</button>
             <button class="btn-3d btn-sm btn-ghost" id="btnLibPrev" type="button" data-i18n="guide_prev">Prev</button>
             <span class="tabular" id="libPageInfo">1 / 1</span>
+            <input type="number" class="storm-input tabular" id="libPageJump" min="1" value="1" style="width:68px;height:28px;text-align:center"/>
             <button class="btn-3d btn-sm btn-primary" id="btnLibNext" type="button" data-i18n="guide_next">Next</button>
+            <button class="btn-3d btn-sm btn-ghost" id="btnLibLast" type="button" data-i18n="lib_last">Last</button>
+            <select id="libPageSize" class="storm-select compact" style="width:76px">
+              <option value="24">24</option>
+              <option value="48" selected>48</option>
+              <option value="96">96</option>
+              <option value="144">144</option>
+            </select>
           </div>
         </section>
 
@@ -174,10 +186,15 @@
             <button class="btn-3d btn-ghost" id="btnRescanCatalog" type="button"><span data-icon="refresh"></span><span data-i18n="cat_rescan">Rescan</span></button>
             <button class="btn-3d btn-ghost" id="btnSyncTitleDb" type="button"><span data-icon="globe"></span><span data-i18n="cat_titledb">Update TitleDB</span></button>
             <button class="btn-3d btn-emerald" id="btnCheckCatUpdates" type="button"><span data-icon="rutracker"></span><span data-i18n="cat_check_upd">Check updates (RuTracker)</span></button>
+            <button class="btn-3d btn-danger hidden" id="btnStopCatUpdates" type="button"><span data-icon="stop"></span><span data-i18n="cat_stop_check">Stop check</span></button>
             <button class="filter-pill" id="btnCatOnlyUpd" type="button"><span data-icon="download"></span><span id="catUpdText">0</span></button>
             <button class="btn-3d btn-sm btn-ghost" id="btnCatSkipped" type="button"><span id="catSkipText">0</span></button>
             <div class="grow"></div>
-            <button class="btn-3d btn-amber" id="btnCatErrors" type="button"><span data-icon="errors"></span><span data-i18n="tool_errors">Error Codes</span></button>
+            <button class="btn-3d btn-amber" id="btnCatErrors" type="button"><span data-icon="errors"></span><span data-i18n="tool_errors">Error codes</span></button>
+          </div>
+          <div class="cat-progress-bar hidden" id="catCheckBar">
+            <span id="catCheckText" style="font-size:11.5px;font-weight:700"></span>
+            <div class="prog-track grow"><div class="prog-fill info" id="catCheckFill" style="width:0%"></div></div>
           </div>
           <div class="toolbar">
             <div class="pill-bar" id="catPlatPills">
@@ -209,8 +226,8 @@
                   <th data-i18n="col_op">Operation</th>
                   <th data-i18n="col_src_fmt">Source</th>
                   <th data-i18n="col_tgt_fmt">Target</th>
-                  <th data-i18n="col_src_sz">In Size</th>
-                  <th data-i18n="col_out_sz">Out Size</th>
+                  <th data-i18n="col_src_sz">In size</th>
+                  <th data-i18n="col_out_sz">Out size</th>
                   <th data-i18n="col_status">Status</th>
                   <th data-i18n="col_date">Date</th>
                 </tr>
@@ -226,7 +243,7 @@
       <div class="sb-left">
         <span class="pulse-dot" id="sbDot"></span>
         <span>STORM SWITCH BOX</span>
-        <span class="tabular" id="sbVer">10.1.0</span>
+        <span class="tabular" id="sbVer">10.2.0</span>
         <span id="sbStateText" data-i18n="live_ready">READY</span>
       </div>
       <div class="sb-center tabular" id="sbCenter"></div>
@@ -301,6 +318,7 @@
     </div>
   </div>
   <div class="toast-stack" id="toastStack"></div>
+  <div id="stormTooltip" class="storm-tooltip hidden" role="tooltip"></div>
 
   <script src="/icons.js"></script>
   <script src="/i18n.js"></script>

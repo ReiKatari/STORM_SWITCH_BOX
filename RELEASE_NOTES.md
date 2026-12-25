@@ -1,4 +1,4 @@
-> 💡 **Релиз 10.1.0** - *Полный переход интерфейса STORM SWITCH BOX на стандарт STORM AURORA FLUID (многоцветные векторные иконки SVG, четкие разделители таблицы, стилизованные окна и списки), 100% локализация на 16 языков с RTL, 3-панельный RuTracker, расширенный инспектор RomFS и студия иконок, интерактивная инструкция на 5 глав, прирост производительности ядра Rust и чистое имя исполняемого файла `STORM SWITCH BOX.exe`*
+> 💡 **Релиз 10.2.0** - *Адаптивный мобильный интерфейс с непрозрачной шторкой (Закон 67), исправление Issue #3 (Redmi 10C / No-SAF и zero-copy выбор файлов на Android), мост Android SSE, 11-й шрифт Century Gothic, расширенный RuTracker с DoH и WebView2 Turnstile, усиленная безопасность и стабильность ядра Rust, обновленный StormInstaller (16 языков, логотипы и сертификат)*
 
 ---
 
@@ -10,9 +10,10 @@
 
 ### 🚀 Wichtige Verbesserungen und Neuerungen
 
-- 🌟 **STORM AURORA FLUID Oberfläche**: Mehrfarbige Vektor-Icons (SVG), 40px-Titelleiste mit Menü-Umschalter, 30px-Telemetrie-Fußzeile (RAM/CPU), vertikale Tabellentrenner, zentrierte eigene Dropdown-Listen, quadratische Checkboxen ohne Häkchen, skalierbares 7-Tab-Einstellungsfenster in einer Zeile, Update-Dialog mit zwei Spiegeln und Verzicht auf native Browser-Dialoge.
-- 🌟 **16 Sprachen und RTL**: Vollständige Lokalisierung auf 342 Schlüssel (inkl. aller 36 Anleitungsmarker, 40 Fehlercode-Erklärungen, Studio, Auditor und Tray-Menü).
-- 🌟 **Erweiterte Funktionen und Leistung**: 3-Spalten-RuTracker (Live-Suche, Themenprüfung, `.torrent`-Import, Rollenfilter, Warteschlange und Seeding über `librqbit`), RomFS/ExeFS-Vorschau (Bild und `HEX + ASCII`), Icon-Badge-Studio, LAN-Konsolenscanner, Überwachungsordner, seitenweise Nintendo-Bibliothek (40 349 Spiele), `rayon`-Parallelisierung und `STORM SWITCH BOX.exe` als sauberer Programmname.
+- 🌟 **Responsives mobiles Design (Gesetz 67)**: undurchsichtige Seitenleiste mit `#sidebarScrim` (inkl. RTL), getrenntes `mobileDrawerOpen`, kompakte Kopf-/Fußzeile ohne Beschnitt bei `360px-412px`, `env(safe-area-inset-*)`, ausgeblendete Desktop-Fensterknöpfe unter Android und Zurück-Taste für Modale/Menü.
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: Schutz für `ACTION_OPEN_DOCUMENT` und `ACTION_OPEN_DOCUMENT_TREE` mit Fallback auf `ACTION_GET_CONTENT` und integrierten Datei-/Ordnerbrowser, Zero-Copy-Pfadauflösung mit Hintergrundkopie, SSE-Bridge `action` -> `StormAndroid.onAction`, 16-sprachige Android-Dialoge/Benachrichtigungen, Forwarder-Extraktion und korrigierte APK-Update-Pfade.
+- 🌟 **RuTracker, Katalog und Rust-Kern**: Cloudflare/Google DoH, Spiegel-Fallback, CP1251-Anmeldung, WebView2 Turnstile mit DPAPI, Multi-Slots, `9.0.1`-Migration, korrigiertes `multi-content` `NSZ`/`XCZ`, LAN-Scanner (`c.host`), NRO-Forwarder-Metadaten, `titledb.json`-Overlay und 3DS-Formatwahl in `enqueue_audit_fixes`.
+- 🌟 **Sicherheit, Stabilität und STORM-Standards**: `/api/cover` erfordert Sitzungsauthentifizierung, `serve_range_file` nutzt `spawn_blocking`, keine `.unwrap()` in HTTP-Handlern, FTP-`STOR`-CRLF-Schutz, Dateinamen-Bereinigung, neue Unit-Tests, `Century Gothic` als 11. Standardschrift, Sentence Case in `en`/`ru` sowie Korrekturen an `StormInstaller` (`L10n["hi"]`, `STORM CERTIFICATE`, undurchsichtiges `bodyPanel`, `STORM `-Präfixe, Logos).
 
 </div>
 
@@ -24,11 +25,12 @@
 
 <div>
 
-### 🚀 Key Improvements and Highlights
+### 🚀 Key Changes and Improvements
 
-- 🌟 **Full STORM AURORA FLUID UI**: Multi-colored semantic SVG icons, 40px titlebar with burger sidebar collapse, 30px 3-zone telemetry footer (RAM and CPU threads), crisp vertical table column dividers, custom centered dropdown portals, solid rounded-square checkboxes without checkmarks, resizable 7-tab Settings modal on a single tab row, canonical 2-mirror Update modal, styled Exit Confirm modal, Law #51 header close-button rule, and zero native `prompt`/`alert`/`confirm` dialogs.
-- 🌟 **Complete 16-Language Localization and RTL**: Regenerated `ui/i18n.js` (342 keys x 16 languages, 295,578 bytes) covering all 36 guide pins, all 40 error code causes and fixes (`2xxx-xxxx`), all modals, auditor categories, badge positions, settings controls, and 16-language tray menus.
-- 🌟 **Expanded Features and Rust Performance**: 3-pane Bento RuTracker (live search, topic HTML inspection, `.torrent` import, role filters, `librqbit` queue and seeding dock), RomFS/ExeFS Inspector with image and `HEX + ASCII` preview and extraction, visual icon badge studio and 3DS banner audio, parallel LAN console scanner, auditor enqueue and export, paginated Nintendo Library (40,349 games), background Watch Folders, TitleDB sync, eShop cover fetch, `rayon` parallelization, lock-free positional `FileStorage` reads, clean `STORM SWITCH BOX.exe` naming, and `Files/` artifact staging.
+- 🌟 **Responsive mobile UI (Law 67)**: opaque sliding drawer with dimmed `#sidebarScrim` (including RTL), decoupled `mobileDrawerOpen` state, non-clipping header and footer at `360px-412px`, `env(safe-area-inset-*)` support, hidden desktop window controls and resize grips on Android, and back-button handling for modals and drawer.
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: guarded `ACTION_OPEN_DOCUMENT` and `ACTION_OPEN_DOCUMENT_TREE` with fallback to `ACTION_GET_CONTENT` and built-in file/folder browsers, zero-copy direct URI resolution with background fallback copy, connected SSE `action` -> `StormAndroid.onAction` bridge, 16-language native Android localization, forwarder asset extraction, and fixed `StormApkFileProvider` update paths.
+- 🌟 **RuTracker, catalog, and Rust core**: Cloudflare/Google DoH, mirror fallback, CP1251 login, WebView2 Turnstile with DPAPI, multi-game slots, `9.0.1` migration parity, fixed `multi-content` `NSZ`/`XCZ` compression, LAN scanner (`c.host`), NRO forwarder custom metadata, `titledb.json` overlay loading, and 3DS-aware `enqueue_audit_fixes`.
+- 🌟 **Security, stability, and STORM standards**: `/api/cover` requires session auth, `serve_range_file` runs in `spawn_blocking`, removed `.unwrap()` from HTTP handlers, FTP `STOR` CRLF protection, cloud download filename sanitization, new unit tests, `Century Gothic` (11th default font), normalized Sentence case in `en`/`ru`, and `StormInstaller` fixes (`L10n["hi"]`, `STORM CERTIFICATE`, opaque `bodyPanel`, `STORM ` theme prefixes, logo placement).
 
 </div>
 
@@ -40,11 +42,12 @@
 
 <div>
 
-### 🚀 Mejoras y novedades principales
+### 🚀 Principales cambios y mejoras
 
-- 🌟 **Interfaz STORM AURORA FLUID**: Iconos SVG en color, barra de título de 40px con menú plegable, pie de telemetría de 30px (RAM y CPU), divisores verticales en la tabla, menús desplegables estilizados, casillas cuadradas sólidas, ventana de ajustes redimensionable de 7 pestañas en una sola fila y cero diálogos nativos del navegador.
-- 🌟 **16 idiomas y RTL**: 342 claves localizadas al completo, incluidos los 36 marcadores de la guía interactiva, 40 códigos de error, ventanas modales y menú de bandeja.
-- 🌟 **Más funciones y mayor rendimiento**: RuTracker de 3 paneles (búsqueda en vivo, `.torrent`, filtros por rol, cola y seeding con `librqbit`), inspector RomFS/ExeFS con vista previa de imagen y `HEX + ASCII`, estudio de insignias e iconos, escáner LAN, carpetas vigiladas, biblioteca paginada (40 349 juegos), paralelización con `rayon` y nombre limpio `STORM SWITCH BOX.exe`.
+- 🌟 **Interfaz móvil adaptable (Ley 67)**: cajón lateral opaco con `#sidebarScrim` (incluido RTL), estado `mobileDrawerOpen` separado, cabecera y pie sin recortes en `360px-412px`, soporte `env(safe-area-inset-*)`, controles de escritorio ocultos en Android y botón Atrás para modales y menú.
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: protección de `ACTION_OPEN_DOCUMENT` y `ACTION_OPEN_DOCUMENT_TREE` con respaldo `ACTION_GET_CONTENT` y exploradores integrados, resolución directa zero-copy con copia en segundo plano, puente SSE `action` -> `StormAndroid.onAction`, localización nativa en 16 idiomas, extracción de forwarder y rutas APK corregidas.
+- 🌟 **RuTracker, catálogo y núcleo Rust**: DoH Cloudflare/Google, espejos, inicio de sesión CP1251, WebView2 Turnstile con DPAPI, ranuras múltiples, migración `9.0.1`, compresión `multi-content` `NSZ`/`XCZ` corregida, escáner LAN (`c.host`), metadatos NRO forwarder, superposición `titledb.json` y soporte 3DS en `enqueue_audit_fixes`.
+- 🌟 **Seguridad, estabilidad y estándares STORM**: autenticación para `/api/cover`, `spawn_blocking` en `serve_range_file`, sin `.unwrap()` en HTTP, protección CRLF en FTP `STOR`, sanitización de nombres, nuevas pruebas unitarias, fuente `Century Gothic` (11.ª por defecto), correcciones en `en`/`ru` y mejoras en `StormInstaller` (`L10n["hi"]`, `STORM CERTIFICATE`, `bodyPanel` opaco, prefijo `STORM `, logotipos).
 
 </div>
 
@@ -56,11 +59,12 @@
 
 <div>
 
-### 🚀 Améliorations et nouveautés principales
+### 🚀 Principaux changements et améliorations
 
-- 🌟 **Interface STORM AURORA FLUID**: Icônes SVG multicolores, barre de titre 40px avec menu repliable, pied de télémétrie 30px (RAM et CPU), séparateurs verticaux de tableau, listes déroulantes centrées personnalisées, cases carrées pleines, fenêtre Paramètres redimensionnable à 7 onglets sur une ligne et aucun dialogue natif du navigateur.
-- 🌟 **16 langues et RTL**: 342 clés intégralement traduites, incluant les 36 repères du guide interactif, les 40 codes d'erreur, les fenêtres et le menu de notification.
-- 🌟 **Fonctionnalités et performances**: RuTracker en 3 panneaux (recherche en direct, `.torrent`, filtres par rôle, file et seeding via `librqbit`), inspecteur RomFS/ExeFS (aperçu image et `HEX + ASCII`), studio de badges, scanner LAN, dossiers surveillés, bibliothèque paginée (40 349 jeux), parallélisation `rayon` et exécutable propre `STORM SWITCH BOX.exe`.
+- 🌟 **Interface mobile adaptative (Loi 67)** : tiroir latéral opaque avec `#sidebarScrim` (RTL inclus), état `mobileDrawerOpen` séparé, en-tête et pied de page sans rognage sur `360px-412px`, prise en charge `env(safe-area-inset-*)`, boutons bureau masqués sur Android et touche Retour gérée pour modales et tiroir.
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)** : protection de `ACTION_OPEN_DOCUMENT` et `ACTION_OPEN_DOCUMENT_TREE` avec repli `ACTION_GET_CONTENT` et navigateurs intégrés, résolution directe zero-copy avec copie en arrière-plan, pont SSE `action` -> `StormAndroid.onAction`, localisation Android en 16 langues, extraction des modèles forwarder et chemins APK corrigés.
+- 🌟 **RuTracker, catalogue et cœur Rust** : DoH Cloudflare/Google, miroirs, connexion CP1251, WebView2 Turnstile avec DPAPI, emplacements multiples, migration `9.0.1`, compression `multi-content` `NSZ`/`XCZ` corrigée, scanner LAN (`c.host`), métadonnées NRO forwarder, surcharge `titledb.json` et format 3DS dans `enqueue_audit_fixes`.
+- 🌟 **Sécurité, stabilité et standards STORM** : `/api/cover` protégé par session, `serve_range_file` dans `spawn_blocking`, suppression des `.unwrap()` HTTP, protection CRLF FTP `STOR`, nettoyage des noms de fichiers, nouveaux tests unitaires, police `Century Gothic` (11e par défaut), casse corrigée en `en`/`ru` et correctifs `StormInstaller` (`L10n["hi"]`, `STORM CERTIFICATE`, `bodyPanel` opaque, préfixe `STORM `, logos).
 
 </div>
 
@@ -72,11 +76,12 @@
 
 <div>
 
-### 🚀 Miglioramenti e novità principali
+### 🚀 Principali modifiche e miglioramenti
 
-- 🌟 **Interfaccia STORM AURORA FLUID**: Icone SVG colorate, barra del titolo 40px con menu comprimibile, barra di stato 30px (RAM e CPU), divisori verticali nelle tabelle, menu a discesa centrati personalizzati, caselle quadrate piene, finestra Impostazioni ridimensionabile a 7 schede su un'unica riga e zero finestre native del browser.
-- 🌟 **16 lingue e RTL**: 342 chiavi localizzate (36 punti della guida interattiva, 40 codici errore, dialoghi e tray).
-- 🌟 **Funzioni ampliate e prestazioni**: RuTracker a 3 pannelli (ricerca live, `.torrent`, filtri per ruolo, coda e seeding via `librqbit`), ispettore RomFS/ExeFS (anteprima immagine e `HEX + ASCII`), studio badge icone, scanner LAN, cartelle monitorate, libreria paginata (40 349 giochi), parallelizzazione `rayon` e nome eseguibile pulito `STORM SWITCH BOX.exe`.
+- 🌟 **Interfaccia mobile adattiva (Legge 67)**: menu laterale opaco con `#sidebarScrim` (RTL incluso), stato `mobileDrawerOpen` separato, barra superiore e footer senza tagli su `360px-412px`, `env(safe-area-inset-*)`, controlli desktop nascosti su Android e tasto Indietro per modali e menu.
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: gestione sicura di `ACTION_OPEN_DOCUMENT` e `ACTION_OPEN_DOCUMENT_TREE` con fallback `ACTION_GET_CONTENT` e browser integrati, risoluzione diretta zero-copy con copia in background, bridge SSE `action` -> `StormAndroid.onAction`, localizzazione nativa in 16 lingue, estrazione forwarder e percorsi APK aggiornati.
+- 🌟 **RuTracker, catalogo e core Rust**: DoH Cloudflare/Google, mirror, login CP1251, WebView2 Turnstile con DPAPI, slot multipli, migrazione `9.0.1`, compressione `multi-content` `NSZ`/`XCZ` corretta, scanner LAN (`c.host`), metadati NRO forwarder, overlay `titledb.json` e gestione 3DS in `enqueue_audit_fixes`.
+- 🌟 **Sicurezza, stabilità e standard STORM**: autenticazione per `/api/cover`, `spawn_blocking` su `serve_range_file`, rimozione di `.unwrap()` in HTTP, protezione CRLF FTP `STOR`, sanitizzazione nomi file, nuovi test unitari, font `Century Gothic` (11° predefinito), correzione maiuscole in `en`/`ru` e aggiornamenti a `StormInstaller` (`L10n["hi"]`, `STORM CERTIFICATE`, `bodyPanel` opaco, prefisso `STORM `, loghi).
 
 </div>
 
@@ -88,11 +93,12 @@
 
 <div>
 
-### 🚀 Principais melhorias e novidades
+### 🚀 Principais mudanças e melhorias
 
-- 🌟 **Interface STORM AURORA FLUID**: Ícones SVG coloridos, barra de título de 40px com menu recolhível, rodapé de 30px com telemetria (RAM e CPU), divisórias verticais na tabela, menus suspensos centralizados personalizados, caixas quadradas sólidas, janela de configurações redimensionável de 7 abas em uma linha e zero diálogos nativos do navegador.
-- 🌟 **16 idiomas e RTL**: 342 chaves completas, incluindo os 36 marcadores do guia interativo, 40 códigos de erro, modais e menu da bandeja.
-- 🌟 **Mais recursos e desempenho**: RuTracker em 3 painéis (busca ao vivo, `.torrent`, filtros por função, fila e seeding via `librqbit`), inspetor RomFS/ExeFS (imagem e `HEX + ASCII`), estúdio de emblemas, scanner LAN, pastas monitoradas, biblioteca paginada (40 349 jogos), paralelização `rayon` e executável limpo `STORM SWITCH BOX.exe`.
+- 🌟 **Interface móvel responsiva (Lei 67)**: painel lateral opaco com `#sidebarScrim` (incluindo RTL), estado `mobileDrawerOpen` separado, cabeçalho e rodapé sem cortes em `360px-412px`, `env(safe-area-inset-*)`, controles de desktop ocultos no Android e botão Voltar para modais e menu.
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: proteção para `ACTION_OPEN_DOCUMENT` e `ACTION_OPEN_DOCUMENT_TREE` com fallback `ACTION_GET_CONTENT` e navegadores integrados, resolução direta zero-copy com cópia em segundo plano, ponte SSE `action` -> `StormAndroid.onAction`, localização Android em 16 idiomas, extração de forwarder e caminhos APK corrigidos.
+- 🌟 **RuTracker, catálogo e núcleo Rust**: DoH Cloudflare/Google, espelhos, login CP1251, WebView2 Turnstile com DPAPI, múltiplos slots, migração `9.0.1`, compressão `multi-content` `NSZ`/`XCZ` corrigida, scanner LAN (`c.host`), metadados NRO forwarder, sobreposição `titledb.json` e suporte 3DS em `enqueue_audit_fixes`.
+- 🌟 **Segurança, estabilidade e padrões STORM**: `/api/cover` exige sessão, `serve_range_file` em `spawn_blocking`, remoção de `.unwrap()` em HTTP, proteção CRLF FTP `STOR`, higienização de nomes, novos testes unitários, fonte `Century Gothic` (11ª padrão), ajustes de caixa em `en`/`ru` e correções no `StormInstaller` (`L10n["hi"]`, `STORM CERTIFICATE`, `bodyPanel` opaco, prefixo `STORM `, logotipos).
 
 </div>
 
@@ -104,11 +110,12 @@
 
 <div>
 
-### 🚀 Các cải tiến và điểm nổi bật
+### 🚀 Thay đổi và cải tiến chính
 
-- 🌟 **Giao diện STORM AURORA FLUID**: Biểu tượng SVG nhiều màu, thanh tiêu đề 40px có nút thu gọn menu, thanh trạng thái 30px (RAM và CPU), đường kẻ dọc rõ ràng trong bảng, danh sách thả xuống tùy chỉnh căn giữa, ô vuông đặc không dấu tick, cửa sổ Cài đặt thay đổi kích thước 7 tab trên 1 hàng và loại bỏ hoàn toàn hộp thoại trình duyệt mặc định.
-- 🌟 **16 ngôn ngữ và RTL**: 342 khóa dịch đầy đủ bao gồm 36 điểm hướng dẫn tương tác, 40 mã lỗi, mọi cửa sổ và menu khay hệ thống.
-- 🌟 **Mở rộng tính năng và tốc độ**: RuTracker 3 khung (tìm trực tiếp, `.torrent`, lọc vai trò tệp, hàng đợi và seeding bằng `librqbit`), trình kiểm tra RomFS/ExeFS (xem ảnh và `HEX + ASCII`), studio huy hiệu biểu tượng, quét LAN, thư mục theo dõi, thư viện phân trang (40 349 game), tăng tốc `rayon` và tên tệp chạy gọn `STORM SWITCH BOX.exe`.
+- 🌟 **Giao diện di động thích ứng (Luật 67)**: ngăn kéo bên mờ đục có `#sidebarScrim` (hỗ trợ RTL), tách trạng thái `mobileDrawerOpen`, thanh tiêu đề và chân trang không bị cắt ở `360px-412px`, hỗ trợ `env(safe-area-inset-*)`, ẩn nút cửa sổ desktop trên Android và nút Quay lại đóng modal/ngăn kéo.
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: bảo vệ `ACTION_OPEN_DOCUMENT` và `ACTION_OPEN_DOCUMENT_TREE` với dự phòng `ACTION_GET_CONTENT` và trình duyệt tệp/thư mục tích hợp, phân giải đường dẫn zero-copy kèm sao chép nền, nối cầu SSE `action` -> `StormAndroid.onAction`, bản địa hóa Android 16 ngôn ngữ, giải nén forwarder và sửa đường dẫn cập nhật APK.
+- 🌟 **RuTracker, danh mục và lõi Rust**: DoH Cloudflare/Google, mirror, đăng nhập CP1251, WebView2 Turnstile với DPAPI, nhiều slot trò chơi, di chuyển cấu hình `9.0.1`, sửa nén `multi-content` `NSZ`/`XCZ`, quét LAN (`c.host`), siêu dữ liệu NRO forwarder, lớp phủ `titledb.json` và hỗ trợ 3DS trong `enqueue_audit_fixes`.
+- 🌟 **Bảo mật, ổn định và chuẩn STORM**: xác thực phiên cho `/api/cover`, chạy `serve_range_file` trong `spawn_blocking`, bỏ `.unwrap()` khỏi HTTP handler, chống chèn CRLF FTP `STOR`, làm sạch tên tệp tải về, bổ sung unit test, thêm font `Century Gothic` (mặc định thứ 11), chuẩn hóa chữ hoa `en`/`ru` và sửa `StormInstaller` (`L10n["hi"]`, `STORM CERTIFICATE`, `bodyPanel` đục, tiền tố `STORM `, logo).
 
 </div>
 
@@ -120,11 +127,12 @@
 
 <div>
 
-### 🚀 Галоўныя паляпшэнні і навінкі
+### 🚀 Галоўныя змены і паляпшэнні
 
-- 🌟 **Інтэрфейс STORM AURORA FLUID**: Каляровыя вектарныя іконкі SVG, загаловак 40px са згортваннем меню, радок стану 30px (АЗП і патокі), вертыкальныя раздзяляльнікі табліцы, стылізаваныя спісы па цэнтры, суцэльныя квадратныя чэкбоксы, акно налад на 7 укладак у адзін радок і поўная адмова ад натыўных дыялогаў браўзера.
-- 🌟 **16 моў і RTL**: 342 ключы лакалізацыі (уключаючы ўсе 36 метак інструкцыі, 40 кодаў памылак, вокны і меню трэя).
-- 🌟 **Пашыраны функцыянал і хуткасць**: 3-панэльны RuTracker (жывы пошук, `.torrent`, фільтры роляў, чарга і раздача `librqbit`), інспектар RomFS/ExeFS (выявы і `HEX + ASCII`), студыя бэйджаў іконак, сканер LAN, папкі назірання, бібліятэка з пагінацыяй (40 349 гульняў), паралелізацыя `rayon` і чыстае імя `STORM SWITCH BOX.exe`.
+- 🌟 **Адаптыўны мабільны інтэрфейс (Закон 67)**: непразрыстая высоўная шторка з `#sidebarScrim` (уключаючы RTL), асобны стан `mobileDrawerOpen`, шапка і футар без абрэзкі на `360px-412px`, улік `env(safe-area-inset-*)`, схаваныя дэсктопныя кнопкі на Android і кнопка «Назад» для закрыцця модалак і шторкі.
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: абарона `ACTION_OPEN_DOCUMENT` і `ACTION_OPEN_DOCUMENT_TREE` з fallback на `ACTION_GET_CONTENT` і ўбудаваны праваднік, zero-copy прамыя шляхі з фонавым капіраваннем, мост SSE `action` -> `StormAndroid.onAction`, 16 моў натыўных дыялогаў і апавяшчэнняў Android, распакоўка forwarder і шляхі абнаўлення APK.
+- 🌟 **RuTracker, каталог і ядро Rust**: DoH Cloudflare/Google, люстэркі, уваход CP1251, WebView2 Turnstile з DPAPI, мульты-слоты, міграцыя `9.0.1`, выпраўленне `multi-content` `NSZ`/`XCZ`, LAN-сканер (`c.host`), метададзеныя NRO-форвардара, накладанне `titledb.json` і фармат 3DS у `enqueue_audit_fixes`.
+- 🌟 **Бяспека, стабільнасць і стандарты STORM**: аўтарызацыя для `/api/cover`, `spawn_blocking` у `serve_range_file`, прыбраны `.unwrap()` у HTTP, CRLF-абарона FTP `STOR`, санітызацыя імёнаў файлаў, новыя unit-тэсты, шрыфт `Century Gothic` (11-ы па змаўчанні), выпраўленне рэгістра `en`/`ru` і `StormInstaller` (`L10n["hi"]`, `STORM CERTIFICATE`, непразрысты `bodyPanel`, прэфіксы `STORM `, лагатыпы).
 
 </div>
 
@@ -138,9 +146,10 @@
 
 ### 🚀 Ключевые изменения и улучшения
 
-- 🌟 **Полноценный интерфейс STORM AURORA FLUID**: многоцветные векторные иконки SVG, заголовок 40px со сворачиванием меню, 3-зонный футер 30px с телеметрией ОЗУ и потоков ЦП, четкие вертикальные разделители столбцов таблицы, стилизованные выпадающие списки по центру, сплошные квадратные чекбоксы без галочек, масштабируемое окно параметров на 7 вкладок в одну строку, каноническое окно обновления с 2 зеркалами, окно подтверждения выхода и полный отказ от нативных диалогов браузера (`prompt`/`alert`/`confirm`).
-- 🌟 **100% локализация на 16 языков и RTL**: база `ui/i18n.js` расширена до 342 ключей x 16 языков (295 578 байт), включая все 36 подсказок интерактивной инструкции, 40 описаний и решений кодов ошибок (`2xxx-xxxx`), все модальные окна, категории аудитора, позиции бейджей и меню трея.
-- 🌟 **Расширенный функционал и производительность ядра Rust**: 3-панельный RuTracker (живой поиск, разбор тем, импорт `.torrent`, фильтр ролей `BASE`/`UPDATE`/`DLC`/`MOD`, очередь и сидирование через `librqbit`), инспектор RomFS/ExeFS с предпросмотром изображений и `HEX + ASCII` и извлечением файлов, студия бейджей иконок и 3DS-баннеров, параллельный сканер LAN-консолей, экспорт отчетов и постановка задач из аудитора, пагинация и жанры библиотеки (40 349 игр), фоновые папки автонаблюдения, синхронизация TitleDB, загрузка обложек eShop, параллелизация `rayon`, позиционное чтение `FileStorage`, Android JNI паритет и чистое имя `STORM SWITCH BOX.exe` с выводом 3 артефактов в `Files/`.
+- 🌟 **Адаптивный мобильный интерфейс (Закон 67)**: непрозрачная выдвижная шторка с затемненной подложкой `#sidebarScrim` (включая RTL), раздельное состояние `mobileDrawerOpen`, адаптивная шапка и футер без обрезки на `360px-412px`, учет `env(safe-area-inset-*)`, скрытие десктопных кнопок окна и рамок ресайза на Android, поддержка кнопки «Назад» для закрытия модалок и шторки.
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: защита вызовов `ACTION_OPEN_DOCUMENT` и `ACTION_OPEN_DOCUMENT_TREE` с fallback на `ACTION_GET_CONTENT` и встроенный файловый/папочный проводник; zero-copy разрешение прямых путей с фоновым копированием fallback-URI (без зависаний UI-потока на многогигабайтных файлах); восстановлен SSE-мост `action` -> `StormAndroid.onAction`, локализация нативных диалогов и уведомлений на 16 языков, распаковка шаблонов forwarder и исправленный путь APK-обновлений в `StormApkFileProvider`.
+- 🌟 **RuTracker, каталоги и ядро Rust**: резолвер DoH Cloudflare/Google, зеркала, вход с CP1251, WebView2 Turnstile с DPAPI, мульти-слоты, парсинг постеров и комментариев, паритет миграции `9.0.1`, исправлены `multi-content` в `NSZ`/`XCZ`, LAN-сканер (`c.host`), метаданные NRO-форвардера, загрузка `titledb.json` поверх встроенной БД и выбор формата 3DS в `enqueue_audit_fixes`.
+- 🌟 **Безопасность, стабильность и стандарты STORM**: `/api/cover` переведен под сессионную авторизацию, `serve_range_file` вынесен в `spawn_blocking`, убраны `.unwrap()` из HTTP-обработчиков, добавлена CRLF-защита FTP `STOR` и санитизация имен облачных загрузок, добавлены unit-тесты для `web.rs`, `console_sender.rs`, `ipc.rs` и `tasks.rs`; добавлен шрифт `Century Gothic` (11-й слот по умолчанию), поправлен Sentence case в `en`/`ru`, исправлены `L10n["hi"]`, `STORM CERTIFICATE`, непрозрачный `bodyPanel`, префиксы `STORM ` в списке тем и размещение логотипов в `StormInstaller`.
 
 </div>
 
@@ -154,9 +163,10 @@
 
 ### 🚀 Ключові зміни та покращення
 
-- 🌟 **Повноцінний інтерфейс STORM AURORA FLUID**: кольорові векторні іконки SVG, заголовок 40px зі згортанням меню, рядок стану 30px (ОЗП і потоки), чіткі вертикальні роздільники таблиці, стилізовані випадаючі списки по центру, суцільні квадратні чекбокси без галочок, масштабоване вікно параметрів на 7 вкладок в один рядок і повна відмова від нативних діалогів браузера.
-- 🌟 **16 мов та RTL**: 342 ключі локалізації, включно з 36 мітками інтерактивної інструкції, 40 кодами помилок, вікнами та меню трея.
-- 🌟 **Розширений функціонал і швидкодія**: 3-панельний RuTracker (живий пошук, `.torrent`, фільтри ролей, черга та роздача `librqbit`), інспектор RomFS/ExeFS (зображення і `HEX + ASCII`), студія бейджів іконок, сканер LAN, папки спостереження, бібліотека з пагінацією (40 349 ігор), паралелізація `rayon` та чиста назва `STORM SWITCH BOX.exe`.
+- 🌟 **Адаптивний мобільний інтерфейс (Закон 67)**: непрозора висувна шторка з `#sidebarScrim` (включно з RTL), окремий стан `mobileDrawerOpen`, шапка і футер без обрізання на `360px-412px`, врахування `env(safe-area-inset-*)`, приховані десктопні кнопки на Android та кнопка «Назад» для закриття модалок і шторки.
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: захист `ACTION_OPEN_DOCUMENT` і `ACTION_OPEN_DOCUMENT_TREE` з fallback на `ACTION_GET_CONTENT` і вбудований провідник, zero-copy прямі шляхи з фоновим копіюванням, міст SSE `action` -> `StormAndroid.onAction`, локалізація Android на 16 мов, розпакування forwarder і виправлені шляхи APK-оновлень.
+- 🌟 **RuTracker, каталог і ядро Rust**: DoH Cloudflare/Google, дзеркала, вхід CP1251, WebView2 Turnstile з DPAPI, мульти-слоти, міграція `9.0.1`, виправлено `multi-content` `NSZ`/`XCZ`, LAN-сканер (`c.host`), метадані NRO-форвардера, накладання `titledb.json` і формат 3DS у `enqueue_audit_fixes`.
+- 🌟 **Безпека, стабільність і стандарти STORM**: авторизація для `/api/cover`, `spawn_blocking` у `serve_range_file`, прибрано `.unwrap()` у HTTP, CRLF-захист FTP `STOR`, санітизація імен файлів, нові unit-тести, шрифт `Century Gothic` (11-й за замовчуванням), виправлено регістр `en`/`ru` та `StormInstaller` (`L10n["hi"]`, `STORM CERTIFICATE`, непрозорий `bodyPanel`, префікси `STORM `, логотипи).
 
 </div>
 
@@ -168,11 +178,12 @@
 
 <div dir="rtl">
 
-### 🚀 اہم بہتری اور نئی خصوصیات
+### 🚀 اہم تبدیلیاں اور بہتری
 
-- 🌟 **STORM AURORA FLUID انٹرفیس**: رنگین ویکٹر SVG آئیکنز، 40px ٹائٹل بار، 30px ٹیلی میٹری فوٹر (RAM/CPU)، جدول میں عمودی لائنیں، کسٹم سینٹرڈ ڈراپ ڈاؤن، ٹھوس چوکور چیک باکسز، ایک ہی لائن میں 7 ٹیبز والی قابلِ توسیع ترتیبات ونڈو اور براؤزر کے ڈیفالٹ ڈائیلاگز کا مکمل خاتمہ۔
-- 🌟 **16 زبانیں اور RTL**: 342 کلیدیں مکمل طور پر مقامی (36 گائیڈ پوائنٹس، 40 ایرر کوڈز اور ٹرے مینو سمیت)۔
-- 🌟 **وسیع فیچرز اور رفتار**: 3-پینل RuTracker (لائیو تلاش، `.torrent` امپورٹ، `librqbit` قطار اور سیڈنگ)، RomFS/ExeFS پری ویو (تصویر اور `HEX + ASCII`)، آئیکن بیج اسٹوڈیو، LAN اسکینر، واچ فولڈرز، 40 349 گیمز کی پیجینیٹڈ لائبریری، `rayon` تیز رفتاری اور صاف `STORM SWITCH BOX.exe` نام۔
+- 🌟 **موبائل کے لیے موافق انٹرفیس (قانون 67)**: غیر شفاف سلائیڈنگ سائیڈ بار `#sidebarScrim` کے ساتھ (RTL سمیت)، الگ `mobileDrawerOpen` حالت، `360px-412px` پر بغیر کٹے ہیڈر اور فوٹر، `env(safe-area-inset-*)` سپورٹ اور Android پر ڈیسک ٹاپ بٹن چھپائے گئے۔
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: `ACTION_OPEN_DOCUMENT` اور `ACTION_OPEN_DOCUMENT_TREE` کی حفاظت، `ACTION_GET_CONTENT` اور بلٹ ان فائل/فولڈر براؤزر فال بیک، zero-copy ڈائریکٹ پاتھ کے ساتھ پس منظر میں کاپی، SSE `action` -> `StormAndroid.onAction` برج، 16 زبانوں میں مقامی Android ڈائیلاگز اور APK اپ ڈیٹ پاتھ کی اصلاح۔
+- 🌟 **RuTracker، کیٹلاگ اور Rust کور**: Cloudflare/Google DoH، مرر فال بیک، CP1251 لاگ ان، WebView2 Turnstile اور DPAPI، ملٹی سلاٹس، `9.0.1` مائیگریشن، `multi-content` `NSZ`/`XCZ` کی اصلاح، LAN سکینر (`c.host`)، NRO میٹاڈیٹا، `titledb.json` اوورلے اور 3DS `enqueue_audit_fixes`۔
+- 🌟 **سیکیورٹی، استحکام اور STORM معیارات**: `/api/cover` سیشن آتھ، `serve_range_file` میں `spawn_blocking`، HTTP سے `.unwrap()` ہٹائے گئے، FTP CRLF تحفظ، فائل نام صفائی، نئے یونٹ ٹیسٹ، `Century Gothic` (11 واں ڈیفالٹ فونٹ)، اور `StormInstaller` کی اصلاحات (`L10n["hi"]`، `STORM CERTIFICATE`، لوگوز)۔
 
 </div>
 
@@ -184,11 +195,12 @@
 
 <div dir="rtl">
 
-### 🚀 أبرز التحسينات والميزات الجديدة
+### 🚀 أبرز التغييرات والتحسينات
 
-- 🌟 **واجهة STORM AURORA FLUID المتكاملة**: أيقونات SVG ملونة، شريط عنوان 40px قابل للطي، شريط حالة سفلي 30px (الذاكرة والمعالج)، فواصل أعمدة واضحة بالجداول، قوائم منسدلة مخصصة بالمنتصف، مربعات اختيار صلبة بدون علامة صح، نافذة إعدادات قابلة للتحجيم من 7 تبويبات في صف واحد، وإزالة جميع نوافذ المتصفح الافتراضية.
-- 🌟 **16 لغة مع دعم RTL**: 342 مفتاح ترجمة كامل يشمل 36 نقطة في الدليل التفاعلي و40 رمز خطأ وقائمة الشريط.
-- 🌟 **ميزات موسعة وأداء أعلى**: RuTracker من 3 لوحات (بحث مباشر، `.torrent`، تصفية الأدوار، طابور ومشاركة عبر `librqbit`)، مفتش RomFS/ExeFS (معاينة الصور و`HEX + ASCII`)، استوديو الشارات، ماسح LAN، مجلدات المراقبة، مكتبة مقسمة لصفحات (40 349 لعبة)، تسريع `rayon` واسم تنفيذي نظيف `STORM SWITCH BOX.exe`.
+- 🌟 **واجهة جوال متجاوبة (القانون 67)**: قائمة جانبية معتمة مع `#sidebarScrim` (مع دعم RTL)، حالة `mobileDrawerOpen` مستقلة، شريط علوي وتذييل دون قص عند `360px-412px`، دعم `env(safe-area-inset-*)` وإخفاء أزرار سطح المكتب على Android ودعم زر الرجوع.
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: حماية `ACTION_OPEN_DOCUMENT` و`ACTION_OPEN_DOCUMENT_TREE` مع بديل `ACTION_GET_CONTENT` ومتصفح ملفات ومجلدات مدمج، دقة مسار مباشر zero-copy مع نسخ خلفي، جسر SSE `action` -> `StormAndroid.onAction`، تعريب Android بـ 16 لغة واستخراج ملفات forwarder وإصلاح مسارات APK.
+- 🌟 **RuTracker والفهرس ونواة Rust**: DoH من Cloudflare/Google، مرايا احتياطية، تسجيل دخول CP1251، WebView2 Turnstile مع DPAPI، خانات متعددة، ترحيل `9.0.1`، إصلاح ضغط `multi-content` `NSZ`/`XCZ`، ماسح LAN (`c.host`)، بيانات NRO forwarder، دمج `titledb.json` ودعم 3DS في `enqueue_audit_fixes`.
+- 🌟 **الأمان والاستقرار ومعايير STORM**: حماية `/api/cover` بالمصادقة، نقل `serve_range_file` إلى `spawn_blocking`، إزالة `.unwrap()` من معالجات HTTP، حماية CRLF لـ FTP `STOR`، تعقيم أسماء الملفات، اختبارات وحدة جديدة، خط `Century Gothic` (الحادي عشر الافتراضي)، وتحديثات `StormInstaller` (`L10n["hi"]` و`STORM CERTIFICATE` والشعارات).
 
 </div>
 
@@ -200,11 +212,12 @@
 
 <div>
 
-### 🚀 मुख्य सुधार और नई सुविधाएँ
+### 🚀 मुख्य बदलाव और सुधार
 
-- 🌟 **STORM AURORA FLUID इंटरफ़ेस**: रंगीन SVG आइकन, 40px टाइटल बार, 30px टेलीमेट्री फ़ूटर (RAM/CPU), टेबल में स्पष्ट वर्टिकल डिवाइडर, कस्टम सेंटर्ड ड्रॉपडाउन, ठोस चौकोर चेकबॉक्स, एक पंक्ति में 7 टैब वाली रिसाइज़ेबल सेटिंग्स विंडो और नेटिव ब्राउज़र डायलॉग से पूर्ण मुक्ति।
-- 🌟 **16 भाषाएँ और RTL**: 342 कीज़ का पूर्ण स्थानीयकरण (36 गाइड मार्कर, 40 त्रुटि कोड और ट्रे मेनू सहित)।
-- 🌟 **विस्तृत सुविधाएँ और गति**: 3-पैनल RuTracker (लाइव खोज, `.torrent`, भूमिका फ़िल्टर, `librqbit` कतार और सीडिंग), RomFS/ExeFS प्रीव्यू (छवि और `HEX + ASCII`), आइकन बैज स्टूडियो, LAN स्कैनर, वॉच फ़ोल्डर, 40 349 गेम की पेजिनेटेड लाइब्रेरी, `rayon` समानांतर प्रसंस्करण और साफ़ `STORM SWITCH BOX.exe` नाम।
+- 🌟 **रिस्पॉन्सिव मोबाइल UI (नियम 67)**: अपारदर्शी स्लाइडिंग ड्रॉअर और `#sidebarScrim` (RTL सहित), अलग `mobileDrawerOpen` स्थिति, `360px-412px` पर बिना कटे हेडर और फुटर, `env(safe-area-inset-*)` समर्थन, Android पर डेस्कटॉप विंडो बटन छिपाए गए और बैक बटन द्वारा मोडल/ड्रॉअर बंद करने की सुविधा।
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: `ACTION_OPEN_DOCUMENT` और `ACTION_OPEN_DOCUMENT_TREE` के लिए `ACTION_GET_CONTENT` और इनबिल्ट फ़ाइल/फ़ोल्डर ब्राउज़र फ़ॉलबैक, zero-copy डायरेक्ट पाथ और बैकग्राउंड कॉपी, SSE `action` -> `StormAndroid.onAction` ब्रिज, 16 भाषाओं में Android डायलॉग/सूचनाएँ, forwarder निष्कर्षण और APK अपडेट पाथ सुधार।
+- 🌟 **RuTracker, कैटलॉग और Rust कोर**: Cloudflare/Google DoH, मिरर फ़ॉलबैक, CP1251 लॉगिन, WebView2 Turnstile और DPAPI, मल्टी-स्लॉट्स, `9.0.1` माइग्रेशन, `multi-content` `NSZ`/`XCZ` सुधार, LAN स्कैनर (`c.host`), NRO मेटाडेटा, `titledb.json` ओवरले और 3DS `enqueue_audit_fixes`।
+- 🌟 **सुरक्षा, स्थिरता और STORM मानक**: `/api/cover` पर सेशन ऑथ, `serve_range_file` के लिए `spawn_blocking`, HTTP हैंडलर से `.unwrap()` हटाए गए, FTP CRLF सुरक्षा, फ़ाइल नाम सैनिटाइज़ेशन, नए यूनिट टेस्ट, `Century Gothic` (11वां डिफ़ॉल्ट फ़ॉन्ट), और `StormInstaller` सुधार (`L10n["hi"]`, `STORM CERTIFICATE`, लोगो प्लेसमेंट)।
 
 </div>
 
@@ -216,11 +229,12 @@
 
 <div>
 
-### 🚀 প্রধান উন্নতি ও নতুন বৈশিষ্ট্য
+### 🚀 প্রধান পরিবর্তন ও উন্নতি
 
-- 🌟 **STORM AURORA FLUID ইন্টারফেস**: রঙিন SVG আইকন, 40px টাইটেল বার, 30px টেলিমেট্রি ফুটার (RAM/CPU), টেবিলে স্পষ্ট উল্লম্ব বিভাজক, কাস্টম সেন্টারড ড্রপডাউন, সলিড স্কয়ার চেকবক্স, এক সারিতে 7টি ট্যাবসহ রিসাইজেবল সেটিংস উইন্ডো এবং ব্রাউজারের নেটিভ ডায়ালগ সম্পূর্ণ বাদ।
-- 🌟 **16টি ভাষা ও RTL**: 342টি কী সম্পূর্ণ অনূদিত (36টি গাইড মার্কার, 40টি এরর কোড ও ট্রে মেনুসহ)।
-- 🌟 **বর্ধিত ফিচার ও গতি**: 3-প্যানেল RuTracker (লাইভ সার্চ, `.torrent`, রোল ফিল্টার, `librqbit` কিউ ও সিডিং), RomFS/ExeFS প্রিভিউ (ছবি ও `HEX + ASCII`), আইকন ব্যাজ স্টুডিও, LAN স্ক্যানার, ওয়াচ ফোল্ডার, 40 349 গেমের পেজিনেটেড লাইব্রেরি, `rayon` প্যারালাল প্রসেসিং এবং পরিচ্ছন্ন `STORM SWITCH BOX.exe` নাম।
+- 🌟 **রেসপন্সিভ মোবাইল UI (আইন 67)**: অস্বচ্ছ স্লাইডিং ড্রয়ার ও `#sidebarScrim` (RTL সহ), আলাদা `mobileDrawerOpen` অবস্থা, `360px-412px`-এ কাটা ছাড়া হেডার ও ফুটার, `env(safe-area-inset-*)` সমর্থন, Android-এ ডেস্কটপ বাটন লুকানো এবং ব্যাক বাটনে মোডাল/ড্রয়ার বন্ধ।
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: `ACTION_OPEN_DOCUMENT` ও `ACTION_OPEN_DOCUMENT_TREE`-এ `ACTION_GET_CONTENT` ও বিল্ট-ইন ফাইল/ফোল্ডার ব্রাউজার ফলব্যাক, zero-copy ডিরেক্ট পাথ ও ব্যাকগ্রাউন্ড কপি, SSE `action` -> `StormAndroid.onAction` ব্রিজ, 16 ভাষায় নেটিভ Android ডায়ালগ, forwarder এক্সট্র্যাকশন ও APK আপডেট পাথ ঠিক করা হয়েছে।
+- 🌟 **RuTracker, ক্যাটালগ ও Rust কোর**: Cloudflare/Google DoH, মিরর ফলব্যাক, CP1251 লগইন, WebView2 Turnstile ও DPAPI, মাল্টি-স্লট, `9.0.1` মাইগ্রেশন, `multi-content` `NSZ`/`XCZ` ঠিক করা, LAN স্ক্যানার (`c.host`), NRO মেটাডেটা, `titledb.json` ওভারলে ও 3DS `enqueue_audit_fixes`।
+- 🌟 **নিরাপত্তা, স্থিতিশীলতা ও STORM মান**: `/api/cover`-এ সেশন অথ, `serve_range_file`-এ `spawn_blocking`, HTTP থেকে `.unwrap()` অপসারণ, FTP CRLF সুরক্ষা, ফাইলের নাম স্যানিটাইজেশন, নতুন ইউনিট টেস্ট, `Century Gothic` (11তম ডিফল্ট ফন্ট) ও `StormInstaller` ফিক্স (`L10n["hi"]`, `STORM CERTIFICATE`, লোগো)।
 
 </div>
 
@@ -232,11 +246,12 @@
 
 <div>
 
-### 🚀 主な改善点と新機能
+### 🚀 主な変更点と改善
 
-- 🌟 **STORM AURORA FLUID UI**: カラフルな SVG アイコン、折りたたみ可能な 40px タイトルバー、RAM/CPU を表示する 30px フッター、表の縦区切り線、中央表示のカスタムドロップダウン、チェックマークなしの四角形チェックボックス、1 行に収まる 7 タブのリサイズ可能設定モーダル、ネイティブブラウザダイアログの完全撤廃。
-- 🌟 **16 言語完全対応と RTL**: 36 個のガイドピン、40 個のエラーコード解説、全モーダルとトレイメニューを含む 342 キーを完全収録。
-- 🌟 **機能強化と高速化**: 3 ペイン RuTracker (ライブ検索、`.torrent` 読込、役割フィルタ、`librqbit` キューとシード)、RomFS/ExeFS プレビュー (画像と `HEX + ASCII`)、アイコンバッジスタジオ、LAN スキャナ、監視フォルダ、ページ分割ゲームライブラリ (40,349 本)、`rayon` 並列処理、クリーンな実行ファイル名 `STORM SWITCH BOX.exe`。
+- 🌟 **レスポンシブモバイル UI (ルール 67)**: 不透明なスライド式ドロワーと `#sidebarScrim` (RTL 対応)、`mobileDrawerOpen` 状態の分離、`360px-412px` での見切れ防止ヘッダー/フッター、`env(safe-area-inset-*)` 対応、Android でのデスクトップ操作ボタン非表示、戻るボタンによるモーダル/ドロワー終了。
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**: `ACTION_OPEN_DOCUMENT` および `ACTION_OPEN_DOCUMENT_TREE` に `ACTION_GET_CONTENT` と内蔵ファイル/フォルダブラウザのフォールバックを追加、zero-copy 直接解決とバックグラウンドコピー、SSE `action` -> `StormAndroid.onAction` ブリッジ、16言語ネイティブダイアログ、forwarder 展開および APK 更新パス修正。
+- 🌟 **RuTracker・カタログ・Rust コア**: Cloudflare/Google DoH、ミラー切替、CP1251 ログイン、WebView2 Turnstile + DPAPI、マルチスロット、`9.0.1` 移行、`multi-content` `NSZ`/`XCZ` 圧縮修正、LAN スキャナー (`c.host`)、NRO フォワーダーメタデータ、`titledb.json` オーバーレイ、`enqueue_audit_fixes` の 3DS 対応。
+- 🌟 **セキュリティ・安定性・STORM 標準**: `/api/cover` の認証必須化、`serve_range_file` の `spawn_blocking` 化、HTTP の `.unwrap()` 除去、FTP `STOR` CRLF 対策、ファイル名サニタイズ、新規ユニットテスト、`Century Gothic` (11番目既定フォント)、`en`/`ru` 表記修正、`StormInstaller` 修正 (`L10n["hi"]`、`STORM CERTIFICATE`、不透明 `bodyPanel`、ロゴ配置)。
 
 </div>
 
@@ -248,30 +263,23 @@
 
 <div>
 
-### 🚀 主要改进与新功能
+### 🚀 主要变更与改进
 
-- 🌟 **完整 STORM AURORA FLUID 界面**: 多色语义 SVG 图标、可折叠侧边栏的 40px 标题栏、显示内存与线程的 30px 状态栏、清晰的表格竖向分隔线、居中定制下拉框、无对勾实心方块复选框、单行 7 标签页可缩放设置弹窗，全面移除原生浏览器弹窗。
-- 🌟 **完整 16 语言与 RTL**: 覆盖全部 342 个词条，包括 36 个交互指南标记、40 条错误代码说明、所有弹窗与系统托盘菜单。
-- 🌟 **功能扩展与性能优化**: 三栏 RuTracker (实时搜索、`.torrent` 导入、文件角色筛选、`librqbit` 下载队列与做种)、RomFS/ExeFS 图片与 `HEX + ASCII` 预览及提取、图标角标工作室、局域网主机扫描、监控文件夹、分页游戏库 (40,349 款游戏)、`rayon` 并行加速及规范可执行文件名 `STORM SWITCH BOX.exe`。
+- 🌟 **响应式移动端界面 (规则 67)**：不透明侧滑抽屉与 `#sidebarScrim` 遮罩 (含 RTL)、独立的 `mobileDrawerOpen` 状态、`360px-412px` 下无裁切的顶栏与底栏、支持 `env(safe-area-inset-*)`、Android 下隐藏桌面窗口按钮并支持返回键关闭弹窗/抽屉。
+- 🌟 **Android Issue #3 (Redmi 10C / No-SAF)**：保护 `ACTION_OPEN_DOCUMENT` 与 `ACTION_OPEN_DOCUMENT_TREE`，回退至 `ACTION_GET_CONTENT` 与内置文件/文件夹浏览器；直连 zero-copy 路径与后台拷贝；接通 SSE `action` -> `StormAndroid.onAction` 桥接、16 语言原生 Android 弹窗/通知、forwarder 解包与 APK 更新路径修复。
+- 🌟 **RuTracker、目录与 Rust 核心**：Cloudflare/Google DoH、镜像回退、CP1251 登录、WebView2 Turnstile 与 DPAPI、多槽位、`9.0.1` 配置迁移、修复 `multi-content` `NSZ`/`XCZ` 压缩、LAN 扫描 (`c.host`)、NRO 转发器元数据、`titledb.json` 叠加与 3DS `enqueue_audit_fixes`。
+- 🌟 **安全、稳定性与 STORM 标准**：`/api/cover` 需会话鉴权、`serve_range_file` 使用 `spawn_blocking`、移除 HTTP `.unwrap()`、FTP `STOR` CRLF 防护、下载文件名净化、新增单元测试、添加默认第 11 款字体 `Century Gothic`、修正 `en`/`ru` 大小写及 `StormInstaller` (`L10n["hi"]`、`STORM CERTIFICATE`、不透明 `bodyPanel`、徽标位置)。
 
 </div>
 
 </details>
 
----
-
 <details>
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-| Файл | Размер (МБ) | Размер (байт) | SHA-256 |
-| --- | ---: | ---: | --- |
-| `STORM_SWITCH_BOX_10.1.0_Setup.exe` | 93.92 MB | 98486360 | `58C232DB57E090BE52306BE177B2F94D2AE80B27FCC90FA3686A613AD63A3012` |
-| `STORM_SWITCH_BOX_10.1.0_Portable.zip` | 24.62 MB | 25815465 | `E881F8D91BCE4D846D9E28AC384CEDF24D318206578F6218D334ECA6211234C7` |
-| `STORM_SWITCH_BOX_10.1.0.apk` | 12.57 MB | 13175466 | `FF36B1C0065216FA8B9ADAADFC61BB395ABE25801EF55FD6757430217EDA2AB2` |
-
-- 📁 **Прикреплённые файлы**: Исполняемые файлы, инсталляторы и архивы доступны в секции **Assets** ниже.
-- 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода и подписаны перед публикацией (`CN=STORM TEAM` для Windows, `CN=STORM SERTIFICATE` для Android).
-- 💻 **Установка**: Запустите `STORM_SWITCH_BOX_10.1.0_Setup.exe` для стандартной установки, распакуйте `STORM_SWITCH_BOX_10.1.0_Portable.zip` и запустите `STORM SWITCH BOX.exe` в портативном режиме, либо установите `STORM_SWITCH_BOX_10.1.0.apk` на Android.
+- 📁 **Прикрепленные файлы**: `STORM_SWITCH_BOX_10.2.0_Setup.exe`, `STORM_SWITCH_BOX_10.2.0_Portable.zip`, `STORM_SWITCH_BOX_10.2.0.apk` доступны в секции **Assets** ниже.
+- 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода, подписаны и проверены автотестами перед публикацией.
+- 💻 **Установка**: Скачайте установщик, портативный архив или APK из списка Assets.
 
 </details>

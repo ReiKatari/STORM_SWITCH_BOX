@@ -1,4 +1,4 @@
-/* STORM SWITCH BOX 10.1.0 - Styled Modals, Custom Select Portal, 3-Pane RuTracker, Studio, Inspector, Sender, Auditor */
+/* STORM SWITCH BOX 10.2.0 - Styled Modals, Custom Select Portal, 3-Pane RuTracker (Slots/Files/Login/Limits), Studio, Inspector, Sender, Auditor */
 (function () {
   "use strict";
 
@@ -137,6 +137,7 @@
       sel.dataset.ssEnhanced = "1";
       const wrap = document.createElement("div");
       wrap.className = "storm-select-wrap";
+      wrap.style.maxWidth = "100%";
       if (sel.style.width) wrap.style.width = sel.style.width;
       if (sel.style.minWidth) wrap.style.minWidth = sel.style.minWidth;
       if (sel.style.flex) wrap.style.flex = sel.style.flex;
@@ -308,7 +309,9 @@
 
   function renderTransfersDock(dock) {
     const app = window.STORM_APP;
-    if (!liveTransfers.length) {
+    const seedingOnly = dock.dataset.seedingOnly === "1";
+    const list = seedingOnly ? liveTransfers.filter((t) => t.seeding || t.stage === "seeding") : liveTransfers;
+    if (!list.length) {
       dock.innerHTML = `<div style="color:var(--muted);font-size:12px;text-align:center;padding:8px">${app.esc(app.t("rt_queue"))}: 0</div>`;
       return;
     }
@@ -316,16 +319,18 @@
       queued: "st_pending", metadata: "st_metadata", downloading: "st_downloading",
       seeding: "st_seeding", paused: "st_paused", completed: "st_completed", failed: "st_failed"
     };
-    dock.innerHTML = liveTransfers.map((tr) => `
-      <div style="display:flex;align-items:center;gap:9px;padding:5px 0;border-bottom:1px solid rgba(var(--accent-rgb),0.12)">
+    dock.innerHTML = list.map((tr) => `
+      <div class="rt-tr-row">
         <div style="flex:1;min-width:0">
           <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${app.esc(tr.title)}</div>
-          <div class="prog-track" style="margin-top:3px"><div class="prog-fill ${tr.stage === "failed" ? "err" : tr.stage === "completed" || tr.stage === "seeding" ? "ok" : ""}" style="width:${Number(tr.progress || 0).toFixed(1)}%"></div></div>
+          <div class="prog-track" style="margin-top:3px"><div class="prog-fill ${tr.stage === "failed" ? "err" : tr.stage === "completed" || tr.stage === "seeding" ? "ok" : "info"}" style="width:${Number(tr.progress || 0).toFixed(1)}%"></div></div>
         </div>
         <span class="badge ${tr.stage === "failed" ? "err" : tr.stage === "seeding" || tr.stage === "completed" ? "ok" : "info"}">${app.esc(app.t(statusMap[tr.stage] || "st_running"))}</span>
-        <span class="tabular" style="font-size:11px;color:var(--muted);min-width:74px;text-align:right">${Number(tr.progress || 0).toFixed(1)}%</span>
+        <span class="tabular" style="font-size:11px;color:var(--muted);min-width:60px;text-align:right">${Number(tr.progress || 0).toFixed(1)}%</span>
         <span class="tabular" style="font-size:11px;color:var(--muted);min-width:118px;text-align:right">↓ ${fmtSpeed(tr.down_bps)} ↑ ${fmtSpeed(tr.up_bps)}</span>
         <span class="tabular" style="font-size:11px;color:var(--muted);min-width:56px;text-align:right">${app.esc(app.t("rt_ratio"))}: ${Number(tr.ratio || 0).toFixed(2)}</span>
+        <button class="storm-sq-btn storm-sq-xs" data-tract="open_folder" data-trid="${app.esc(tr.id)}" title="${app.esc(app.t("btn_open_folder"))}">${ico("folder")}</button>
+        <button class="storm-sq-btn storm-sq-xs" data-tract="reannounce" data-trid="${app.esc(tr.id)}" title="${app.esc(app.t("rt_reannounce"))}">${ico("refresh")}</button>
         <button class="storm-sq-btn storm-sq-xs" data-tract="${tr.paused ? "resume" : "pause"}" data-trid="${app.esc(tr.id)}" title="${app.esc(tr.paused ? app.t("btn_resume_all") : app.t("btn_pause_all"))}">${ico(tr.paused ? "play" : "pause")}</button>
         <button class="storm-sq-btn storm-sq-xs danger" data-tract="remove" data-trid="${app.esc(tr.id)}" title="${app.esc(app.t("btn_delete"))}">${ico("trash")}</button>
       </div>
@@ -343,9 +348,16 @@
     let selectedTopic = null;
     let selectedFileIdxs = new Set();
     let inspectedCloud = [];
+    let gameSlots = [];
+    let fileSlotMap = {};
+    let localFilesAdded = [];
+    let posterUrl = "";
+    let loadingFiles = false;
     let accessOpen = false;
     let sortMode = "seeds";
     let roleFilter = "ALL";
+    let topicFilterText = "";
+    let fileFilterText = "";
     let activeTab = "all";
 
     const body = openModal(
@@ -357,6 +369,7 @@
             <button class="filter-pill" data-rttab="files" type="button">${app.esc(app.t("rt_tab_files"))}</button>
             <button class="filter-pill" data-rttab="cloud" type="button">${app.esc(app.t("rt_tab_cloud"))}</button>
             <button class="filter-pill" data-rttab="downloads" type="button">${app.esc(app.t("rt_tab_downloads"))}</button>
+            <button class="filter-pill" data-rttab="seeding" type="button">${app.esc(app.t("rt_seeding_tab"))}</button>
           </div>
           <div class="grow"></div>
           <button class="btn-3d btn-sm btn-ghost" id="rtToggleAccess" type="button">${ico("key")}<span>${app.esc(app.t("rt_access_doh"))}</span></button>
@@ -365,10 +378,16 @@
         </div>
 
         <div class="rt-access-box hidden" id="rtAccessBox">
+          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_username"))}</label><input class="storm-input" id="rtUser" value="${app.esc(s.RuTrackerUsername || "")}"/></div>
+          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_password"))}</label><input class="storm-input" type="password" id="rtPass" placeholder="***"/></div>
+          <div style="display:flex;align-items:end"><button class="btn-3d btn-sm btn-emerald" id="rtDoLogin" type="button">${ico("key")}<span>${app.esc(app.t("rt_login_btn"))}</span></button></div>
           <div class="field-block"><label class="field-label">${app.esc(app.t("rt_mirror"))}</label><input class="storm-input" id="rtMirror" value="${app.esc(s.RuTrackerMirror || "https://rutracker.org")}"/></div>
           <div class="field-block"><label class="field-label">${app.esc(app.t("rt_proxy"))}</label><input class="storm-input" id="rtProxy" value="${app.esc(s.RuTrackerProxy || "")}"/></div>
           <div class="field-block"><label class="field-label">${app.esc(app.t("rt_cookie"))}</label><input class="storm-input" type="password" id="rtCookie" value="${app.esc(s.RuTrackerCookie || "")}"/></div>
+          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_cf_token"))}</label><input class="storm-input" type="password" id="rtCfCookie" value="${app.esc(s.RuTrackerCfClearance || "")}"/></div>
           <div class="field-block"><label class="field-label">${app.esc(app.t("rt_dl_folder"))}</label><div class="field-row"><input class="storm-input" id="rtDlDir" value="${app.esc(s.RuTrackerDownloadFolder || "")}"/><button class="btn-3d btn-sm btn-ghost" id="rtPickDl" type="button">...</button></div></div>
+          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_max_dl"))}</label><input class="storm-input tabular" type="number" min="0" id="rtMaxDl" value="${s.RuTrackerMaxDownloadMbps || 0}"/></div>
+          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_max_ul"))}</label><input class="storm-input tabular" type="number" min="0" id="rtMaxUl" value="${s.RuTrackerMaxUploadMbps || 0}"/></div>
           <div style="display:flex;align-items:end;gap:8px"><button class="btn-3d btn-sm btn-primary" id="rtSaveAccess" type="button">${app.esc(app.t("btn_save"))}</button></div>
         </div>
 
@@ -397,18 +416,21 @@
           <div class="rt-pane" id="rtPaneTopics">
             <div class="rt-pane-head">
               <span>${ico("rutracker")} ${app.esc(app.t("rt_topics"))}</span>
-              <select class="storm-select compact" id="rtSort" style="width:110px">
+              <select class="storm-select compact" id="rtSort" style="width:98px">
                 <option value="seeds">${app.esc(app.t("rt_seeds"))}</option>
                 <option value="size">${app.esc(app.t("rt_size"))}</option>
               </select>
             </div>
+            <div style="padding:6px 8px 0"><input class="storm-input" id="rtTopicsFilter" placeholder="${app.esc(app.t("rt_filter_files"))}" style="width:100%;height:28px;font-size:11.5px"/></div>
             <div class="rt-pane-body" id="rtTopicsList"></div>
           </div>
 
           <div class="rt-pane" id="rtPaneFiles">
             <div class="rt-pane-head">
               <span>${ico("multi")} ${app.esc(app.t("rt_files_hdr"))}</span>
-              <div style="display:flex;gap:4px">
+              <div style="display:flex;gap:4px;flex-wrap:wrap">
+                <button class="btn-3d btn-sm btn-ghost" id="rtAddSlot" type="button">+ ${app.esc(app.t("rt_add_slot"))}</button>
+                <button class="btn-3d btn-sm btn-ghost" id="rtAddPc" type="button">${app.esc(app.t("rt_add_pc"))}</button>
                 <button class="btn-3d btn-sm btn-ghost" id="rtSelAll" type="button">${app.esc(app.t("rt_all_files"))}</button>
                 <button class="btn-3d btn-sm btn-ghost" id="rtSelMods" type="button">${app.esc(app.t("rt_mods_only"))}</button>
                 <button class="btn-3d btn-sm btn-ghost" id="rtSelNone" type="button">${app.esc(app.t("rt_none_files"))}</button>
@@ -420,6 +442,7 @@
           <div class="rt-pane" id="rtPaneCloud">
             <div class="rt-pane-head"><span>${ico("globe")} ${app.esc(app.t("rt_cloud_hdr"))}</span></div>
             <div class="rt-pane-body" id="rtCloudBody">
+              <div id="rtPosterWrap" class="rt-poster-box hidden"></div>
               <div id="rtCloudLinks" style="display:flex;flex-direction:column;gap:6px"></div>
               <div class="setting-section" style="margin-top:auto">
                 <div class="field-block">
@@ -428,7 +451,7 @@
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
                   <button class="btn-3d btn-sm btn-ghost" id="rtResolveCloud" type="button">${app.esc(app.t("rt_resolve"))}</button>
-                  <button class="btn-3d btn-sm btn-primary" id="rtDlCloud" type="button">${app.esc(app.t("rt_dl_mods"))}</button>
+                  <button class="btn-3d btn-sm btn-primary" id="rtDlCloud" type="button">${app.esc(app.t("rt_dl_mods_bind"))}</button>
                 </div>
                 <label class="check-row"><input class="storm-check" type="checkbox" id="rtAutoBuild" ${s.RuTrackerAutoBuildTask ? "checked" : ""}/><span>${app.esc(app.t("rt_auto_build"))}</span></label>
                 <label class="check-row"><input class="storm-check" type="checkbox" id="rtDelSrc" ${s.RuTrackerDeleteSourceOnSuccess !== false ? "checked" : ""}/><span>${app.esc(app.t("lbl_del_src"))}</span></label>
@@ -439,8 +462,8 @@
         </div>
 
         <div id="rtQueueWrap" style="display:flex;flex-direction:column;gap:6px;flex-shrink:0">
-          <div style="display:flex;align-items:center;gap:7px">
-            <strong style="font-size:12px">${ico("download")} ${app.esc(app.t("rt_queue"))}</strong>
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
+            <strong style="font-size:12px;white-space:nowrap">${ico("download")} ${app.esc(app.t("rt_queue"))}</strong>
             <div class="grow"></div>
             <button class="btn-3d btn-sm btn-ghost" id="rtPauseAll" type="button">${ico("pause")}<span>${app.esc(app.t("btn_pause_all"))}</span></button>
             <button class="btn-3d btn-sm btn-ghost" id="rtResumeAll" type="button">${ico("play")}<span>${app.esc(app.t("btn_resume_all"))}</span></button>
@@ -450,11 +473,15 @@
         </div>
       </div>`,
       "modal-xl",
-      null,
+      `<button class="btn-3d btn-ghost" id="rtFootOpen" type="button">${ico("external")}<span>${app.esc(app.t("rt_open_browser"))}</span></button>
+       <button class="btn-3d btn-amber" id="rtFootMods" type="button">${ico("download")}<span>${app.esc(app.t("rt_dl_mods_bind"))}</span></button>
+       <button class="btn-3d btn-primary" id="rtFootBuild" type="button">${ico("multi")}<span>${app.esc(app.t("rt_dl_build_tasks"))}</span></button>
+       <button class="btn-3d btn-ghost" id="rtFootClose" type="button">${app.esc(app.t("btn_close"))}</button>`,
       "rutracker"
     );
 
-    renderTransfersDock(body.querySelector("#rtTransfersDock"));
+    const dock = body.querySelector("#rtTransfersDock");
+    renderTransfersDock(dock);
 
     function applyTabLayout() {
       const pT = body.querySelector("#rtPaneTopics");
@@ -462,20 +489,27 @@
       const pC = body.querySelector("#rtPaneCloud");
       const bento = body.querySelector("#rtBento");
       const qWrap = body.querySelector("#rtQueueWrap");
-      bento.classList.toggle("hidden", activeTab === "downloads");
+      const isQ = activeTab === "downloads" || activeTab === "seeding";
+      bento.classList.toggle("hidden", isQ);
       pT.classList.toggle("hidden", activeTab === "cloud");
       pF.classList.toggle("hidden", activeTab === "cloud");
       pC.classList.toggle("hidden", activeTab === "files");
-      qWrap.style.flex = activeTab === "downloads" ? "1" : "0 0 auto";
-      body.querySelector("#rtTransfersDock").style.maxHeight = activeTab === "downloads" ? "420px" : "130px";
-      if (activeTab === "files") bento.style.gridTemplateColumns = "minmax(260px, 0.8fr) minmax(360px, 1.4fr)";
-      else if (activeTab === "cloud") bento.style.gridTemplateColumns = "1fr";
-      else bento.style.gridTemplateColumns = "";
+      qWrap.style.flex = isQ ? "1" : "0 0 auto";
+      dock.dataset.seedingOnly = activeTab === "seeding" ? "1" : "0";
+      dock.style.maxHeight = isQ ? "460px" : "120px";
+      bento.style.gridTemplateColumns = "";
+      bento.classList.toggle("rt-bento-files", activeTab === "files");
+      bento.classList.toggle("rt-bento-cloud", activeTab === "cloud");
+      renderTransfersDock(dock);
     }
 
     function renderTopics() {
       const list = body.querySelector("#rtTopicsList");
-      const sorted = hits.slice().sort((a, b) => sortMode === "size" ? (b.size_bytes - a.size_bytes) : (b.seeds - a.seeds));
+      const fLow = topicFilterText.toLowerCase();
+      const sorted = hits
+        .filter((t) => !fLow || (t.title + " " + t.game_name + " " + t.title_id).toLowerCase().includes(fLow))
+        .slice()
+        .sort((a, b) => sortMode === "size" ? (b.size_bytes - a.size_bytes) : (b.seeds - a.seeds));
       body.querySelector("#rtCount").textContent = String(sorted.length);
       if (!sorted.length) {
         list.innerHTML = `<div style="color:var(--muted);text-align:center;padding:18px">${app.esc(app.t("rt_no_matches"))}</div>`;
@@ -493,11 +527,48 @@
         </button>
       `).join("");
       list.querySelectorAll("[data-rti]").forEach((btn) => {
-        btn.onclick = () => {
+        btn.onclick = async () => {
           selectedTopic = sorted[Number(btn.dataset.rti)];
           selectedFileIdxs = new Set((selectedTopic.files || []).map((_, idx) => idx));
           inspectedCloud = selectedTopic.cloud_links || [];
+          gameSlots = [{
+            slotIndex: 1,
+            title: selectedTopic.game_name || selectedTopic.title || "Game #1",
+            titleId: selectedTopic.title_id || "",
+            version: selectedTopic.display_version || "",
+            format: "NSZ",
+            fileIndices: Array.from(selectedFileIdxs),
+            enabled: true
+          }];
+          fileSlotMap = {};
+          posterUrl = "";
+          loadingFiles = true;
           renderTopics();
+          renderFiles();
+          renderCloud();
+          const res = await app.ipc("rutracker_inspect_files", {
+            topicId: selectedTopic.topic_id,
+            infoHash: selectedTopic.info_hash || "",
+            title: selectedTopic.title || ""
+          });
+          loadingFiles = false;
+          if (res.ok && res.data) {
+            if (Array.isArray(res.data.files) && res.data.files.length) {
+              selectedTopic.files = res.data.files;
+              selectedFileIdxs = new Set(res.data.files.map((_, idx) => idx));
+            }
+            if (res.data.torrentPath) selectedTopic.torrent_path = res.data.torrentPath;
+            if (res.data.displayVersion) selectedTopic.display_version = res.data.displayVersion;
+            if (Array.isArray(res.data.cloudLinks)) inspectedCloud = res.data.cloudLinks;
+            if (Array.isArray(res.data.slots) && res.data.slots.length) {
+              gameSlots = res.data.slots;
+              gameSlots.forEach((sl, sIdx) => {
+                (sl.fileIndices || []).forEach((fi) => { fileSlotMap[fi] = sIdx; });
+              });
+            }
+            if (res.data.posterUrl) posterUrl = res.data.posterUrl;
+            if (res.data.cfChallenge) app.toast("warn", app.t("rt_cf_check"));
+          }
           renderFiles();
           renderCloud();
         };
@@ -511,76 +582,100 @@
         return;
       }
       const files = selectedTopic.files || [];
+      const fLow = fileFilterText.toLowerCase();
+      const slotHtml = gameSlots.length ? `
+        <div style="display:flex;flex-direction:column;gap:5px;padding-bottom:6px;border-bottom:1px solid var(--border)">
+          <div style="font-size:11.2px;font-weight:800;color:var(--muted)">${app.esc(app.t("rt_slots_hdr"))} (${gameSlots.length})</div>
+          ${gameSlots.map((sl, si) => `<div class="rt-slot-card">
+            <input class="storm-check" type="checkbox" data-rtslot-en="${si}" ${sl.enabled !== false ? "checked" : ""}/>
+            ${sl.iconUrl ? `<img class="rt-slot-thumb" src="${app.esc(sl.iconUrl)}" alt=""/>` : ""}
+            <span class="badge accent">${app.esc(app.t("rt_slot_prefix"))} #${si + 1}</span>
+            <input class="storm-input" data-rtslot-title="${si}" value="${app.esc(sl.title || "")}" style="flex:1;min-width:120px;height:27px;font-size:11.6px"/>
+            <select class="storm-select compact" data-rtslot-fmt="${si}" style="width:74px">
+              ${["NSZ", "NSP", "XCZ", "XCI"].map((f) => `<option value="${f}" ${(sl.format || "NSZ") === f ? "selected" : ""}>${f}</option>`).join("")}
+            </select>
+            <button class="btn-3d btn-sm btn-ghost" data-rtslot-studio="${si}" type="button" title="${app.esc(app.t("tool_studio"))}">${ico("studio")}</button>
+          </div>`).join("")}
+        </div>` : "";
+
+      const localHtml = localFilesAdded.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px">${localFilesAdded.map((p, i) => `<span class="badge ok">${app.esc(p.split(/[\\/]/).pop())} <button style="border:0;background:none;color:inherit;cursor:pointer" data-rmlocal="${i}">x</button></span>`).join("")}</div>` : "";
+
       fb.innerHTML = `
-        <div style="display:flex;flex-wrap:wrap;gap:6px;padding-bottom:6px;border-bottom:1px solid var(--border)">
-          <div style="flex:1;min-width:160px;font-weight:800;font-size:12.6px">${app.esc(selectedTopic.game_name || selectedTopic.title)}</div>
-          <button class="btn-3d btn-sm btn-ghost" id="rtInspectLive" type="button">${ico("globe")}<span>${app.esc(app.t("rt_live_fetch"))}</span></button>
-          <button class="btn-3d btn-sm btn-ghost" id="rtOpenTopic" type="button">${ico("external")}<span>${app.esc(app.t("rt_open_browser"))}</span></button>
-          <button class="btn-3d btn-sm btn-primary" id="rtDlRelease" type="button">${ico("download")}<span>${app.esc(app.t("rt_dl_release"))}</span></button>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding-bottom:6px;border-bottom:1px solid var(--border)">
+          <div style="flex:1;min-width:140px;font-weight:800;font-size:12.4px">${app.esc(selectedTopic.game_name || selectedTopic.title)}</div>
+          ${selectedTopic.display_version ? `<span class="badge info tabular">${app.esc(selectedTopic.display_version)}</span>` : ""}
         </div>
-        <div class="pill-bar">
-          ${["ALL", "BASE", "UPDATE", "DLC", "MOD"].map((r) => `<button class="filter-pill ${roleFilter === r ? "active" : ""}" data-rtrole="${r}" type="button">${r === "ALL" ? app.esc(app.t("flt_all")) : r}</button>`).join("")}
+        ${slotHtml}
+        ${localHtml}
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <div class="pill-bar">
+            ${["ALL", "BASE", "UPDATE", "DLC", "MOD"].map((r) => `<button class="filter-pill ${roleFilter === r ? "active" : ""}" data-rtrole="${r}" type="button">${r === "ALL" ? app.esc(app.t("flt_all")) : r}</button>`).join("")}
+          </div>
+          <input class="storm-input grow" id="rtFilesFilter" value="${app.esc(fileFilterText)}" placeholder="${app.esc(app.t("rt_filter_files"))}" style="height:28px;font-size:11.5px;min-width:110px"/>
         </div>
         <div style="display:flex;flex-direction:column;gap:4px">
-          ${files.map((f, idx) => {
-            if (roleFilter !== "ALL" && (f.kind || "OTHER") !== roleFilter) return "";
-            const cls = f.kind === "BASE" ? "accent" : f.kind === "UPDATE" ? "info" : f.kind === "DLC" ? "warn" : f.kind === "MOD" ? "ok" : "";
-            return `<label class="check-row" style="padding:5px 7px;border-radius:7px;background:var(--surface-2);border:1px solid var(--border)">
-              <input class="storm-check" type="checkbox" data-rtf="${idx}" ${selectedFileIdxs.has(idx) ? "checked" : ""}/>
-              <span class="badge ${cls}">${app.esc(f.kind || "FILE")}</span>
-              <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.6px">${app.esc(f.path)}</span>
-              <span class="tabular" style="font-size:11px;color:var(--muted)">${fmtBytes(f.size)}</span>
-            </label>`;
-          }).join("")}
+          ${loadingFiles ? `<div style="color:var(--cyan);padding:14px;text-align:center">${app.esc(app.t("rt_fetching_files"))}</div>` :
+            !files.length ? `<div style="color:var(--muted);padding:14px;text-align:center;font-size:12px">${app.esc(app.t("rt_files_empty"))}</div>` :
+            files.map((f, idx) => {
+              if (roleFilter !== "ALL" && (f.kind || "OTHER") !== roleFilter) return "";
+              if (fLow && !f.path.toLowerCase().includes(fLow)) return "";
+              const cls = f.kind === "BASE" ? "accent" : f.kind === "UPDATE" ? "info" : f.kind === "DLC" ? "warn" : f.kind === "MOD" ? "ok" : "";
+              const assigned = fileSlotMap[idx] != null ? fileSlotMap[idx] : 0;
+              return `<div class="check-row" style="padding:4px 7px;border-radius:7px;background:var(--surface-2);border:1px solid var(--border);gap:6px">
+                <input class="storm-check" type="checkbox" data-rtf="${idx}" ${selectedFileIdxs.has(idx) ? "checked" : ""}/>
+                <span class="badge ${cls}">${app.esc(f.kind || "FILE")}</span>
+                <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.4px" title="${app.esc(f.path)}">${app.esc(f.path)}</span>
+                ${gameSlots.length > 1 ? `<select class="storm-select compact" data-rtf-slot="${idx}" style="width:76px">${gameSlots.map((_, si) => `<option value="${si}" ${assigned === si ? "selected" : ""}>#${si + 1}</option>`).join("")}</select>` : ""}
+                <span class="tabular" style="font-size:10.8px;color:var(--muted)">${fmtBytes(f.size)}</span>
+              </div>`;
+            }).join("")}
         </div>`;
 
-      fb.querySelectorAll("[data-rtrole]").forEach((b) => {
-        b.onclick = () => { roleFilter = b.dataset.rtrole; renderFiles(); };
-      });
+      window.StormUI.syncSelects(fb);
+      fb.querySelectorAll("[data-rtrole]").forEach((b) => { b.onclick = () => { roleFilter = b.dataset.rtrole; renderFiles(); }; });
+      const ff = fb.querySelector("#rtFilesFilter");
+      if (ff) ff.oninput = (e) => { fileFilterText = e.target.value; renderFiles(); };
       fb.querySelectorAll("[data-rtf]").forEach((cb) => {
         cb.onchange = () => {
           const idx = Number(cb.dataset.rtf);
           if (cb.checked) selectedFileIdxs.add(idx); else selectedFileIdxs.delete(idx);
         };
       });
-      fb.querySelector("#rtOpenTopic").onclick = () => app.ipc("open_external", { url: `${s.RuTrackerMirror || "https://rutracker.org"}/forum/viewtopic.php?t=${selectedTopic.topic_id}` });
-      fb.querySelector("#rtInspectLive").onclick = async () => {
-        const res = await app.ipc("rutracker_inspect_topic", { topicId: selectedTopic.topic_id });
-        if (res.ok && res.data) {
-          if (Array.isArray(res.data.cloudLinks) && res.data.cloudLinks.length) {
-            inspectedCloud = res.data.cloudLinks;
-            renderCloud();
-          }
-          app.toast(res.data.cfBlocked ? "warn" : "ok", res.data.cfBlocked ? app.t("rt_cf_check") : `${res.data.cloudLinks?.length || 0} links`);
-        } else {
-          app.toast("err", res.error || "Failed");
-        }
-      };
-      fb.querySelector("#rtDlRelease").onclick = async () => {
-        const only = selectedFileIdxs.size && selectedFileIdxs.size < files.length ? Array.from(selectedFileIdxs) : null;
-        const r = await app.ipc("rutracker_download", {
-          infoHash: selectedTopic.info_hash,
-          torrentPath: selectedTopic.torrent_path || "",
-          title: selectedTopic.title,
-          onlyFiles: only,
-          autoBuild: body.querySelector("#rtAutoBuild").checked,
-          deleteSource: body.querySelector("#rtDelSrc").checked
-        });
-        if (r.ok) app.toast("ok", app.t("rt_dl_release"));
-        else app.toast("err", r.error || "Download failed");
-      };
+      fb.querySelectorAll("[data-rtf-slot]").forEach((sel) => {
+        sel.onchange = () => { fileSlotMap[Number(sel.dataset.rtfSlot)] = Number(sel.value); };
+      });
+      fb.querySelectorAll("[data-rtslot-en]").forEach((cb) => { cb.onchange = () => { gameSlots[Number(cb.dataset.rtslotEn)].enabled = cb.checked; }; });
+      fb.querySelectorAll("[data-rtslot-title]").forEach((inp) => { inp.oninput = () => { gameSlots[Number(inp.dataset.rtslotTitle)].title = inp.value; }; });
+      fb.querySelectorAll("[data-rtslot-fmt]").forEach((sel) => { sel.onchange = () => { gameSlots[Number(sel.dataset.rtslotFmt)].format = sel.value; }; });
+      fb.querySelectorAll("[data-rtslot-studio]").forEach((b) => {
+        b.onclick = () => {
+          const sl = gameSlots[Number(b.dataset.rtslotStudio)];
+          openControlStudio("", sl.title || "", "", sl.publisher || "");
+        };
+      });
+      fb.querySelectorAll("[data-rmlocal]").forEach((b) => {
+        b.onclick = () => { localFilesAdded.splice(Number(b.dataset.rmlocal), 1); renderFiles(); };
+      });
     }
 
     function renderCloud() {
+      const pWrap = body.querySelector("#rtPosterWrap");
+      if (posterUrl) {
+        pWrap.classList.remove("hidden");
+        pWrap.innerHTML = `<img src="${app.esc(posterUrl)}" alt="${app.esc(app.t("rt_poster"))}"/>`;
+      } else {
+        pWrap.classList.add("hidden");
+        pWrap.innerHTML = "";
+      }
       const box = body.querySelector("#rtCloudLinks");
       if (!inspectedCloud.length) {
-        box.innerHTML = `<div style="color:var(--muted);font-size:12px;padding:8px">${app.esc(app.t("rt_no_matches"))}</div>`;
+        box.innerHTML = `<div style="color:var(--muted);font-size:12px;padding:8px;text-align:center">${app.esc(app.t("rt_no_cloud_links"))}</div>`;
         return;
       }
       box.innerHTML = inspectedCloud.map((cl, idx) => `
         <div style="display:flex;align-items:center;gap:6px;padding:7px 9px;border-radius:9px;border:1px solid var(--border);background:var(--surface-2)">
           <span class="badge info">${app.esc(cl.provider || "CLOUD")}</span>
-          <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.6px">${app.esc(cl.label || cl.url)}</span>
+          <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.6px" title="${app.esc(cl.url)}">${app.esc(cl.label || cl.url)}</span>
           <button class="btn-3d btn-sm btn-primary" data-rtcl="${idx}" type="button">${ico("download")}</button>
         </div>
       `).join("");
@@ -626,10 +721,14 @@
             cloud_links: []
           };
           selectedFileIdxs = new Set(selectedTopic.files.map((_, i) => i));
+          gameSlots = [{ slotIndex: 1, title: selectedTopic.game_name, format: "NSZ", fileIndices: Array.from(selectedFileIdxs), enabled: true }];
           renderFiles();
         } else {
           app.toast("err", r.error || "Invalid torrent");
         }
+      } else if (mode === "rt_local" && paths.length) {
+        paths.forEach((p) => { if (!localFilesAdded.includes(p)) localFilesAdded.push(p); });
+        renderFiles();
       }
     };
 
@@ -644,13 +743,25 @@
       accessOpen = !accessOpen;
       body.querySelector("#rtAccessBox").classList.toggle("hidden", !accessOpen);
     };
+    body.querySelector("#rtDoLogin").onclick = async () => {
+      const u = body.querySelector("#rtUser").value.trim();
+      const pw = body.querySelector("#rtPass").value;
+      if (!u || !pw) return;
+      const r = await app.ipc("rutracker_login", { username: u, password: pw });
+      if (r.ok) { app.toast("ok", app.t("rt_login_ok")); body.querySelector("#rtCookie").value = "***"; }
+      else app.toast("err", r.error || "Login failed");
+    };
     body.querySelector("#rtPickDl").onclick = () => app.ipc("pick_folder", { target: "rutracker_dl" });
     body.querySelector("#rtSaveAccess").onclick = async () => {
       const ns = Object.assign({}, app.state.settings, {
+        RuTrackerUsername: body.querySelector("#rtUser").value.trim(),
         RuTrackerMirror: body.querySelector("#rtMirror").value.trim(),
         RuTrackerProxy: body.querySelector("#rtProxy").value.trim(),
         RuTrackerCookie: body.querySelector("#rtCookie").value.trim(),
+        RuTrackerCfClearance: body.querySelector("#rtCfCookie").value.trim(),
         RuTrackerDownloadFolder: body.querySelector("#rtDlDir").value.trim(),
+        RuTrackerMaxDownloadMbps: Number(body.querySelector("#rtMaxDl").value || 0),
+        RuTrackerMaxUploadMbps: Number(body.querySelector("#rtMaxUl").value || 0),
         RuTrackerAutoBuildTask: body.querySelector("#rtAutoBuild").checked,
         RuTrackerDeleteSourceOnSuccess: body.querySelector("#rtDelSrc").checked,
       });
@@ -659,6 +770,12 @@
     };
     body.querySelector("#rtCfCheck").onclick = () => app.ipc("open_turnstile", { url: body.querySelector("#rtMirror").value.trim() || "https://rutracker.org" });
     body.querySelector("#rtImportTorrent").onclick = () => app.ipc("pick_files", { mode: "torrent" });
+    body.querySelector("#rtAddSlot").onclick = () => {
+      gameSlots.push({ slotIndex: gameSlots.length + 1, title: `${app.t("rt_slot_prefix")} #${gameSlots.length + 1}`, format: "NSZ", fileIndices: [], enabled: true });
+      renderFiles();
+    };
+    body.querySelector("#rtAddPc").onclick = () => app.ipc("pick_files", { mode: "rt_local" });
+    body.querySelector("#rtTopicsFilter").oninput = (e) => { topicFilterText = e.target.value; renderTopics(); };
     body.querySelector("#rtBtnSearch").onclick = () => doSearch(false);
     body.querySelector("#rtBtnLive").onclick = () => doSearch(true);
     body.querySelector("#rtQuery").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(false); });
@@ -699,6 +816,50 @@
     body.querySelector("#rtPauseAll").onclick = () => app.ipc("rutracker_queue_action", { action: "pause_all" });
     body.querySelector("#rtResumeAll").onclick = () => app.ipc("rutracker_queue_action", { action: "resume_all" });
     body.querySelector("#rtClearDone").onclick = () => app.ipc("rutracker_queue_action", { action: "clear_done" });
+
+    document.getElementById("rtFootClose").onclick = closeModal;
+    document.getElementById("rtFootOpen").onclick = () => {
+      if (!selectedTopic) return;
+      app.ipc("open_external", { url: `${s.RuTrackerMirror || "https://rutracker.org"}/forum/viewtopic.php?t=${selectedTopic.topic_id}` });
+    };
+    document.getElementById("rtFootMods").onclick = async () => {
+      const u = body.querySelector("#rtManualCloud").value.trim() || (inspectedCloud[0] && inspectedCloud[0].url);
+      if (u) {
+        const r = await app.ipc("rutracker_download", {
+          cloudUrl: u, title: (selectedTopic && selectedTopic.game_name) || "mod",
+          autoBuild: false, deleteSource: body.querySelector("#rtDelSrc").checked
+        });
+        if (r.ok) app.toast("ok", app.t("rt_dl_mods_bind"));
+        else app.toast("err", r.error || "Error");
+      } else if (selectedTopic) {
+        const modIdxs = (selectedTopic.files || []).map((f, i) => f.kind === "MOD" || f.kind === "UPDATE" ? i : -1).filter((i) => i >= 0);
+        const r = await app.ipc("rutracker_download", {
+          infoHash: selectedTopic.info_hash, torrentPath: selectedTopic.torrent_path || "",
+          title: selectedTopic.title, onlyFiles: modIdxs.length ? modIdxs : null,
+          autoBuild: false, deleteSource: body.querySelector("#rtDelSrc").checked
+        });
+        if (r.ok) app.toast("ok", app.t("rt_dl_mods_bind"));
+        else app.toast("err", r.error || "Error");
+      }
+    };
+    document.getElementById("rtFootBuild").onclick = async () => {
+      if (!selectedTopic) return;
+      const files = selectedTopic.files || [];
+      const only = selectedFileIdxs.size && selectedFileIdxs.size < files.length ? Array.from(selectedFileIdxs) : null;
+      const firstFmt = (gameSlots[0] && gameSlots[0].format) || "NSZ";
+      const r = await app.ipc("rutracker_download", {
+        infoHash: selectedTopic.info_hash,
+        torrentPath: selectedTopic.torrent_path || "",
+        title: selectedTopic.title,
+        onlyFiles: only,
+        autoBuild: true,
+        targetFormat: firstFmt.toLowerCase(),
+        localPaths: localFilesAdded,
+        deleteSource: body.querySelector("#rtDelSrc").checked
+      });
+      if (r.ok) app.toast("ok", app.t("rt_dl_build_tasks"));
+      else app.toast("err", r.error || "Download failed");
+    };
 
     renderCloud();
     doSearch(false);
@@ -918,7 +1079,7 @@
     const app = window.STORM_APP;
     const body = openModal(
       app.t("tool_sender"),
-      `<div style="display:grid;grid-template-columns:1.1fr 0.9fr;gap:12px">
+      `<div class="sender-grid">
         <div style="display:flex;flex-direction:column;gap:8px">
           <div class="field-block">
             <label class="field-label">${app.esc(app.t("mc_inputs"))}</label>
@@ -929,6 +1090,7 @@
             <input class="storm-input tabular" id="sndPort" value="8765" style="max-width:95px"/>
             <button class="btn-3d btn-sm btn-primary" id="sndStart" type="button">${ico("qr")}<span>${app.esc(app.t("snd_start"))}</span></button>
             <button class="btn-3d btn-sm btn-danger" id="sndStop" type="button">${ico("stop")}<span>${app.esc(app.t("snd_stop"))}</span></button>
+            <button class="btn-3d btn-sm btn-amber" id="sndUsb" type="button">${ico("chip")}<span>DBI USB</span></button>
           </div>
           <div class="setting-section">
             <div style="display:flex;align-items:center;justify-content:space-between">
@@ -978,11 +1140,20 @@
       body.querySelector("#sndQr").innerHTML = "";
       body.querySelector("#sndUrl").textContent = "";
     };
+    body.querySelector("#sndUsb").onclick = async () => {
+      const paths = body.querySelector("#sndPaths").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+      if (!paths.length) return;
+      const r = await app.ipc("dbi_usb_install", { path: paths[0] });
+      app.toast(r.ok ? "ok" : "err", r.ok ? (r.data.device || "OK") : (r.error || "DBI USB error"));
+    };
     body.querySelector("#sndScanLan").onclick = async () => {
       const r = await app.ipc("scan_lan_consoles");
       const wrap = body.querySelector("#sndLanList");
       const list = (r.ok && r.data) || [];
-      wrap.innerHTML = list.map((c) => `<button class="filter-pill" data-lan="${app.esc(c.ip)}" data-lport="${c.port}" type="button">${app.esc(c.ip)}:${c.port}</button>`).join("") || `<span style="color:var(--muted);font-size:11.5px">${app.esc(app.t("rt_no_matches"))}</span>`;
+      wrap.innerHTML = list.map((c) => {
+        const host = c.host || c.ip || "";
+        return `<button class="filter-pill" data-lan="${app.esc(host)}" data-lport="${c.port}" type="button">${app.esc(host)}:${c.port}</button>`;
+      }).join("") || `<span style="color:var(--muted);font-size:11.5px">${app.esc(app.t("rt_no_matches"))}</span>`;
       wrap.querySelectorAll("[data-lan]").forEach((b) => {
         b.onclick = () => {
           body.querySelector("#ftpHost").value = b.dataset.lan;
@@ -1157,7 +1328,10 @@
     document.getElementById("nroCreate").onclick = async () => {
       const p = body.querySelector("#nroIn").value.trim();
       if (!p) return;
-      await app.ipc("add_tasks", { paths: [p], operation: "homebrew", targetFormat: "nsp", platform: "switch" });
+      const titleEn = body.querySelector("#nroEn").value.trim();
+      const titleRu = body.querySelector("#nroRu").value.trim();
+      const publisher = body.querySelector("#nroPub").value.trim();
+      await app.ipc("add_tasks", { paths: [p], operation: "homebrew", targetFormat: "nsp", platform: "switch", titleEn, titleRu, publisher });
       app.toast("ok", app.t("st_pending"));
       closeModal();
     };

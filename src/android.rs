@@ -133,7 +133,7 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onFilesPicked(
                     h.ctrl.push_state();
                 }
             }
-            "icon" | "audio" | "torrent" | "inspector" | "control_in" | "sender" | "multicart" | "mod" | "extract_dest" => {
+            "icon" | "audio" | "torrent" | "inspector" | "control_in" | "sender" | "multicart" | "mod" | "extract_dest" | "cat_cover_file" | "attach_mod" | "rt_local" | "cover_replace" => {
                 h.ctrl.host.emit_event(UserEvent::Toast {
                     kind: "__PICKED__".into(),
                     text: json!({ "mode": m, "paths": paths }).to_string(),
@@ -141,7 +141,8 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onFilesPicked(
             }
             _ => {
                 let op = if m.is_empty() { "convert" } else { &m };
-                h.ctrl.add_paths_as_tasks(paths, op, "", None);
+                let (hint_plat, hint_fmt) = h.ctrl.take_pick_hint();
+                h.ctrl.add_paths_as_tasks(paths, op, &hint_fmt, hint_plat.as_deref());
             }
         }
     }
@@ -207,7 +208,7 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onTurnstileCookies(
     let ck = jstr(&mut env, cf_cookie);
     let ua = jstr(&mut env, user_agent);
     let mut g = h.ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
-    if !ck.is_empty() { g.settings.ru_tracker_cf_clearance = ck; }
+    if !ck.is_empty() { g.settings.ru_tracker_cf_clearance = crate::storage::protect_secret(&ck); }
     if !ua.is_empty() { g.settings.ru_tracker_user_agent = ua; }
     let _ = crate::storage::save_settings(&g.paths, &g.settings);
     drop(g);

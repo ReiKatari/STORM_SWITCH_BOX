@@ -50,10 +50,43 @@ impl NacpInfo {
         }
         let mut titles = Vec::with_capacity(NACP_LANG_COUNT);
         let mut publishers = Vec::with_capacity(NACP_LANG_COUNT);
-        for i in 0..NACP_LANG_COUNT {
-            let base = i * 0x300;
-            titles.push(read_cstr(&data[base..base + 0x200]));
-            publishers.push(read_cstr(&data[base + 0x200..base + 0x300]));
+        let titles_fmt = data[0x302A];
+        if titles_fmt == 1 {
+            // NACP v2 (SDK 19+/20+): compressed title/publisher table (u16 LE size + raw deflate/zlib)
+            let comp_len = u16::from_le_bytes([data[0], data[1]]) as usize;
+            let comp_slice = &data[2..(2 + comp_len).min(0x3000)];
+            let decomp = flate2::read::DeflateDecoder::new(comp_slice);
+            let mut raw = Vec::new();
+            let ok = std::io::Read::read_to_end(&mut { decomp }, &mut raw).is_ok() && raw.len() >= 0x3000;
+            if ok {
+                for i in 0..NACP_LANG_COUNT {
+                    let base = i * 0x300;
+                    titles.push(read_cstr(&raw[base..base + 0x200]));
+                    publishers.push(read_cstr(&raw[base + 0x200..base + 0x300]));
+                }
+            } else {
+                let mut zdec = flate2::read::ZlibDecoder::new(comp_slice);
+                raw.clear();
+                if std::io::Read::read_to_end(&mut zdec, &mut raw).is_ok() && raw.len() >= 0x3000 {
+                    for i in 0..NACP_LANG_COUNT {
+                        let base = i * 0x300;
+                        titles.push(read_cstr(&raw[base..base + 0x200]));
+                        publishers.push(read_cstr(&raw[base + 0x200..base + 0x300]));
+                    }
+                } else {
+                    for i in 0..NACP_LANG_COUNT {
+                        let base = i * 0x300;
+                        titles.push(read_cstr(&data[base..base + 0x200]));
+                        publishers.push(read_cstr(&data[base + 0x200..base + 0x300]));
+                    }
+                }
+            }
+        } else {
+            for i in 0..NACP_LANG_COUNT {
+                let base = i * 0x300;
+                titles.push(read_cstr(&data[base..base + 0x200]));
+                publishers.push(read_cstr(&data[base + 0x200..base + 0x300]));
+            }
         }
         let supported_language_flag = u32::from_le_bytes([data[0x302C], data[0x302D], data[0x302E], data[0x302F]]);
         let presence_group_id = read_u64_le(data, 0x3038);

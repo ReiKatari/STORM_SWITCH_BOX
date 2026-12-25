@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
 # Read version from Cargo.toml
 $cargoTxt = Get-Content (Join-Path $baseDir "Cargo.toml") -Raw
-$appVersion = "10.1.0"
+$appVersion = "10.2.0"
 if ($cargoTxt -match '(?m)^version\s*=\s*"([^"]+)"') { $appVersion = $Matches[1] }
 
 $portableZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Portable.zip"

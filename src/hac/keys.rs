@@ -465,51 +465,77 @@ pub fn apply_aes_ctr_exact(key: &[u8; 16], iv: &[u8; 16], skip: usize, data: &mu
     cipher.apply_keystream(data);
 }
 
-/// Auto-discovers standard `prod.keys` / `title.keys` / `ounce.keys` locations on Windows & Android.
+/// Auto-discovers standard `prod.keys` / `title.keys` / `ounce.keys` locations on Windows and Android.
 pub fn discover_key_files(custom_prod: Option<&Path>, is_switch2: bool) -> (Option<PathBuf>, Option<PathBuf>) {
+    discover_key_files_ext(custom_prod, None, &[], is_switch2)
+}
+
+/// Extended discovery scanning explicit paths, emulator directories, legacy AppData folders, and standalone `title.keys`.
+pub fn discover_key_files_ext(
+    custom_prod: Option<&Path>,
+    custom_title: Option<&Path>,
+    emu_dirs: &[String],
+    is_switch2: bool,
+) -> (Option<PathBuf>, Option<PathBuf>) {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(p) = custom_prod {
-        if !p.as_os_str().is_empty() && p.is_file() {
-            let tk = p.parent().map(|d| d.join("title.keys")).filter(|f| f.is_file());
-            return (Some(p.to_path_buf()), tk);
+    let mut tk_candidates: Vec<PathBuf> = Vec::new();
+
+    if let Some(tk) = custom_title {
+        if !tk.as_os_str().is_empty() && tk.is_file() {
+            tk_candidates.push(tk.to_path_buf());
         }
     }
 
     let names: &[&str] = if is_switch2 {
-        &["ounce.keys", "prod.keys"]
+        &["ounce.keys", "prod.keys", "keys.txt"]
     } else {
-        &["prod.keys"]
+        &["prod.keys", "keys.txt"]
     };
+
+    let push_dir = |cands: &mut Vec<PathBuf>, tk_cands: &mut Vec<PathBuf>, dir: &Path| {
+        for n in names {
+            cands.push(dir.join(n));
+        }
+        tk_cands.push(dir.join("title.keys"));
+    };
+
+    if let Some(p) = custom_prod {
+        if !p.as_os_str().is_empty() && p.is_file() {
+            if let Some(d) = p.parent() {
+                tk_candidates.push(d.join("title.keys"));
+            }
+            let tk = find_first_existing(&tk_candidates);
+            return (Some(p.to_path_buf()), tk);
+        }
+    }
+
+    // Configured emulator directories
+    for ed in emu_dirs {
+        let base = PathBuf::from(ed);
+        for sub in ["user/keys", "keys", "system", ""] {
+            let d = if sub.is_empty() { base.clone() } else { base.join(sub) };
+            push_dir(&mut candidates, &mut tk_candidates, &d);
+        }
+    }
 
     #[cfg(target_os = "windows")]
     {
         if let Ok(profile) = std::env::var("USERPROFILE") {
             let base = PathBuf::from(&profile).join(".switch");
-            for n in names {
-                candidates.push(base.join(n));
-            }
+            push_dir(&mut candidates, &mut tk_candidates, &base);
         }
         if let Ok(appdata) = std::env::var("APPDATA") {
-            for emu in ["eden", "citron", "sudachi", "yuzu", "suyu", "torzu", "Ryujinx"] {
-                let d = PathBuf::from(&appdata).join(emu).join("keys");
-                for n in names {
-                    candidates.push(d.join(n));
-                }
-                let d2 = PathBuf::from(&appdata).join(emu).join("system");
-                for n in names {
-                    candidates.push(d2.join(n));
+            for emu in ["eden", "citron", "sudachi", "yuzu", "suyu", "torzu", "Ryujinx", "STORM_SWITCH", "STORM SWITCH", "StormSwitchBox"] {
+                let root = PathBuf::from(&appdata).join(emu);
+                for sub in ["keys", "system", "user/keys"] {
+                    push_dir(&mut candidates, &mut tk_candidates, &root.join(sub));
                 }
             }
         }
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            let d = PathBuf::from(&local).join("StormSwitchBox").join("keys");
-            for n in names {
-                candidates.push(d.join(n));
-            }
-            let d2 = PathBuf::from(&local).join("StormSwitchBox").join("user_profile").join(".switch");
-            for n in names {
-                candidates.push(d2.join(n));
-            }
+            let base = PathBuf::from(&local).join("StormSwitchBox");
+            push_dir(&mut candidates, &mut tk_candidates, &base.join("keys"));
+            push_dir(&mut candidates, &mut tk_candidates, &base.join("user_profile").join(".switch"));
         }
     }
 
@@ -523,29 +549,34 @@ pub fn discover_key_files(custom_prod: Option<&Path>, is_switch2: bool) -> (Opti
             "/storage/emulated/0/yuzu/keys",
             "/storage/emulated/0/Download",
         ] {
-            let d = PathBuf::from(root);
-            for n in names {
-                candidates.push(d.join(n));
-            }
+            push_dir(&mut candidates, &mut tk_candidates, &PathBuf::from(root));
         }
     }
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for n in names {
-                candidates.push(dir.join("keys").join(n));
-                candidates.push(dir.join(n));
+            for sub in ["keys", "tools", "tools/keys", ""] {
+                let d = if sub.is_empty() { dir.to_path_buf() } else { dir.join(sub) };
+                push_dir(&mut candidates, &mut tk_candidates, &d);
             }
         }
     }
 
-    for c in candidates {
-        if c.is_file() {
-            let tk = c.parent().map(|d| d.join("title.keys")).filter(|f| f.is_file());
-            return (Some(c), tk);
+    let prod = find_first_existing(&candidates);
+    if let Some(ref p) = prod {
+        if let Some(d) = p.parent() {
+            let beside = d.join("title.keys");
+            if beside.is_file() {
+                return (prod, Some(beside));
+            }
         }
     }
-    (None, None)
+    let tk = find_first_existing(&tk_candidates);
+    (prod, tk)
+}
+
+fn find_first_existing(paths: &[PathBuf]) -> Option<PathBuf> {
+    paths.iter().find(|p| p.is_file()).cloned()
 }
 
 #[cfg(test)]

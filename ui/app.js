@@ -1,8 +1,8 @@
-/* STORM SWITCH BOX 10.1.0 - Unified Frontend Controller (STORM AURORA FLUID, 16 Langs + RTL) */
+/* STORM SWITCH BOX 10.2.0 - Unified Frontend Controller (ALL-CAPS Themes, 10 Offline Fonts, Tooltips, Full 9.0.1 Parity) */
 (function () {
   "use strict";
 
-  const APP_VERSION = "10.1.0";
+  const APP_VERSION = "10.2.0";
   const ico = (name, cls) => (window.StormIcons ? window.StormIcons.get(name, cls) : "");
   const fmtBytes = (b) => window.StormUI.fmtBytes(b);
   const fmtSpeed = (b) => window.StormUI.fmtSpeed(b);
@@ -27,45 +27,49 @@
     ["zh", "简体中文"],
   ];
 
+  // Canonical 9 ALL-CAPS STORM Theme Names (Standard §6 and Law #59)
   const THEMES = [
-    ["midnight", "STORM Midnight", "#1c1538"],
-    ["night", "STORM Night (OLED)", "#000000"],
-    ["dark", "STORM Dark", "#1c1c20"],
-    ["day", "STORM Day", "#eef3fa"],
-    ["fantasy", "STORM Fantasy", "#281936"],
-    ["cyberpunk", "STORM Cyberpunk", "#171029"],
-    ["warhammer", "STORM Warhammer", "#211e1d"],
-    ["elemental", "STORM Elemental", "#14242b"],
-    ["storm", "STORM Aurora", "#182342"],
+    ["midnight", "STORM MIDNIGHT", "#1c1538"],
+    ["night", "STORM NIGHT", "#000000"],
+    ["dark", "STORM DARK", "#1c1c20"],
+    ["day", "STORM DAY", "#eef3fa"],
+    ["fantasy", "STORM FANTASY", "#281936"],
+    ["cyberpunk", "STORM CYBERPUNK", "#171029"],
+    ["warhammer", "STORM WARHAMMER 40K", "#211e1d"],
+    ["elemental", "STORM ELEMENTAL", "#14242b"],
+    ["storm", "STORM", "#182342"],
   ];
 
+  // Canonical 13 STORM Accents
   const ACCENTS = [
-    ["violet", "#8b5cf6", "139, 92, 246", "#ffffff"],
-    ["cyan", "#06b6d4", "6, 182, 212", "#0f172a"],
-    ["emerald", "#10b981", "16, 185, 129", "#06281d"],
-    ["amber", "#f59e0b", "245, 158, 11", "#111827"],
-    ["rose", "#f43f5e", "244, 63, 94", "#ffffff"],
-    ["blue", "#3b82f6", "59, 130, 246", "#ffffff"],
-    ["indigo", "#6366f1", "99, 102, 241", "#ffffff"],
-    ["pink", "#ec4899", "236, 72, 153", "#ffffff"],
-    ["teal", "#14b8a6", "20, 184, 166", "#042f2e"],
-    ["orange", "#f97316", "249, 115, 22", "#111827"],
-    ["lime", "#84cc16", "132, 204, 22", "#1a2e05"],
-    ["gold", "#d4af37", "212, 175, 55", "#1a1400"],
-    ["crimson", "#dc2626", "220, 38, 38", "#ffffff"],
+    ["violet", "#8b5cf6", "139, 92, 246", "#ffffff", "Violet"],
+    ["cyan", "#06b6d4", "6, 182, 212", "#0f172a", "Cyan"],
+    ["blue", "#3b82f6", "59, 130, 246", "#ffffff", "Electric Blue"],
+    ["indigo", "#6366f1", "99, 102, 241", "#ffffff", "Royal Indigo"],
+    ["teal", "#14b8a6", "20, 184, 166", "#042f2e", "Teal Mint"],
+    ["emerald", "#10b981", "16, 185, 129", "#06281d", "Emerald Green"],
+    ["lime", "#84cc16", "132, 204, 22", "#1a2e05", "Neon Lime"],
+    ["amber", "#f59e0b", "245, 158, 11", "#111827", "Amber Gold"],
+    ["orange", "#f97316", "249, 115, 22", "#111827", "Solar Orange"],
+    ["crimson", "#ef4444", "239, 68, 68", "#ffffff", "Crimson Red"],
+    ["rose", "#f43f5e", "244, 63, 94", "#ffffff", "Rose Pink"],
+    ["pink", "#ec4899", "236, 72, 153", "#ffffff", "Magenta Fuchsia"],
+    ["platinum", "#e2e8f0", "226, 232, 240", "#0f172a", "Platinum Silver"],
   ];
 
+  // 11 Distinct Guaranteed-Installed Offline Font Stacks (Century Gothic first / default)
   const FONTS = [
-    ["inter", "Inter", '"Inter", sans-serif'],
-    ["segoe", "Segoe UI", '"Segoe UI Variable", "Segoe UI", sans-serif'],
-    ["manrope", "Manrope", '"Manrope", sans-serif'],
-    ["roboto", "Roboto", '"Roboto", sans-serif'],
-    ["jetbrains", "JetBrains Mono", '"JetBrains Mono", monospace'],
-    ["firacode", "Fira Code", '"Fira Code", monospace'],
-    ["geologica", "Geologica", '"Geologica", sans-serif'],
-    ["comfortaa", "Comfortaa", '"Comfortaa", sans-serif'],
-    ["orbitron", "Orbitron", '"Orbitron", sans-serif'],
-    ["system", "System", "system-ui, sans-serif"],
+    ["century", "Century Gothic", '"Century Gothic", "Trebuchet MS", "Segoe UI", system-ui, sans-serif'],
+    ["inter", "Calibri", '"Calibri", "Segoe UI", system-ui, sans-serif'],
+    ["segoe", "Segoe UI", '"Segoe UI", "Arial", system-ui, sans-serif'],
+    ["manrope", "Bahnschrift", '"Bahnschrift", "Segoe UI", system-ui, sans-serif'],
+    ["roboto", "Arial", '"Arial", "Segoe UI", system-ui, sans-serif'],
+    ["jetbrains", "Consolas", '"Consolas", "Courier New", monospace'],
+    ["firacode", "Courier New", '"Courier New", "Consolas", monospace'],
+    ["geologica", "Candara", '"Candara", "Segoe UI", system-ui, sans-serif'],
+    ["comfortaa", "Verdana", '"Verdana", "Segoe UI", system-ui, sans-serif'],
+    ["orbitron", "Franklin Gothic", '"Franklin Gothic Medium", "Trebuchet MS", sans-serif'],
+    ["system", "Tahoma", '"Tahoma", "Segoe UI", system-ui, sans-serif'],
   ];
 
   const TASK_COLS = [
@@ -84,6 +88,19 @@
     ["actions", "col_actions"],
   ];
 
+  const VERIFY_COLS = [
+    ["icon", "col_icon"],
+    ["task", "col_task"],
+    ["ver_type", "ver_type"],
+    ["ver_tid", "ver_tid"],
+    ["ver_ver", "ver_ver"],
+    ["src_sz", "col_src_sz"],
+    ["ver_struct", "ver_struct"],
+    ["ver_saves", "ver_saves"],
+    ["ver_result", "ver_result"],
+    ["actions", "col_actions"],
+  ];
+
   const OP_KEYS = {
     update: "nav_update", unpack: "nav_unpack", pack: "nav_pack",
     convert: "nav_convert", multi: "nav_multi", homebrew: "nav_homebrew", verify: "nav_verify"
@@ -95,9 +112,9 @@
   };
 
   const FORMATS_BY_PLAT = {
-    switch: ["NSZ", "NSP", "XCZ", "XCI"],
-    switch2: ["NSZ", "NSP", "NUP"],
-    "3ds": ["ZCCI", "ZCXI", "ZCIA", "CCI", "CIA", "3DSX"],
+    switch: ["NSZ", "NSP", "XCZ", "XCI", "NSP + NSZ", "XCI + XCZ"],
+    switch2: ["NSZ", "NSP", "NUP", "NSP + NSZ"],
+    "3ds": ["ZCCI", "ZCXI", "ZCIA", "CCI", "CIA", "3DSX", "3DS + CIA", "3DS + ZCCI"],
   };
 
   const APP = {
@@ -113,6 +130,7 @@
       lastUpdate: null,
       paused: false,
       activeCount: 0,
+      dataDir: "",
     },
     token: "",
     activePage: "tasks",
@@ -121,13 +139,18 @@
     activeBpTab: "params",
     eventLogs: [],
     catPlatform: "all",
+    mobileDrawerOpen: false,
+    isMobileViewport() { return window.innerWidth <= 860; },
     catOnlyUpdates: false,
     libPage: 1,
     libTotalPages: 1,
     libTotal: 0,
+    libPageSize: 48,
     settingsTab: "appearance",
     updMirror: "github",
     telemetry: null,
+    _pendingPickMode: null,
+    _pendingPickCtx: null,
 
     esc(s) {
       return String(s == null ? "" : s)
@@ -174,24 +197,41 @@
       setTimeout(() => { el.remove(); }, 4000);
     },
 
-    logEvent(msg) {
+    logEvent(msg, level) {
       const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-      this.eventLogs.unshift(`[${ts}] ${msg}`);
+      const lvl = level || (/error|fail|ошибк/i.test(msg) ? "err" : /warn|вним/i.test(msg) ? "warn" : /ok|done|saved|готов|сохран/i.test(msg) ? "ok" : "info");
+      this.eventLogs.unshift({ ts, msg, lvl });
       if (this.eventLogs.length > 250) this.eventLogs.pop();
+      this.renderEventLog();
+    },
+
+    renderEventLog() {
       const el = document.getElementById("bpEventLog");
-      if (el) el.textContent = this.eventLogs.join("\n");
+      if (!el) return;
+      if (!this.eventLogs.length) {
+        el.innerHTML = `<div style="color:var(--muted)">${this.esc(this.t("no_logs"))}</div>`;
+        return;
+      }
+      el.innerHTML = this.eventLogs.map((e) => `<div class="ev-line ${e.lvl}">[${this.esc(e.ts)}] ${this.esc(e.msg)}</div>`).join("");
     },
 
     applyTheme() {
       const s = this.state.settings || {};
       const theme = s.AppTheme || "midnight";
       const accentKey = s.AccentColorTheme || "violet";
-      const fontKey = s.AppFont || "inter";
+      const fontKey = s.AppFont || "century";
       const lang = s.Language || "en";
       const scale = s.UiScale || "auto";
 
       document.body.className = `theme-${theme} font-${fontKey}`;
-      if (s.SidebarCollapsed) document.body.classList.add("sidebar-collapsed");
+      const isMob = this.isMobileViewport();
+      const collapsed = isMob ? !this.mobileDrawerOpen : !!s.SidebarCollapsed;
+      if (collapsed) document.body.classList.add("sidebar-collapsed");
+      const scrim = document.getElementById("sidebarScrim");
+      if (scrim) scrim.classList.toggle("hidden", !isMob || collapsed);
+
+      const fontObj = FONTS.find((f) => f[0] === fontKey) || FONTS[0];
+      document.documentElement.style.setProperty("--font-family", fontObj[2]);
 
       const acc = ACCENTS.find((a) => a[0] === accentKey) || ACCENTS[0];
       document.documentElement.style.setProperty("--accent", acc[1]);
@@ -205,21 +245,75 @@
       document.documentElement.dir = (lang === "ar" || lang === "ur") ? "rtl" : "ltr";
 
       this.translateDOM();
+      this.promoteTooltips(document);
       this.updateCanvasState(theme === "storm");
     },
 
     translateDOM() {
       document.querySelectorAll("[data-i18n]").forEach((el) => {
-        const k = el.getAttribute("data-i18n");
-        el.textContent = this.t(k);
+        el.textContent = this.t(el.getAttribute("data-i18n"));
       });
       document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
         el.setAttribute("placeholder", this.t(el.getAttribute("data-i18n-placeholder")));
       });
       document.querySelectorAll("[data-i18n-title]").forEach((el) => {
-        el.setAttribute("title", this.t(el.getAttribute("data-i18n-title")));
+        const txt = this.t(el.getAttribute("data-i18n-title"));
+        el.setAttribute("data-tip", txt);
+        el.removeAttribute("title");
       });
       this.refreshFooter();
+    },
+
+    promoteTooltips(root) {
+      (root || document).querySelectorAll("[title]").forEach((el) => {
+        const t = el.getAttribute("title");
+        if (t && t.trim()) {
+          el.setAttribute("data-tip", t);
+          el.removeAttribute("title");
+        }
+      });
+    },
+
+    initTooltips() {
+      const tip = document.getElementById("stormTooltip");
+      if (!tip) return;
+      if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) return;
+      let activeEl = null;
+      const show = (el, x, y) => {
+        const txt = el.getAttribute("data-tip") || el.getAttribute("title");
+        if (!txt || !txt.trim()) return;
+        if (el.hasAttribute("title")) { el.setAttribute("data-tip", txt); el.removeAttribute("title"); }
+        tip.textContent = txt;
+        tip.classList.remove("hidden");
+        const r = tip.getBoundingClientRect();
+        const px = Math.min(Math.max(8, x + 12), window.innerWidth - r.width - 10);
+        const py = (y + 18 + r.height > window.innerHeight - 10) ? Math.max(8, y - r.height - 10) : y + 18;
+        tip.style.left = px + "px";
+        tip.style.top = py + "px";
+      };
+      const hide = () => { activeEl = null; tip.classList.add("hidden"); };
+      document.addEventListener("mouseover", (e) => {
+        const el = e.target.closest("[data-tip],[title]");
+        if (!el) { hide(); return; }
+        activeEl = el;
+        show(el, e.clientX, e.clientY);
+      });
+      document.addEventListener("mousemove", (e) => {
+        if (!activeEl) return;
+        show(activeEl, e.clientX, e.clientY);
+      });
+      document.addEventListener("mouseout", (e) => {
+        if (activeEl && (!e.relatedTarget || !activeEl.contains(e.relatedTarget))) hide();
+      });
+      document.addEventListener("focusin", (e) => {
+        const el = e.target.closest && e.target.closest("[data-tip],[title]");
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        activeEl = el;
+        show(el, r.left + r.width / 2, r.bottom);
+      });
+      document.addEventListener("focusout", hide);
+      document.addEventListener("pointerdown", hide);
     },
 
     refreshStatus() {
@@ -249,7 +343,6 @@
       const tv = document.getElementById("titleVer"); if (tv) tv.textContent = v;
       const sv = document.getElementById("sbVer"); if (sv) sv.textContent = v;
 
-      // Sidebar badges
       const tasks = this.state.tasks || [];
       Object.keys(OP_KEYS).forEach((op) => {
         const b = document.querySelector(`[data-op-badge="${op}"]`);
@@ -258,7 +351,6 @@
       const cb = document.getElementById("catBadge"); if (cb) cb.textContent = String((this.state.catalog || []).length);
       const hb = document.getElementById("histBadge"); if (hb) hb.textContent = String((this.state.history || []).length);
 
-      // Update pill
       const lu = this.state.lastUpdate;
       const skipped = (this.state.settings && this.state.settings.SkippedAppUpdateVersion) || "";
       const pill = document.getElementById("btnUpdatePill");
@@ -284,7 +376,11 @@
         const ram = tel.rssMb ? `${tel.rssMb.toFixed(1)} MB` : "-";
         const thr = tel.threads || navigator.hardwareConcurrency || 4;
         const mode = tel.isPortable ? this.t("mode_portable") : this.t("mode_installed");
-        right.textContent = `${this.t("sb_ram")}: ${ram} | ${this.t("sb_threads")}: ${thr} | ${mode}`;
+        if (window.innerWidth <= 560) {
+          right.textContent = `${ram} | T:${thr}`;
+        } else {
+          right.textContent = `${this.t("sb_ram")}: ${ram} | ${this.t("sb_threads")}: ${thr} | ${mode}`;
+        }
       }
     },
 
@@ -333,6 +429,7 @@
     },
 
     visibleCols() {
+      if (this.activeMode === "verify") return VERIFY_COLS;
       const vis = (this.state.settings && this.state.settings.ColumnVisibility) || {};
       const defaultOff = new Set(["comp", "files", "diff"]);
       return TASK_COLS.filter(([k]) => vis[k] !== undefined ? vis[k] !== false : !defaultOff.has(k));
@@ -350,7 +447,6 @@
         if (q && !(t.name + " " + t.title_en + " " + t.title_ru + " " + t.title_id).toLowerCase().includes(q)) return false;
         return true;
       });
-      // If mode filter yields empty while tasks exist in other modes, show hint or keep strict mode filter
       const tbody = document.getElementById("tasksTbody");
       const empty = document.getElementById("tasksEmpty");
       if (!filtered.length) {
@@ -367,12 +463,14 @@
         const stCls = t.status === "completed" ? "ok" : t.status === "failed" ? "err" : t.status === "paused" ? "warn" : t.status === "running" ? "info" : "accent";
         const dispName = (this.lang() === "ru" && t.title_ru) ? t.title_ru : (t.title_en || t.name);
         const fmts = FORMATS_BY_PLAT[t.platform] || FORMATS_BY_PLAT.switch;
+        const verResCls = t.verify_ok === true ? "ok" : t.verify_ok === false ? "err" : "accent";
+        const verResTxt = t.verify_ok === true ? (t.verify_detail || "OK") : t.verify_ok === false ? (t.verify_detail || "ERR") : this.t(ST_KEYS[t.status] || "st_pending");
         const cells = {
           icon: `<td class="task-icon-cell">${t.icon_base64 ? `<img class="task-thumb" src="${this.esc(t.icon_base64)}" alt=""/>` : `<span class="task-thumb">${ico("chip")}</span>`}</td>`,
           task: `<td class="task-name-cell"><div class="task-name-title">${this.esc(dispName)}</div><div class="task-name-sub mono">${this.esc(t.title_id || t.platform.toUpperCase())}${t.display_version ? " · " + this.esc(t.display_version) : ""}${t.has_romfs ? " · RomFS" : ""}${t.has_exefs ? " · ExeFS" : ""}</div></td>`,
           op: `<td class="center"><span class="badge accent">${this.esc(this.t(OP_KEYS[t.operation] || "nav_convert"))}</span></td>`,
           src_fmt: `<td class="center"><span class="badge">${this.esc(t.source_format || "-")}</span></td>`,
-          tgt_fmt: `<td class="center"><select class="storm-select compact row-fmt" data-id="${this.esc(t.id)}" style="width:76px">${fmts.map((f) => `<option value="${f}" ${(t.target_format || "").toUpperCase() === f ? "selected" : ""}>${f}</option>`).join("")}</select></td>`,
+          tgt_fmt: `<td class="center"><select class="storm-select compact row-fmt" data-id="${this.esc(t.id)}" style="width:94px">${fmts.map((f) => `<option value="${f}" ${(t.target_format || "").toUpperCase() === f ? "selected" : ""}>${f}</option>`).join("")}</select></td>`,
           src_sz: `<td class="num">${fmtBytes(t.input_size)}</td>`,
           out_sz: `<td class="num">${t.output_size > 0 ? fmtBytes(t.output_size) : "-"}</td>`,
           diff: `<td class="num" style="color:${diff < 0 ? "var(--emerald)" : diff > 0 ? "var(--amber)" : "var(--muted)"}">${this.esc(diffStr)}</td>`,
@@ -380,12 +478,18 @@
           files: `<td class="center">${t.files_count || 1}</td>`,
           status: `<td class="center"><span class="badge ${stCls}">${this.esc(this.t(ST_KEYS[t.status] || "st_pending"))}</span></td>`,
           progress: `<td class="prog-cell"><div class="prog-track"><div class="prog-fill ${stCls}" data-pfill="${this.esc(t.id)}" style="width:${Number(t.progress || 0).toFixed(1)}%"></div></div><div class="prog-meta"><span data-ppct="${this.esc(t.id)}">${Number(t.progress || 0).toFixed(0)}%</span><span data-pspd="${this.esc(t.id)}">${t.speed_bps ? fmtSpeed(t.speed_bps) : ""}</span></div></td>`,
+          ver_type: `<td class="center"><span class="badge">${this.esc(t.verify_type || t.source_format || "-")}</span></td>`,
+          ver_tid: `<td class="center mono">${this.esc(t.title_id || "-")}</td>`,
+          ver_ver: `<td class="center tabular">${this.esc(t.display_version || "-")}</td>`,
+          ver_struct: `<td class="center"><span class="badge ${t.verify_structure === "OK" ? "ok" : t.verify_structure === "ERR" ? "err" : ""}">${this.esc(t.verify_structure || "-")}</span></td>`,
+          ver_saves: `<td class="center">${t.has_saves ? `<span class="badge info">YES</span>` : "-"}</td>`,
+          ver_result: `<td class="center"><span class="badge ${verResCls}">${this.esc(verResTxt)}</span></td>`,
           actions: `<td class="center"><div class="row-actions">
-            <button class="storm-sq-btn storm-sq-xs" data-act="retry" data-id="${this.esc(t.id)}" title="${this.esc(this.t("btn_start_all"))}">${ico("retry")}</button>
-            <button class="storm-sq-btn storm-sq-xs" data-act="inspect" data-id="${this.esc(t.id)}" title="${this.esc(this.t("tool_inspector"))}">${ico("inspector")}</button>
-            <button class="storm-sq-btn storm-sq-xs" data-act="studio" data-id="${this.esc(t.id)}" title="${this.esc(this.t("tool_studio"))}">${ico("studio")}</button>
-            <button class="storm-sq-btn storm-sq-xs" data-act="folder" data-id="${this.esc(t.id)}" title="${this.esc(this.t("btn_open_folder"))}">${ico("folder")}</button>
-            <button class="storm-sq-btn storm-sq-xs danger" data-act="del" data-id="${this.esc(t.id)}" title="${this.esc(this.t("btn_delete"))}">${ico("trash")}</button>
+            <button class="storm-sq-btn storm-sq-xs" data-act="retry" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("btn_start_all"))}">${ico("retry")}</button>
+            <button class="storm-sq-btn storm-sq-xs" data-act="inspect" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("tool_inspector"))}">${ico("inspector")}</button>
+            <button class="storm-sq-btn storm-sq-xs" data-act="studio" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("tool_studio"))}">${ico("studio")}</button>
+            <button class="storm-sq-btn storm-sq-xs" data-act="folder" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("btn_open_folder"))}">${ico("folder")}</button>
+            <button class="storm-sq-btn storm-sq-xs danger" data-act="del" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("btn_delete"))}">${ico("trash")}</button>
           </div></td>`,
         };
         return `<tr class="${t.id === this.selectedTaskId ? "selected" : ""}" data-tid="${this.esc(t.id)}">${cols.map(([k]) => cells[k] || "").join("")}</tr>`;
@@ -407,8 +511,13 @@
             { icon: "play", label: this.t("btn_start_all"), onClick: () => this.ipc("retry_task", { id: t.id }) },
             { icon: "inspector", label: this.t("tool_inspector"), onClick: () => window.StormModals.openInspector((t.input_paths || [])[0] || "") },
             { icon: "studio", label: this.t("tool_studio"), onClick: () => window.StormModals.openControlStudio((t.input_paths || [])[0] || "", t.title_en, t.title_ru, t.publisher) },
+            { icon: "add_file", label: this.t("ctx_attach_mod"), onClick: () => { this._pendingPickMode = "attach_mod"; this._pendingPickCtx = t.id; this.ipc("pick_files", { mode: "attach_mod" }); } },
+            { icon: "check", label: this.t("ctx_toggle_del_src"), onClick: () => this.ipc("update_task", { id: t.id, deleteSource: !t.delete_source }) },
+            { sep: true },
             { icon: "rutracker", label: this.t("tool_rutracker"), onClick: () => window.StormModals.openRuTracker(t.title_en || t.name) },
             { icon: "sender", label: this.t("tool_sender"), onClick: () => window.StormModals.openSender([t.output_path || (t.input_paths || [])[0]]) },
+            { icon: "chip", label: this.t("ctx_dbi_usb"), onClick: async () => { const rr = await this.ipc("dbi_usb_install", { path: t.output_path || (t.input_paths || [])[0] || "" }); this.toast(rr.ok ? "ok" : "err", rr.ok ? (rr.data.device || "OK") : rr.error); } },
+            { icon: "copy", label: this.t("ctx_copy_log"), onClick: () => { this.ipc("copy_text", { text: t.logs || "" }); this.toast("ok", this.t("btn_copied")); } },
             { sep: true },
             { icon: "folder", label: this.t("btn_open_folder"), onClick: () => this.ipc("show_in_folder", { path: t.output_path || (t.input_paths || [])[0] || "" }) },
             { icon: "trash", label: this.t("btn_delete"), danger: true, onClick: () => this.ipc("remove_task", { id: t.id }) },
@@ -447,6 +556,11 @@
         logBox.textContent = this.t("no_logs");
         return;
       }
+      const rawOut = t.output_path || "";
+      const sepIdx = Math.max(rawOut.lastIndexOf("\\"), rawOut.lastIndexOf("/"));
+      const outDir = sepIdx >= 0 ? rawOut.slice(0, sepIdx) : "";
+      const outFile = sepIdx >= 0 ? rawOut.slice(sepIdx + 1) : rawOut;
+      const sep = rawOut.includes("\\") ? "\\" : "/";
       box.innerHTML = `
         <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_title_en"))}</label><input class="storm-input" id="tpEn" value="${this.esc(t.title_en || "")}"/></div>
         <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_title_ru"))}</label><input class="storm-input" id="tpRu" value="${this.esc(t.title_ru || "")}"/></div>
@@ -458,25 +572,29 @@
             <option value="HardPatch" ${t.build_mode === "HardPatch" ? "selected" : ""}>HardPatch</option>
           </select>
         </div>
-        <div class="field-block span-2"><label class="field-label">${this.esc(this.t("lbl_output"))}</label><input class="storm-input" id="tpOut" value="${this.esc(t.output_path || "")}"/></div>
+        <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_out_dir"))}</label><input class="storm-input mono" id="tpOutDir" value="${this.esc(outDir)}"/></div>
+        <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_out_file"))}</label><input class="storm-input mono" id="tpOutFile" value="${this.esc(outFile)}"/></div>
         <div class="field-block span-2" style="flex-direction:row;align-items:center;gap:12px">
           <label class="check-row"><input class="storm-check" type="checkbox" id="tpDelSrc" ${t.delete_source ? "checked" : ""}/><span>${this.esc(this.t("lbl_del_src"))}</span></label>
           <button class="btn-3d btn-sm btn-primary" id="tpSave" type="button">${this.esc(this.t("btn_save"))}</button>
         </div>`;
       logBox.textContent = t.logs || this.t("no_logs");
       window.StormUI.syncSelects(box);
-      document.getElementById("tpSave").onclick = () => this.ipc("update_task", {
-        id: t.id,
-        titleEn: document.getElementById("tpEn").value,
-        titleRu: document.getElementById("tpRu").value,
-        publisher: document.getElementById("tpPub").value,
-        buildMode: document.getElementById("tpMode").value,
-        outputPath: document.getElementById("tpOut").value,
-        deleteSource: document.getElementById("tpDelSrc").checked,
-      });
+      document.getElementById("tpSave").onclick = () => {
+        const d = document.getElementById("tpOutDir").value.trim().replace(/[\\/]+$/, "");
+        const f = document.getElementById("tpOutFile").value.trim();
+        this.ipc("update_task", {
+          id: t.id,
+          titleEn: document.getElementById("tpEn").value,
+          titleRu: document.getElementById("tpRu").value,
+          publisher: document.getElementById("tpPub").value,
+          buildMode: document.getElementById("tpMode").value,
+          outputPath: d ? `${d}${sep}${f}` : f,
+          deleteSource: document.getElementById("tpDelSrc").checked,
+        });
+      };
     },
 
-    // Incremental progress patch without destroying #tpEn/#tpRu focus!
     patchTaskProgress(p) {
       const t = (this.state.tasks || []).find((x) => x.id === p.id);
       if (t) { t.progress = p.progress; t.status = p.status; t.logs = p.logTail; }
@@ -490,7 +608,7 @@
       }
     },
 
-    // ==================== GAME LIBRARY (PAGINATED 40,349 GAMES) ====================
+    // ==================== GAME LIBRARY (40,349 GAMES + LAZY COVERS + REGION + FULL PAGER) ====================
     async initAndQueryLibrary() {
       const sysSel = document.getElementById("libSystem");
       if (!sysSel.options.length) {
@@ -502,27 +620,30 @@
         sortSel.innerHTML = `
           <option value="az">${this.esc(this.t("lib_sort_az"))}</option>
           <option value="za">${this.esc(this.t("lib_sort_za"))}</option>
-          <option value="new">${this.esc(this.t("lib_sort_new"))}</option>
-          <option value="old">${this.esc(this.t("lib_sort_old"))}</option>
-          <option value="sys">${this.esc(this.t("lib_sort_sys"))}</option>`;
+          <option value="date_desc">${this.esc(this.t("lib_sort_new"))}</option>
+          <option value="date_asc">${this.esc(this.t("lib_sort_old"))}</option>
+          <option value="system">${this.esc(this.t("lib_sort_sys"))}</option>`;
       }
       const gSel = document.getElementById("libGenre");
-      if (!gSel.options.length) {
-        gSel.innerHTML = `<option value="">${this.esc(this.t("lib_genre"))}</option>`;
-      }
+      if (!gSel.options.length) gSel.innerHTML = `<option value="">${this.esc(this.t("lib_genre"))}</option>`;
+      const rSel = document.getElementById("libRegion");
+      if (!rSel.options.length) rSel.innerHTML = `<option value="">${this.esc(this.t("lib_all_regions"))}</option>`;
       window.StormUI.syncSelects(document.getElementById("page-library"));
       await this.queryLibrary(this.libPage);
     },
 
     async queryLibrary(page) {
       this.libPage = Math.max(1, page || 1);
+      const psEl = document.getElementById("libPageSize");
+      if (psEl) this.libPageSize = Number(psEl.value || 48);
       const r = await this.ipc("library_query_paged", {
         system: document.getElementById("libSystem").value,
         genre: document.getElementById("libGenre").value,
+        region: document.getElementById("libRegion").value,
         query: document.getElementById("libSearch").value.trim(),
         sort: document.getElementById("libSort").value || "az",
         page: this.libPage,
-        pageSize: 48,
+        pageSize: this.libPageSize,
       });
       if (!r.ok || !r.data) return;
       const d = r.data;
@@ -534,36 +655,58 @@
           d.genres.map((g) => `<option value="${this.esc(g)}">${this.esc(g)}</option>`).join("");
         window.StormUI.syncSelects(document.getElementById("page-library"));
       }
+      const rSel = document.getElementById("libRegion");
+      if (rSel.options.length <= 1 && Array.isArray(d.regions) && d.regions.length) {
+        rSel.innerHTML = `<option value="">${this.esc(this.t("lib_all_regions"))}</option>` +
+          d.regions.map((rg) => `<option value="${this.esc(rg)}">${this.esc(rg)}</option>`).join("");
+        window.StormUI.syncSelects(document.getElementById("page-library"));
+      }
       document.getElementById("libTotalBadge").textContent = `${this.t("lib_total")}: ${this.libTotal}`;
       document.getElementById("libPageInfo").textContent = `${this.t("lib_page")} ${d.page} / ${this.libTotalPages}`;
+      const pj = document.getElementById("libPageJump");
+      if (pj) { pj.max = String(this.libTotalPages); pj.value = String(d.page); }
       const grid = document.getElementById("libGrid");
       const items = d.items || [];
-      grid.innerHTML = items.map((g, i) => `
-        <div class="game-card" data-lidx="${i}">
+      grid.innerHTML = items.map((g, i) => {
+        const covSrc = g.cover_url || `/api/cover?sys=${encodeURIComponent(g.system || "")}&name=${encodeURIComponent(g.name || "")}&tid=${encodeURIComponent(g.title_id || "")}`;
+        return `<div class="game-card" data-lidx="${i}">
           <div class="game-cover-wrap">
-            ${g.cover_url ? `<img src="${this.esc(g.cover_url)}" loading="lazy" alt=""/>` : ico("library", "ico-indigo")}
-            <div class="game-cover-overlay"><span class="badge accent">${this.esc(g.system)}</span></div>
+            ${ico("library", "ico-indigo")}
+            <img src="${this.esc(covSrc)}" loading="lazy" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.remove()"/>
+            <div class="game-cover-overlay"><span class="badge accent">${this.esc(g.system)}</span>${g.region ? `<span class="badge">${this.esc(g.region)}</span>` : ""}</div>
           </div>
           <div class="game-card-body">
             <div class="game-card-title">${this.esc(g.name)}</div>
-            <div class="game-card-sub">${this.esc(g.publisher || g.genre || "-")}</div>
+            <div class="game-card-sub">${this.esc(g.publisher || g.developer || g.genre || "-")}</div>
             <div class="game-meta-row">
               ${g.release_date ? `<span class="badge tabular">${this.esc(g.release_date)}</span>` : ""}
               ${g.title_id ? `<span class="badge info mono">${this.esc(g.title_id)}</span>` : ""}
             </div>
           </div>
-        </div>
-      `).join("");
+        </div>`;
+      }).join("");
       grid.querySelectorAll("[data-lidx]").forEach((card) => {
         card.onclick = () => {
           const g = items[Number(card.dataset.lidx)];
+          const covSrc = g.cover_url || `/api/cover?sys=${encodeURIComponent(g.system || "")}&name=${encodeURIComponent(g.name || "")}&tid=${encodeURIComponent(g.title_id || "")}`;
           window.StormUI.openModal(
             g.name,
             `<div style="display:flex;gap:14px;flex-wrap:wrap">
-              ${g.cover_url ? `<img src="${this.esc(g.cover_url)}" style="width:160px;height:160px;object-fit:cover;border-radius:12px" alt=""/>` : ""}
-              <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:7px">
-                <div class="game-meta-row"><span class="badge accent">${this.esc(g.system)}</span>${g.genre ? `<span class="badge info">${this.esc(g.genre)}</span>` : ""}${g.release_date ? `<span class="badge tabular">${this.esc(g.release_date)}</span>` : ""}</div>
+              <div style="width:168px;height:168px;border-radius:12px;overflow:hidden;border:1px solid var(--border);background:var(--bg-2);display:flex;align-items:center;justify-content:center;position:relative;flex-shrink:0">
+                ${ico("library", "ico-indigo")}
+                <img src="${this.esc(covSrc)}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" alt="" onerror="this.remove()"/>
+              </div>
+              <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:6px">
+                <div class="game-meta-row">
+                  <span class="badge accent">${this.esc(g.system)}</span>
+                  ${g.genre ? `<span class="badge info">${this.esc(g.genre)}</span>` : ""}
+                  ${g.region ? `<span class="badge">${this.esc(g.region)}</span>` : ""}
+                  ${g.release_date ? `<span class="badge tabular">${this.esc(g.release_date)}</span>` : ""}
+                </div>
                 <div><strong>${this.esc(this.t("lbl_publisher"))}:</strong> ${this.esc(g.publisher || "-")}</div>
+                ${g.developer ? `<div><strong>${this.esc(this.t("lib_dev"))}:</strong> ${this.esc(g.developer)}</div>` : ""}
+                ${g.edition ? `<div><strong>${this.esc(this.t("lib_edition"))}:</strong> ${this.esc(g.edition)}</div>` : ""}
+                ${g.version ? `<div><strong>${this.esc(this.t("lib_ver"))}:</strong> ${this.esc(g.version)}</div>` : ""}
                 <div class="mono"><strong>Title ID:</strong> ${this.esc(g.title_id || "-")}</div>
                 <div><strong>${this.esc(this.t("lib_lang"))}:</strong> ${this.esc(g.language || "-")}</div>
                 <p style="color:var(--muted);line-height:1.5;margin-top:4px">${this.esc(g.description || "")}</p>
@@ -580,7 +723,87 @@
       });
     },
 
-    // ==================== CATALOG / INFORMATION ====================
+    // ==================== CATALOG / INFORMATION (DETAILS MODAL + REPLACE COVER + ASYNC CHECK) ====================
+    openCatalogDetails(c) {
+      const title = (this.lang() === "ru" && c.title_ru) ? c.title_ru : (c.title_en || c.title_ru);
+      const b = window.StormUI.openModal(
+        title,
+        `<div style="display:flex;gap:14px;flex-wrap:wrap">
+          <div style="width:172px;height:172px;border-radius:12px;overflow:hidden;border:1px solid var(--border);background:var(--bg-2);display:flex;align-items:center;justify-content:center;flex-shrink:0">
+            ${c.icon_url ? `<img src="${this.esc(c.icon_url)}" style="width:100%;height:100%;object-fit:cover" alt=""/>` : ico("chip")}
+          </div>
+          <div style="flex:1;min-width:240px;display:flex;flex-direction:column;gap:7px">
+            <div class="game-meta-row">
+              <span class="badge info">${this.esc(c.platform.toUpperCase())}</span>
+              <span class="badge">${this.esc(c.format)}</span>
+              <span class="badge">${this.esc(c.region || "WW")}</span>
+              ${c.is_mod ? `<span class="badge mod">${this.esc(c.mod_label || "MOD")}</span>` : ""}
+              <span class="badge tabular">${fmtBytes(c.size)}</span>
+            </div>
+            <div><strong>${this.esc(this.t("lbl_title_en"))}:</strong> ${this.esc(c.title_en || "-")}</div>
+            <div><strong>${this.esc(this.t("lbl_title_ru"))}:</strong> ${this.esc(c.title_ru || "-")}</div>
+            <div><strong>${this.esc(this.t("lbl_publisher"))}:</strong> ${this.esc(c.publisher || "-")}</div>
+            <div class="mono"><strong>Title ID:</strong> ${this.esc(c.title_id || "-")} · <strong>Ver:</strong> ${this.esc(c.display_version || c.version || "1.0.0")} · <strong>DLC:</strong> ${c.dlc_count}${c.dlc_total ? "/" + c.dlc_total : ""}</div>
+            <div class="mono selectable" style="font-size:11px;color:var(--muted);word-break:break-all">${this.esc(c.path)}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
+              <button class="btn-3d btn-sm btn-ghost" id="cdCopyTid" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_tid"))}</span></button>
+              <button class="btn-3d btn-sm btn-ghost" id="cdCopyName" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_name"))}</span></button>
+              <button class="btn-3d btn-sm btn-ghost" id="cdCopyPath" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_path"))}</span></button>
+            </div>
+          </div>
+        </div>`,
+        "modal-lg",
+        `<button class="btn-3d btn-ghost" id="cdCovFile" type="button">${ico("image")}<span>${this.esc(this.t("cat_cover_file"))}</span></button>
+         <button class="btn-3d btn-ghost" id="cdCovEshop" type="button">${ico("globe")}<span>${this.esc(this.t("cat_cover_eshop"))}</span></button>
+         <button class="btn-3d btn-ghost" id="cdRename" type="button">${ico("studio")}<span>${this.esc(this.t("cat_rename"))}</span></button>
+         <button class="btn-3d btn-primary" id="cdRt" type="button">${ico("rutracker")}<span>RuTracker</span></button>
+         <button class="btn-3d btn-ghost" id="cdFolder" type="button">${ico("folder")}<span>${this.esc(this.t("btn_open_folder"))}</span></button>
+         <button class="btn-3d btn-ghost" id="cdClose" type="button">${this.esc(this.t("btn_close"))}</button>`,
+        "catalog"
+      );
+      b.querySelector("#cdCopyTid").onclick = () => { this.ipc("copy_text", { text: c.title_id || "" }); this.toast("ok", this.t("btn_copied")); };
+      b.querySelector("#cdCopyName").onclick = () => { this.ipc("copy_text", { text: title || "" }); this.toast("ok", this.t("btn_copied")); };
+      b.querySelector("#cdCopyPath").onclick = () => { this.ipc("copy_text", { text: c.path || "" }); this.toast("ok", this.t("btn_copied")); };
+      document.getElementById("cdCovFile").onclick = () => { this._pendingPickMode = "cat_cover_file"; this._pendingPickCtx = { path: c.path, titleId: c.title_id }; this.ipc("pick_files", { mode: "cat_cover_file" }); };
+      document.getElementById("cdCovEshop").onclick = async () => {
+        const r = await this.ipc("fetch_cover_eshop", { title: c.title_en || c.title_ru });
+        if (r.ok && r.data && r.data.url) {
+          const rep = await this.ipc("replace_catalog_cover", { path: c.path, titleId: c.title_id, imageUrl: r.data.url });
+          this.toast(rep.ok ? "ok" : "warn", rep.ok ? this.t("btn_saved") : rep.error);
+          window.StormModals.closeModal();
+        } else {
+          this.toast("warn", r.error || "Not found");
+        }
+      };
+      document.getElementById("cdRename").onclick = () => this.openCatalogRename(c);
+      document.getElementById("cdRt").onclick = () => window.StormModals.openRuTracker(c.title_en || c.title_ru);
+      document.getElementById("cdFolder").onclick = () => this.ipc("show_in_folder", { path: c.path });
+      document.getElementById("cdClose").onclick = window.StormModals.closeModal;
+    },
+
+    openCatalogRename(c) {
+      const b = window.StormUI.openModal(
+        this.t("cat_rename"),
+        `<div class="field-block"><label class="field-label">${this.esc(this.t("lbl_title_en"))}</label><input class="storm-input" id="rnEn" value="${this.esc(c.title_en || "")}"/></div>
+         <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_title_ru"))}</label><input class="storm-input" id="rnRu" value="${this.esc(c.title_ru || "")}"/></div>
+         <label class="check-row"><input class="storm-check" type="checkbox" id="rnPatch"/><span>${this.esc(this.t("cs_apply"))}</span></label>`,
+        "modal-sm",
+        `<button class="btn-3d btn-primary" id="rnSave" type="button">${this.esc(this.t("btn_save"))}</button>
+         <button class="btn-3d btn-ghost" id="rnCancel" type="button">${this.esc(this.t("btn_cancel"))}</button>`,
+        "studio"
+      );
+      document.getElementById("rnCancel").onclick = window.StormModals.closeModal;
+      document.getElementById("rnSave").onclick = async () => {
+        await this.ipc("rename_catalog_item", {
+          path: c.path, titleId: c.title_id,
+          titleEn: b.querySelector("#rnEn").value.trim(),
+          titleRu: b.querySelector("#rnRu").value.trim(),
+          patchFile: b.querySelector("#rnPatch").checked,
+        });
+        window.StormModals.closeModal();
+      };
+    },
+
     renderCatalog() {
       const all = this.state.catalog || [];
       const updCount = all.filter((c) => c.available_update_version && !c.update_skipped).length;
@@ -606,9 +829,9 @@
         const hasUpd = c.available_update_version && !c.update_skipped;
         return `<div class="game-card" data-ci="${idx}">
           <div class="game-cover-wrap">
-            ${c.icon_url ? `<img src="${this.esc(c.icon_url)}" loading="lazy" alt=""/>` : ico("chip")}
+            ${c.icon_url ? `<img src="${this.esc(c.icon_url)}" loading="lazy" alt="" onerror="this.remove()"/>` : ico("chip")}
             <div class="game-cover-top">${c.is_mod ? `<span class="badge mod">${this.esc(c.mod_label || "MOD")}</span>` : "<span></span>"}<span class="badge">${this.esc(c.format)}</span></div>
-            <div class="game-cover-overlay"><span class="badge info">${this.esc(c.platform.toUpperCase())}</span></div>
+            <div class="game-cover-overlay"><span class="badge info">${this.esc(c.platform.toUpperCase())}</span><span class="badge">${this.esc(c.region || "WW")}</span></div>
           </div>
           <div class="game-card-body">
             <div class="game-card-title">${this.esc(title)}</div>
@@ -621,51 +844,40 @@
             </div>
             ${hasUpd ? `<div style="display:flex;align-items:center;gap:5px"><span class="badge ok">${this.esc(c.available_update_version)}</span><button class="btn-3d btn-sm btn-ghost" data-cact="skip" data-ci="${idx}" type="button">${this.esc(this.t("cat_skip"))}</button></div>` : ""}
             <div class="game-card-actions">
-              <button class="storm-sq-btn storm-sq-xs" data-cact="rename" data-ci="${idx}" title="${this.esc(this.t("cat_rename"))}">${ico("studio")}</button>
-              <button class="storm-sq-btn storm-sq-xs" data-cact="cover" data-ci="${idx}" title="${this.esc(this.t("cat_cover_eshop"))}">${ico("image")}</button>
-              <button class="storm-sq-btn storm-sq-xs" data-cact="inspect" data-ci="${idx}" title="${this.esc(this.t("tool_inspector"))}">${ico("inspector")}</button>
-              <button class="storm-sq-btn storm-sq-xs" data-cact="folder" data-ci="${idx}" title="${this.esc(this.t("btn_open_folder"))}">${ico("folder")}</button>
+              <button class="storm-sq-btn storm-sq-xs" data-cact="rename" data-ci="${idx}" data-tip="${this.esc(this.t("cat_rename"))}">${ico("studio")}</button>
+              <button class="storm-sq-btn storm-sq-xs" data-cact="cover" data-ci="${idx}" data-tip="${this.esc(this.t("cat_cover_eshop"))}">${ico("image")}</button>
+              <button class="storm-sq-btn storm-sq-xs" data-cact="inspect" data-ci="${idx}" data-tip="${this.esc(this.t("tool_inspector"))}">${ico("inspector")}</button>
+              <button class="storm-sq-btn storm-sq-xs" data-cact="folder" data-ci="${idx}" data-tip="${this.esc(this.t("btn_open_folder"))}">${ico("folder")}</button>
             </div>
           </div>
         </div>`;
       }).join("");
 
+      grid.querySelectorAll(".game-card[data-ci]").forEach((card) => {
+        card.onclick = (e) => {
+          if (e.target.closest("[data-cact]")) return;
+          this.openCatalogDetails(filtered[Number(card.dataset.ci)]);
+        };
+      });
       grid.querySelectorAll("[data-cact]").forEach((btn) => {
         btn.onclick = async (e) => {
           e.stopPropagation();
           const c = filtered[Number(btn.dataset.ci)];
           const act = btn.dataset.cact;
           if (act === "skip") {
-            await this.ipc("skip_catalog_update", { titleId: c.title_id, signature: `${c.available_update_version}|${c.available_update_dlc}` });
+            await this.ipc("skip_catalog_update", { titleId: c.title_id, signature: `${c.available_update_version}:${c.available_update_dlc}` });
           } else if (act === "inspect") {
             window.StormModals.openInspector(c.path);
           } else if (act === "folder") {
             this.ipc("show_in_folder", { path: c.path });
           } else if (act === "cover") {
             const r = await this.ipc("fetch_cover_eshop", { title: c.title_en || c.title_ru });
-            if (r.ok) this.toast("ok", r.data.url);
-            else this.toast("warn", r.error || "Not found");
+            if (r.ok && r.data && r.data.url) {
+              await this.ipc("replace_catalog_cover", { path: c.path, titleId: c.title_id, imageUrl: r.data.url });
+              this.toast("ok", this.t("btn_saved"));
+            } else this.toast("warn", r.error || "Not found");
           } else if (act === "rename") {
-            const b = window.StormUI.openModal(
-              this.t("cat_rename"),
-              `<div class="field-block"><label class="field-label">${this.esc(this.t("lbl_title_en"))}</label><input class="storm-input" id="rnEn" value="${this.esc(c.title_en || "")}"/></div>
-               <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_title_ru"))}</label><input class="storm-input" id="rnRu" value="${this.esc(c.title_ru || "")}"/></div>
-               <label class="check-row"><input class="storm-check" type="checkbox" id="rnPatch"/><span>${this.esc(this.t("cs_apply"))}</span></label>`,
-              "modal-sm",
-              `<button class="btn-3d btn-primary" id="rnSave" type="button">${this.esc(this.t("btn_save"))}</button>
-               <button class="btn-3d btn-ghost" id="rnCancel" type="button">${this.esc(this.t("btn_cancel"))}</button>`,
-              "studio"
-            );
-            document.getElementById("rnCancel").onclick = window.StormModals.closeModal;
-            document.getElementById("rnSave").onclick = async () => {
-              await this.ipc("rename_catalog_item", {
-                path: c.path, titleId: c.title_id,
-                titleEn: b.querySelector("#rnEn").value.trim(),
-                titleRu: b.querySelector("#rnRu").value.trim(),
-                patchFile: b.querySelector("#rnPatch").checked,
-              });
-              window.StormModals.closeModal();
-            };
+            this.openCatalogRename(c);
           }
         };
       });
@@ -692,9 +904,10 @@
         if (q && !(h.name + " " + h.output_path).toLowerCase().includes(q)) return false;
         return true;
       });
-      document.getElementById("histTbody").innerHTML = rows.map((h) => {
+      const tb = document.getElementById("histTbody");
+      tb.innerHTML = rows.map((h, i) => {
         const cls = h.status === "completed" ? "ok" : h.status === "failed" ? "err" : "warn";
-        return `<tr>
+        return `<tr data-hidx="${i}">
           <td>${this.esc(h.name)}</td>
           <td class="center"><span class="badge accent">${this.esc(this.t(OP_KEYS[h.operation] || "nav_convert"))}</span></td>
           <td class="center">${this.esc(h.source_format)}</td>
@@ -705,15 +918,46 @@
           <td class="center tabular">${this.esc(h.finished_at)}</td>
         </tr>`;
       }).join("");
+      tb.querySelectorAll("tr[data-hidx]").forEach((tr) => {
+        const h = rows[Number(tr.dataset.hidx)];
+        tr.onclick = () => {
+          window.StormUI.openModal(
+            h.name,
+            `<div class="mono" style="font-size:11.5px;color:var(--muted);word-break:break-all">${this.esc(h.output_path || "")}</div>
+             <pre class="log-view" style="max-height:360px">${this.esc(h.logs || this.t("no_logs"))}</pre>`,
+            "modal-lg",
+            `<button class="btn-3d btn-ghost" id="hlCopy" type="button">${ico("copy")}<span>${this.esc(this.t("btn_copy"))}</span></button>
+             <button class="btn-3d btn-ghost" id="hlOpen" type="button">${ico("folder")}<span>${this.esc(this.t("btn_open_folder"))}</span></button>
+             <button class="btn-3d btn-ghost" id="hlClose" type="button">${this.esc(this.t("btn_close"))}</button>`,
+            "history"
+          );
+          document.getElementById("hlCopy").onclick = () => { this.ipc("copy_text", { text: h.logs || "" }); this.toast("ok", this.t("btn_copied")); };
+          document.getElementById("hlOpen").onclick = () => this.ipc("show_in_folder", { path: h.output_path || "" });
+          document.getElementById("hlClose").onclick = window.StormModals.closeModal;
+        };
+        tr.oncontextmenu = (e) => {
+          e.preventDefault();
+          window.StormUI.openCtxMenu(e.clientX, e.clientY, [
+            { icon: "folder", label: this.t("btn_open_folder"), onClick: () => this.ipc("show_in_folder", { path: h.output_path || "" }) },
+            { icon: "copy", label: this.t("ctx_copy_log"), onClick: () => { this.ipc("copy_text", { text: h.logs || "" }); this.toast("ok", this.t("btn_copied")); } },
+            { icon: "play", label: this.t("btn_start_all"), onClick: () => this.ipc("add_tasks", { paths: [h.output_path], operation: h.operation, targetFormat: (h.target_format || "").toLowerCase(), platform: h.platform }) },
+          ]);
+        };
+      });
     },
 
-    // ==================== RESIZABLE 7-TAB SETTINGS MODAL ====================
+    // ==================== RESIZABLE 7-TAB SETTINGS MODAL (100% AppSettings PARITY) ====================
     openSettingsModal() {
       const m = document.getElementById("settingsModal");
       const card = document.getElementById("settingsCard");
       const s = this.state.settings || {};
-      if (s.SettingsModalW >= 620 && s.SettingsModalW !== 920) card.style.width = s.SettingsModalW + "px";
-      if (s.SettingsModalH >= 480 && s.SettingsModalH !== 650) card.style.height = s.SettingsModalH + "px";
+      if (this.isMobileViewport()) {
+        card.style.width = "";
+        card.style.height = "";
+      } else {
+        if (s.SettingsModalW >= 620 && s.SettingsModalW !== 920) card.style.width = s.SettingsModalW + "px";
+        if (s.SettingsModalH >= 480 && s.SettingsModalH !== 650) card.style.height = s.SettingsModalH + "px";
+      }
       m.classList.remove("hidden");
       this.renderSettingsTabs();
       this.renderSettingsTab();
@@ -738,6 +982,7 @@
 
     renderSettingsTab() {
       const s = this.state.settings || {};
+      const ks = this.state.keysStatus || {};
       const body = document.getElementById("settingsBody");
       const tab = this.settingsTab;
       const chk = (k, lbl) => `<label class="check-row"><input class="storm-check" type="checkbox" data-sk="${k}" ${s[k] ? "checked" : ""}/><span>${this.esc(this.t(lbl))}</span></label>`;
@@ -746,22 +991,24 @@
       if (tab === "appearance") {
         body.innerHTML = `
           <div class="setting-section">
-            <div class="setting-row"><label>${this.esc(this.t("set_language"))}</label>
-              <select class="storm-select" id="setLang" style="width:220px">
-                ${LANG_OPTIONS.map(([c, n]) => `<option value="${c}" ${s.Language === c ? "selected" : ""}>${this.esc(n)}</option>`).join("")}
-              </select>
-            </div>
-            <div class="setting-row"><label>${this.esc(this.t("set_scale"))}</label>
-              <select class="storm-select" id="setScale" style="width:140px">
-                ${[["auto", this.t("set_scale_auto")], ["90", "90%"], ["100", "100%"], ["110", "110%"], ["125", "125%"]].map(([v, n]) => `<option value="${v}" ${(s.UiScale || "auto") === v ? "selected" : ""}>${this.esc(n)}</option>`).join("")}
-              </select>
+            <div class="settings-grid">
+              <div class="setting-row"><label>${this.esc(this.t("set_language"))}</label>
+                <select class="storm-select" id="setLang" style="width:190px">
+                  ${LANG_OPTIONS.map(([c, n]) => `<option value="${c}" ${s.Language === c ? "selected" : ""}>${this.esc(n)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="setting-row"><label>${this.esc(this.t("set_scale"))}</label>
+                <select class="storm-select" id="setScale" style="width:130px">
+                  ${[["auto", this.t("set_scale_auto")], ["90", "90%"], ["100", "100%"], ["110", "110%"], ["125", "125%"]].map(([v, n]) => `<option value="${v}" ${(s.UiScale || "auto") === v ? "selected" : ""}>${this.esc(n)}</option>`).join("")}
+                </select>
+              </div>
             </div>
           </div>
           <div class="setting-section"><h4>${ico("studio")}<span>${this.esc(this.t("set_themes"))}</span></h4>
             <div class="theme-chips" id="themeChips">${THEMES.map(([k, n, c]) => `<button class="theme-chip ${s.AppTheme === k ? "active" : ""}" data-theme="${k}" type="button"><span class="swatch-sq" style="background:${c}"></span><span>${n}</span></button>`).join("")}</div>
           </div>
           <div class="setting-section"><h4>${ico("image")}<span>${this.esc(this.t("set_accents"))}</span></h4>
-            <div class="accent-dots" id="accentDots">${ACCENTS.map(([k, c]) => `<button class="accent-dot ${s.AccentColorTheme === k ? "active" : ""}" data-accent="${k}" style="background:${c}" title="${k}" type="button"></button>`).join("")}</div>
+            <div class="accent-dots" id="accentDots">${ACCENTS.map(([k, c, , , lbl]) => `<button class="accent-dot ${s.AccentColorTheme === k ? "active" : ""}" data-accent="${k}" style="background:${c}" data-tip="${this.esc(lbl)}" type="button"></button>`).join("")}</div>
           </div>
           <div class="setting-section"><h4>${ico("logs")}<span>${this.esc(this.t("set_fonts"))}</span></h4>
             <div class="font-pills" id="fontPills">${FONTS.map(([k, n, fam]) => `<button class="font-pill ${s.AppFont === k ? "active" : ""}" data-font="${k}" style="font-family:${this.esc(fam)}" type="button">${n}</button>`).join("")}</div>
@@ -774,11 +1021,18 @@
       } else if (tab === "general") {
         body.innerHTML = `
           <div class="setting-section">
-            ${chk("MinimizeToTrayOnClose", "tip_close_tray")}
-            ${chk("EnableSoundNotifications", "set_sound")}
-            ${chk("AutoDownloadCovers", "cat_cover_eshop")}
-            <div class="setting-row"><label>${this.esc(this.t("set_concurrent"))}: <strong id="valConc">${s.ConcurrentTasks || 2}</strong></label><input class="storm-range" type="range" min="1" max="8" data-sk="ConcurrentTasks" value="${s.ConcurrentTasks || 2}" style="width:200px"/></div>
-            <div class="setting-row"><label>${this.esc(this.t("set_cores"))}: <strong id="valCores">${s.UsedCores || 4}</strong></label><input class="storm-range" type="range" min="1" max="16" data-sk="UsedCores" value="${s.UsedCores || 4}" style="width:200px"/></div>
+            <div class="settings-grid">
+              ${chk("MinimizeToTrayOnClose", "tip_close_tray")}
+              ${chk("EnableSoundNotifications", "set_sound")}
+              ${chk("AutoDownloadCovers", "cat_cover_eshop")}
+              ${chk("SmartProcessing", "set_smart_proc")}
+              ${chk("ComplexFolders", "set_complex_dirs")}
+              ${chk("EnableDlcCompletenessCheck", "set_dlc_check")}
+            </div>
+            <div class="settings-grid" style="margin-top:6px">
+              <div class="setting-row"><label>${this.esc(this.t("set_concurrent"))}: <strong id="valConc">${s.ConcurrentTasks || 2}</strong></label><input class="storm-range" type="range" min="1" max="8" data-sk="ConcurrentTasks" value="${s.ConcurrentTasks || 2}" style="width:170px"/></div>
+              <div class="setting-row"><label>${this.esc(this.t("set_cores"))}: <strong id="valCores">${s.UsedCores || 4}</strong></label><input class="storm-range" type="range" min="1" max="16" data-sk="UsedCores" value="${s.UsedCores || 4}" style="width:170px"/></div>
+            </div>
           </div>
           <div class="setting-section" style="flex-direction:row;flex-wrap:wrap">
             <button class="btn-3d btn-ghost" id="btnPurgeTmp" type="button">${ico("trash")}<span>${this.esc(this.t("set_purge_tmp"))}</span></button>
@@ -789,43 +1043,101 @@
         body.querySelector("#btnPurgeTmp").onclick = async () => { const r = await this.ipc("purge_temp"); this.toast("ok", `${this.t("set_purge_tmp")}: ${(r.data && r.data.removed) || 0}`); };
         body.querySelector("#btnClearCovers").onclick = async () => { await this.ipc("clear_covers_cache"); this.toast("ok", this.t("btn_done")); };
       } else if (tab === "switch") {
+        const emuDirs = s.EmulatorDirectories || [];
         body.innerHTML = `
           <div class="setting-section">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="badge ${ks.switchValid ? "ok" : "err"}">${this.esc(ks.switchValid ? this.t("keys_ok") : this.t("keys_missing"))}</span>
+              <span style="font-size:11.5px;color:var(--muted)" class="mono">${this.esc(ks.switchSummary || "")}</span>
+            </div>
             ${pathRow("KeysPath", "prod.keys", "keys", true)}
             ${pathRow("OutputFolder", this.t("set_out_folder"), "output", false)}
             ${pathRow("SdmcArchiveFolder", this.t("set_sdmc_folder"), "sdmc_archive", false)}
-            <div class="setting-row"><label>${this.esc(this.t("set_comp_lvl"))}: <strong id="valComp">${s.CompressionLevel || 19}</strong></label><input class="storm-range" type="range" min="1" max="22" data-sk="CompressionLevel" value="${s.CompressionLevel || 19}" style="width:220px"/></div>
+            <div class="settings-grid">
+              <div class="setting-row"><label>${this.esc(this.t("set_comp_lvl"))}: <strong id="valComp">${s.CompressionLevel || 19}</strong></label><input class="storm-range" type="range" min="1" max="22" data-sk="CompressionLevel" value="${s.CompressionLevel || 19}" style="width:160px"/></div>
+              <div class="setting-row"><label>${this.esc(this.t("set_build_mode"))}</label>
+                <select class="storm-select" data-sk="MultiContentBuildMode" style="width:155px">
+                  <option value="Smart" ${s.MultiContentBuildMode === "Smart" ? "selected" : ""}>Smart</option>
+                  <option value="MultiContent" ${s.MultiContentBuildMode === "MultiContent" ? "selected" : ""}>Multi-Content</option>
+                  <option value="HardPatch" ${s.MultiContentBuildMode === "HardPatch" ? "selected" : ""}>HardPatch</option>
+                </select>
+              </div>
+              <div class="setting-row"><label>${this.esc(this.t("set_keygen"))}</label><input class="storm-input tabular" type="number" min="1" max="25" data-sk="KeyGeneration" value="${s.KeyGeneration || 19}" style="width:90px"/></div>
+              <div class="setting-row"><label>${this.esc(this.t("set_rsv_val"))}</label><input class="storm-input tabular" type="number" data-sk="RsvCap" value="${s.RsvCap || 268435656}" style="width:140px"/></div>
+            </div>
+            <div class="field-block"><label class="field-label">${this.esc(this.t("set_keep_langs"))}</label><input class="storm-input" id="setKeepLangs" value="${this.esc((s.KeepLanguages || []).join(","))}" placeholder="en,ru"/></div>
           </div>
-          <div class="setting-section" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-            ${chk("TrimXci", "set_trim_xci")}
-            ${chk("RemoveTitlerights", "set_titlerights")}
-            ${chk("SplitFat32", "set_fat32")}
-            ${chk("SolidCompression", "set_solid")}
-            ${chk("RemoveDeltaNca", "set_delta")}
-            ${chk("OptimizeModAssets", "set_opt_mods")}
-            ${chk("AutoInject60fpsPatches", "set_60fps")}
-            ${chk("EnableRsvCap", "set_rsv_cap")}
-            ${chk("DeleteSourceOnSuccess", "lbl_del_src")}
+          <div class="setting-section">
+            <h4>${ico("folder")}<span>${this.esc(this.t("set_emu_dirs"))} (${emuDirs.length})</span></h4>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn-3d btn-sm btn-emerald" id="btnDetectEmu" type="button">${ico("search")}<span>${this.esc(this.t("set_emu_detect"))}</span></button>
+              <button class="btn-3d btn-sm btn-primary" id="btnSyncKeys" type="button">${ico("refresh")}<span>${this.esc(this.t("set_sync_keys"))}</span></button>
+            </div>
+            <div class="mono" style="font-size:11px;color:var(--muted)">${emuDirs.map((d) => this.esc(d)).join("<br/>") || "-"}</div>
+          </div>
+          <div class="setting-section">
+            <div class="settings-grid">
+              ${chk("TrimXci", "set_trim_xci")}
+              ${chk("RemoveTitlerights", "set_titlerights")}
+              ${chk("SplitFat32", "set_fat32")}
+              ${chk("SolidCompression", "set_solid")}
+              ${chk("RemoveDeltaNca", "set_delta")}
+              ${chk("OptimizeModAssets", "set_opt_mods")}
+              ${chk("AutoInject60fpsPatches", "set_60fps")}
+              ${chk("EnableRsvCap", "set_rsv_cap")}
+              ${chk("DeleteSourceOnSuccess", "lbl_del_src")}
+            </div>
           </div>`;
         body.querySelector('[data-sk="CompressionLevel"]').oninput = (e) => { body.querySelector("#valComp").textContent = e.target.value; };
+        body.querySelector("#setKeepLangs").onchange = (e) => { s.KeepLanguages = e.target.value.split(",").map((x) => x.trim()).filter(Boolean); };
+        body.querySelector("#btnDetectEmu").onclick = async () => {
+          const r = await this.ipc("detect_emulators");
+          this.toast("ok", `${this.t("set_emu_found")}: ${(r.data && r.data.found && r.data.found.length) || 0}`);
+        };
+        body.querySelector("#btnSyncKeys").onclick = async () => {
+          const r = await this.ipc("sync_keys_to_emulators");
+          this.toast(r.ok ? "ok" : "warn", r.ok ? `${this.t("set_keys_synced")}: ${r.data.synced}` : r.error);
+        };
       } else if (tab === "switch2") {
         body.innerHTML = `
           <div class="setting-section">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="badge ${ks.switch2Valid ? "ok" : "err"}">${this.esc(ks.switch2Valid ? "Switch 2 OK" : this.t("keys_missing"))}</span>
+              <span style="font-size:11.5px;color:var(--muted)" class="mono">${this.esc(ks.switch2Summary || "")}</span>
+            </div>
             ${pathRow("Switch2KeysPath", "Switch 2 prod.keys", "keys_switch2", true)}
             ${pathRow("Switch2TitleKeysPath", "Switch 2 title.keys", "keys_s2_title", true)}
             ${pathRow("OutputFolderSwitch2", this.t("set_s2_out"), "output_switch2", false)}
             ${pathRow("Switch2DownloadsFolder", "Switch 2 Downloads", "switch2_downloads", false)}
             ${pathRow("Switch2ModsFolder", "Switch 2 Mods", "switch2_mods", false)}
-            <div style="display:flex;gap:8px"><button class="btn-3d btn-emerald" id="btnScanS2" type="button">${ico("search")}<span>${this.esc(this.t("set_s2_scan"))}</span></button></div>
+            <div class="settings-grid">
+              <div class="setting-row"><label>${this.esc(this.t("set_s2_fmt"))}</label>
+                <select class="storm-select" data-sk="Switch2OutputFormat" style="width:120px">
+                  ${["nsz", "nsp", "nup"].map((f) => `<option value="${f}" ${(s.Switch2OutputFormat || "nsz") === f ? "selected" : ""}>${f.toUpperCase()}</option>`).join("")}
+                </select>
+              </div>
+              <div class="setting-row"><label>${this.esc(this.t("set_s2_comp_lvl"))}: <strong id="valS2Comp">${s.Switch2CompressionLevel || 18}</strong></label><input class="storm-range" type="range" min="1" max="22" data-sk="Switch2CompressionLevel" value="${s.Switch2CompressionLevel || 18}" style="width:150px"/></div>
+              <div class="setting-row"><label>${this.esc(this.t("set_s2_blk"))}</label><input class="storm-input tabular" type="number" min="1" max="16" data-sk="Switch2BlockSizeMb" value="${s.Switch2BlockSizeMb || 1}" style="width:90px"/></div>
+              <div class="setting-row"><label>${this.esc(this.t("set_s2_thr"))}</label><input class="storm-input tabular" type="number" min="1" max="16" data-sk="Switch2Threads" value="${s.Switch2Threads || 4}" style="width:90px"/></div>
+            </div>
+            <div><button class="btn-3d btn-emerald" id="btnScanS2" type="button">${ico("search")}<span>${this.esc(this.t("set_s2_scan"))}</span></button></div>
           </div>
-          <div class="setting-section" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-            ${chk("Switch2BlockCompression", "set_comp_lvl")}
-            ${chk("Switch2SmartShrink", "set_trim_xci")}
-            ${chk("Switch2StripPersonalizedTickets", "set_s2_strip")}
-            ${chk("Switch2PatchMinRequiredOs", "set_s2_minos")}
-            ${chk("Switch2DlcUnlocker", "set_s2_dlc")}
-            ${chk("Switch2DeleteSourceOnSuccess", "lbl_del_src")}
+          <div class="setting-section">
+            <div class="settings-grid">
+              ${chk("Switch2BlockCompression", "set_s2_comp")}
+              ${chk("Switch2SmartShrink", "set_s2_shrink")}
+              ${chk("Switch2AutoStitchMultiContent", "set_s2_stitch")}
+              ${chk("Switch2HardPatchRomfs", "set_s2_hp")}
+              ${chk("Switch2ZstdRomfs", "set_s2_zstd_rfs")}
+              ${chk("Switch2AutoInjectMods", "set_s2_inject_mods")}
+              ${chk("Switch2DlcUnlocker", "set_s2_dlc")}
+              ${chk("Switch2StripPersonalizedTickets", "set_s2_strip")}
+              ${chk("Switch2PatchMinRequiredOs", "set_s2_minos")}
+              ${chk("Switch2VerifyIntegrityAfterBuild", "set_s2_verify")}
+              ${chk("Switch2DeleteSourceOnSuccess", "lbl_del_src")}
+            </div>
           </div>`;
+        body.querySelector('[data-sk="Switch2CompressionLevel"]').oninput = (e) => { body.querySelector("#valS2Comp").textContent = e.target.value; };
         body.querySelector("#btnScanS2").onclick = async () => {
           const r = await this.ipc("scan_switch2_downloads");
           this.toast(r.ok ? "ok" : "warn", r.ok ? `${r.data.added}` : r.error);
@@ -833,7 +1145,11 @@
       } else if (tab === "3ds") {
         body.innerHTML = `
           <div class="setting-section">
-            ${pathRow("KeysPath3ds", "boot9.bin / aes_keys.txt", "keys_3ds", true)}
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="badge ${ks.threeDsValid ? "ok" : "err"}">${this.esc(ks.threeDsValid ? this.t("set_3ds_keys_ok") : this.t("set_3ds_keys_miss"))}</span>
+              <span style="font-size:11.5px;color:var(--muted)" class="mono">${this.esc(ks.threeDsSummary || "")}</span>
+            </div>
+            ${pathRow("KeysPath3ds", "boot9.bin / seeddb.bin / aes_keys.txt", "keys_3ds", true)}
             ${pathRow("OutputFolder3ds", this.t("set_3ds_out"), "output_3ds", false)}
             <div class="setting-row"><label>${this.esc(this.t("set_3ds_fmt"))}</label>
               <select class="storm-select" data-sk="DefaultFormat3ds" style="width:150px">
@@ -841,46 +1157,125 @@
               </select>
             </div>
             ${chk("HardPatch3ds", "set_3ds_hp")}
+          </div>
+          <div class="setting-section">
+            <h4>${ico("watch")}<span>${this.esc(this.t("set_watch_hdr"))} (3DS)</span></h4>
+            ${chk("EnableWatchFolder3ds", "set_enable_watch")}
+            ${pathRow("WatchFolder3ds", this.t("set_watch_3ds"), "watch_3ds", false)}
+            <div class="settings-grid">
+              <div class="setting-row"><label>${this.esc(this.t("set_watch_action"))}</label>
+                <select class="storm-select" data-sk="WatchFolderAction3ds" style="width:140px">
+                  ${["convert", "pack", "unpack", "multi", "verify"].map((a) => `<option value="${a}" ${(s.WatchFolderAction3ds || "convert") === a ? "selected" : ""}>${a}</option>`).join("")}
+                </select>
+              </div>
+              <div class="setting-row"><label>${this.esc(this.t("set_watch_fmt"))}</label>
+                <select class="storm-select" data-sk="WatchFolderFormat3ds" style="width:120px">
+                  ${["zcci", "zcxi", "zcia", "cci", "cia"].map((f) => `<option value="${f}" ${(s.WatchFolderFormat3ds || "zcci") === f ? "selected" : ""}>${f.toUpperCase()}</option>`).join("")}
+                </select>
+              </div>
+            </div>
           </div>`;
       } else if (tab === "net") {
         body.innerHTML = `
           <div class="setting-section">
-            <h4>${ico("watch")}<span>${this.esc(this.t("set_watch_hdr"))}</span></h4>
+            <h4>${ico("watch")}<span>${this.esc(this.t("set_watch_hdr"))} (Switch)</span></h4>
             ${chk("EnableWatchFolderSwitch", "set_enable_watch")}
             ${pathRow("WatchFolderSwitch", this.t("set_watch_sw"), "watch_switch", false)}
-            ${chk("EnableWatchFolder3ds", "set_enable_watch")}
-            ${pathRow("WatchFolder3ds", this.t("set_watch_3ds"), "watch_3ds", false)}
+            <div class="settings-grid">
+              <div class="setting-row"><label>${this.esc(this.t("set_watch_action"))}</label>
+                <select class="storm-select" data-sk="WatchFolderActionSwitch" style="width:140px">
+                  ${["convert", "multi", "pack", "unpack", "verify"].map((a) => `<option value="${a}" ${(s.WatchFolderActionSwitch || "convert") === a ? "selected" : ""}>${a}</option>`).join("")}
+                </select>
+              </div>
+              <div class="setting-row"><label>${this.esc(this.t("set_watch_fmt"))}</label>
+                <select class="storm-select" data-sk="WatchFolderFormatSwitch" style="width:120px">
+                  ${["nsz", "nsp", "xcz", "xci"].map((f) => `<option value="${f}" ${(s.WatchFolderFormatSwitch || "nsz") === f ? "selected" : ""}>${f.toUpperCase()}</option>`).join("")}
+                </select>
+              </div>
+            </div>
           </div>
           <div class="setting-section">
             <h4>${ico("rutracker")}<span>RuTracker</span></h4>
-            <div class="field-block"><label class="field-label">${this.esc(this.t("rt_mirror"))}</label><input class="storm-input" data-sk="RuTrackerMirror" value="${this.esc(s.RuTrackerMirror || "")}"/></div>
-            <div class="field-block"><label class="field-label">${this.esc(this.t("rt_proxy"))}</label><input class="storm-input" data-sk="RuTrackerProxy" value="${this.esc(s.RuTrackerProxy || "")}"/></div>
-            <div class="field-block"><label class="field-label">${this.esc(this.t("rt_cookie"))}</label><input class="storm-input" type="password" data-sk="RuTrackerCookie" value="${this.esc(s.RuTrackerCookie || "")}"/></div>
+            <div class="settings-grid">
+              <div class="field-block"><label class="field-label">${this.esc(this.t("rt_username"))}</label><input class="storm-input" data-sk="RuTrackerUsername" value="${this.esc(s.RuTrackerUsername || "")}"/></div>
+              <div class="field-block"><label class="field-label">${this.esc(this.t("rt_password"))}</label><div class="field-row"><input class="storm-input" type="password" id="setRtPass" placeholder="***"/><button class="btn-3d btn-sm btn-emerald" id="setRtLogin" type="button">${this.esc(this.t("rt_login_btn"))}</button></div></div>
+              <div class="field-block"><label class="field-label">${this.esc(this.t("rt_mirror"))}</label><input class="storm-input" data-sk="RuTrackerMirror" value="${this.esc(s.RuTrackerMirror || "")}"/></div>
+              <div class="field-block"><label class="field-label">${this.esc(this.t("rt_proxy"))}</label><input class="storm-input" data-sk="RuTrackerProxy" value="${this.esc(s.RuTrackerProxy || "")}"/></div>
+              <div class="field-block"><label class="field-label">${this.esc(this.t("rt_cookie"))}</label><input class="storm-input" type="password" data-sk="RuTrackerCookie" value="${this.esc(s.RuTrackerCookie || "")}"/></div>
+              <div class="field-block"><label class="field-label">${this.esc(this.t("rt_cf_token"))}</label><input class="storm-input" type="password" data-sk="RuTrackerCfClearance" value="${this.esc(s.RuTrackerCfClearance || "")}"/></div>
+            </div>
+            <div class="field-block"><label class="field-label">${this.esc(this.t("rt_ua"))}</label><input class="storm-input mono" data-sk="RuTrackerUserAgent" value="${this.esc(s.RuTrackerUserAgent || "")}"/></div>
             ${pathRow("RuTrackerDownloadFolder", this.t("rt_dl_folder"), "rutracker_dl", false)}
-            ${chk("RuTrackerUseDoh", "rt_access_doh")}
-            ${chk("RuTrackerAutoBuildTask", "rt_auto_build")}
-            ${chk("RuTrackerDeleteSourceOnSuccess", "lbl_del_src")}
+            <div class="settings-grid">
+              <div class="setting-row"><label>${this.esc(this.t("rt_speed_mode"))}</label>
+                <select class="storm-select" data-sk="RuTrackerSpeedLimitMode" style="width:155px">
+                  <option value="AutoHeadroom" ${s.RuTrackerSpeedLimitMode === "AutoHeadroom" ? "selected" : ""}>${this.esc(this.t("rt_speed_auto"))}</option>
+                  <option value="Manual" ${s.RuTrackerSpeedLimitMode === "Manual" ? "selected" : ""}>${this.esc(this.t("rt_speed_manual"))}</option>
+                  <option value="Unlimited" ${s.RuTrackerSpeedLimitMode === "Unlimited" ? "selected" : ""}>${this.esc(this.t("rt_speed_unlim"))}</option>
+                </select>
+              </div>
+              <div class="setting-row"><label>${this.esc(this.t("rt_speed_reserve"))}</label><input class="storm-input tabular" type="number" step="0.5" min="0" data-sk="RuTrackerReserveMbps" value="${s.RuTrackerReserveMbps || 2}" style="width:90px"/></div>
+              <div class="setting-row"><label>${this.esc(this.t("rt_max_dl"))}</label><input class="storm-input tabular" type="number" min="0" data-sk="RuTrackerMaxDownloadMbps" value="${s.RuTrackerMaxDownloadMbps || 0}" style="width:90px"/></div>
+              <div class="setting-row"><label>${this.esc(this.t("rt_max_ul"))}</label><input class="storm-input tabular" type="number" min="0" data-sk="RuTrackerMaxUploadMbps" value="${s.RuTrackerMaxUploadMbps || 0}" style="width:90px"/></div>
+              <div class="setting-row"><label>${this.esc(this.t("rt_max_conc_dl"))}</label><input class="storm-input tabular" type="number" min="1" max="16" data-sk="RuTrackerMaxConcurrentDownloads" value="${s.RuTrackerMaxConcurrentDownloads || 4}" style="width:90px"/></div>
+              <div class="setting-row"><label>${this.esc(this.t("rt_max_conc_build"))}</label><input class="storm-input tabular" type="number" min="1" max="8" data-sk="RuTrackerMaxConcurrentBuilds" value="${s.RuTrackerMaxConcurrentBuilds || 2}" style="width:90px"/></div>
+            </div>
+            <div class="settings-grid">
+              ${chk("RuTrackerUseDoh", "rt_access_doh")}
+              ${chk("RuTrackerAutoBuildTask", "rt_auto_build")}
+              ${chk("RuTrackerAutoSeed", "rt_auto_seed")}
+              ${chk("RuTrackerDeleteSourceOnSuccess", "lbl_del_src")}
+            </div>
           </div>`;
+        body.querySelector("#setRtLogin").onclick = async () => {
+          const u = (s.RuTrackerUsername || "").trim();
+          const pw = body.querySelector("#setRtPass").value;
+          if (!u || !pw) return;
+          const r = await this.ipc("rutracker_login", { username: u, password: pw });
+          this.toast(r.ok ? "ok" : "err", r.ok ? this.t("rt_login_ok") : r.error);
+        };
       } else if (tab === "about") {
+        // 3-Block Zero-Void About Tab (STORM LIMITS parity)
         const tel = this.telemetry || {};
-        body.innerHTML = `
-          <div class="setting-section" style="align-items:center;text-align:center">
-            <img src="/assets/icon.png" style="width:68px;height:68px;border-radius:16px;box-shadow:0 8px 24px rgba(var(--accent-rgb),0.40)" alt="STORM"/>
-            <h3 style="font-size:19px">STORM SWITCH BOX <span class="tabular">${this.esc(this.state.version || APP_VERSION)}</span></h3>
-            <p style="color:var(--muted);max-width:560px;line-height:1.5">${this.esc(this.t("about_desc"))}</p>
-            <div class="game-meta-row" style="justify-content:center">
-              <span class="badge accent">${this.esc(tel.isPortable ? this.t("mode_portable") : this.t("mode_installed"))}</span>
-              <span class="badge info tabular">${this.esc(this.t("sb_ram"))}: ${tel.rssMb ? tel.rssMb.toFixed(1) + " MB" : "-"}</span>
-              <span class="badge tabular">${this.esc(this.t("sb_threads"))}: ${tel.threads || 4}</span>
-              <span class="badge">${this.esc((tel.os || "windows") + " " + (tel.arch || "x86_64"))}</span>
+        const keyTxt = `S1: ${ks.switchValid ? "OK" : "-"} / S2: ${ks.switch2Valid ? "OK" : "-"} / 3DS: ${ks.threeDsValid ? "OK" : "-"}`;
+        body.innerHTML = `<div class="about-stack">
+          <div class="about-header">
+            <img src="/assets/icon.png" alt="STORM"/>
+            <div class="about-header-body">
+              <h3>STORM SWITCH BOX <span class="mono tabular" style="color:var(--accent)">${this.esc(this.state.version || APP_VERSION)}</span></h3>
+              <p>${this.esc(this.t("about_desc"))}</p>
+              <div class="about-actions">
+                <button class="btn-3d btn-primary" id="btnCheckAppUpd" type="button">${ico("refresh")}<span>${this.esc(this.t("upd_check"))}</span></button>
+                <button class="btn-3d btn-ghost" id="btnOpenSgw" type="button">${ico("globe")}<span>STORM GAMES WORLD</span></button>
+                <button class="btn-3d btn-ghost" id="btnOpenGh" type="button">${ico("external")}<span>GitHub</span></button>
+              </div>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:6px">
-              <button class="btn-3d btn-primary" id="btnCheckAppUpd" type="button">${ico("refresh")}<span>${this.esc(this.t("upd_title"))}</span></button>
-              <button class="btn-3d btn-ghost" id="btnOpenGh" type="button">${ico("external")}<span>GitHub</span></button>
-              <button class="btn-3d btn-ghost" id="btnOpenSgw" type="button">${ico("globe")}<span>STORM GAMES WORLD</span></button>
+          </div>
+
+          <div class="about-sys-card">
+            <h4>${ico("chip")}<span>${this.esc(this.t("about_sys_hdr"))}</span></h4>
+            <div class="about-sys-grid">
+              <div class="about-sys-cell"><span class="about-sys-lbl">${this.esc(this.t("about_ver"))}</span><span class="about-sys-val mono tabular">${this.esc(this.state.version || APP_VERSION)}</span></div>
+              <div class="about-sys-cell"><span class="about-sys-lbl">${this.esc(this.t("about_os"))}</span><span class="about-sys-val">${this.esc((tel.os || "windows") + " / " + (tel.arch || "x86_64"))}</span></div>
+              <div class="about-sys-cell"><span class="about-sys-lbl">${this.esc(this.t("about_core"))}</span><span class="about-sys-val">${this.esc(this.t("about_core_val"))}</span></div>
+              <div class="about-sys-cell"><span class="about-sys-lbl">${this.esc(this.t("about_mode"))}</span><span class="about-sys-val">${this.esc(tel.isPortable ? this.t("mode_portable") : this.t("mode_installed"))}</span></div>
+              <div class="about-sys-cell"><span class="about-sys-lbl">${this.esc(this.t("about_hw"))}</span><span class="about-sys-val tabular">${this.esc((tel.rssMb ? tel.rssMb.toFixed(1) + " MB" : "-") + " / " + (tel.threads || 4))}</span></div>
+              <div class="about-sys-cell"><span class="about-sys-lbl">${this.esc(this.t("about_keys"))}</span><span class="about-sys-val mono">${this.esc(keyTxt)}</span></div>
+              <div class="about-sys-cell"><span class="about-sys-lbl">${this.esc(this.t("about_rt_idx"))}</span><span class="about-sys-val tabular">${this.state.rutrackerCount || 0}</span></div>
+              <div class="about-sys-cell"><span class="about-sys-lbl">${this.esc(this.t("about_lib_cnt"))}</span><span class="about-sys-val tabular">${(this.state.catalog || []).length}</span></div>
+              <div class="about-sys-cell"><span class="about-sys-lbl">${this.esc(this.t("sb_tasks"))}</span><span class="about-sys-val tabular">${(this.state.tasks || []).length}</span></div>
+              <div class="about-sys-cell span-3">
+                <div style="min-width:0;flex:1"><div class="about-sys-lbl">${this.esc(this.t("about_data_dir"))}</div><div class="about-sys-val mono selectable">${this.esc(this.state.dataDir || "-")}</div></div>
+                <button class="btn-3d btn-sm btn-ghost" id="btnOpenDataDir" type="button">${ico("folder")}<span>${this.esc(this.t("btn_open_folder"))}</span></button>
+              </div>
             </div>
-            <p style="color:var(--muted);font-size:11.6px;margin-top:6px">${this.esc(this.t("about_credits"))}</p>
-          </div>`;
+          </div>
+
+          <div class="about-ack-card">
+            <h4>${ico("catalog")}<span>${this.esc(this.t("about_ack_hdr"))}</span></h4>
+            <p>${this.esc(this.t("about_credits"))}</p>
+          </div>
+        </div>`;
         body.querySelector("#btnCheckAppUpd").onclick = async () => {
           this.toast("info", this.t("upd_checking"));
           const r = await this.ipc("check_updates");
@@ -889,6 +1284,7 @@
         };
         body.querySelector("#btnOpenGh").onclick = () => this.ipc("open_external", { url: "https://github.com/ReiKatari/STORM_SWITCH_BOX" });
         body.querySelector("#btnOpenSgw").onclick = () => this.ipc("open_external", { url: "https://stormgamesworld.ru" });
+        body.querySelector("#btnOpenDataDir").onclick = () => { if (this.state.dataDir) this.ipc("show_in_folder", { path: this.state.dataDir }); };
       }
 
       body.querySelectorAll("[data-pick]").forEach((b) => {
@@ -907,13 +1303,16 @@
       });
       window.StormUI.syncSelects(body);
       window.StormUI.syncRanges(body);
+      this.promoteTooltips(body);
     },
 
     async saveSettingsAndClose() {
-      const card = document.getElementById("settingsCard");
-      const r = card.getBoundingClientRect();
-      this.state.settings.SettingsModalW = Math.round(r.width);
-      this.state.settings.SettingsModalH = Math.round(r.height);
+      if (!this.isMobileViewport()) {
+        const card = document.getElementById("settingsCard");
+        const r = card.getBoundingClientRect();
+        this.state.settings.SettingsModalW = Math.round(r.width);
+        this.state.settings.SettingsModalH = Math.round(r.height);
+      }
       const res = await this.ipc("save_settings", this.state.settings);
       if (res.ok) {
         this.toast("ok", this.t("btn_saved"));
@@ -988,7 +1387,6 @@
       document.getElementById("updateModal").classList.remove("hidden");
     },
 
-    // Ambient Storm Canvas (active only in theme-storm)
     _canvasRaf: 0,
     updateCanvasState(enabled) {
       if (!enabled) {
@@ -1023,6 +1421,31 @@
       this._canvasRaf = requestAnimationFrame(tick);
     },
 
+    async handleCustomPicked(payload) {
+      const paths = (payload && payload.paths) || [];
+      if (!paths.length) return;
+      if (payload.mode === "attach_mod" && this._pendingPickCtx) {
+        const tid = this._pendingPickCtx;
+        const task = (this.state.tasks || []).find((x) => x.id === tid);
+        const merged = Array.from(new Set([...((task && task.mod_paths) || []), ...paths]));
+        await this.ipc("update_task", { id: tid, modPaths: merged });
+        this._pendingPickCtx = null;
+        this._pendingPickMode = null;
+        this.toast("ok", `${merged.length} mod(s)`);
+        return true;
+      }
+      if (payload.mode === "cat_cover_file" && this._pendingPickCtx) {
+        const ctx = this._pendingPickCtx;
+        const r = await this.ipc("replace_catalog_cover", { path: ctx.path, titleId: ctx.titleId, imagePath: paths[0] });
+        this.toast(r.ok ? "ok" : "err", r.ok ? this.t("btn_saved") : r.error);
+        this._pendingPickCtx = null;
+        this._pendingPickMode = null;
+        window.StormModals.closeModal();
+        return true;
+      }
+      return false;
+    },
+
     connectSSE() {
       const es = new EventSource("/api/events");
       es.onmessage = (ev) => {
@@ -1040,14 +1463,37 @@
           } else if (event === "toast" && payload) {
             if (payload.kind === "__TRANSFERS__") {
               window.StormModals.updateTransfers(JSON.parse(payload.text || "[]"));
+            } else if (payload.kind === "__CATALOG_PROGRESS__") {
+              const pr = JSON.parse(payload.text || "{}");
+              const bar = document.getElementById("catCheckBar");
+              const fill = document.getElementById("catCheckFill");
+              const txt = document.getElementById("catCheckText");
+              const btnGo = document.getElementById("btnCheckCatUpdates");
+              const btnStop = document.getElementById("btnStopCatUpdates");
+              if (pr.done) {
+                if (bar) bar.classList.add("hidden");
+                if (btnGo) btnGo.classList.remove("hidden");
+                if (btnStop) btnStop.classList.add("hidden");
+                this.toast("ok", `${this.t("cat_upd_found")}: ${pr.found || 0}`);
+              } else {
+                if (bar) bar.classList.remove("hidden");
+                if (btnGo) btnGo.classList.add("hidden");
+                if (btnStop) btnStop.classList.remove("hidden");
+                const pct = pr.total ? Math.round((pr.checked / pr.total) * 100) : 0;
+                if (fill) fill.style.width = `${pct}%`;
+                if (txt) txt.textContent = `${this.t("cat_checking")}: ${pr.checked} / ${pr.total} (${pr.found || 0})`;
+              }
             } else if (payload.kind === "__PICKED__") {
-              window.StormModals.handlePicked(JSON.parse(payload.text || "{}"));
+              const pk = JSON.parse(payload.text || "{}");
+              this.handleCustomPicked(pk).then((handled) => {
+                if (!handled) window.StormModals.handlePicked(pk);
+              });
             } else if (payload.kind === "__SOUND__") {
               if (this.state.settings && this.state.settings.EnableSoundNotifications) window.StormUI.playChime();
             } else {
               const txt = payload.text === "already_running" ? this.t("already_running") : payload.text;
               this.toast(payload.kind, txt);
-              this.logEvent(txt);
+              this.logEvent(txt, payload.kind);
             }
           } else if (event === "task_progress" && payload) {
             this.patchTaskProgress(payload);
@@ -1060,13 +1506,14 @@
             if (txt) txt.textContent = payload.status === "downloading" ? `${Number(payload.percent || 0).toFixed(0)}%` : payload.status;
           } else if (event === "exit_confirm") {
             document.getElementById("exitConfirmModal").classList.remove("hidden");
+          } else if (event === "action" && payload && window.StormAndroid) {
+            window.StormAndroid.onAction(JSON.stringify(payload));
           }
         } catch (_) {}
       };
     },
 
     bindEvents() {
-      // Titlebar controls and dragging
       document.querySelectorAll("[data-drag]").forEach((el) => {
         el.addEventListener("mousedown", (e) => { if (e.button === 0) this.ipc("window_cmd", { action: "drag" }); });
         el.addEventListener("dblclick", () => this.ipc("window_cmd", { action: "maximize" }));
@@ -1079,9 +1526,39 @@
       document.getElementById("btnWinClose").onclick = () => this.ipc("window_cmd", { action: "close" });
 
       document.getElementById("btnToggleSidebar").onclick = () => {
-        const collapsed = document.body.classList.toggle("sidebar-collapsed");
-        this.state.settings.SidebarCollapsed = collapsed;
-        this.ipc("save_settings", this.state.settings);
+        const tip = document.getElementById("stormTooltip");
+        if (tip) tip.classList.add("hidden");
+        if (this.isMobileViewport()) {
+          this.mobileDrawerOpen = !this.mobileDrawerOpen;
+          this.applyTheme();
+        } else {
+          const collapsed = document.body.classList.toggle("sidebar-collapsed");
+          this.state.settings.SidebarCollapsed = collapsed;
+          this.ipc("save_settings", this.state.settings);
+        }
+      };
+      const scrim = document.getElementById("sidebarScrim");
+      if (scrim) {
+        scrim.onclick = () => {
+          this.mobileDrawerOpen = false;
+          this.applyTheme();
+        };
+      }
+      window.addEventListener("resize", () => this.applyTheme());
+      window.__stormOnBack = () => {
+        if (document.getElementById("stormSelectPortal")) { window.StormUI.closeSelectMenu(); return "handled"; }
+        const cm = document.getElementById("ctxMenu");
+        if (cm && !cm.classList.contains("hidden")) { window.StormUI.closeCtxMenu(); return "handled"; }
+        for (const id of ["exitConfirmModal", "updateModal", "settingsModal", "modalBackdrop"]) {
+          const el = document.getElementById(id);
+          if (el && !el.classList.contains("hidden")) { el.classList.add("hidden"); return "handled"; }
+        }
+        if (this.isMobileViewport() && this.mobileDrawerOpen) {
+          this.mobileDrawerOpen = false;
+          this.applyTheme();
+          return "handled";
+        }
+        return "root";
       };
       document.getElementById("btnQuickRuTracker").onclick = () => window.StormModals.openRuTracker();
       document.getElementById("btnQuickSender").onclick = () => window.StormModals.openSender();
@@ -1089,14 +1566,28 @@
       document.getElementById("btnQuickSettings").onclick = () => this.openSettingsModal();
       document.getElementById("btnUpdatePill").onclick = () => this.openUpdateModal(this.state.lastUpdate);
 
-      // Sidebar Nav
       document.querySelectorAll(".nav-pill[data-page]").forEach((b) => {
-        b.onclick = () => this.switchPage(b.dataset.page, b.dataset.mode);
+        b.onclick = () => {
+          this.switchPage(b.dataset.page, b.dataset.mode);
+          if (this.isMobileViewport()) {
+            this.mobileDrawerOpen = false;
+            this.applyTheme();
+          }
+        };
       });
-      document.getElementById("navOpenSettings").onclick = () => this.openSettingsModal();
+      document.getElementById("navOpenSettings").onclick = () => {
+        if (this.isMobileViewport()) {
+          this.mobileDrawerOpen = false;
+          this.applyTheme();
+        }
+        this.openSettingsModal();
+      };
 
-      // Tasks Toolbar
-      document.getElementById("btnAddFiles").onclick = () => this.ipc("pick_files", { mode: this.activeMode });
+      document.getElementById("btnAddFiles").onclick = () => {
+        const plat = (document.getElementById("selPlatform") || {}).value || "";
+        const fmt = (document.getElementById("selTargetFmt") || {}).value || "";
+        this.ipc("pick_files", { mode: this.activeMode, platform: plat, targetFormat: fmt });
+      };
       document.getElementById("btnAddFolder").onclick = () => this.ipc("pick_folder", { target: "add_dir_task" });
       document.getElementById("selPlatform").onchange = () => this.populateFormatSelect();
       document.getElementById("btnStartAll").onclick = () => this.ipc("start_all_tasks");
@@ -1142,7 +1633,6 @@
       };
       document.getElementById("taskSearch").oninput = () => this.renderTasks();
 
-      // Bottom Pane Tabs and Resize
       document.querySelectorAll(".bp-tab").forEach((b) => {
         b.onclick = () => {
           this.activeBpTab = b.dataset.bptab;
@@ -1150,11 +1640,16 @@
           document.getElementById("bpParamsWrap").classList.toggle("hidden", this.activeBpTab !== "params");
           document.getElementById("bpEventsWrap").classList.toggle("hidden", this.activeBpTab !== "events");
           document.getElementById("btnCopyLog").classList.toggle("hidden", this.activeBpTab !== "events");
+          document.getElementById("btnClearEventLog").classList.toggle("hidden", this.activeBpTab !== "events");
         };
       });
       document.getElementById("btnCopyLog").onclick = () => {
-        this.ipc("copy_text", { text: this.eventLogs.join("\n") });
+        this.ipc("copy_text", { text: this.eventLogs.map((e) => `[${e.ts}] ${e.msg}`).join("\n") });
         this.toast("ok", this.t("btn_copied"));
+      };
+      document.getElementById("btnClearEventLog").onclick = () => {
+        this.eventLogs = [];
+        this.renderEventLog();
       };
       const bpRes = document.getElementById("bpResize");
       bpRes.addEventListener("mousedown", (e) => {
@@ -1172,23 +1667,41 @@
       document.getElementById("libSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") this.queryLibrary(1); });
       document.getElementById("libSystem").onchange = () => this.queryLibrary(1);
       document.getElementById("libGenre").onchange = () => this.queryLibrary(1);
+      document.getElementById("libRegion").onchange = () => this.queryLibrary(1);
       document.getElementById("libSort").onchange = () => this.queryLibrary(1);
+      document.getElementById("libPageSize").onchange = () => this.queryLibrary(1);
+      document.getElementById("btnLibFirst").onclick = () => this.queryLibrary(1);
       document.getElementById("btnLibPrev").onclick = () => { if (this.libPage > 1) this.queryLibrary(this.libPage - 1); };
       document.getElementById("btnLibNext").onclick = () => { if (this.libPage < this.libTotalPages) this.queryLibrary(this.libPage + 1); };
+      document.getElementById("btnLibLast").onclick = () => this.queryLibrary(this.libTotalPages);
+      document.getElementById("libPageJump").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") this.queryLibrary(Number(e.target.value || 1));
+      });
 
       // Catalog
       document.getElementById("btnScanFolders").onclick = () => {
         const dirs = (this.state.settings.CatalogFolders) || [];
+        const recs = (this.state.settings.CatalogRecursiveFolders) || [];
         const b = window.StormUI.openModal(
           this.t("cat_folders"),
           `<div style="display:flex;flex-direction:column;gap:7px">
-            ${dirs.map((d, i) => `<div class="field-row"><span class="mono grow" style="font-size:12px">${this.esc(d)}</span><button class="storm-sq-btn storm-sq-xs danger" data-delf="${i}" type="button">${ico("trash")}</button></div>`).join("") || `<div style="color:var(--muted)">-</div>`}
+            ${dirs.map((d, i) => {
+              const isRec = recs.some((r) => r.toLowerCase() === d.toLowerCase());
+              return `<div class="field-row">
+                <label class="check-row grow"><input class="storm-check" type="checkbox" data-recf="${this.esc(d)}" ${isRec ? "checked" : ""}/><span class="mono" style="font-size:11.6px;overflow:hidden;text-overflow:ellipsis">${this.esc(d)}</span></label>
+                <span class="badge">${this.esc(this.t("cat_recursive"))}</span>
+                <button class="storm-sq-btn storm-sq-xs danger" data-delf="${i}" type="button">${ico("trash")}</button>
+              </div>`;
+            }).join("") || `<div style="color:var(--muted)">-</div>`}
           </div>`,
-          "modal-sm",
+          "",
           `<button class="btn-3d btn-primary" id="cfAdd" type="button">${ico("add_folder")}<span>${this.esc(this.t("btn_add_folder"))}</span></button>
            <button class="btn-3d btn-ghost" id="cfClose" type="button">${this.esc(this.t("btn_close"))}</button>`,
           "folder"
         );
+        b.querySelectorAll("[data-recf]").forEach((cb) => {
+          cb.onchange = () => this.ipc("toggle_catalog_recursive", { folder: cb.dataset.recf });
+        });
         b.querySelectorAll("[data-delf]").forEach((btn) => {
           btn.onclick = async () => {
             this.state.settings.CatalogFolders.splice(Number(btn.dataset.delf), 1);
@@ -1204,10 +1717,8 @@
         const r = await this.ipc("sync_titledb");
         this.toast(r.ok ? "ok" : "err", r.ok ? `TitleDB: ${r.data.count}` : r.error);
       };
-      document.getElementById("btnCheckCatUpdates").onclick = async () => {
-        const r = await this.ipc("check_catalog_updates");
-        if (r.ok) this.toast("ok", `${this.t("cat_upd_found")}: ${r.data.found}`);
-      };
+      document.getElementById("btnCheckCatUpdates").onclick = () => this.ipc("check_catalog_updates");
+      document.getElementById("btnStopCatUpdates").onclick = () => this.ipc("cancel_catalog_updates");
       document.getElementById("btnCatOnlyUpd").onclick = (e) => {
         this.catOnlyUpdates = !this.catOnlyUpdates;
         e.currentTarget.classList.toggle("active", this.catOnlyUpdates);
@@ -1239,7 +1750,6 @@
       });
       document.getElementById("catSearch").oninput = () => this.renderCatalog();
 
-      // History
       document.getElementById("histSearch").oninput = () => this.renderHistory();
       document.getElementById("histOpFilter").onchange = () => this.renderHistory();
       document.getElementById("histStFilter").onchange = () => this.renderHistory();
@@ -1249,14 +1759,12 @@
         }
       };
 
-      // Settings, Update and Exit Modals
       document.getElementById("btnModalClose").onclick = window.StormModals.closeModal;
       document.getElementById("btnSettingsSave").onclick = () => this.saveSettingsAndClose();
       document.getElementById("btnSettingsClose").onclick = () => document.getElementById("settingsModal").classList.add("hidden");
       document.getElementById("btnConfirmExit").onclick = () => this.ipc("confirm_exit");
       document.getElementById("btnCancelExit").onclick = () => document.getElementById("exitConfirmModal").classList.add("hidden");
 
-      // Click outside backdrop closes modals
       ["modalBackdrop", "settingsModal", "updateModal", "exitConfirmModal"].forEach((id) => {
         const el = document.getElementById(id);
         let downOnBd = false;
@@ -1264,7 +1772,6 @@
         el.addEventListener("click", (e) => { if (downOnBd && e.target === el) el.classList.add("hidden"); downOnBd = false; });
       });
 
-      // Resizable Settings Modal grips
       const sc = document.getElementById("settingsCard");
       sc.querySelectorAll("[data-mres]").forEach((g) => {
         g.addEventListener("mousedown", (e) => {
@@ -1284,10 +1791,10 @@
         });
       });
 
-      // Close context menu on outside click and hierarchical Escape
       document.addEventListener("pointerdown", (e) => {
         if (!e.target.closest("#ctxMenu")) window.StormUI.closeCtxMenu();
       });
+      // Global shortcuts: Ctrl+F, Ctrl+O, Delete, F5, Esc, ArrowLeft/Right
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
           if (document.getElementById("stormSelectPortal")) { window.StormUI.closeSelectMenu(); return; }
@@ -1297,13 +1804,26 @@
             const el = document.getElementById(id);
             if (el && !el.classList.contains("hidden")) { el.classList.add("hidden"); return; }
           }
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+          const map = { tasks: "taskSearch", library: "libSearch", catalog: "catSearch", history: "histSearch" };
+          const inp = document.getElementById(map[this.activePage] || "taskSearch");
+          if (inp) { e.preventDefault(); inp.focus(); inp.select(); }
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
+          e.preventDefault();
+          this.ipc("pick_files", { mode: this.activeMode });
+        } else if (e.key === "Delete" && this.activePage === "tasks" && this.selectedTaskId && !/INPUT|TEXTAREA/.test((document.activeElement || {}).tagName || "")) {
+          this.ipc("remove_task", { id: this.selectedTaskId });
+        } else if (e.key === "F5") {
+          e.preventDefault();
+          if (this.activePage === "catalog") this.ipc("scan_catalog");
+          else if (this.activePage === "library") this.queryLibrary(this.libPage);
+          else this.ipc("get_state").then((r) => { if (r.ok && r.data) { this.state = r.data; this.refreshStatus(); this.renderTasks(); } });
         } else if (this.activePage === "guide" && window.STORM_GUIDE) {
           if (e.key === "ArrowLeft") window.STORM_GUIDE.step(-1, this);
           if (e.key === "ArrowRight") window.STORM_GUIDE.step(1, this);
         }
       });
 
-      // Drag overlay feedback
       let dragDepth = 0;
       window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; document.getElementById("dragOverlay").classList.remove("hidden"); });
       window.addEventListener("dragover", (e) => e.preventDefault());
@@ -1314,7 +1834,9 @@
     async init() {
       const qs = new URLSearchParams(window.location.search);
       if (qs.get("token")) this.token = qs.get("token");
+      document.documentElement.classList.toggle("is-android", !!window.StormAndroid || /Android/i.test(navigator.userAgent));
       if (window.StormIcons) window.StormIcons.hydrate(document);
+      this.initTooltips();
       this.bindEvents();
 
       const res = await this.ipc("get_state");
@@ -1325,9 +1847,9 @@
       this.populateFormatSelect();
       this.refreshStatus();
       this.renderTasks();
+      this.renderEventLog();
       this.connectSSE();
 
-      // Poll live telemetry (RAM / CPU threads / Portable) every 5s
       const pullTel = async () => {
         const tr = await this.ipc("telemetry");
         if (tr.ok && tr.data) { this.telemetry = tr.data; this.refreshFooter(); }

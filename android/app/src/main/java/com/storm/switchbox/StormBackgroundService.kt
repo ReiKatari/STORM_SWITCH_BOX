@@ -33,7 +33,7 @@ class StormBackgroundService : Service() {
         override fun run() {
             val count = runCatching { RustCore.getActiveTaskCount() }.getOrDefault(0)
             val label = runCatching { RustCore.getActiveTaskLabel() }.getOrDefault("")
-            val text = if (count > 0) "Active ($count): $label" else "Ready in background"
+            val text = if (count > 0) StormAndroidL10n.bgActive(count = count, label = label) else StormAndroidL10n.bgReady()
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(NOTIF_ID, buildNotification(text))
             handler.postDelayed(this, 1500)
@@ -53,7 +53,7 @@ class StormBackgroundService : Service() {
             setReferenceCounted(false)
             acquire()
         }
-        startForeground(NOTIF_ID, buildNotification("Running in background"))
+        startForeground(NOTIF_ID, buildNotification(StormAndroidL10n.bgRunning()))
         handler.post(poller)
     }
 
@@ -73,7 +73,7 @@ class StormBackgroundService : Service() {
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(CH_ID, "Background Tasks", NotificationManager.IMPORTANCE_LOW)
+            val ch = NotificationChannel(CH_ID, StormAndroidL10n.bgChannel(), NotificationManager.IMPORTANCE_LOW)
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(ch)
         }
@@ -98,9 +98,9 @@ class StormBackgroundService : Service() {
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(openPi)
             .setOngoing(true)
-            .addAction(0, "Pause", pausePi)
-            .addAction(0, "Resume", resumePi)
-            .addAction(0, "Stop", cancelPi)
+            .addAction(0, StormAndroidL10n.pause(), pausePi)
+            .addAction(0, StormAndroidL10n.resume(), resumePi)
+            .addAction(0, StormAndroidL10n.stop(), cancelPi)
             .build()
     }
 

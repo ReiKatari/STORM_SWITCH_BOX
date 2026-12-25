@@ -1,6 +1,6 @@
 [package]
 name = "storm_switch_box"
-version = "10.1.0"
+version = "10.2.0"
 edition = "2021"
 description = "STORM SWITCH BOX - All-in-one suite for Nintendo Switch, Switch 2, and 3DS"
 

@@ -79,7 +79,7 @@ impl HostBridge for WindowsHostBridge {
                 let mut dlg = rfd::FileDialog::new();
                 if m == "keys" || m == "keys_switch2" || m == "keys_s2_title" || m == "keys_3ds" {
                     dlg = dlg.add_filter("Keys", &["keys", "txt", "bin"]);
-                } else if m == "icon" || m == "cover_replace" {
+                } else if m == "icon" || m == "cover_replace" || m == "cat_cover_file" {
                     dlg = dlg.add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"]);
                 } else if m == "audio" {
                     dlg = dlg.add_filter("Audio", &["wav", "bcwav"]);
@@ -110,7 +110,7 @@ impl HostBridge for WindowsHostBridge {
                             ctrl.push_state();
                         }
                     }
-                    "icon" | "audio" | "torrent" | "inspector" | "control_in" | "sender" | "multicart" | "mod" => {
+                    "icon" | "audio" | "torrent" | "inspector" | "control_in" | "sender" | "multicart" | "mod" | "cat_cover_file" | "attach_mod" | "rt_local" | "cover_replace" => {
                         ctrl.host.emit_event(UserEvent::Toast {
                             kind: "__PICKED__".into(),
                             text: json!({ "mode": mode, "paths": strs }).to_string(),
@@ -118,7 +118,8 @@ impl HostBridge for WindowsHostBridge {
                     }
                     _ => {
                         let op = if mode.is_empty() { "convert" } else { &mode };
-                        ctrl.add_paths_as_tasks(strs, op, "", None);
+                        let (hint_plat, hint_fmt) = ctrl.take_pick_hint();
+                        ctrl.add_paths_as_tasks(strs, op, &hint_fmt, hint_plat.as_deref());
                     }
                 }
             }
@@ -178,8 +179,8 @@ impl HostBridge for WindowsHostBridge {
     }
 
     fn open_turnstile_dialog(&self, url: String) {
-        if url.starts_with("https://") {
-            let _ = open::that(&url);
+        if url.starts_with("https://") || url.starts_with("http://") {
+            let _ = self.proxy.send_event(UserEvent::OpenTurnstile(url));
         }
     }
 
@@ -226,6 +227,39 @@ impl HostBridge for WindowsHostBridge {
     }
 }
 
+struct HeadlessHostBridge {
+    events_tx: broadcast::Sender<String>,
+}
+
+impl HostBridge for HeadlessHostBridge {
+    fn platform(&self) -> &'static str { "windows" }
+    fn emit_event(&self, event: UserEvent) {
+        let emit = |kind: &str, payload: serde_json::Value| {
+            let _ = self.events_tx.send(json!({ "event": kind, "payload": payload }).to_string());
+        };
+        match &event {
+            UserEvent::PushState(v) => emit("state", (**v).clone()),
+            UserEvent::Toast { kind, text } => emit("toast", json!({ "kind": kind, "text": text })),
+            UserEvent::TaskProgress { id, progress, status, log_tail } => {
+                emit("task_progress", json!({ "id": id, "progress": progress, "status": status, "logTail": log_tail }));
+            }
+            UserEvent::UpdateCheckDone(info) => emit("update_checked", json!(info)),
+            UserEvent::UpdateDownloadProgress { downloaded, total, percent, status } => {
+                emit("update_download", json!({ "downloaded": downloaded, "total": total, "percent": percent, "status": status }));
+            }
+            _ => {}
+        }
+    }
+    fn pick_files(&self, _ctrl: AppController, _mode: String) {}
+    fn pick_folder(&self, _ctrl: AppController, _target: String) {}
+    fn open_external(&self, _url: String) {}
+    fn open_turnstile_dialog(&self, _url: String) {}
+    fn window_cmd(&self, _cmd: String) {}
+    fn install_update_file(&self, _path: String) {}
+    fn set_clipboard(&self, _text: String) {}
+    fn show_in_folder(&self, _path: String) {}
+}
+
 fn main() {
     // Headless self-test mode
     if std::env::args().any(|a| a == "--self-test") {
@@ -240,7 +274,7 @@ fn main() {
         return;
     }
 
-    // Headless serve-only mode (for automated Playwright UI verification without opening a GUI window)
+    // Headless serve-only mode (for automated Playwright UI verification without opening a GUI window or EventLoop)
     if std::env::args().any(|a| a == "--serve-only") {
         let rt = Arc::new(tokio::runtime::Runtime::new().expect("tokio runtime"));
         let (events_tx, _) = broadcast::channel::<String>(256);
@@ -248,8 +282,7 @@ fn main() {
         let use_tmp = std::env::args().any(|a| a == "--temp-data");
         let custom_dir = use_tmp.then(|| std::env::temp_dir().join(format!("storm_ui_test_{}", rand::random::<u32>())));
         let paths = StoragePaths::resolve(custom_dir.as_deref());
-        let el = EventLoopBuilder::<UserEvent>::with_user_event().build();
-        let host: Arc<dyn HostBridge> = Arc::new(WindowsHostBridge { proxy: el.create_proxy(), events_tx });
+        let host: Arc<dyn HostBridge> = Arc::new(HeadlessHostBridge { events_tx });
         let ctrl = AppController::new(paths, None, host, rt.clone());
         *web_state.ctrl.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctrl);
         println!("READY:{port}:{token}");
@@ -356,15 +389,59 @@ fn main() {
     }
 
     let win_arc = Arc::new(Mutex::new(window));
-    event_loop.run(move |event, _, flow| {
+    let mut auth_win: Option<(tao::window::WindowId, tao::window::Window, wry::WebView, String)> = None;
+    let wv2_auth_dir = paths.local_dir.join("WebView2Rust");
+    event_loop.run(move |event, el_target, flow| {
         *flow = ControlFlow::Wait;
         match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
+                if let Some((aid, _, ref awv, ref aurl)) = auth_win {
+                    if aid == window_id {
+                        if let Ok(cookies) = awv.cookies_for_url(aurl) {
+                            let mut cf = String::new();
+                            let mut bb = String::new();
+                            for c in cookies {
+                                if c.name() == "cf_clearance" { cf = format!("cf_clearance={}", c.value()); }
+                                if c.name() == "bb_session" { bb = format!("bb_session={}", c.value()); }
+                            }
+                            if !cf.is_empty() || !bb.is_empty() {
+                                let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                if !cf.is_empty() { g.settings.ru_tracker_cf_clearance = storage::protect_secret(&cf); }
+                                if !bb.is_empty() { g.settings.ru_tracker_cookie = storage::protect_secret(&bb); }
+                                let _ = storage::save_settings(&g.paths, &g.settings);
+                                drop(g);
+                                ctrl.push_state();
+                                ctrl.toast("ok", "RuTracker cookies saved");
+                            }
+                        }
+                        auth_win = None;
+                        return;
+                    }
+                }
                 let min_tray = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.minimize_to_tray_on_close;
                 if min_tray {
                     if let Ok(w) = win_arc.lock() { w.set_visible(false); }
                 } else {
                     let _ = events_tx_win.send(json!({ "event": "exit_confirm", "payload": {} }).to_string());
+                }
+            }
+            Event::UserEvent(UserEvent::OpenTurnstile(target_url)) => {
+                if auth_win.is_none() {
+                    if let Ok(aw) = WindowBuilder::new()
+                        .with_title("STORM SWITCH BOX - RuTracker / Cloudflare")
+                        .with_inner_size(LogicalSize::new(980.0, 720.0))
+                        .with_window_icon(load_window_icon())
+                        .build(el_target)
+                    {
+                        let aid = aw.id();
+                        let mut ctx = WebContext::new(Some(wv2_auth_dir.clone()));
+                        if let Ok(awv) = WebViewBuilder::new_with_web_context(&mut ctx)
+                            .with_url(&target_url)
+                            .build(&aw)
+                        {
+                            auth_win = Some((aid, aw, awv, target_url));
+                        }
+                    }
                 }
             }
             Event::UserEvent(UserEvent::TrayOpen) => {

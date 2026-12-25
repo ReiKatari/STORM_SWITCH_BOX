@@ -107,13 +107,17 @@ pub fn start_http_sender(
                 move |axum::extract::Path(file): axum::extract::Path<String>, headers: axum::http::HeaderMap| async move {
                     let idx_str = file.split('.').next().unwrap_or("0");
                     let idx = idx_str.parse::<usize>().unwrap_or(usize::MAX);
-                    let Some(cf) = list.get(idx) else {
+                    let Some(cf) = list.get(idx).cloned() else {
                         return axum::response::Response::builder()
                             .status(axum::http::StatusCode::NOT_FOUND)
                             .body(axum::body::Body::empty())
-                            .unwrap();
+                            .unwrap_or_else(|_| axum::response::IntoResponse::into_response(axum::http::StatusCode::INTERNAL_SERVER_ERROR));
                     };
-                    serve_range_file(Path::new(&cf.path), &cf.name, &headers)
+                    tokio::task::spawn_blocking(move || {
+                        serve_range_file(Path::new(&cf.path), &cf.name, &headers)
+                    })
+                    .await
+                    .unwrap_or_else(|_| axum::response::IntoResponse::into_response(axum::http::StatusCode::INTERNAL_SERVER_ERROR))
                 }
             }));
 
@@ -131,8 +135,9 @@ fn serve_range_file(
     headers: &axum::http::HeaderMap,
 ) -> axum::response::Response {
     use axum::http::{header, StatusCode};
+    use axum::response::IntoResponse;
     let Ok(mut f) = std::fs::File::open(path) else {
-        return axum::response::Response::builder().status(StatusCode::NOT_FOUND).body(axum::body::Body::empty()).unwrap();
+        return StatusCode::NOT_FOUND.into_response();
     };
     let total = f.metadata().map(|m| m.len()).unwrap_or(0);
     let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).unwrap_or("");
@@ -146,7 +151,7 @@ fn serve_range_file(
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .header(header::CONTENT_RANGE, format!("bytes */{total}"))
                 .body(axum::body::Body::empty())
-                .unwrap();
+                .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
         }
         (s, e, true)
     } else {
@@ -160,19 +165,23 @@ fn serve_range_file(
     buf.truncate(n);
     let actual_end = start + n.saturating_sub(1) as u64;
 
+    let safe_name: String = name.chars().filter(|c| !matches!(c, '"' | '\r' | '\n' | '\\')).collect();
     let mut b = axum::response::Response::builder()
         .status(if is_partial { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::CONTENT_LENGTH, n.to_string())
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""));
+        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe_name}\""));
     if is_partial {
         b = b.header(header::CONTENT_RANGE, format!("bytes {start}-{actual_end}/{total}"));
     }
-    b.body(axum::body::Body::from(buf)).unwrap()
+    b.body(axum::body::Body::from(buf)).unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 pub fn ftp_upload_file(host: &str, port: u16, remote_path: &str, local_path: &Path) -> Result<()> {
+    if remote_path.contains(['\r', '\n']) {
+        return Err(anyhow!("Invalid FTP remote path (CRLF rejected)"));
+    }
     let mut ctrl = TcpStream::connect((host, port))?;
     let mut rbuf = [0u8; 1024];
     let _ = ctrl.read(&mut rbuf)?;
@@ -225,6 +234,40 @@ pub fn scan_lan_consoles() -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// Copies an NSP/NSZ/XCI/XCZ file to a connected Nintendo Switch running DBI MTP Responder (`5: MicroSD install`).
+pub fn dbi_usb_install(local_path: &Path) -> Result<String> {
+    if !local_path.is_file() {
+        return Err(anyhow!("File not found: {}", local_path.display()));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let escaped = local_path.to_string_lossy().replace('\'', "''");
+        let ps = format!(
+            "$shell = New-Object -ComObject Shell.Application; \
+             $pc = $shell.Namespace(17); \
+             $sw = $pc.Items() | Where-Object {{ $_.Name -match 'Switch|DBI' }} | Select-Object -First 1; \
+             if (-not $sw) {{ throw 'Switch DBI MTP device not found. Enable DBI -> Run MTP responder on console.' }}; \
+             $folder = $sw.GetFolder.Items() | Where-Object {{ $_.Name -match 'MicroSD install|5:' }} | Select-Object -First 1; \
+             if (-not $folder) {{ throw 'DBI MicroSD install folder not found.' }}; \
+             $folder.GetFolder.CopyHere('{escaped}', 16); \
+             Write-Output ('OK:' + $sw.Name)"
+        );
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+            .output()?;
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if !out.status.success() || !stdout.contains("OK:") {
+            return Err(anyhow!("DBI USB error: {} {}", stdout, stderr));
+        }
+        return Ok(stdout);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err(anyhow!("DBI USB MTP install is Windows-only; use HTTP/QR or FTP."))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +276,29 @@ mod tests {
     fn qr_svg_generates_valid_svg() {
         let s = generate_qr_svg("http://192.168.1.10:8765/dl/0.cia").unwrap();
         assert!(s.contains("<svg") && s.contains("</svg>"));
+    }
+
+    #[test]
+    fn ftp_rejects_crlf_injection() {
+        let err = ftp_upload_file("127.0.0.1", 21, "/a.nsp\r\nDELE /b.nsp", Path::new("missing.nsp"));
+        assert!(err.is_err());
+        assert!(err.unwrap_err().to_string().contains("CRLF"));
+    }
+
+    #[test]
+    fn serve_range_file_handles_partial_and_unsatisfiable() {
+        let tmp = std::env::temp_dir().join(format!("storm_rng_{}.bin", rand::random::<u32>()));
+        std::fs::write(&tmp, b"0123456789ABCDEF").unwrap();
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(axum::http::header::RANGE, "bytes=2-5".parse().unwrap());
+        let r = serve_range_file(&tmp, "test.bin", &h);
+        assert_eq!(r.status(), axum::http::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(r.headers().get(axum::http::header::CONTENT_RANGE).unwrap(), "bytes 2-5/16");
+
+        let mut h_bad = axum::http::HeaderMap::new();
+        h_bad.insert(axum::http::header::RANGE, "bytes=99-120".parse().unwrap());
+        let r_bad = serve_range_file(&tmp, "test.bin", &h_bad);
+        assert_eq!(r_bad.status(), axum::http::StatusCode::RANGE_NOT_SATISFIABLE);
+        let _ = std::fs::remove_file(&tmp);
     }
 }

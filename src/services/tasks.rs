@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 
-use crate::hac::keys::{discover_key_files, SwitchKeySet};
+use crate::hac::keys::{discover_key_files_ext, SwitchKeySet};
 use crate::hac::nca::OpenedNca;
 use crate::hac::ncz::{compress_container_to_nsz_or_xcz, decompress_nsz_or_xcz_to_container};
 use crate::hac::nup::{extract_nup, inspect_nup, pack_directory_to_nup};
@@ -20,7 +20,7 @@ use crate::hac::xci::{split_fat32, trim_xci_file, write_xci_to_writer, OpenedXci
 use crate::hacpack::{pack_nro_forwarder, patch_container_control_in_place};
 use crate::models::{AppSettings, HistoryEntry, ProcessingTask};
 use crate::n3ds::bundle::{create_3ds_bundle, extract_3ds_bundle, is_3ds_bundle_extension};
-use crate::n3ds::crypto::{decrypt_ncch_in_place, ThreeDsKeySet};
+use crate::n3ds::crypto::{decrypt_ncch_in_place, discover_3ds_key_files, ThreeDsKeySet};
 use crate::n3ds::formats::{inspect_3ds_file, patch_ncch_smdh_in_place, trim_3ds_rom};
 use crate::n3ds::z3ds::{compress_to_z3ds, decompress_z3ds, is_z3ds_extension};
 
@@ -32,18 +32,36 @@ pub fn resolve_switch_keys(settings: &AppSettings, is_switch2: bool) -> SwitchKe
     } else {
         None
     };
-    let (prod_opt, tk_opt) = discover_key_files(custom, is_switch2);
+    let custom_tk = if is_switch2 && !settings.switch2_title_keys_path.is_empty() {
+        Some(Path::new(&settings.switch2_title_keys_path))
+    } else {
+        None
+    };
+    let (prod_opt, tk_opt) = discover_key_files_ext(custom, custom_tk, &settings.emulator_directories, is_switch2);
     if let Some(prod) = prod_opt {
-        let tk = if is_switch2 && !settings.switch2_title_keys_path.is_empty() {
-            Some(PathBuf::from(&settings.switch2_title_keys_path))
-        } else {
-            tk_opt
-        };
+        let tk = custom_tk.map(|p| p.to_path_buf()).filter(|p| p.is_file()).or(tk_opt);
         if let Ok(ks) = SwitchKeySet::load_from_files(&prod, tk.as_deref()) {
             return ks;
         }
     }
     SwitchKeySet::default()
+}
+
+pub fn resolve_3ds_keys(settings: &AppSettings) -> ThreeDsKeySet {
+    let custom = (!settings.keys_path3ds.is_empty()).then(|| Path::new(&settings.keys_path3ds));
+    let (aes_or_b9, seeddb) = discover_3ds_key_files(custom);
+    ThreeDsKeySet::load(aes_or_b9.as_deref(), seeddb.as_deref())
+}
+
+fn find_3ds_tool(name: &str) -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            let p = d.join("tools").join("3ds").join(name);
+            if p.is_file() { return Some(p); }
+        }
+    }
+    let p = PathBuf::from("tools").join("3ds").join(name);
+    p.is_file().then_some(p)
 }
 
 pub fn execute_task(
@@ -135,19 +153,29 @@ pub fn execute_task(
                     let inputs: Vec<PathBuf> = task.input_paths.iter().map(PathBuf::from).collect();
                     let cnt = bundle_multi_content_switch(&inputs, out_path, &tgt, settings, &keys)?;
                     append(&format!("Bundled {cnt} entries into {} (delta_strip={}, rsv_cap={}).", tgt.to_ascii_uppercase(), settings.remove_delta_nca, settings.enable_rsv_cap));
-                } else if !task.title_en.is_empty() || !task.title_ru.is_empty() || !task.publisher.is_empty() {
-                    if tgt == "nsp" || tgt == "xci" {
-                        patch_container_control_in_place(
-                            in_path,
-                            out_path,
-                            (!task.title_en.is_empty()).then_some(task.title_en.as_str()),
-                            (!task.title_ru.is_empty()).then_some(task.title_ru.as_str()),
-                            (!task.publisher.is_empty()).then_some(task.publisher.as_str()),
-                            None,
-                            &keys,
-                        )?;
-                        append("Updated Control NCA (NACP) and Meta CNMT in-place.");
+                } else if (tgt == "nsp" || tgt == "xci") && in_ext == tgt && op == "pack" && (!task.title_en.is_empty() || !task.title_ru.is_empty() || !task.publisher.is_empty()) {
+                    patch_container_control_in_place(
+                        in_path,
+                        out_path,
+                        (!task.title_en.is_empty()).then_some(task.title_en.as_str()),
+                        (!task.title_ru.is_empty()).then_some(task.title_ru.as_str()),
+                        (!task.publisher.is_empty()).then_some(task.publisher.as_str()),
+                        None,
+                        &keys,
+                    )?;
+                    append("Updated Control NCA (NACP) and Meta CNMT in-place.");
+                } else if tgt == "nsp + nsz" || tgt == "xci + xcz" {
+                    let is_xci = tgt.starts_with("xci");
+                    let raw_out = out_path.with_extension(if is_xci { "xci" } else { "nsp" });
+                    let comp_out = out_path.with_extension(if is_xci { "xcz" } else { "nsz" });
+                    let level = settings.compression_level.clamp(1, 22);
+                    if in_ext == "nsz" || in_ext == "xcz" {
+                        decompress_nsz_or_xcz_to_container(in_path, &raw_out, is_xci, None)?;
+                    } else {
+                        convert_nsp_xci_direct(in_path, &raw_out, is_xci)?;
                     }
+                    compress_container_to_nsz_or_xcz(&raw_out, &comp_out, &keys, is_xci, level, !settings.solid_compression, true, None)?;
+                    append(&format!("Dual output created: {} and {}", raw_out.display(), comp_out.display()));
                 } else if tgt == "nsz" || tgt == "xcz" {
                     let level = settings.compression_level.clamp(1, 22);
                     let block = !settings.solid_compression;
@@ -254,7 +282,7 @@ fn execute_switch2_task(
         return Ok(());
     }
     on_progress(15.0, "Compiling Switch 2 dump/NUP into NCA3 container...");
-    compile_switch2_to_container(
+    let ver_info = compile_switch2_to_container(
         &Switch2CompileOptions {
             input_path: in_path.to_path_buf(),
             output_path: out_path.to_path_buf(),
@@ -262,11 +290,11 @@ fn execute_switch2_task(
             title_en: if task.title_en.is_empty() { task.name.clone() } else { task.title_en.clone() },
             title_ru: (!task.title_ru.is_empty()).then(|| task.title_ru.clone()),
             publisher: task.publisher.clone(),
-            display_version: "1.0.0".into(),
+            display_version: if task.display_version.is_empty() { "1.0.0".into() } else { task.display_version.clone() },
             version_num: 0,
             key_generation: settings.key_generation.clamp(1, 32) as u8,
             output_format: task.target_format.to_ascii_lowercase(),
-            compress_level: settings.compression_level.clamp(1, 22),
+            compress_level: settings.switch2_compression_level.clamp(1, 22),
             patch_min_required_os: settings.switch2_patch_min_required_os,
             inject_dlc_unlocker: settings.switch2_dlc_unlocker,
             strip_personalized_tickets: settings.switch2_strip_personalized_tickets,
@@ -274,7 +302,15 @@ fn execute_switch2_task(
         },
         keys,
         None,
-    )?;
+    );
+    ver_info?;
+    if settings.switch2_verify_integrity_after_build && out_path.is_file() {
+        let ext = out_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if matches!(ext.as_str(), "nsp" | "nsz" | "xci" | "xcz") {
+            let (ok, rep) = verify_switch_container(out_path, keys)?;
+            log.push_str(&format!("\nPost-build verify ok={ok}:\n{rep}"));
+        }
+    }
     log.push_str("Switch 2 container compiled successfully.");
     Ok(())
 }
@@ -330,8 +366,7 @@ fn execute_3ds_task(
     if op == "pack" || (!task.title_en.is_empty() && in_ext == "cxi") {
         let tmp = out_path.to_path_buf();
         if in_path != tmp { fs::copy(in_path, &tmp)?; }
-        let keys_p = (!settings.keys_path3ds.is_empty()).then(|| Path::new(&settings.keys_path3ds));
-        let ks = ThreeDsKeySet::load(keys_p, None);
+        let ks = resolve_3ds_keys(settings);
         if let Ok(mut raw) = fs::read(&tmp) {
             let _ = decrypt_ncch_in_place(&mut raw, &ks);
             let _ = fs::write(&tmp, raw);
@@ -346,6 +381,53 @@ fn execute_3ds_task(
         }
         log.push_str("3DS NCCH processed.");
         return Ok(());
+    }
+
+    if tgt == "3ds + cia" || tgt == "3ds + zcci" {
+        let cci_out = out_path.with_extension("3ds");
+        let saved = trim_3ds_rom(in_path, &cci_out).unwrap_or(0);
+        if saved == 0 && in_path != cci_out { fs::copy(in_path, &cci_out)?; }
+        if tgt == "3ds + zcci" {
+            let z_out = out_path.with_extension("zcci");
+            compress_to_z3ds(&cci_out, &z_out, settings.compression_level.clamp(1, 22), None)?;
+            log.push_str(&format!("Dual 3DS output: {} and {}", cci_out.display(), z_out.display()));
+        } else if let Some(makerom) = find_3ds_tool("makerom.exe") {
+            let cia_out = out_path.with_extension("cia");
+            let status = std::process::Command::new(makerom)
+                .args(["-f", "cia", "-ignoresign", "-target", "p", "-o"])
+                .arg(&cia_out)
+                .arg("-i")
+                .arg(format!("{}:0:0", cci_out.display()))
+                .status();
+            log.push_str(&format!("3DS + CIA dual output (makerom ok={}).", status.map(|s| s.success()).unwrap_or(false)));
+        } else {
+            log.push_str(&format!("Trimmed 3DS ROM created (makerom.exe not bundled): {}", cci_out.display()));
+        }
+        return Ok(());
+    }
+
+    if (op == "multi" || op == "update") && task.input_paths.len() >= 2 {
+        let main_name = in_path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let pairs: Vec<(String, PathBuf)> = task.input_paths.iter().map(|p| {
+            let pb = PathBuf::from(p);
+            (pb.file_name().unwrap_or_default().to_string_lossy().to_string(), pb)
+        }).collect();
+        let refs: Vec<(String, &Path)> = pairs.iter().map(|(n, p)| (n.clone(), p.as_path())).collect();
+        create_3ds_bundle(out_path, &main_name, &refs)?;
+        log.push_str(&format!("Created 3DS multi-content bundle ({} files).", refs.len()));
+        return Ok(());
+    }
+
+    if op == "unpack" && matches!(in_ext.as_str(), "cia" | "3ds" | "cci" | "cxi") {
+        let _ = fs::create_dir_all(out_path);
+        if let Some(ctr) = find_3ds_tool("ctrtool.exe") {
+            let status = std::process::Command::new(ctr)
+                .arg(format!("--contents={}/content", out_path.display()))
+                .arg(in_path)
+                .status();
+            log.push_str(&format!("Extracted 3DS container via ctrtool (ok={}).", status.map(|s| s.success()).unwrap_or(false)));
+            return Ok(());
+        }
     }
 
     if in_ext == "3ds" || in_ext == "cci" {
@@ -482,11 +564,29 @@ fn bundle_multi_content_switch(
     if count == 0 {
         return Err(anyhow!("No content entries found in inputs"));
     }
-    let mut f = File::create(out_path)?;
-    if tgt == "xci" || tgt == "xcz" {
-        write_xci_to_writer(&mut f, &sources, None)?;
+    if tgt == "nsz" || tgt == "xcz" {
+        let is_xci = tgt == "xcz";
+        let tmp_raw = out_path.with_extension(if is_xci { "xci.multi.tmp" } else { "nsp.multi.tmp" });
+        {
+            let mut f = File::create(&tmp_raw)?;
+            if is_xci {
+                write_xci_to_writer(&mut f, &sources, None)?;
+            } else {
+                write_pfs0_to_writer(&mut f, &sources, None)?;
+            }
+        }
+        let level = settings.compression_level.clamp(1, 22);
+        let block = !settings.solid_compression;
+        let res = compress_container_to_nsz_or_xcz(&tmp_raw, out_path, keys, is_xci, level, block, true, None);
+        let _ = fs::remove_file(&tmp_raw);
+        res?;
     } else {
-        write_pfs0_to_writer(&mut f, &sources, None)?;
+        let mut f = File::create(out_path)?;
+        if tgt == "xci" {
+            write_xci_to_writer(&mut f, &sources, None)?;
+        } else {
+            write_pfs0_to_writer(&mut f, &sources, None)?;
+        }
     }
     Ok(count)
 }
@@ -546,4 +646,28 @@ fn dir_size(path: &Path) -> u64 {
         .filter_map(|e| e.metadata().ok())
         .map(|m| m.len())
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn make_history_entry_uses_regional_date_format() {
+        let t = ProcessingTask {
+            id: "1".into(),
+            name: "Game.nsp".into(),
+            platform: "switch".into(),
+            operation: "convert".into(),
+            source_format: "NSP".into(),
+            target_format: "NSZ".into(),
+            input_size: 100,
+            ..Default::default()
+        };
+        let h = make_history_entry(&t, "completed", 50, "ok".into());
+        assert_eq!(h.finished_at.len(), 16);
+        assert_eq!(&h.finished_at[2..3], ".");
+        assert_eq!(&h.finished_at[5..6], ".");
+        assert_eq!(&h.finished_at[13..14], ":");
+    }
 }

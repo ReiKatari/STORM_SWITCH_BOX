@@ -132,7 +132,7 @@ impl Default for AppSettings {
             window_width: 1280,
             window_height: 800,
             window_maximized: false,
-            app_font: "inter".to_string(),
+            app_font: "century".to_string(),
             app_theme: "midnight".to_string(),
             accent_color_theme: "violet".to_string(),
             enable_sound_notifications: true,
@@ -232,7 +232,7 @@ impl Default for AppSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProcessingTask {
     pub id: String,
     pub name: String,
@@ -273,6 +273,14 @@ pub struct ProcessingTask {
     pub display_version: String,
     #[serde(default)]
     pub verify_ok: Option<bool>,
+    #[serde(default)]
+    pub verify_type: String,
+    #[serde(default)]
+    pub verify_structure: String,
+    #[serde(default)]
+    pub verify_detail: String,
+    #[serde(default)]
+    pub has_saves: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -296,6 +304,16 @@ pub struct RuTrackerTransfer {
     pub save_dir: String,
     pub is_cloud: bool,
     pub error: String,
+    #[serde(default)]
+    pub auto_build: bool,
+    #[serde(default)]
+    pub auto_built: bool,
+    #[serde(default)]
+    pub target_format: String,
+    #[serde(default)]
+    pub cloud_paths: Vec<String>,
+    #[serde(default)]
+    pub local_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -346,8 +364,16 @@ pub struct LibraryGame {
     pub title_id: String,
     pub name: String,
     pub publisher: String,
+    #[serde(default)]
+    pub developer: String,
     pub system: String,
     pub genre: String,
+    #[serde(default)]
+    pub region: String,
+    #[serde(default)]
+    pub edition: String,
+    #[serde(default)]
+    pub version: String,
     pub release_date: String,
     pub language: String,
     pub description: String,
@@ -480,5 +506,6 @@ pub enum UserEvent {
     TrayExit,
     FilesDropped(Vec<String>),
     OpenArg(String),
+    OpenTurnstile(String),
     EvalJs(String),
 }

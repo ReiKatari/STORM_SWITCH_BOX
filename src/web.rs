@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Path as AxumPath, Request, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
@@ -50,6 +50,16 @@ pub struct WebState {
 struct OpenArgBody {
     #[serde(default)]
     path: String,
+}
+
+#[derive(Deserialize)]
+struct CoverQuery {
+    #[serde(default)]
+    sys: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    tid: String,
 }
 
 pub fn generate_session_token() -> String {
@@ -145,7 +155,7 @@ async fn serve_index() -> Response {
         .header("x-content-type-options", "nosniff")
         .header(CACHE_CONTROL, "no-store")
         .body(Body::from(UI_INDEX_HTML))
-        .unwrap()
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 async fn api_ipc(State(st): State<Arc<WebState>>, Json(msg): Json<IpcMessage>) -> Response {
@@ -196,6 +206,32 @@ async fn serve_cached_icon(State(st): State<Arc<WebState>>, AxumPath(name): Axum
         }
     }
     StatusCode::NOT_FOUND.into_response()
+}
+
+async fn serve_library_cover(State(st): State<Arc<WebState>>, Query(q): Query<CoverQuery>) -> Response {
+    let info = {
+        let g = st.ctrl.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref().map(|c| {
+            let ig = c.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (ig.paths.covers_dir.clone(), ig.settings.auto_download_covers)
+        })
+    };
+    let Some((covers_dir, auto_dl)) = info else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+    if !auto_dl {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    match crate::services::catalog::fetch_and_cache_library_cover(&q.sys, &q.name, &q.tid, &covers_dir).await {
+        Some((bytes, mime)) => Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, mime)
+            .header(CACHE_CONTROL, "public, max-age=86400")
+            .header("x-content-type-options", "nosniff")
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| StatusCode::NO_CONTENT.into_response()),
+        None => StatusCode::NO_CONTENT.into_response(),
+    }
 }
 
 async fn api_events(State(st): State<Arc<WebState>>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
@@ -256,6 +292,7 @@ pub fn start_server(
             .route("/favicon.ico", get(|| async { resp_bytes(StatusCode::OK, "image/png", ICON_PNG) }))
             .route("/assets/guide/{name}", get(serve_guide_img))
             .route("/api/icon/{name}", get(serve_cached_icon))
+            .route("/api/cover", get(serve_library_cover))
             .route("/api/ipc", post(api_ipc))
             .route("/api/events", get(api_events))
             .route("/api/open-arg", post(api_open_arg))
@@ -266,4 +303,77 @@ pub fn start_server(
     });
 
     (port, token, state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::header::{COOKIE, HOST};
+
+    fn test_router(token: &str, expected_host: &str) -> Router {
+        let (tx, _) = broadcast::channel(8);
+        let st = Arc::new(WebState {
+            ctrl: Arc::new(Mutex::new(None)),
+            events_tx: tx,
+            session_token: token.to_string(),
+            expected_host: expected_host.to_string(),
+        });
+        Router::new()
+            .route("/", get(serve_index))
+            .route("/api/cover", get(|| async { StatusCode::OK }))
+            .layer(middleware::from_fn_with_state(st.clone(), security_middleware))
+            .with_state(st)
+    }
+
+    #[tokio::test]
+    async fn api_cover_requires_auth_and_rejects_spoofed_host() {
+        let app = test_router("secret123", "127.0.0.1:4444");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+        let client = reqwest::Client::new();
+
+        // Unauthenticated /api/cover -> 401
+        let r1 = client
+            .get(format!("http://{addr}/api/cover?sys=Switch&name=Test"))
+            .header(HOST, "127.0.0.1:4444")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+        // Authenticated via cookie -> 200
+        let r2 = client
+            .get(format!("http://{addr}/api/cover?sys=Switch&name=Test"))
+            .header(HOST, "127.0.0.1:4444")
+            .header(COOKIE, "storm_sid=secret123")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), reqwest::StatusCode::OK);
+
+        // Spoofed Host header -> 403
+        let r3 = client
+            .get(format!("http://{addr}/api/cover"))
+            .header(HOST, "evil.example:4444")
+            .header(COOKIE, "storm_sid=secret123")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r3.status(), reqwest::StatusCode::FORBIDDEN);
+
+        // Index with query token sets CSP and HttpOnly cookie
+        let r4 = client
+            .get(format!("http://{addr}/?token=secret123"))
+            .header(HOST, "127.0.0.1:4444")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r4.status(), reqwest::StatusCode::OK);
+        assert!(r4.headers().contains_key("content-security-policy"));
+        let sc = r4.headers().get("set-cookie").and_then(|v| v.to_str().ok()).unwrap_or("");
+        assert!(sc.contains("storm_sid=secret123") && sc.contains("HttpOnly"));
+
+        srv.abort();
+    }
 }

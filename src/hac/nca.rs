@@ -561,16 +561,32 @@ impl OpenedNca {
         CnmtFile::parse(&data)
     }
 
-    /// Reads `control.nacp` and primary icon JPEG from a Control NCA.
+    /// Reads `control.nacp` and primary icon JPEG from a Control NCA (supports Russian priority and `/Acd_1/`).
     pub fn read_control_data(&self) -> Result<(NacpInfo, Option<Vec<u8>>)> {
+        self.read_control_data_lang("en")
+    }
+
+    pub fn read_control_data_lang(&self, prefer_lang: &str) -> Result<(NacpInfo, Option<Vec<u8>>)> {
         let romfs = self.open_romfs(0, None)?;
-        let nacp_bytes = romfs.read_file_by_path("control.nacp")?;
+        let nacp_bytes = romfs
+            .read_file_by_path("control.nacp")
+            .or_else(|_| romfs.read_file_by_path("Acd_1/control.nacp"))?;
         let nacp = NacpInfo::parse(&nacp_bytes)?;
         let files = romfs.list_files()?;
-        let icon_file = files
-            .iter()
-            .find(|f| f.path.eq_ignore_ascii_case("icon_AmericanEnglish.dat"))
-            .or_else(|| files.iter().find(|f| f.path.to_ascii_lowercase().starts_with("icon_") && f.path.to_ascii_lowercase().ends_with(".dat")));
+        let find_icon = |name: &str| {
+            files.iter().find(|f| {
+                let pl = f.path.to_ascii_lowercase();
+                pl == name.to_ascii_lowercase() || pl.ends_with(&format!("/{}", name.to_ascii_lowercase()))
+            })
+        };
+        let icon_file = (if prefer_lang == "ru" { find_icon("icon_Russian.dat") } else { None })
+            .or_else(|| find_icon("icon_AmericanEnglish.dat"))
+            .or_else(|| find_icon("icon_BritishEnglish.dat"))
+            .or_else(|| files.iter().find(|f| {
+                let pl = f.path.to_ascii_lowercase();
+                let fn_part = pl.rsplit('/').next().unwrap_or(&pl);
+                fn_part.starts_with("icon_") && fn_part.ends_with(".dat")
+            }));
         let icon = if let Some(inf) = icon_file {
             romfs.open_file(inf).read_vec(0, inf.size as usize).ok()
         } else {
