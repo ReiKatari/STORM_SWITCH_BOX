@@ -1,0 +1,386 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt;
+use std::ptr;
+use std::sync::{Arc, Mutex};
+
+use serde_json::json;
+use storm_switch_core::ipc::{AppController, HostBridge};
+use storm_switch_core::models::UserEvent;
+use storm_switch_core::storage::{self, StoragePaths};
+use storm_switch_core::{taskbar, tray, web};
+use tao::dpi::{LogicalSize, Size};
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::platform::windows::WindowExtWindows;
+use tao::window::{Icon, ResizeDirection, WindowBuilder};
+use tokio::sync::broadcast;
+use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND};
+use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    ChangeWindowMessageFilterEx, MSGFLT_ALLOW,
+};
+use wry::{DragDropEvent, WebContext, WebViewBuilder};
+
+const ICON_PNG: &[u8] = include_bytes!("../Assets/icon.png");
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+
+fn wide(s: &str) -> Vec<u16> {
+    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+}
+
+fn load_window_icon() -> Option<Icon> {
+    let img = image::load_from_memory(ICON_PNG).ok()?.resize(64, 64, image::imageops::FilterType::Lanczos3).to_rgba8();
+    let (w, h) = img.dimensions();
+    Icon::from_rgba(img.into_raw(), w, h).ok()
+}
+
+struct WindowsHostBridge {
+    proxy: EventLoopProxy<UserEvent>,
+    events_tx: broadcast::Sender<String>,
+}
+
+impl WindowsHostBridge {
+    fn emit_sse(&self, kind: &str, payload: serde_json::Value) {
+        let _ = self.events_tx.send(json!({ "event": kind, "payload": payload }).to_string());
+    }
+}
+
+impl HostBridge for WindowsHostBridge {
+    fn platform(&self) -> &'static str { "windows" }
+
+    fn emit_event(&self, event: UserEvent) {
+        match &event {
+            UserEvent::PushState(v) => self.emit_sse("state", (**v).clone()),
+            UserEvent::Toast { kind, text } => self.emit_sse("toast", json!({ "kind": kind, "text": text })),
+            UserEvent::TaskProgress { id, progress, status, log_tail } => {
+                self.emit_sse("task_progress", json!({ "id": id, "progress": progress, "status": status, "logTail": log_tail }));
+            }
+            UserEvent::UpdateCheckDone(info) => self.emit_sse("update_checked", json!(info)),
+            UserEvent::UpdateDownloadProgress { downloaded, total, percent, status } => {
+                self.emit_sse("update_download", json!({ "downloaded": downloaded, "total": total, "percent": percent, "status": status }));
+            }
+            _ => {}
+        }
+        let _ = self.proxy.send_event(event);
+    }
+
+    fn pick_files(&self, ctrl: AppController, mode: String) {
+        let rt = Arc::clone(&ctrl.rt);
+        rt.spawn(async move {
+            let m = mode.clone();
+            let picked = tokio::task::spawn_blocking(move || {
+                let mut dlg = rfd::FileDialog::new();
+                if m == "keys" {
+                    dlg = dlg.add_filter("Keys", &["keys", "txt", "bin"]);
+                } else if m == "icon" {
+                    dlg = dlg.add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"]);
+                } else {
+                    dlg = dlg.add_filter("Nintendo Containers", &[
+                        "nsp", "nsz", "xci", "xcz", "nup", "nro", "3ds", "cci", "cxi", "cia",
+                        "3dsx", "zcci", "zcxi", "zcia", "z3dsx", "bcci", "bcxi", "bcia", "zip", "7z",
+                    ]);
+                }
+                dlg.pick_files()
+            }).await.ok().flatten();
+            if let Some(files) = picked {
+                let strs: Vec<String> = files.into_iter().map(|p| p.to_string_lossy().to_string()).collect();
+                if mode == "keys" {
+                    if let Some(k) = strs.first() {
+                        let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        g.settings.keys_path = k.clone();
+                        let _ = storage::save_settings(&g.paths, &g.settings);
+                        drop(g);
+                        ctrl.push_state();
+                    }
+                } else {
+                    let op = if mode.is_empty() { "convert" } else { &mode };
+                    ctrl.add_paths_as_tasks(strs, op, "", None);
+                }
+            }
+        });
+    }
+
+    fn pick_folder(&self, ctrl: AppController, target: String) {
+        let rt = Arc::clone(&ctrl.rt);
+        rt.spawn(async move {
+            let picked = tokio::task::spawn_blocking(|| rfd::FileDialog::new().pick_folder())
+                .await.ok().flatten();
+            if let Some(folder) = picked {
+                let s = folder.to_string_lossy().to_string();
+                let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                match target.as_str() {
+                    "output" => g.settings.output_folder = s,
+                    "output_switch2" => g.settings.output_folder_switch2 = s,
+                    "output_3ds" => g.settings.output_folder3ds = s,
+                    "catalog" => {
+                        if !g.settings.catalog_folders.contains(&s) {
+                            g.settings.catalog_folders.push(s.clone());
+                            g.settings.catalog_recursive_folders.push(s);
+                        }
+                    }
+                    "add_dir_task" => {
+                        drop(g);
+                        ctrl.add_paths_as_tasks(vec![s], "pack", "nsp", None);
+                        return;
+                    }
+                    _ => g.settings.output_folder = s,
+                }
+                let _ = storage::save_settings(&g.paths, &g.settings);
+                drop(g);
+                ctrl.push_state();
+            }
+        });
+    }
+
+    fn open_external(&self, url: String) {
+        if url.starts_with("https://") || url.starts_with("http://") {
+            let _ = open::that(&url);
+        }
+    }
+
+    fn open_turnstile_dialog(&self, url: String) {
+        if url.starts_with("https://") {
+            let _ = open::that(&url);
+        }
+    }
+
+    fn window_cmd(&self, cmd: String) {
+        let _ = self.proxy.send_event(UserEvent::EvalJs(format!("__WIN_CMD__:{cmd}")));
+    }
+
+    fn install_update_file(&self, path: String) {
+        let _ = open::that(&path);
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            std::process::exit(0);
+        });
+    }
+
+    fn set_clipboard(&self, text: String) {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "clip"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                if let Some(mut sin) = c.stdin.take() {
+                    let _ = sin.write_all(text.as_bytes());
+                }
+                Ok(())
+            });
+    }
+
+    fn show_in_folder(&self, path: String) {
+        let _ = std::process::Command::new("explorer")
+            .arg(format!("/select,{path}"))
+            .spawn();
+    }
+}
+
+fn main() {
+    // Headless self-test mode
+    if std::env::args().any(|a| a == "--self-test") {
+        let rt = Arc::new(tokio::runtime::Runtime::new().unwrap());
+        let (tx, _) = broadcast::channel(16);
+        let (port, token, web_state) = web::start_server(rt.clone(), tx);
+        let tmp = std::env::temp_dir().join(format!("storm_selftest_{}", rand::random::<u32>()));
+        let paths = StoragePaths::resolve(Some(&tmp));
+        let _ = (port, token, web_state, paths);
+        println!("STORM_SWITCH_BOX_SELF_TEST_OK");
+        let _ = std::fs::remove_dir_all(&tmp);
+        return;
+    }
+
+    // Headless serve-only mode (for automated Playwright UI verification without opening a GUI window)
+    if std::env::args().any(|a| a == "--serve-only") {
+        let rt = Arc::new(tokio::runtime::Runtime::new().expect("tokio runtime"));
+        let (events_tx, _) = broadcast::channel::<String>(256);
+        let (port, token, web_state) = web::start_server(rt.clone(), events_tx.clone());
+        let use_tmp = std::env::args().any(|a| a == "--temp-data");
+        let custom_dir = use_tmp.then(|| std::env::temp_dir().join(format!("storm_ui_test_{}", rand::random::<u32>())));
+        let paths = StoragePaths::resolve(custom_dir.as_deref());
+        let el = EventLoopBuilder::<UserEvent>::with_user_event().build();
+        let host: Arc<dyn HostBridge> = Arc::new(WindowsHostBridge { proxy: el.create_proxy(), events_tx });
+        let ctrl = AppController::new(paths, None, host, rt.clone());
+        *web_state.ctrl.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctrl);
+        println!("READY:{port}:{token}");
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = SetCurrentProcessExplicitAppUserModelID(wide("STORM.SWITCH.BOX.App").as_ptr());
+        let _mutex = CreateMutexW(ptr::null(), 0, wide("Local\\STORM_SWITCH_BOX_SINGLE_INSTANCE_V1").as_ptr());
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            // Forward CLI arg & focus existing instance via instance.json
+            let paths = StoragePaths::resolve(None);
+            let inst_file = paths.local_dir.join("instance.json");
+            if let Ok(txt) = std::fs::read_to_string(&inst_file) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                    if let (Some(p), Some(t)) = (v.get("port").and_then(|x| x.as_u64()), v.get("token").and_then(|x| x.as_str())) {
+                        let arg = std::env::args().skip(1).find(|a| !a.starts_with("--")).unwrap_or_default();
+                        let rt_tmp = tokio::runtime::Runtime::new().ok();
+                        if let Some(rt) = rt_tmp {
+                            let url = format!("http://127.0.0.1:{p}/api/open-arg");
+                            let tok = t.to_string();
+                            let _ = rt.block_on(async move {
+                                let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(2)).build().ok()?;
+                                c.post(url).header("x-storm-token", tok).json(&json!({"path": arg})).send().await.ok()
+                            });
+                        }
+                    }
+                }
+            }
+            return;
+        }
+    }
+
+    let rt = Arc::new(tokio::runtime::Runtime::new().expect("tokio runtime"));
+    let (events_tx, _) = broadcast::channel::<String>(256);
+    let (port, token, web_state) = web::start_server(rt.clone(), events_tx.clone());
+
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let paths = StoragePaths::resolve(None);
+    let _ = std::fs::write(
+        paths.local_dir.join("instance.json"),
+        json!({"port": port, "token": token}).to_string(),
+    );
+    let host: Arc<dyn HostBridge> = Arc::new(WindowsHostBridge { proxy: proxy.clone(), events_tx });
+    let ctrl = AppController::new(paths.clone(), None, host, rt.clone());
+    *web_state.ctrl.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctrl.clone());
+
+    let init_settings = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
+    let win_w = init_settings.window_width.clamp(960, 3840) as f64;
+    let win_h = init_settings.window_height.clamp(640, 2160) as f64;
+
+    let window = WindowBuilder::new()
+        .with_title("STORM SWITCH BOX")
+        .with_decorations(false)
+        .with_inner_size(LogicalSize::new(win_w, win_h))
+        .with_min_inner_size(Size::Logical(LogicalSize::new(960.0, 640.0)))
+        .with_window_icon(load_window_icon())
+        .build(&event_loop)
+        .expect("Failed to create window");
+
+    let hwnd = window.hwnd();
+    unsafe {
+        let dark: i32 = 1;
+        let _ = DwmSetWindowAttribute(hwnd as HWND, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
+        // Bypass UIPI for Drag & Drop
+        let _ = ChangeWindowMessageFilterEx(hwnd as HWND, 0x0233, MSGFLT_ALLOW, ptr::null_mut());
+        let _ = ChangeWindowMessageFilterEx(hwnd as HWND, 0x0049, MSGFLT_ALLOW, ptr::null_mut());
+        let _ = ChangeWindowMessageFilterEx(hwnd as HWND, 0x004A, MSGFLT_ALLOW, ptr::null_mut());
+    }
+
+    let tb = taskbar::TaskbarController::new();
+    let tray_handle = tray::TrayHandle::spawn(proxy.clone(), init_settings.language.clone());
+
+    let wv2_dir = paths.local_dir.join("WebView2Rust");
+    let _ = std::fs::create_dir_all(&wv2_dir);
+    let mut web_ctx = WebContext::new(Some(wv2_dir));
+    let url = format!("http://127.0.0.1:{port}/?token={token}");
+
+    let dd_ctrl = ctrl.clone();
+    let _webview = WebViewBuilder::new_with_web_context(&mut web_ctx)
+        .with_url(&url)
+        .with_drag_drop_handler(move |ev| {
+            if let DragDropEvent::Drop { paths, .. } = ev {
+                let strs: Vec<String> = paths.into_iter().map(|p| p.to_string_lossy().to_string()).collect();
+                dd_ctrl.add_paths_as_tasks(strs, "convert", "", None);
+            }
+            true
+        })
+        .build(&window)
+        .expect("Failed to create WebView2");
+
+    // Process CLI file arguments
+    let cli_files: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--") && std::path::Path::new(a).exists()).collect();
+    if !cli_files.is_empty() {
+        ctrl.add_paths_as_tasks(cli_files, "convert", "", None);
+    }
+
+    let win_arc = Arc::new(Mutex::new(window));
+    event_loop.run(move |event, _, flow| {
+        *flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                let min_tray = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.minimize_to_tray_on_close;
+                if min_tray {
+                    if let Ok(w) = win_arc.lock() { w.set_visible(false); }
+                } else {
+                    tray_handle.shutdown();
+                    ctrl.stop_console_sender();
+                    *flow = ControlFlow::Exit;
+                }
+            }
+            Event::UserEvent(UserEvent::TrayOpen) => {
+                if let Ok(w) = win_arc.lock() {
+                    w.set_visible(true);
+                    w.set_minimized(false);
+                    w.set_focus();
+                }
+            }
+            Event::UserEvent(UserEvent::TrayStartAll) => ctrl.start_all_tasks(),
+            Event::UserEvent(UserEvent::TrayPauseAll) => ctrl.pause_all(),
+            Event::UserEvent(UserEvent::TrayCheckUpdates) => {
+                let bg = ctrl.clone();
+                ctrl.rt.spawn(async move {
+                    let info = storm_switch_core::services::updater::check_for_updates().await;
+                    bg.host.emit_event(UserEvent::UpdateCheckDone(info));
+                });
+            }
+            Event::UserEvent(UserEvent::TrayExit) => {
+                tray_handle.shutdown();
+                ctrl.stop_console_sender();
+                *flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::TaskProgress { progress, .. }) => {
+                tb.set_progress(hwnd, progress as u64, 100);
+            }
+            Event::UserEvent(UserEvent::EvalJs(cmd)) => {
+                if let Some(action) = cmd.strip_prefix("__WIN_CMD__:") {
+                    if let Ok(w) = win_arc.lock() {
+                        match action {
+                            "minimize" => w.set_minimized(true),
+                            "maximize" => w.set_maximized(!w.is_maximized()),
+                            "drag" => { let _ = w.drag_window(); }
+                            "resize_n" => { let _ = w.drag_resize_window(ResizeDirection::North); }
+                            "resize_s" => { let _ = w.drag_resize_window(ResizeDirection::South); }
+                            "resize_e" => { let _ = w.drag_resize_window(ResizeDirection::East); }
+                            "resize_w" => { let _ = w.drag_resize_window(ResizeDirection::West); }
+                            "resize_ne" => { let _ = w.drag_resize_window(ResizeDirection::NorthEast); }
+                            "resize_nw" => { let _ = w.drag_resize_window(ResizeDirection::NorthWest); }
+                            "resize_se" => { let _ = w.drag_resize_window(ResizeDirection::SouthEast); }
+                            "resize_sw" => { let _ = w.drag_resize_window(ResizeDirection::SouthWest); }
+                            "close" => {
+                                let min_tray = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.minimize_to_tray_on_close;
+                                if min_tray {
+                                    w.set_visible(false);
+                                } else {
+                                    tray_handle.shutdown();
+                                    ctrl.stop_console_sender();
+                                    *flow = ControlFlow::Exit;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+}

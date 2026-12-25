@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+  <title>STORM SWITCH BOX</title>
+  <link rel="stylesheet" href="/styles.css"/>
+</head>
+<body class="theme-midnight">
+  <div class="resize-grip n" data-resize="resize_n"></div>
+  <div class="resize-grip s" data-resize="resize_s"></div>
+  <div class="resize-grip e" data-resize="resize_e"></div>
+  <div class="resize-grip w" data-resize="resize_w"></div>
+  <div class="resize-grip ne" data-resize="resize_ne"></div>
+  <div class="resize-grip nw" data-resize="resize_nw"></div>
+  <div class="resize-grip se" data-resize="resize_se"></div>
+  <div class="resize-grip sw" data-resize="resize_sw"></div>
+
+  <header class="titlebar" id="titlebar">
+    <div class="tb-brand">
+      <img src="/assets/icon.png" alt="STORM" class="tb-logo"/>
+      <span class="tb-title">STORM SWITCH BOX</span>
+    </div>
+    <div class="tb-drag" data-drag="1"></div>
+    <div class="tb-tools">
+      <button class="tb-chip" id="btnQuickRuTracker" title="RuTracker">RuTracker</button>
+      <button class="tb-chip" id="btnQuickSender" title="Console Sender">DBI / QR</button>
+      <button class="tb-chip" id="btnQuickAuditor" title="Library Auditor">Audit</button>
+      <button class="tb-win" id="btnWinMin" aria-label="Minimize">−</button>
+      <button class="tb-win" id="btnWinMax" aria-label="Maximize">□</button>
+      <button class="tb-win close" id="btnWinClose" aria-label="Close">×</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <nav class="sidebar" id="sidebar">
+      <div class="nav-group">
+        <button class="nav-item active" data-page="tasks" data-mode="update"><span class="nav-ico">⟳</span><span class="nav-lbl" data-i18n="nav_update">Update</span></button>
+        <button class="nav-item" data-page="tasks" data-mode="unpack"><span class="nav-ico">↓</span><span class="nav-lbl" data-i18n="nav_unpack">Unpack</span></button>
+        <button class="nav-item" data-page="tasks" data-mode="pack"><span class="nav-ico">↑</span><span class="nav-lbl" data-i18n="nav_pack">Pack</span></button>
+        <button class="nav-item" data-page="tasks" data-mode="convert"><span class="nav-ico">⇄</span><span class="nav-lbl" data-i18n="nav_convert">Convert</span></button>
+        <button class="nav-item" data-page="tasks" data-mode="multi"><span class="nav-ico">⊞</span><span class="nav-lbl" data-i18n="nav_multi">Multi-content</span></button>
+        <button class="nav-item" data-page="tasks" data-mode="homebrew"><span class="nav-ico">◈</span><span class="nav-lbl" data-i18n="nav_homebrew">Homebrew</span></button>
+        <button class="nav-item" data-page="tasks" data-mode="verify"><span class="nav-ico">✓</span><span class="nav-lbl" data-i18n="nav_verify">Verify</span></button>
+      </div>
+      <div class="nav-sep"></div>
+      <div class="nav-group">
+        <button class="nav-item" data-page="guide"><span class="nav-ico">?</span><span class="nav-lbl" data-i18n="nav_guide">Guide</span></button>
+        <button class="nav-item" data-page="library"><span class="nav-ico">▤</span><span class="nav-lbl" data-i18n="nav_library">Game Library</span></button>
+        <button class="nav-item" data-page="catalog"><span class="nav-ico">ⓘ</span><span class="nav-lbl" data-i18n="nav_catalog">Information</span></button>
+        <button class="nav-item" data-page="history"><span class="nav-ico">◷</span><span class="nav-lbl" data-i18n="nav_history">History</span></button>
+        <button class="nav-item" data-page="settings"><span class="nav-ico">⚙</span><span class="nav-lbl" data-i18n="nav_settings">Settings</span></button>
+      </div>
+      <div class="nav-spacer"></div>
+      <div class="sidebar-status" id="keysBadge">
+        <span class="dot" id="keysDot"></span>
+        <span id="keysStatusText">Keys</span>
+      </div>
+    </nav>
+
+    <main class="main-view" id="mainView">
+      <section class="page active" id="page-tasks">
+        <div class="toolbar">
+          <button class="btn primary" id="btnAddFiles" data-i18n="btn_add_files">Add Files</button>
+          <button class="btn" id="btnAddFolder" data-i18n="btn_add_folder">Add Folder</button>
+          <select id="selPlatform" class="input sel">
+            <option value="switch">Nintendo Switch</option>
+            <option value="switch2">Nintendo Switch 2</option>
+            <option value="3ds">Nintendo 3DS</option>
+          </select>
+          <select id="selTargetFmt" class="input sel"></select>
+          <div class="tb-grow"></div>
+          <button class="btn accent" id="btnStartAll" data-i18n="btn_start_all">Start All</button>
+          <button class="btn" id="btnPauseAll" data-i18n="btn_pause_all">Pause</button>
+          <button class="btn danger" id="btnCancelAll" data-i18n="btn_cancel_all">Stop</button>
+          <button class="btn" id="btnClearTasks" data-i18n="btn_clear">Clear</button>
+          <input type="text" class="input search" id="taskSearch" data-i18n-placeholder="ph_search" placeholder="Search..."/>
+        </div>
+        <div class="tool-strip">
+          <button class="chip-btn" id="btnOpenRuTracker" data-i18n="tool_rutracker">RuTracker Downloader</button>
+          <button class="chip-btn" id="btnOpenInspector" data-i18n="tool_inspector">RomFS Inspector</button>
+          <button class="chip-btn" id="btnOpenControlStudio" data-i18n="tool_studio">NACP and Icon Studio</button>
+          <button class="chip-btn" id="btnOpenMultiCart" data-i18n="tool_multicart">Multi-Cartridge XCI</button>
+          <button class="chip-btn" id="btnOpenSender" data-i18n="tool_sender">Send to Console</button>
+          <button class="chip-btn" id="btnOpenAuditor" data-i18n="tool_auditor">Library Auditor</button>
+          <button class="chip-btn" id="btnOpenErrorCodes" data-i18n="tool_errors">Error Codes</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="tasksTable">
+            <thead>
+              <tr>
+                <th data-i18n="col_task">Task</th>
+                <th data-i18n="col_op">Operation</th>
+                <th data-i18n="col_src">Source</th>
+                <th data-i18n="col_tgt">Target</th>
+                <th data-i18n="col_size">Size</th>
+                <th data-i18n="col_status">Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="tasksTbody"></tbody>
+          </table>
+          <div class="empty-state" id="tasksEmpty" data-i18n="empty_tasks">Drop NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA, or Z3DS files here or click Add Files.</div>
+        </div>
+        <div class="bottom-pane" id="taskBottomPane">
+          <div class="bp-tabs">
+            <button class="bp-tab active" data-bptab="params" data-i18n="tab_params">Parameters</button>
+            <button class="bp-tab" data-bptab="logs" data-i18n="tab_logs">Log</button>
+          </div>
+          <div class="bp-body" id="bpParams"></div>
+          <pre class="bp-body log-view hidden" id="bpLogs"></pre>
+        </div>
+      </section>
+
+      <section class="page" id="page-guide">
+        <div id="guideRoot"></div>
+      </section>
+
+      <section class="page" id="page-library">
+        <div class="toolbar">
+          <select id="libSystem" class="input sel"></select>
+          <input type="text" class="input search" id="libSearch" data-i18n-placeholder="ph_search" placeholder="Search..."/>
+          <button class="btn primary" id="btnLibSearch" data-i18n="btn_search">Search</button>
+        </div>
+        <div class="card-grid" id="libGrid"></div>
+      </section>
+
+      <section class="page" id="page-catalog">
+        <div class="toolbar">
+          <button class="btn primary" id="btnAddCatFolder" data-i18n="btn_scan_folders">Scan Folders</button>
+          <button class="btn" id="btnRescanCatalog" data-i18n="btn_rescan">Rescan</button>
+          <button class="btn accent" id="btnCheckCatUpdates" data-i18n="btn_check_cat_updates">Check Updates (RuTracker)</button>
+          <select id="catPlatform" class="input sel">
+            <option value="all" data-i18n="flt_all">All</option>
+            <option value="switch">Nintendo Switch</option>
+            <option value="switch2">Nintendo Switch 2</option>
+            <option value="3ds">Nintendo 3DS</option>
+          </select>
+          <input type="text" class="input search" id="catSearch" data-i18n-placeholder="ph_search" placeholder="Search..."/>
+          <button class="btn" id="btnCatErrors" data-i18n="tool_errors">Error Codes</button>
+        </div>
+        <div class="card-grid" id="catGrid"></div>
+      </section>
+
+      <section class="page" id="page-history">
+        <div class="toolbar">
+          <input type="text" class="input search" id="histSearch" data-i18n-placeholder="ph_search" placeholder="Search..."/>
+          <div class="tb-grow"></div>
+          <button class="btn danger" id="btnClearHistory" data-i18n="btn_clear_history">Clear History</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="col_task">Task</th>
+                <th data-i18n="col_op">Operation</th>
+                <th data-i18n="col_src">Format</th>
+                <th data-i18n="col_size">Size</th>
+                <th data-i18n="col_status">Status</th>
+                <th data-i18n="col_date">Date</th>
+              </tr>
+            </thead>
+            <tbody id="histTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="page" id="page-settings">
+        <div class="settings-tabs" id="settingsTabs">
+          <button class="st-tab active" data-stab="general" data-i18n="stab_general">General</button>
+          <button class="st-tab" data-stab="switch">Nintendo Switch</button>
+          <button class="st-tab" data-stab="switch2">Nintendo Switch 2</button>
+          <button class="st-tab" data-stab="3ds">Nintendo 3DS</button>
+        </div>
+        <div class="settings-body" id="settingsBody"></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <div class="modal-card" id="modalCard">
+      <div class="modal-header">
+        <h3 id="modalTitle"></h3>
+        <button class="btn icon-btn" id="btnModalClose" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack"></div>
+
+  <script src="/i18n.js"></script>
+  <script src="/guide.js"></script>
+  <script src="/modals.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

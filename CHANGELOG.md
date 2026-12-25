@@ -1,3 +1,23 @@
+## 10.0.0 (2026-12-25)
+
+### Русский
+- **Полный перенос на нативный Rust (`storm_switch_core`)**: единый общий крейт (`rlib` + `cdylib`) полностью заменяет WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` и монолитный Android `StormNczEngine.kt`.
+- **Собственная реализация движков Switch, Switch 2 и 3DS**: `src/hac/` (`keys`, `storage`, `pfs0`, `hfs0`, `xci`, `ivfc`, `bktr`, `romfs`, `cnmt`, `nacp`, `npdm`, `ticket` со сбором titlekey, `nca`, `ncz` Solid + `NCZBLOCK` v2 на `rayon`, `nup` v1.0 TLV с дедупликацией SHA-256 и Zstd, `switch2`), `src/hacpack/` (сборка NCA/NSP/XCI, поточно для RomFS > 32 MiB, `hard_patch_game`, `patch_container_control_in_place`, DLC unlocker, NRO forwarder) и `src/n3ds/` (KeyScrambler, `seeddb.bin`, NCSD/NCCH/CIA/3DSX, SMDH, Z3DS v1, `.bcci`/`.bcxi`/`.bcia`).
+- **Компактное Windows-приложение (`tao` + `wry` + `axum`)**: ~16.6 МБ вместо ~161 МБ, защищенный локальный HTTP/SSE-сервер с 32-байтным токеном и CSP, `librqbit` для RuTracker, системный трей Win32, `ITaskbarList3`, DPAPI, UIPI Drag and Drop, автообновление с HTTPS-списком, `MZ`/`PK` и SHA-256, а также миграция настроек из `9.0.1`.
+- **Тонкая Android-оболочка над тем же Rust-ядром (JNI)**: `libstorm_switch_core.so` (`arm64-v8a`, `x86_64`) + `MainActivity.kt` (`WebView`, полноэкранный immersive-режим, SAF, Cloudflare Turnstile) + `StormBackgroundService.kt` (`WakeLock`/`WifiLock`/`ForegroundService`), без тяжелых AndroidX/zstd-jni/libtorrent4j/7-Zip зависимостей (`versionCode = 10000`, `versionName = "10.0.0"`).
+- **Каталог SCAT (40 349 игр) и оффлайн-индекс RuTracker (7 301 релиз)**: реализован бинарный парсер gzipped `SCAT` (`tools/db/catalogs.zst`, 17 платформ), исправлено кэширование regex (`OnceLock`) для мгновенного поиска RuTracker, устранена ошибка 404 `/favicon.ico`, исправлена сетка карточек библиотеки и санитизация запрещенных тире (`U+2012..U+2015` -> `-`).
+- **Установщик и дизайн-система**: сохранены 9 тем, 13 акцентов, 10 шрифтов, 16 языков по алфавиту (RTL для `ar` и `ur`), сплошные квадратные чекбоксы без галочек; в `StormInstaller` исправлено удаление маркера `.portable` при стандартной установке и тихом обновлении.
+
+### English
+- **Complete migration to native Rust (`storm_switch_core`)**: a single shared crate (`rlib` + `cdylib`) replaces WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz`, and the monolithic Android `StormNczEngine.kt`.
+- **Native Switch, Switch 2, and 3DS engines**: `src/hac/` (`keys`, `storage`, `pfs0`, `hfs0`, `xci`, `ivfc`, `bktr`, `romfs`, `cnmt`, `nacp`, `npdm`, `ticket` with titlekey harvesting, `nca`, `ncz` Solid + `NCZBLOCK` v2 via `rayon`, `nup` v1.0 TLV with SHA-256 dedup and Zstd, `switch2`), `src/hacpack/` (NCA/NSP/XCI packing, streaming >32 MiB RomFS, `hard_patch_game`, `patch_container_control_in_place`, DLC unlocker, NRO forwarder), and `src/n3ds/` (KeyScrambler, `seeddb.bin`, NCSD/NCCH/CIA/3DSX, SMDH, Z3DS v1, `.bcci`/`.bcxi`/`.bcia`).
+- **Compact Windows desktop app (`tao` + `wry` + `axum`)**: ~16.6 MB (down from ~161 MB), local authenticated HTTP/SSE server with 32-byte token and CSP, `librqbit` for RuTracker downloads, Win32 tray, `ITaskbarList3`, DPAPI, UIPI drag and drop, hardened updater, and automatic `9.0.1` settings migration.
+- **Thin Android shell over the same Rust core (JNI)**: `libstorm_switch_core.so` (`arm64-v8a`, `x86_64`) + `MainActivity.kt` (`WebView`, immersive fullscreen, SAF, Cloudflare Turnstile) + `StormBackgroundService.kt` (`WakeLock`/`WifiLock`/`ForegroundService`), dropping AndroidX, zstd-jni, libtorrent4j, and 7-Zip dependencies (`versionCode = 10000`, `versionName = "10.0.0"`).
+- **SCAT library (40,349 games) and RuTracker index (7,301 releases)**: implemented binary gzipped `SCAT` parser (`tools/db/catalogs.zst`, 17 platforms), cached regex compilation via `OnceLock` for instant RuTracker search, added `/favicon.ico` route, fixed library card grid row height, and sanitized forbidden dashes (`U+2012..U+2015` -> `-`).
+- **Installer and design system**: preserved 9 themes, 13 accents, 10 fonts, 16 alphabetical native-endonym languages (RTL for `ar` and `ur`), and solid rounded-square checkboxes without checkmarks; fixed `.portable` marker cleanup in `StormInstaller` standard installs and silent updates.
+
+---
+
 ## 9.0.1 (2026-12-24)
 
 ### Русский

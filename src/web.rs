@@ -1,0 +1,233 @@
+//! Local axum HTTP + SSE server serving embedded UI assets with per-session token, Host check, and CSP.
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Request, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST, SET_COOKIE};
+use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::StreamExt;
+use rand::Rng;
+use serde::Deserialize;
+use serde_json::json;
+use tokio::sync::broadcast;
+
+use crate::ipc::{handle_ipc, AppController, IpcMessage};
+
+const ICON_PNG: &[u8] = include_bytes!("../Assets/icon.png");
+const SCR_01: &[u8] = include_bytes!("../Assets/Screenshots/01_Queue_Converter.png");
+const SCR_02: &[u8] = include_bytes!("../Assets/Screenshots/02_Inspector_RomFS.png");
+const SCR_03: &[u8] = include_bytes!("../Assets/Screenshots/03_RuTracker_Forwarder.png");
+const SCR_04: &[u8] = include_bytes!("../Assets/Screenshots/04_TitleDB_Catalog.png");
+const SCR_05: &[u8] = include_bytes!("../Assets/Screenshots/05_Settings_Keys.png");
+
+const UI_INDEX_HTML: &str = include_str!("../ui/index.html");
+const UI_STYLES_CSS: &str = include_str!("../ui/styles.css");
+const UI_I18N_JS: &str = include_str!("../ui/i18n.js");
+const UI_GUIDE_JS: &str = include_str!("../ui/guide.js");
+const UI_APP_JS: &str = include_str!("../ui/app.js");
+const UI_MODALS_JS: &str = include_str!("../ui/modals.js");
+
+const INDEX_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none';";
+
+#[derive(Clone)]
+pub struct WebState {
+    pub ctrl: Arc<Mutex<Option<AppController>>>,
+    pub events_tx: broadcast::Sender<String>,
+    pub session_token: String,
+    pub expected_host: String,
+}
+
+#[derive(Deserialize)]
+struct OpenArgBody {
+    #[serde(default)]
+    path: String,
+}
+
+pub fn generate_session_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rng().fill(&mut bytes);
+    crate::hac::hex_encode(&bytes)
+}
+
+fn ct_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() { return false; }
+    let mut diff = 0u8;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn has_valid_token(headers: &HeaderMap, expected: &str) -> bool {
+    if let Some(hv) = headers.get("x-storm-token").and_then(|v| v.to_str().ok()) {
+        if ct_eq(hv.trim(), expected) { return true; }
+    }
+    if let Some(ck) = headers.get(COOKIE).and_then(|v| v.to_str().ok()) {
+        for part in ck.split(';') {
+            if let Some((k, v)) = part.trim().split_once('=') {
+                if k.trim() == "storm_sid" && ct_eq(v.trim(), expected) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn has_valid_query_token(raw_query: Option<&str>, expected: &str) -> bool {
+    let Some(q) = raw_query else { return false; };
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == "token" && ct_eq(v.trim(), expected) { return true; }
+        }
+    }
+    false
+}
+
+fn resp_bytes(status: StatusCode, ctype: &str, bytes: &'static [u8]) -> Response {
+    Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, ctype)
+        .header(CACHE_CONTROL, "public, max-age=3600")
+        .header("x-content-type-options", "nosniff")
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn security_middleware(
+    State(st): State<Arc<WebState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let host = req.headers().get(HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if !host.is_empty() && !host.eq_ignore_ascii_case(&st.expected_host) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let path = req.uri().path();
+    let is_root = path == "/" || path == "/index.html";
+    if is_root {
+        let q_ok = has_valid_query_token(req.uri().query(), &st.session_token);
+        let h_ok = has_valid_token(req.headers(), &st.session_token);
+        if !q_ok && !h_ok {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let mut r = next.run(req).await;
+        if let Ok(ck) = format!("storm_sid={}; Path=/; HttpOnly; SameSite=Strict", st.session_token).parse() {
+            r.headers_mut().insert(SET_COOKIE, ck);
+        }
+        return r;
+    }
+    let is_public_asset = matches!(path, "/styles.css" | "/i18n.js" | "/guide.js" | "/app.js" | "/modals.js" | "/assets/icon.png" | "/favicon.ico")
+        || path.starts_with("/assets/guide/");
+    if !is_public_asset && !has_valid_token(req.headers(), &st.session_token) && !has_valid_query_token(req.uri().query(), &st.session_token) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    next.run(req).await
+}
+
+async fn serve_index() -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, "text/html; charset=utf-8")
+        .header("content-security-policy", INDEX_CSP)
+        .header("x-content-type-options", "nosniff")
+        .header(CACHE_CONTROL, "no-store")
+        .body(Body::from(UI_INDEX_HTML))
+        .unwrap()
+}
+
+async fn api_ipc(State(st): State<Arc<WebState>>, Json(msg): Json<IpcMessage>) -> Response {
+    let ctrl_opt = st.ctrl.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let Some(ctrl) = ctrl_opt else {
+        return Json(json!({ "ok": false, "error": "Controller not ready" })).into_response();
+    };
+    let res = handle_ipc(ctrl, msg).await;
+    Json(res).into_response()
+}
+
+async fn api_open_arg(State(st): State<Arc<WebState>>, Json(body): Json<OpenArgBody>) -> Response {
+    if !body.path.is_empty() {
+        if let Some(ctrl) = st.ctrl.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            ctrl.add_paths_as_tasks(vec![body.path], "convert", "", None);
+        }
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn api_events(State(st): State<Arc<WebState>>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
+    let rx = st.events_tx.subscribe();
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(msg) => return Some((Ok(Event::default().data(msg)), rx)),
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    })
+    .boxed();
+    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("ping"))
+}
+
+async fn serve_guide_img(AxumPath(name): AxumPath<String>) -> Response {
+    match name.as_str() {
+        "01_Queue_Converter.png" => resp_bytes(StatusCode::OK, "image/png", SCR_01),
+        "02_Inspector_RomFS.png" => resp_bytes(StatusCode::OK, "image/png", SCR_02),
+        "03_RuTracker_Forwarder.png" => resp_bytes(StatusCode::OK, "image/png", SCR_03),
+        "04_TitleDB_Catalog.png" => resp_bytes(StatusCode::OK, "image/png", SCR_04),
+        "05_Settings_Keys.png" => resp_bytes(StatusCode::OK, "image/png", SCR_05),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub fn start_server(
+    rt: Arc<tokio::runtime::Runtime>,
+    events_tx: broadcast::Sender<String>,
+) -> (u16, String, Arc<WebState>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind 127.0.0.1:0");
+    listener.set_nonblocking(true).expect("set_nonblocking");
+    let addr: SocketAddr = listener.local_addr().expect("local_addr");
+    let port = addr.port();
+    let token = generate_session_token();
+    let state = Arc::new(WebState {
+        ctrl: Arc::new(Mutex::new(None)),
+        events_tx,
+        session_token: token.clone(),
+        expected_host: format!("127.0.0.1:{port}"),
+    });
+
+    let app_state = state.clone();
+    rt.spawn(async move {
+        let Ok(async_listener) = tokio::net::TcpListener::from_std(listener) else { return; };
+        let app = Router::new()
+            .route("/", get(serve_index))
+            .route("/index.html", get(serve_index))
+            .route("/styles.css", get(|| async { resp_bytes(StatusCode::OK, "text/css; charset=utf-8", UI_STYLES_CSS.as_bytes()) }))
+            .route("/i18n.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_I18N_JS.as_bytes()) }))
+            .route("/guide.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_GUIDE_JS.as_bytes()) }))
+            .route("/app.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_APP_JS.as_bytes()) }))
+            .route("/modals.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_MODALS_JS.as_bytes()) }))
+            .route("/assets/icon.png", get(|| async { resp_bytes(StatusCode::OK, "image/png", ICON_PNG) }))
+            .route("/favicon.ico", get(|| async { resp_bytes(StatusCode::OK, "image/png", ICON_PNG) }))
+            .route("/assets/guide/{name}", get(serve_guide_img))
+            .route("/api/ipc", post(api_ipc))
+            .route("/api/events", get(api_events))
+            .route("/api/open-arg", post(api_open_arg))
+            .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+            .layer(middleware::from_fn_with_state(app_state.clone(), security_middleware))
+            .with_state(app_state);
+        let _ = axum::serve(async_listener, app).await;
+    });
+
+    (port, token, state)
+}

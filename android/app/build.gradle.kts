@@ -27,8 +27,9 @@ android {
     defaultConfig {
         applicationId = "com.storm.switchbox"
         targetSdk = 36
-        versionCode = 9001
-        versionName = "9.0.1"
+        minSdk = 26
+        versionCode = 10000
+        versionName = "10.0.0"
     }
 
     signingConfigs {
@@ -55,13 +56,6 @@ android {
                 abiFilters += listOf("arm64-v8a", "x86_64")
             }
         }
-        create("legacy") {
-            dimension = "edition"
-            minSdk = 21
-            ndk {
-                abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-            }
-        }
     }
 
     buildTypes {
@@ -73,10 +67,6 @@ android {
         debug {
             signingConfig = signingConfigs.getByName("stormUnifiedRelease")
         }
-    }
-
-    androidResources {
-        noCompress += listOf("gz")
     }
 
     packaging {
@@ -96,14 +86,4 @@ android {
 }
 
 dependencies {
-    implementation("com.github.luben:zstd-jni:1.5.6-6@aar")
-    implementation("org.libtorrent4j:libtorrent4j:2.1.0-31")
-    implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-31")
-    implementation("org.libtorrent4j:libtorrent4j-android-arm:2.1.0-31")
-    implementation("org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-31")
-    implementation("org.libtorrent4j:libtorrent4j-android-x86:2.1.0-31")
-    // Библиотека декомпрессии и чтения RAR4 / RAR5 / 7z (7-Zip 16.02, все ABI: armeabi-v7a, arm64-v8a, x86, x86_64)
-    implementation("com.github.omicronapps:7-Zip-JBinding-4Android:Release-16.02-2.02")
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("com.github.luben:zstd-jni:1.5.6-6")
 }

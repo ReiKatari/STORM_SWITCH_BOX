@@ -1,0 +1,211 @@
+//! Direct Console Sender: HTTP Range server (DBI/Tinfoil/Awoo), FBI QR SVG generator, LAN FTP upload.
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::{IpAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use anyhow::{anyhow, Result};
+use qrcode::render::svg;
+use qrcode::QrCode;
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ConsoleFile {
+    pub index: usize,
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub url: String,
+}
+
+#[derive(Default)]
+pub struct ConsoleSenderState {
+    pub running: bool,
+    pub port: u16,
+    pub local_ip: String,
+    pub files: Vec<ConsoleFile>,
+    pub stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+pub fn local_lan_ip() -> String {
+    local_ip_address::local_ip()
+        .map(|ip: IpAddr| ip.to_string())
+        .unwrap_or_else(|_| "127.0.0.1".to_string())
+}
+
+pub fn generate_qr_svg(content: &str) -> Result<String> {
+    let code = QrCode::new(content.as_bytes()).map_err(|e| anyhow!("QR error: {e:?}"))?;
+    Ok(code
+        .render::<svg::Color>()
+        .min_dimensions(220, 220)
+        .dark_color(svg::Color("#000000"))
+        .light_color(svg::Color("#ffffff"))
+        .build())
+}
+
+pub fn start_http_sender(
+    state: Arc<Mutex<ConsoleSenderState>>,
+    file_paths: Vec<PathBuf>,
+    preferred_port: u16,
+) -> Result<(u16, String, Vec<ConsoleFile>)> {
+    let ip = local_lan_ip();
+    let listener = std::net::TcpListener::bind(("0.0.0.0", preferred_port))
+        .or_else(|_| std::net::TcpListener::bind(("0.0.0.0", 0)))?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+
+    let files: Vec<ConsoleFile> = file_paths
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let sz = std::fs::metadata(&p).ok()?.len();
+            let name = p.file_name()?.to_string_lossy().to_string();
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("nsp");
+            Some(ConsoleFile {
+                index: i,
+                name,
+                path: p.to_string_lossy().to_string(),
+                size: sz,
+                url: format!("http://{ip}:{port}/dl/{i}.{ext}"),
+            })
+        })
+        .collect();
+
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+    {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(old_tx) = guard.stop_tx.take() {
+            let _ = old_tx.send(());
+        }
+        guard.running = true;
+        guard.port = port;
+        guard.local_ip = ip.clone();
+        guard.files = files.clone();
+        guard.stop_tx = Some(stop_tx);
+    }
+
+    let served = files.clone();
+    tokio::spawn(async move {
+        let Ok(async_listener) = tokio::net::TcpListener::from_std(listener) else { return; };
+        let app = axum::Router::new()
+            .route("/", axum::routing::get({
+                let list = served.clone();
+                move || async move {
+                    let entries: Vec<_> = list.iter().map(|f| serde_json::json!({"url": f.url, "size": f.size})).collect();
+                    axum::Json(serde_json::json!({"files": entries, "success": "STORM SWITCH BOX"}))
+                }
+            }))
+            .route("/index.tfl", axum::routing::get({
+                let list = served.clone();
+                move || async move {
+                    let entries: Vec<_> = list.iter().map(|f| serde_json::json!({"url": f.url, "size": f.size})).collect();
+                    axum::Json(serde_json::json!({"files": entries}))
+                }
+            }))
+            .route("/dl/{file}", axum::routing::get({
+                let list = served.clone();
+                move |axum::extract::Path(file): axum::extract::Path<String>, headers: axum::http::HeaderMap| async move {
+                    let idx_str = file.split('.').next().unwrap_or("0");
+                    let idx = idx_str.parse::<usize>().unwrap_or(usize::MAX);
+                    let Some(cf) = list.get(idx) else {
+                        return axum::response::Response::builder()
+                            .status(axum::http::StatusCode::NOT_FOUND)
+                            .body(axum::body::Body::empty())
+                            .unwrap();
+                    };
+                    serve_range_file(Path::new(&cf.path), &cf.name, &headers)
+                }
+            }));
+
+        let _ = axum::serve(async_listener, app)
+            .with_graceful_shutdown(async move { let _ = stop_rx.await; })
+            .await;
+    });
+
+    Ok((port, ip, files))
+}
+
+fn serve_range_file(
+    path: &Path,
+    name: &str,
+    headers: &axum::http::HeaderMap,
+) -> axum::response::Response {
+    use axum::http::{header, StatusCode};
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return axum::response::Response::builder().status(StatusCode::NOT_FOUND).body(axum::body::Body::empty()).unwrap();
+    };
+    let total = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).unwrap_or("");
+
+    let (start, end, is_partial) = if let Some(spec) = range_hdr.strip_prefix("bytes=") {
+        let mut parts = spec.split('-');
+        let s = parts.next().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
+        let e = parts.next().and_then(|x| if x.is_empty() { None } else { x.parse::<u64>().ok() }).unwrap_or(total.saturating_sub(1)).min(total.saturating_sub(1));
+        if s >= total || s > e {
+            return axum::response::Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+                .body(axum::body::Body::empty())
+                .unwrap();
+        }
+        (s, e, true)
+    } else {
+        (0, total.saturating_sub(1), false)
+    };
+
+    let len = (end - start + 1).min(8 * 1024 * 1024); // cap chunk response at 8 MiB per request for smooth memory
+    let mut buf = vec![0u8; len as usize];
+    let _ = f.seek(SeekFrom::Start(start));
+    let n = f.read(&mut buf).unwrap_or(0);
+    buf.truncate(n);
+    let actual_end = start + n.saturating_sub(1) as u64;
+
+    let mut b = axum::response::Response::builder()
+        .status(if is_partial { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, n.to_string())
+        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""));
+    if is_partial {
+        b = b.header(header::CONTENT_RANGE, format!("bytes {start}-{actual_end}/{total}"));
+    }
+    b.body(axum::body::Body::from(buf)).unwrap()
+}
+
+pub fn ftp_upload_file(host: &str, port: u16, remote_path: &str, local_path: &Path) -> Result<()> {
+    let mut ctrl = TcpStream::connect((host, port))?;
+    let mut rbuf = [0u8; 1024];
+    let _ = ctrl.read(&mut rbuf)?;
+    let send_cmd = |s: &mut TcpStream, cmd: &str| -> Result<String> {
+        s.write_all(format!("{cmd}\r\n").as_bytes())?;
+        let mut b = [0u8; 1024];
+        let n = s.read(&mut b)?;
+        Ok(String::from_utf8_lossy(&b[..n]).to_string())
+    };
+    let _ = send_cmd(&mut ctrl, "USER anonymous")?;
+    let _ = send_cmd(&mut ctrl, "PASS storm@switch")?;
+    let _ = send_cmd(&mut ctrl, "TYPE I")?;
+    let pasv = send_cmd(&mut ctrl, "PASV")?;
+    let nums_str = pasv.split('(').nth(1).and_then(|s| s.split(')').next()).ok_or_else(|| anyhow!("Invalid PASV reply"))?;
+    let nums: Vec<u16> = nums_str.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if nums.len() != 6 { return Err(anyhow!("Invalid PASV tuple")); }
+    let data_port = nums[4] * 256 + nums[5];
+    let mut data_conn = TcpStream::connect((host, data_port))?;
+    let _ = send_cmd(&mut ctrl, &format!("STOR {remote_path}"))?;
+    let mut f = std::fs::File::open(local_path)?;
+    std::io::copy(&mut f, &mut data_conn)?;
+    drop(data_conn);
+    let _ = send_cmd(&mut ctrl, "QUIT");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qr_svg_generates_valid_svg() {
+        let s = generate_qr_svg("http://192.168.1.10:8765/dl/0.cia").unwrap();
+        assert!(s.contains("<svg") && s.contains("</svg>"));
+    }
+}

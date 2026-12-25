@@ -77,7 +77,7 @@ public sealed class VolumetricButton : Button
 public sealed class InstallerForm : Form
 {
     private const string AppDisplayName = "STORM SWITCH BOX";
-    private static readonly string AppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "9.0.1";
+    private static readonly string AppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "10.0.0";
     private const string AppFolderName = "STORM SWITCH BOX";
     private const string ExeName = "StormSwitchBox.exe";
     private const string IcoName = "app.ico";
@@ -1360,6 +1360,12 @@ public sealed class InstallerForm : Form
                 File.WriteAllText(Path.Combine(targetDir, ".portable"), $"{AppDisplayName} PORTABLE MODE\n");
                 Directory.CreateDirectory(Path.Combine(targetDir, "data"));
             }
+            else
+            {
+                string portableMarker = Path.Combine(targetDir, ".portable");
+                if (File.Exists(portableMarker))
+                    try { File.Delete(portableMarker); } catch { }
+            }
 
             // Шаг 4: Создание ярлыков
             currentInstallStep = 4; lblStatus.Text = T(18);
@@ -1617,6 +1623,7 @@ public sealed class InstallerForm : Form
                 }
             }
             Directory.CreateDirectory(targetDir);
+            bool wasPortable = File.Exists(Path.Combine(targetDir, ".portable"));
 
             foreach (var p in Process.GetProcessesByName("StormSwitchBox"))
             {
@@ -1660,8 +1667,11 @@ public sealed class InstallerForm : Form
                 }
             }
 
-            if (!File.Exists(Path.Combine(targetDir, ".portable")))
+            if (!wasPortable)
             {
+                string portableMarker = Path.Combine(targetDir, ".portable");
+                if (File.Exists(portableMarker))
+                    try { File.Delete(portableMarker); } catch { }
                 form.RegisterUninstall(targetDir, targetExe, targetIco);
             }
             return 0;

@@ -1,142 +1,57 @@
-# STORM SWITCH BOX - Automated Production Build and Release Pipeline (STORM ALL PROJECTS FORMAT)
+# STORM SWITCH BOX 10.0.0 - Rust + WebView2 + Android JNI Production Release Pipeline
 $ErrorActionPreference = "Stop"
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
 
 $baseDir = $PSScriptRoot
 if (-not $baseDir) { $baseDir = "F:\STORM SWITCH BOX" }
-$sourcesDir = $baseDir
-$appProjDir = $baseDir
-$installerProjDir = Join-Path $baseDir "installer\StormInstaller"
-$assemblingDir = Join-Path $baseDir "Assembling"
 $outputDir = Join-Path $baseDir "installer\Output"
+$stageDir = Join-Path $env:TEMP ("STORM_SB_STAGE_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+$installerProjDir = Join-Path $baseDir "installer\StormInstaller"
 
-if (-not (Test-Path $assemblingDir)) { New-Item -ItemType Directory -Path $assemblingDir | Out-Null }
 if (-not (Test-Path $outputDir)) { New-Item -ItemType Directory -Path $outputDir | Out-Null }
+New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
-$appVersion = "9.0.1"
-try {
-    [xml]$appProjXml = Get-Content (Join-Path $appProjDir "StormSwitchBox.csproj")
-    $verFromProj = ($appProjXml.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1)
-    if ($verFromProj) { $appVersion = [string]$verFromProj }
-} catch { }
+# Read version from Cargo.toml
+$cargoTxt = Get-Content (Join-Path $baseDir "Cargo.toml") -Raw
+$appVersion = "10.0.0"
+if ($cargoTxt -match '(?m)^version\s*=\s*"([^"]+)"') { $appVersion = $Matches[1] }
 
-Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "   STORM SWITCH BOX $appVersion - STORM ALL PROJECTS FORMAT" -ForegroundColor Cyan
-Write-Host "============================================================" -ForegroundColor Cyan
-
-$setupExeName = "STORM_SWITCH_BOX_${appVersion}_Setup.exe"
-$outputSetupExePath = Join-Path $outputDir $setupExeName
 $portableZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Portable.zip"
+$outputSetupExePath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Setup.exe"
+$outputApkPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}.apk"
 
-# Step 0: Terminate only workspace-scoped instances to release build locks without closing installed app
-Write-Host "[0/5] Closing workspace-scoped instances to release file locks..." -ForegroundColor Yellow
-$normalizedBaseDir = [System.IO.Path]::GetFullPath($baseDir).TrimEnd('\', '/') + '\'
-Get-Process -Name "StormSwitchBox", "StormInstaller" -ErrorAction SilentlyContinue | ForEach-Object {
-    try {
-        $procPath = $_.Path
-        if ($procPath -and $procPath.StartsWith($normalizedBaseDir, [System.StringComparison]::OrdinalIgnoreCase)) {
-            Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
-        }
-    } catch { }
-}
-Get-Process "XamlCompiler", "VBCSCompiler", "msbuild" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Seconds 1
+Write-Host "============================================================" -ForegroundColor Cyan
+Write-Host "   STORM SWITCH BOX $appVersion - RUST NATIVE PIPELINE" -ForegroundColor Cyan
+Write-Host "============================================================" -ForegroundColor Cyan
 
-# Step 1: Clean build outputs
-Write-Host "[1/5] Cleaning build directories..." -ForegroundColor Yellow
-if (Test-Path "$appProjDir\bin") { Remove-Item "$appProjDir\bin" -Recurse -Force -ErrorAction SilentlyContinue }
-if (Test-Path "$appProjDir\obj") { Remove-Item "$appProjDir\obj" -Recurse -Force -ErrorAction SilentlyContinue }
-if (Test-Path "$installerProjDir\bin") { Remove-Item "$installerProjDir\bin" -Recurse -Force -ErrorAction SilentlyContinue }
-if (Test-Path "$installerProjDir\obj") { Remove-Item "$installerProjDir\obj" -Recurse -Force -ErrorAction SilentlyContinue }
-if (Test-Path $assemblingDir) { Remove-Item $assemblingDir -Recurse -Force -ErrorAction SilentlyContinue }
-if (Test-Path $portableZipPath) { Remove-Item $portableZipPath -Force -ErrorAction SilentlyContinue }
-if (Test-Path $outputSetupExePath) { Remove-Item $outputSetupExePath -Force -ErrorAction SilentlyContinue }
-
-# Step 2: Build App to Assembling and Publish folder
-Write-Host "[2/5] Building StormSwitchBox (.NET 8 WinUI 3 win-x64)..." -ForegroundColor Yellow
-$publishDir = Join-Path $appProjDir "bin\Release\net8.0-windows10.0.19041.0\win-x64"
-dotnet build "$appProjDir\StormSwitchBox.csproj" -c Release -m:1 /nr:false
-
-if (-not (Test-Path "$publishDir\StormSwitchBox.exe")) {
-    throw "Error: Build failed - StormSwitchBox.exe was not created in $publishDir!"
-}
-
-# Step 3: Digital Signature with STORM TEAM Master Certificate and RFC 3161 Timestamp
-Write-Host "[3/5] Applying digital signature (STORM TEAM Authenticode SHA-256 + RFC 3161)..." -ForegroundColor Yellow
+# Step 0: Locate signing certificate (CN=STORM TEAM)
 $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName)
-if (-not $signtool -or -not (Test-Path $signtool)) {
-    $signtool = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe"
-}
-$tsUrl = "http://timestamp.digicert.com"
-
-# Strictly enforce STORM TEAM Master Certificate (Publisher displayed in UAC: STORM TEAM)
 $cert = $null
-try {
-    $store = [System.Security.Cryptography.X509Certificates.X509Store]::new('My', 'CurrentUser')
-    $store.Open('ReadOnly')
-    $cert = $store.Certificates | Where-Object { $_.HasPrivateKey -and $_.Subject -like "*CN=STORM TEAM*" } | Select-Object -First 1
-    $store.Close()
-} catch { }
-
-if (-not $cert) {
+foreach ($loc in @('CurrentUser', 'LocalMachine')) {
     try {
-        $store = [System.Security.Cryptography.X509Certificates.X509Store]::new('My', 'LocalMachine')
+        $store = [System.Security.Cryptography.X509Certificates.X509Store]::new('My', $loc)
         $store.Open('ReadOnly')
         $cert = $store.Certificates | Where-Object { $_.HasPrivateKey -and $_.Subject -like "*CN=STORM TEAM*" } | Select-Object -First 1
         $store.Close()
+        if ($cert) { break }
     } catch { }
 }
-
-if (-not $cert) {
-    throw "CRITICAL ERROR: STORM TEAM Master Certificate (CN=STORM TEAM) not found in certificate store! UAC Publisher requires STORM TEAM."
-}
-
+if (-not $cert) { throw "CRITICAL: CN=STORM TEAM certificate not found in store!" }
 $certThumb = $cert.Thumbprint
-Write-Host "  -> Master Certificate: $($cert.Subject) [$certThumb]" -ForegroundColor Green
-
-# Export CER to installer and publish directory (never copy PFX private key into workspace)
-$cerRoot = Join-Path $baseDir "STORM_Certificate.cer"
 $cerInstaller = Join-Path $baseDir "installer\STORM_Certificate.cer"
-
-[System.IO.File]::WriteAllBytes($cerRoot, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
-Copy-Item $cerRoot $cerInstaller -Force
-Copy-Item $cerRoot (Join-Path $publishDir "STORM_Certificate.cer") -Force
-
-# PFX private key is never copied into workspace; signing uses Cert:\CurrentUser\My thumbprint
-
-# Unblock published files
-Get-ChildItem $publishDir -Recurse | Unblock-File -ErrorAction SilentlyContinue
+[System.IO.File]::WriteAllBytes($cerInstaller, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
 
 function Invoke-StormSign([string]$FilePath) {
-    $tsUrls = @(
-        "http://timestamp.digicert.com",
-        "http://timestamp.sectigo.com",
-        "http://tsa.starfieldtech.com",
-        "http://timestamp.entrust.net/TSS/RFC3161sha2TS"
-    )
+    $tsUrls = @("http://timestamp.digicert.com", "http://timestamp.sectigo.com", "http://tsa.starfieldtech.com")
     $signed = $false
     foreach ($ts in $tsUrls) {
-        for ($attempt = 1; $attempt -le 3; $attempt++) {
-            if (Test-Path $signtool) {
-                & $signtool sign /fd SHA256 /tr $ts /td SHA256 /d "STORM SWITCH BOX" /du "https://github.com/ReiKatari/STORM_SWITCH_BOX" /sha1 $certThumb $FilePath
-                if ($LASTEXITCODE -eq 0) {
-                    $signed = $true
-                    break
-                }
-            } else {
-                $res = Set-AuthenticodeSignature -FilePath $FilePath -Certificate $cert -HashAlgorithm SHA256 -TimestampServer $ts
-                if ($res.Status -eq [System.Management.Automation.SignatureStatus]::Valid) {
-                    $signed = $true
-                    break
-                }
-            }
-            Start-Sleep -Milliseconds 800
+        if ($signtool -and (Test-Path $signtool)) {
+            & $signtool sign /fd SHA256 /tr $ts /td SHA256 /d "STORM SWITCH BOX" /du "https://github.com/ReiKatari/STORM_SWITCH_BOX" /sha1 $certThumb $FilePath
+            if ($LASTEXITCODE -eq 0) { $signed = $true; break }
         }
-        if ($signed) { break }
     }
     if (-not $signed) {
-        Write-Warning "Failed to sign $FilePath with timestamp, signing without timestamp as fallback..."
-        if (Test-Path $signtool) {
+        if ($signtool -and (Test-Path $signtool)) {
             & $signtool sign /fd SHA256 /d "STORM SWITCH BOX" /du "https://github.com/ReiKatari/STORM_SWITCH_BOX" /sha1 $certThumb $FilePath
         } else {
             Set-AuthenticodeSignature -FilePath $FilePath -Certificate $cert -HashAlgorithm SHA256 | Out-Null
@@ -144,63 +59,99 @@ function Invoke-StormSign([string]$FilePath) {
     }
 }
 
-# Sign binaries (strictly without version in /d for UAC compliance)
-Invoke-StormSign "$publishDir\StormSwitchBox.exe"
-Invoke-StormSign "$publishDir\StormSwitchBox.dll"
-
-Get-ChildItem "$publishDir\tools" -Recurse -Filter *.exe | ForEach-Object {
-    Invoke-StormSign $_.FullName
-}
-
-# Strip any leftover debug symbol files before staging and archiving
-Get-ChildItem $publishDir -Recurse -Filter *.pdb -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-
-# Copy to Assembling
-Write-Host "[4/5] Synchronizing Assembling directory and packaging Portable ZIP..." -ForegroundColor Yellow
-if (-not (Test-Path $assemblingDir)) { New-Item -ItemType Directory -Path $assemblingDir | Out-Null }
-Copy-Item "$publishDir\*" $assemblingDir -Recurse -Force
-
-# Package portable zip
-Write-Host "  -> Packaging Portable ZIP..." -ForegroundColor Yellow
-if (Test-Path $portableZipPath) { Remove-Item $portableZipPath -Force -ErrorAction SilentlyContinue }
-if (Test-Path "$baseDir\tools\7z.exe") {
-    & "$baseDir\tools\7z.exe" a -tzip -mx=7 -mmt=2 "-xr!*.pdb" $portableZipPath "$publishDir\*"
-} else {
-    Compress-Archive -Path "$publishDir\*" -DestinationPath $portableZipPath -Force
-}
-# Keep only the canonical _Portable.zip archive (StormInstaller embeds it directly)
-
-# Step 4: Build Custom StormInstaller
-Write-Host "[5/5] Building and Signing StormInstaller (Cyber Dark UI)..." -ForegroundColor Yellow
-dotnet publish "$installerProjDir\StormInstaller.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -m:1 /nr:false
-
-$publishedInstaller = "$installerProjDir\bin\Release\net8.0-windows\win-x64\publish\StormInstaller.exe"
-if (-not (Test-Path $publishedInstaller)) {
-    throw "Error: StormInstaller.exe was not created!"
-}
-
-# Copy canonical installer to Output
-Copy-Item $publishedInstaller $outputSetupExePath -Force
-
-# Sign Installer (strictly without version in /d for UAC compliance)
-Invoke-StormSign $outputSetupExePath
-
-# Install certificate locally into TrustedPublisher for seamless local execution
 try {
-    Import-Certificate -FilePath $cerRoot -CertStoreLocation "Cert:\CurrentUser\TrustedPublisher" -ErrorAction SilentlyContinue | Out-Null
-} catch { }
+    # Step 1: Build Windows Rust release binary
+    Write-Host "[1/5] Building Windows StormSwitchBox.exe (Rust Release)..." -ForegroundColor Yellow
+    Push-Location $baseDir
+    cargo build --release --bin StormSwitchBox --jobs 3
+    if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
+    Pop-Location
 
-# Step 5: Unblock output files and clean temporary root certificate
-if (Test-Path $cerRoot) { Remove-Item $cerRoot -Force -ErrorAction SilentlyContinue }
-if (Test-Path (Join-Path $baseDir "STORM_CodeSign.pfx")) { Remove-Item (Join-Path $baseDir "STORM_CodeSign.pfx") -Force -ErrorAction SilentlyContinue }
-Get-ChildItem -Path $outputDir -Recurse -Include *.exe, *.dll, *.bat, *.cmd, *.ps1, *.cer -ErrorAction SilentlyContinue | ForEach-Object {
-    Unblock-File -Path $_.FullName -ErrorAction SilentlyContinue
+    $winExe = Join-Path $baseDir "target\release\StormSwitchBox.exe"
+    if (-not (Test-Path $winExe)) { throw "StormSwitchBox.exe not found!" }
+
+    # Step 2: Stage Portable layout (ZERO pdb, ZERO gen_icon.py, ZERO Python nsz bloat)
+    Write-Host "[2/5] Staging clean Portable package..." -ForegroundColor Yellow
+    Copy-Item $winExe (Join-Path $stageDir "StormSwitchBox.exe") -Force
+    New-Item -ItemType File -Path (Join-Path $stageDir ".portable") -Force | Out-Null
+    Copy-Item (Join-Path $baseDir "Assets") (Join-Path $stageDir "Assets") -Recurse -Force
+
+    $stageTools = Join-Path $stageDir "tools"
+    New-Item -ItemType Directory -Path $stageTools -Force | Out-Null
+    foreach ($sub in @("3ds", "db", "forwarder")) {
+        $src = Join-Path $baseDir "tools\$sub"
+        if (Test-Path $src) { Copy-Item $src (Join-Path $stageTools $sub) -Recurse -Force }
+    }
+    foreach ($f in @("7z.exe", "7z.dll", "oxipng.exe")) {
+        $src = Join-Path $baseDir "tools\$f"
+        if (Test-Path $src) { Copy-Item $src (Join-Path $stageTools $f) -Force }
+    }
+
+    Invoke-StormSign (Join-Path $stageDir "StormSwitchBox.exe")
+    Get-ChildItem $stageTools -Recurse -Filter *.exe | ForEach-Object { Invoke-StormSign $_.FullName }
+
+    # Pack canonical Portable.zip
+    if (Test-Path $portableZipPath) { Remove-Item $portableZipPath -Force }
+    & (Join-Path $baseDir "tools\7z.exe") a -tzip -mx=7 -mmt=2 "-xr!*.pdb" $portableZipPath "$stageDir\*"
+    if ($LASTEXITCODE -ne 0) { throw "7z packaging failed" }
+
+    # Step 3: Build & sign StormInstaller
+    Write-Host "[3/5] Building and signing StormInstaller..." -ForegroundColor Yellow
+    if (Test-Path $outputSetupExePath) { Remove-Item $outputSetupExePath -Force }
+    dotnet publish "$installerProjDir\StormInstaller.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -m:1 /nr:false
+    if ($LASTEXITCODE -ne 0) { throw "StormInstaller publish failed" }
+    $instExe = "$installerProjDir\bin\Release\net8.0-windows\win-x64\publish\StormInstaller.exe"
+    Copy-Item $instExe $outputSetupExePath -Force
+    Invoke-StormSign $outputSetupExePath
+
+    # Step 4: Cross-compile Android Rust core (.so) via NDK 28
+    Write-Host "[4/5] Cross-compiling libstorm_switch_core.so for Android (arm64-v8a, x86_64)..." -ForegroundColor Yellow
+    $ndkRoot = "C:\Users\ReiKa\AppData\Local\Android\Sdk\ndk\28.0.13004108"
+    $ndkBin = "$ndkRoot\toolchains\llvm\prebuilt\windows-x86_64\bin"
+    $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = "$ndkBin\aarch64-linux-android26-clang.cmd"
+    $env:CC_aarch64_linux_android = "$ndkBin\aarch64-linux-android26-clang.cmd"
+    $env:AR_aarch64_linux_android = "$ndkBin\llvm-ar.exe"
+    $env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER = "$ndkBin\x86_64-linux-android26-clang.cmd"
+    $env:CC_x86_64_linux_android = "$ndkBin\x86_64-linux-android26-clang.cmd"
+    $env:AR_x86_64_linux_android = "$ndkBin\llvm-ar.exe"
+
+    Push-Location $baseDir
+    cargo build --release --lib --target aarch64-linux-android --jobs 3
+    if ($LASTEXITCODE -ne 0) { throw "Android arm64 Rust build failed" }
+    cargo build --release --lib --target x86_64-linux-android --jobs 3
+    if ($LASTEXITCODE -ne 0) { throw "Android x86_64 Rust build failed" }
+    Pop-Location
+
+    $armDst = Join-Path $baseDir "android\app\src\main\jniLibs\arm64-v8a"
+    $x64Dst = Join-Path $baseDir "android\app\src\main\jniLibs\x86_64"
+    New-Item -ItemType Directory -Path $armDst -Force | Out-Null
+    New-Item -ItemType Directory -Path $x64Dst -Force | Out-Null
+    Copy-Item (Join-Path $baseDir "target\aarch64-linux-android\release\libstorm_switch_core.so") $armDst -Force
+    Copy-Item (Join-Path $baseDir "target\x86_64-linux-android\release\libstorm_switch_core.so") $x64Dst -Force
+
+    # Step 5: Build signed Android APK
+    Write-Host "[5/5] Building signed Android APK (modernRelease)..." -ForegroundColor Yellow
+    foreach ($jdkCandidate in @("C:\Program Files\Android\openjdk\jdk-21.0.8", "C:\Program Files\Java\jdk-21")) {
+        if (Test-Path $jdkCandidate) {
+            $env:JAVA_HOME = $jdkCandidate
+            $env:Path = "$env:JAVA_HOME\bin;$env:Path"
+            break
+        }
+    }
+    Push-Location (Join-Path $baseDir "android")
+    .\gradlew.bat assembleModernRelease --no-build-cache --max-workers=3 "-Dorg.gradle.priority=low"
+    if ($LASTEXITCODE -ne 0) { throw "Android Gradle build failed" }
+    Pop-Location
+
+    $apkSrc = Join-Path $baseDir "android\app\build\outputs\apk\modern\release\app-modern-release.apk"
+    Copy-Item $apkSrc $outputApkPath -Force
+
+    Write-Host "============================================================" -ForegroundColor Green
+    Write-Host "RELEASE $appVersion COMPLETE!" -ForegroundColor Green
+    Write-Host "  Setup:    $outputSetupExePath" -ForegroundColor Green
+    Write-Host "  Portable: $portableZipPath" -ForegroundColor Green
+    Write-Host "  APK:      $outputApkPath" -ForegroundColor Green
+    Write-Host "============================================================" -ForegroundColor Green
+} finally {
+    if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
-
-Write-Host "============================================================" -ForegroundColor Green
-Write-Host "BUILD AND PACKAGING COMPLETED ACCORDING TO STORM STANDARDS!" -ForegroundColor Green
-Write-Host "1. Installer (Output):    $outputSetupExePath" -ForegroundColor Green
-Write-Host "2. Portable Archive:      $portableZipPath" -ForegroundColor Green
-Write-Host "============================================================" -ForegroundColor Green
-
-

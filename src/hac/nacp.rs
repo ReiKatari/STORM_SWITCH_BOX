@@ -1,0 +1,188 @@
+//! Nintendo Application Control Property (NACP, 0x4000 bytes) reader, builder, and in-place patcher.
+use anyhow::{anyhow, Result};
+
+use crate::hac::read_u64_le;
+
+pub const NACP_SIZE: usize = 0x4000;
+pub const NACP_LANG_COUNT: usize = 16;
+pub const NACP_LANG_AMERICAN_ENGLISH: usize = 0;
+pub const NACP_LANG_BRITISH_ENGLISH: usize = 1;
+pub const NACP_LANG_JAPANESE: usize = 2;
+pub const NACP_LANG_RUSSIAN: usize = 11;
+
+pub const NACP_LANG_CODES: [&str; 16] = [
+    "en-US", "en-GB", "ja", "fr", "de", "es-419", "es", "it",
+    "nl", "fr-CA", "pt", "ru", "ko", "zh-Hant", "zh-Hans", "pt-BR",
+];
+
+#[derive(Debug, Clone)]
+pub struct NacpInfo {
+    pub titles: Vec<String>,
+    pub publishers: Vec<String>,
+    pub display_version: String,
+    pub presence_group_id: u64,
+    pub add_on_content_base_id: u64,
+    pub save_data_owner_id: u64,
+    pub supported_language_flag: u32,
+}
+
+fn read_cstr(slice: &[u8]) -> String {
+    let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
+    String::from_utf8_lossy(&slice[..end]).trim().to_string()
+}
+
+fn write_cstr(dst: &mut [u8], s: &str) {
+    dst.fill(0);
+    let bytes = s.as_bytes();
+    let max_len = dst.len().saturating_sub(1);
+    let mut take = bytes.len().min(max_len);
+    // Keep UTF-8 boundary intact
+    while take > 0 && !s.is_char_boundary(take) {
+        take -= 1;
+    }
+    dst[..take].copy_from_slice(&bytes[..take]);
+}
+
+impl NacpInfo {
+    pub fn parse(data: &[u8]) -> Result<Self> {
+        if data.len() < NACP_SIZE {
+            return Err(anyhow!("NACP too small: {} bytes (expected 0x4000)", data.len()));
+        }
+        let mut titles = Vec::with_capacity(NACP_LANG_COUNT);
+        let mut publishers = Vec::with_capacity(NACP_LANG_COUNT);
+        for i in 0..NACP_LANG_COUNT {
+            let base = i * 0x300;
+            titles.push(read_cstr(&data[base..base + 0x200]));
+            publishers.push(read_cstr(&data[base + 0x200..base + 0x300]));
+        }
+        let supported_language_flag = u32::from_le_bytes([data[0x302C], data[0x302D], data[0x302E], data[0x302F]]);
+        let presence_group_id = read_u64_le(data, 0x3038);
+        let display_version = read_cstr(&data[0x3060..0x3070]);
+        let add_on_content_base_id = read_u64_le(data, 0x3070);
+        let save_data_owner_id = read_u64_le(data, 0x3078);
+        Ok(Self {
+            titles,
+            publishers,
+            display_version,
+            presence_group_id,
+            add_on_content_base_id,
+            save_data_owner_id,
+            supported_language_flag,
+        })
+    }
+
+    pub fn primary_title(&self) -> &str {
+        for idx in [NACP_LANG_AMERICAN_ENGLISH, NACP_LANG_BRITISH_ENGLISH, NACP_LANG_JAPANESE, NACP_LANG_RUSSIAN] {
+            if let Some(t) = self.titles.get(idx) {
+                if !t.is_empty() {
+                    return t;
+                }
+            }
+        }
+        self.titles.iter().find(|t| !t.is_empty()).map(|s| s.as_str()).unwrap_or("")
+    }
+
+    pub fn russian_title(&self) -> &str {
+        self.titles.get(NACP_LANG_RUSSIAN).map(|s| s.as_str()).unwrap_or("")
+    }
+
+    pub fn primary_publisher(&self) -> &str {
+        for idx in [NACP_LANG_AMERICAN_ENGLISH, NACP_LANG_BRITISH_ENGLISH, NACP_LANG_RUSSIAN, NACP_LANG_JAPANESE] {
+            if let Some(p) = self.publishers.get(idx) {
+                if !p.is_empty() {
+                    return p;
+                }
+            }
+        }
+        self.publishers.iter().find(|p| !p.is_empty()).map(|s| s.as_str()).unwrap_or("")
+    }
+}
+
+pub fn build_nacp(
+    title_en: &str,
+    title_ru: Option<&str>,
+    publisher: &str,
+    display_version: &str,
+    title_id: u64,
+) -> Vec<u8> {
+    let mut data = vec![0u8; NACP_SIZE];
+    let ru = title_ru.filter(|s| !s.trim().is_empty()).unwrap_or(title_en);
+    for i in 0..NACP_LANG_COUNT {
+        let base = i * 0x300;
+        let t = if i == NACP_LANG_RUSSIAN { ru } else { title_en };
+        write_cstr(&mut data[base..base + 0x200], t);
+        write_cstr(&mut data[base + 0x200..base + 0x300], publisher);
+    }
+    data[0x302C..0x3030].copy_from_slice(&0xFFFFu32.to_le_bytes()); // all langs
+    data[0x3038..0x3040].copy_from_slice(&title_id.to_le_bytes());
+    write_cstr(&mut data[0x3060..0x3070], display_version);
+    let aoc_base = title_id.saturating_add(0x1000);
+    data[0x3070..0x3078].copy_from_slice(&aoc_base.to_le_bytes());
+    data[0x3078..0x3080].copy_from_slice(&title_id.to_le_bytes());
+    data[0x3080..0x3088].copy_from_slice(&0x0000_0000_0040_0000u64.to_le_bytes()); // 4 MiB save
+    data[0x3088..0x3090].copy_from_slice(&0x0000_0000_0040_0000u64.to_le_bytes()); // 4 MiB journal
+    data
+}
+
+pub fn patch_nacp_in_place(
+    data: &mut [u8],
+    title_en: Option<&str>,
+    title_ru: Option<&str>,
+    publisher: Option<&str>,
+    display_version: Option<&str>,
+    keep_lang_mask: Option<u32>,
+) -> Result<()> {
+    if data.len() < NACP_SIZE {
+        return Err(anyhow!("NACP buffer smaller than 0x4000"));
+    }
+    if let Some(en) = title_en {
+        if !en.trim().is_empty() {
+            for i in 0..NACP_LANG_COUNT {
+                if i == NACP_LANG_RUSSIAN && title_ru.is_some() {
+                    continue;
+                }
+                let base = i * 0x300;
+                write_cstr(&mut data[base..base + 0x200], en.trim());
+            }
+        }
+    }
+    if let Some(ru) = title_ru {
+        if !ru.trim().is_empty() {
+            let base = NACP_LANG_RUSSIAN * 0x300;
+            write_cstr(&mut data[base..base + 0x200], ru.trim());
+        }
+    }
+    if let Some(pub_name) = publisher {
+        if !pub_name.trim().is_empty() {
+            for i in 0..NACP_LANG_COUNT {
+                let base = i * 0x300;
+                write_cstr(&mut data[base + 0x200..base + 0x300], pub_name.trim());
+            }
+        }
+    }
+    if let Some(ver) = display_version {
+        if !ver.trim().is_empty() {
+            write_cstr(&mut data[0x3060..0x3070], ver.trim());
+        }
+    }
+    if let Some(mask) = keep_lang_mask {
+        data[0x302C..0x3030].copy_from_slice(&mask.to_le_bytes());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nacp_build_and_patch() {
+        let mut raw = build_nacp("Zelda", Some("Зельда"), "Nintendo", "1.0.0", 0x0100_0000_0001_0000);
+        patch_nacp_in_place(&mut raw, None, Some("Легенда о Зельде"), None, Some("1.2.1"), None).unwrap();
+        let parsed = NacpInfo::parse(&raw).unwrap();
+        assert_eq!(parsed.primary_title(), "Zelda");
+        assert_eq!(parsed.russian_title(), "Легенда о Зельде");
+        assert_eq!(parsed.display_version, "1.2.1");
+        assert_eq!(parsed.primary_publisher(), "Nintendo");
+    }
+}

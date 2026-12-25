@@ -5,12 +5,12 @@
 <h1 align="center">STORM SWITCH BOX</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/.NET-WinUI-8b5cf6?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET WinUI"/>
+  <img src="https://img.shields.io/badge/Rust-Native-f97316?style=for-the-badge&logo=rust&logoColor=white" alt="Rust Native"/>
+  <img src="https://img.shields.io/badge/WebView2-Tao+Wry-8b5cf6?style=for-the-badge" alt="WebView2 Tao Wry"/>
   <img src="https://img.shields.io/badge/Windows-x64-6366f1?style=for-the-badge" alt="Windows x64"/>
   <img src="https://img.shields.io/badge/Android-APK-10b981?style=for-the-badge&logo=android&logoColor=white" alt="Android APK"/>
-  <img src="https://img.shields.io/badge/Kotlin-Mobile-06b6d4?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin"/>
+  <img src="https://img.shields.io/badge/Kotlin-JNI-06b6d4?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin JNI"/>
   <img src="https://img.shields.io/badge/Zstandard-Lossless-3b82f6?style=for-the-badge" alt="Zstandard"/>
-  <img src="https://img.shields.io/badge/LibHac-Switch-f59e0b?style=for-the-badge" alt="LibHac"/>
   <img src="https://img.shields.io/badge/Themes-9-fb7185?style=for-the-badge" alt="9 Themes"/>
   <img src="https://img.shields.io/badge/Languages-16-ec4899?style=for-the-badge" alt="16 Languages"/>
 </p>
@@ -43,14 +43,14 @@
 
 ## **Происхождение и форки**
 
-**STORM SWITCH BOX** является оригинальной разработкой **STORM TEAM** и использует проверенные открытые библиотеки и утилиты для работы с контейнерами Nintendo Switch и Nintendo 3DS: **LibHac**, **Zstandard**, **MonoTorrent**, **libtorrent**, **libtorrent4j**, **7-Zip**, **hactoolnet**, **hacpack**, **hac2l**, **yanu-cli**, **nsz**, **makerom**, **ctrtool**, **3dstool** и **oxipng**. Архитектура интерфейса, темы, акценты, шрифты, системный трей и единый установщик следуют общим стандартам экосистемы **STORM** (наряду с **STORM READER**, **STORM TORRENT** и **STORM LIMITS**).
+**STORM SWITCH BOX** является оригинальной разработкой **STORM TEAM** на базе единого нативного ядра **Rust** (`storm_switch_core`), реализующего форматы и криптографию **LibHac**, **hacPack**, **NCZ**, **Switch 2 NUP** и **Nintendo 3DS**. Приложение использует проверенные открытые компоненты: **Zstandard**, **librqbit**, **axum**, **tao**, **wry**, **7-Zip**, **makerom**, **ctrtool**, **3dstool** и **oxipng**. Архитектура интерфейса, темы, акценты, шрифты, системный трей и единый установщик следуют общим стандартам экосистемы **STORM** (наряду с **STORM READER**, **STORM TORRENT** и **STORM LIMITS**).
 
 ## **Описание технологического стека**
 
-- **Windows-приложение**: `.NET`, **WinUI** (автономная сборка unpackaged self-contained), **Windows App SDK**, **CommunityToolkit.Mvvm**, **CommunityToolkit DataGrid**, **WebView2**, **LibHac**, **ZstdSharp.Port** и **MonoTorrent**.
-- **Android-приложение**: **Kotlin**, **Android Views** с постоянным фоновым сервисом **ForegroundService**, **zstd-jni**, **libtorrent4j**, **7-Zip-JBinding-4Android** и собственный движок контейнеров `StormNczEngine`.
+- **Общее нативное ядро (`storm_switch_core`, Rust)**: собственная реализация парсеров и упаковщиков контейнеров Nintendo Switch, Switch 2 и 3DS (`PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket`, `NCA`, `NCZ`, `NUP`, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS`, `BCCI`/`BCXI`/`BCIA`), IPS/BPS/`.pchtxt` патчер, оффлайн-индекс RuTracker, каталог **TitleDB** и бинарная библиотека **SCAT** (17 платформ, более 40 000 игр).
+- **Windows-приложение**: компактный исполняемый файл на **Rust** с оболочкой **tao** и **wry** (**WebView2**), локальным защищенным HTTP/SSE сервером **axum** с токеном сессии, **librqbit** для торрент-загрузок, системным треем Win32, панелью задач `ITaskbarList3`, DPAPI и нативным Drag and Drop с обходом UIPI.
+- **Android-приложение**: тонкая оболочка **Kotlin** (`WebView`, `ForegroundService` с `WakeLock` и `WifiLock`, SAF и диалог Cloudflare Turnstile), подключающая то же самое нативное ядро `libstorm_switch_core.so` (`arm64-v8a`, `x86_64`) через JNI и локальный **axum**.
 - **Интерфейс и дизайн-система**: **9 динамических тем** (`STORM MIDNIGHT`, `STORM NIGHT`, `STORM DARK`, `STORM DAY`, `STORM FANTASY`, `STORM CYBERPUNK`, `STORM WARHAMMER 40K`, `STORM ELEMENTAL`, `STORM`), **13 цветовых акцентов**, **10 шрифтов**, **16 языков** в алфавитном порядке на родном языке (с поддержкой **RTL** для `ar` и `ur`), автоопределение языка ОС, сплошные квадратные чекбоксы без галочек, тонкие полосы прокрутки, закрытие диалогов по `ESC` и интерактивное руководство.
-- **Безопасность и целостность**: строгий список доверенных HTTPS-источников, проверка заголовков `PE (MZ)` и `ZIP (PK)` при обновлении, сверка контрольных сумм `SHA-256`, цифровые подписи `CN=STORM TEAM` (Windows) и `CN=STORM SERTIFICATE` (Android).
 - **Установщик**: однофайловый автономный `StormInstaller` на **.NET Windows Forms** со сжатием, чистым путем установки без версий и суффиксов, отменой распаковки, ярлыками, правилами брандмауэра и полным деинсталлятором `uninstall.cmd`.
 
 ## **Ключевые возможности**
@@ -82,9 +82,9 @@
 
 ## **Благодарности**
 
-- **Программы и утилиты**: LibHac, nsz, hacpack, hac2l, hactoolnet, yanu-cli, 3dstool, ctrtool, makerom, 7-Zip, oxipng.
-- **Форматы и движки**: Zstandard, ZstdSharp.Port, zstd-jni, MonoTorrent, libtorrent, libtorrent4j, 7-Zip-JBinding-4Android.
-- **Технологии и платформы**: .NET, Windows App SDK, WinUI, CommunityToolkit, WebView2, Kotlin, Android Views, .NET Windows Forms.
+- **Программы и утилиты**: 3dstool, ctrtool, makerom, 7-Zip, oxipng.
+- **Нативные Rust-движки и крейты**: storm_switch_core (собственная реализация LibHac, hacPack, NCZ, Switch 2 NUP, 3DS, Z3DS), axum, tokio, tao, wry, librqbit, reqwest, zstd, rayon, image, qrcode.
+- **Технологии и платформы**: Rust, WebView2, Kotlin, Android JNI, Android ForegroundService, .NET Windows Forms.
 - **Эмуляторы и базы данных**: STORM SWITCH, STORM 3DS, Eden, Citron, Eglantine, PokeDinner, Selevet, Sudachi, Yuzu, Ryujinx, Suyu, Torzu, Citra, Lime3DS, Azahar, Switchbrew, 3DBrew, TitleDB, NUTDB.
 - **Дизайн-система и локализация**: STORM READER, STORM TORRENT, STORM LIMITS, единая система оформления STORM AURORA FLUID от STORM TEAM и тестировщики сообщества.
 

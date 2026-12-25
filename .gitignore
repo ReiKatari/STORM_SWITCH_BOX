@@ -1,10 +1,10 @@
-# Build outputs & Executables
+# Rust & Build outputs
+target/
 bin/
 obj/
 dist/
 build/
 out/
-target/
 Assembling/
 Files/
 publish/
@@ -16,6 +16,7 @@ installer/StormInstaller/publish/
 *.dll
 *.obj
 *.pdb
+*.so
 *.zip
 *.7z
 *.rar
@@ -26,12 +27,13 @@ installer/StormInstaller/publish/
 *.pfx
 *.cer
 
-# Keep tools in STORM SWITCH BOX if needed
-!tools/**/*.exe
-!tools/**/*.dll
+# Keep bundled tools in STORM SWITCH BOX
+!tools/3ds/*.exe
+!tools/7z.exe
+!tools/7z.dll
+!tools/oxipng.exe
 !tools/forwarder/**
-
-# Keep branding icons & screenshots (canonical copies live under Assets/)
+!tools/db/**
 
 # IDE & Environment
 .vs/
@@ -42,14 +44,13 @@ installer/StormInstaller/publish/
 Thumbs.db
 Desktop.ini
 *.log*
-yanu.log*
 *.tmp
 *.tmp*
 *.wal
 node_modules/
 .repowise/
 
-# STORM SOFT Security & Large File Shield
+# Security & Secrets Shield
 .env
 .env.*
 *credential*.json
@@ -57,8 +58,10 @@ node_modules/
 *.key
 deepseek_key.txt
 google-credentials.json
+.storm-secrets/
+*storm_git_token*
 
-# Console encryption keys & proprietary data
+# Console keys
 *.keys
 *keys.txt
 **/keys.dat
@@ -75,9 +78,4 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
-
-# Local secrets, logs, and temp dirs
-.storm-secrets/
-*storm_git_token*
-yanu.log.*
-Publish/
+android/app/src/main/jniLibs/
