@@ -1,5 +1,5 @@
-//! Direct Console Sender: HTTP Range server (DBI/Tinfoil/Awoo), FBI QR SVG generator, LAN FTP upload.
-use std::io::{Read, Seek, SeekFrom, Write};
+//! Direct Console Sender: HTTP Range streaming server (DBI/Tinfoil/Awoo), FBI QR SVG generator, LAN FTP upload, DBI USB MTP (MicroSD/NAND), SD/USB copy.
+use std::io::{Read, SeekFrom, Write};
 use std::net::{IpAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -8,6 +8,7 @@ use anyhow::{anyhow, Result};
 use qrcode::render::svg;
 use qrcode::QrCode;
 use serde::Serialize;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ConsoleFile {
@@ -113,11 +114,7 @@ pub fn start_http_sender(
                             .body(axum::body::Body::empty())
                             .unwrap_or_else(|_| axum::response::IntoResponse::into_response(axum::http::StatusCode::INTERNAL_SERVER_ERROR));
                     };
-                    tokio::task::spawn_blocking(move || {
-                        serve_range_file(Path::new(&cf.path), &cf.name, &headers)
-                    })
-                    .await
-                    .unwrap_or_else(|_| axum::response::IntoResponse::into_response(axum::http::StatusCode::INTERNAL_SERVER_ERROR))
+                    serve_range_file(Path::new(&cf.path), &cf.name, &headers).await
                 }
             }));
 
@@ -129,17 +126,17 @@ pub fn start_http_sender(
     Ok((port, ip, files))
 }
 
-fn serve_range_file(
+async fn serve_range_file(
     path: &Path,
     name: &str,
     headers: &axum::http::HeaderMap,
 ) -> axum::response::Response {
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
-    let Ok(mut f) = std::fs::File::open(path) else {
+    let Ok(mut f) = tokio::fs::File::open(path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let total = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let total = f.metadata().await.map(|m| m.len()).unwrap_or(0);
     let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).unwrap_or("");
 
     let (start, end, is_partial) = if let Some(spec) = range_hdr.strip_prefix("bytes=") {
@@ -158,24 +155,66 @@ fn serve_range_file(
         (0, total.saturating_sub(1), false)
     };
 
-    let len = (end - start + 1).min(8 * 1024 * 1024); // cap chunk response at 8 MiB per request for smooth memory
-    let mut buf = vec![0u8; len as usize];
-    let _ = f.seek(SeekFrom::Start(start));
-    let n = f.read(&mut buf).unwrap_or(0);
-    buf.truncate(n);
-    let actual_end = start + n.saturating_sub(1) as u64;
+    let content_len = if total == 0 { 0 } else { end.saturating_sub(start) + 1 };
+    if start > 0 && f.seek(SeekFrom::Start(start)).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+
+    // True streaming 512 KiB chunks for BOTH Range and full non-Range GETs (no 8 MiB truncation, low RAM)
+    let stream = futures_util::stream::try_unfold((f, content_len), |(mut file, remaining)| async move {
+        if remaining == 0 {
+            return Ok::<_, std::io::Error>(None);
+        }
+        let to_read = remaining.min(512 * 1024) as usize;
+        let mut buf = vec![0u8; to_read];
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(None);
+        }
+        buf.truncate(n);
+        Ok(Some((bytes::Bytes::from(buf), (file, remaining - n as u64))))
+    });
 
     let safe_name: String = name.chars().filter(|c| !matches!(c, '"' | '\r' | '\n' | '\\')).collect();
     let mut b = axum::response::Response::builder()
         .status(if is_partial { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(header::CONTENT_LENGTH, n.to_string())
+        .header(header::CONTENT_LENGTH, content_len.to_string())
         .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe_name}\""));
     if is_partial {
-        b = b.header(header::CONTENT_RANGE, format!("bytes {start}-{actual_end}/{total}"));
+        b = b.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"));
     }
-    b.body(axum::body::Body::from(buf)).unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    b.body(axum::body::Body::from_stream(stream)).unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// Copies files to an SD card or USB drive directory using a 4 MiB buffered stream.
+pub fn copy_to_sd_usb(paths: &[PathBuf], dest_dir: &Path, on_progress: &dyn Fn(usize, usize, u64, u64)) -> Result<Vec<String>> {
+    use std::io::Write;
+    std::fs::create_dir_all(dest_dir)?;
+    let total_files = paths.len();
+    let total_bytes: u64 = paths.iter().filter_map(|p| std::fs::metadata(p).ok().map(|m| m.len())).sum();
+    let mut copied_bytes = 0u64;
+    let mut outputs = Vec::new();
+    let mut buf = vec![0u8; 4 * 1024 * 1024];
+
+    for (idx, src) in paths.iter().enumerate() {
+        if !src.is_file() { continue; }
+        let fname = src.file_name().ok_or_else(|| anyhow!("Invalid source path: {}", src.display()))?;
+        let dst = dest_dir.join(fname);
+        let mut r = std::fs::File::open(src)?;
+        let mut w = std::fs::File::create(&dst)?;
+        loop {
+            let n = r.read(&mut buf)?;
+            if n == 0 { break; }
+            w.write_all(&buf[..n])?;
+            copied_bytes += n as u64;
+            on_progress(idx + 1, total_files, copied_bytes, total_bytes);
+        }
+        w.flush()?;
+        outputs.push(dst.to_string_lossy().to_string());
+    }
+    Ok(outputs)
 }
 
 pub fn ftp_upload_file(host: &str, port: u16, remote_path: &str, local_path: &Path) -> Result<()> {
@@ -234,23 +273,27 @@ pub fn scan_lan_consoles() -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// Copies an NSP/NSZ/XCI/XCZ file to a connected Nintendo Switch running DBI MTP Responder (`5: MicroSD install`).
-pub fn dbi_usb_install(local_path: &Path) -> Result<String> {
+/// Copies an NSP/NSZ/XCI/XCZ file to a connected Nintendo Switch running DBI MTP Responder
+/// (`5: MicroSD install` or `6: NAND install`).
+pub fn dbi_usb_install(local_path: &Path, target: &str) -> Result<String> {
     if !local_path.is_file() {
         return Err(anyhow!("File not found: {}", local_path.display()));
     }
     #[cfg(target_os = "windows")]
     {
         let escaped = local_path.to_string_lossy().replace('\'', "''");
+        let is_nand = target.eq_ignore_ascii_case("nand") || target == "6";
+        let match_expr = if is_nand { "NAND install|6:" } else { "MicroSD install|5:" };
+        let label = if is_nand { "6: NAND install" } else { "5: MicroSD install" };
         let ps = format!(
             "$shell = New-Object -ComObject Shell.Application; \
              $pc = $shell.Namespace(17); \
              $sw = $pc.Items() | Where-Object {{ $_.Name -match 'Switch|DBI' }} | Select-Object -First 1; \
              if (-not $sw) {{ throw 'Switch DBI MTP device not found. Enable DBI -> Run MTP responder on console.' }}; \
-             $folder = $sw.GetFolder.Items() | Where-Object {{ $_.Name -match 'MicroSD install|5:' }} | Select-Object -First 1; \
-             if (-not $folder) {{ throw 'DBI MicroSD install folder not found.' }}; \
+             $folder = $sw.GetFolder.Items() | Where-Object {{ $_.Name -match '{match_expr}' }} | Select-Object -First 1; \
+             if (-not $folder) {{ throw 'DBI {label} folder not found.' }}; \
              $folder.GetFolder.CopyHere('{escaped}', 16); \
-             Write-Output ('OK:' + $sw.Name)"
+             Write-Output ('OK:' + $sw.Name + ' -> {label}')"
         );
         let out = std::process::Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
@@ -285,19 +328,27 @@ mod tests {
         assert!(err.unwrap_err().to_string().contains("CRLF"));
     }
 
-    #[test]
-    fn serve_range_file_handles_partial_and_unsatisfiable() {
+    #[tokio::test]
+    async fn serve_range_file_streams_full_over_8mib_and_handles_partial() {
         let tmp = std::env::temp_dir().join(format!("storm_rng_{}.bin", rand::random::<u32>()));
-        std::fs::write(&tmp, b"0123456789ABCDEF").unwrap();
+        // 10 MiB file verifies non-Range GET is never truncated at 8 MiB
+        let big = vec![0x5Au8; 10 * 1024 * 1024];
+        std::fs::write(&tmp, &big).unwrap();
+        let r_full = serve_range_file(&tmp, "big.bin", &axum::http::HeaderMap::new()).await;
+        assert_eq!(r_full.status(), axum::http::StatusCode::OK);
+        assert_eq!(r_full.headers().get(axum::http::header::CONTENT_LENGTH).unwrap(), &(10 * 1024 * 1024).to_string());
+        let collected = axum::body::to_bytes(r_full.into_body(), 12 * 1024 * 1024).await.unwrap();
+        assert_eq!(collected.len(), 10 * 1024 * 1024);
+
         let mut h = axum::http::HeaderMap::new();
         h.insert(axum::http::header::RANGE, "bytes=2-5".parse().unwrap());
-        let r = serve_range_file(&tmp, "test.bin", &h);
+        let r = serve_range_file(&tmp, "big.bin", &h).await;
         assert_eq!(r.status(), axum::http::StatusCode::PARTIAL_CONTENT);
-        assert_eq!(r.headers().get(axum::http::header::CONTENT_RANGE).unwrap(), "bytes 2-5/16");
+        assert_eq!(r.headers().get(axum::http::header::CONTENT_RANGE).unwrap(), &format!("bytes 2-5/{}", big.len()));
 
         let mut h_bad = axum::http::HeaderMap::new();
-        h_bad.insert(axum::http::header::RANGE, "bytes=99-120".parse().unwrap());
-        let r_bad = serve_range_file(&tmp, "test.bin", &h_bad);
+        h_bad.insert(axum::http::header::RANGE, format!("bytes={}-{}", big.len() + 10, big.len() + 20).parse().unwrap());
+        let r_bad = serve_range_file(&tmp, "big.bin", &h_bad).await;
         assert_eq!(r_bad.status(), axum::http::StatusCode::RANGE_NOT_SATISFIABLE);
         let _ = std::fs::remove_file(&tmp);
     }

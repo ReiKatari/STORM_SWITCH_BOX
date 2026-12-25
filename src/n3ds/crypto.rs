@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use aes::cipher::{KeyIvInit, StreamCipher};
 use aes::Aes128;
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use ctr::Ctr128BE;
 use sha2::{Digest, Sha256};
 
@@ -207,6 +207,81 @@ pub fn decrypt_ncch_in_place(ncch: &mut [u8], keys: &ThreeDsKeySet) -> Result<bo
     // Mark NoCrypto flag
     ncch[0x18F] |= 0x04;
     Ok(true)
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DecryptSummary {
+    pub format: String,
+    pub partitions_total: usize,
+    pub decrypted_sections: usize,
+}
+
+/// Decrypts `.cxi`/`.ncch`, `.3ds`/`.cci` (all NCSD partitions), or `.cia` content NCCHs into `dst`.
+pub fn decrypt_3ds_container(src: &Path, dst: &Path, keys: &ThreeDsKeySet) -> Result<DecryptSummary> {
+    let mut raw = fs::read(src)?;
+    let mut summary = DecryptSummary::default();
+
+    if raw.len() >= 0x200 && &raw[0x100..0x104] == b"NCCH" {
+        summary.format = "NCCH".into();
+        summary.partitions_total = 1;
+        if decrypt_ncch_in_place(&mut raw, keys)? {
+            summary.decrypted_sections += 1;
+        }
+    } else if raw.len() >= 0x200 && &raw[0x100..0x104] == b"NCSD" {
+        summary.format = "NCSD".into();
+        for p in 0..8 {
+            let off = (read_u32_le(&raw, 0x120 + p * 8) as usize) * 0x200;
+            let sz = (read_u32_le(&raw, 0x124 + p * 8) as usize) * 0x200;
+            if sz < 0x200 || off + sz > raw.len() { continue; }
+            if &raw[off + 0x100..off + 0x104] == b"NCCH" {
+                summary.partitions_total += 1;
+                if decrypt_ncch_in_place(&mut raw[off..off + sz], keys)? {
+                    summary.decrypted_sections += 1;
+                }
+            }
+        }
+    } else if raw.len() >= 0x2020 && read_u32_le(&raw, 0x00) == 0x2020 {
+        summary.format = "CIA".into();
+        let hdr_sz = 0x2020usize;
+        let cert_sz = read_u32_le(&raw, 0x08) as usize;
+        let tik_sz = read_u32_le(&raw, 0x0C) as usize;
+        let tmd_sz = read_u32_le(&raw, 0x10) as usize;
+        let align64 = |n: usize| (n + 63) & !63;
+        let mut off = align64(hdr_sz);
+        off = align64(off + cert_sz);
+        off = align64(off + tik_sz);
+        let tmd_off = off;
+        off = align64(off + tmd_sz);
+        // Clear encrypted flag (bit 0) on TMD chunk records when NCCH decrypts cleanly
+        if tmd_sz >= 0x140 + 0xC4 + 0x900 + 0x30 {
+            let cnt_off = tmd_off + 0x140 + 0x9E;
+            let count = u16::from_be_bytes([raw[cnt_off], raw[cnt_off + 1]]) as usize;
+            let mut cursor = off;
+            for i in 0..count {
+                let rec = tmd_off + 0x140 + 0xC4 + 0x900 + i * 0x30;
+                if rec + 0x30 > raw.len() { break; }
+                let mut sz_b = [0u8; 8];
+                sz_b.copy_from_slice(&raw[rec + 0x08..rec + 0x10]);
+                let c_sz = u64::from_be_bytes(sz_b) as usize;
+                if cursor + c_sz <= raw.len() && c_sz >= 0x200 && &raw[cursor + 0x100..cursor + 0x104] == b"NCCH" {
+                    summary.partitions_total += 1;
+                    if decrypt_ncch_in_place(&mut raw[cursor..cursor + c_sz], keys)? {
+                        summary.decrypted_sections += 1;
+                    }
+                    // Clear TMD encrypted flag bit (0x0001)
+                    let t = u16::from_be_bytes([raw[rec + 0x06], raw[rec + 0x07]]) & !0x0001;
+                    raw[rec + 0x06..rec + 0x08].copy_from_slice(&t.to_be_bytes());
+                }
+                cursor += c_sz;
+            }
+        }
+    } else {
+        return Err(anyhow!("Unrecognized 3DS format for decryption"));
+    }
+
+    if let Some(p) = dst.parent() { fs::create_dir_all(p)?; }
+    fs::write(dst, &raw)?;
+    Ok(summary)
 }
 
 pub fn discover_3ds_key_files(custom_path: Option<&Path>) -> (Option<PathBuf>, Option<PathBuf>) {

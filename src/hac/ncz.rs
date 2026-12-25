@@ -142,6 +142,21 @@ pub fn compress_nca_to_ncz_writer<W: Write>(
     smart_size_guard: bool,
     on_progress: Option<&dyn Fn(u64, u64)>,
 ) -> Result<bool> {
+    compress_nca_to_ncz_writer_ext(nca_st, keys, out, level, block_mode, 1, 0, smart_size_guard, on_progress)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compress_nca_to_ncz_writer_ext<W: Write>(
+    nca_st: &dyn VirtualStorage,
+    keys: &SwitchKeySet,
+    out: &mut W,
+    level: i32,
+    block_mode: bool,
+    block_size_mb: u32,
+    threads: u32,
+    smart_size_guard: bool,
+    on_progress: Option<&dyn Fn(u64, u64)>,
+) -> Result<bool> {
     let total = nca_st.size();
     if total <= (NCZ_UNCOMPRESSED_PREFIX as u64) + 1024 {
         return Ok(false);
@@ -151,13 +166,15 @@ pub fn compress_nca_to_ncz_writer<W: Write>(
     let body_size = total - NCZ_UNCOMPRESSED_PREFIX as u64;
 
     if block_mode {
-        let block_exp = NCZ_DEFAULT_BLOCK_EXP;
+        let clamped_mb = block_size_mb.clamp(1, 64).next_power_of_two();
+        let block_exp = ((clamped_mb as u64) * 1024 * 1024).trailing_zeros() as u8;
+        let block_exp = block_exp.clamp(14, 26);
         let block_size = 1usize << block_exp;
         let num_blocks = ((body_size + block_size as u64 - 1) / block_size as u64) as usize;
         let mut comp_blocks: Vec<Vec<u8>> = Vec::with_capacity(num_blocks);
 
         // Read in batches to bound memory while compressing blocks in parallel via rayon
-        let batch_blocks = 16usize;
+        let batch_blocks = if block_size >= 4 * 1024 * 1024 { 4usize } else { 16usize };
         let mut done_blocks = 0usize;
         while done_blocks < num_blocks {
             let end_block = (done_blocks + batch_blocks).min(num_blocks);
@@ -169,13 +186,29 @@ pub fn compress_nca_to_ncz_writer<W: Write>(
                 transform_section_slice(&sections, abs, &mut raw);
                 raw_batch.push((abs, raw));
             }
-            let compressed: Vec<Vec<u8>> = raw_batch
-                .into_par_iter()
-                .map(|(_, raw)| {
-                    let c = zstd::bulk::compress(&raw, level).unwrap_or_else(|_| raw.clone());
-                    if c.len() < raw.len() { c } else { raw }
-                })
-                .collect();
+            let compressed: Vec<Vec<u8>> = if threads > 0 {
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(threads as usize).build();
+                match pool {
+                    Ok(p) => p.install(|| {
+                        raw_batch.into_par_iter().map(|(_, raw)| {
+                            let c = zstd::bulk::compress(&raw, level).unwrap_or_else(|_| raw.clone());
+                            if c.len() < raw.len() { c } else { raw }
+                        }).collect()
+                    }),
+                    Err(_) => raw_batch.into_par_iter().map(|(_, raw)| {
+                        let c = zstd::bulk::compress(&raw, level).unwrap_or_else(|_| raw.clone());
+                        if c.len() < raw.len() { c } else { raw }
+                    }).collect(),
+                }
+            } else {
+                raw_batch
+                    .into_par_iter()
+                    .map(|(_, raw)| {
+                        let c = zstd::bulk::compress(&raw, level).unwrap_or_else(|_| raw.clone());
+                        if c.len() < raw.len() { c } else { raw }
+                    })
+                    .collect()
+            };
             comp_blocks.extend(compressed);
             done_blocks = end_block;
             if let Some(cb) = on_progress {
@@ -221,6 +254,9 @@ pub fn compress_nca_to_ncz_writer<W: Write>(
         }
         {
             let mut enc = zstd::stream::write::Encoder::new(&mut buf_out, level)?;
+            if threads > 0 {
+                let _ = enc.multithread(threads);
+            }
             let mut chunk = vec![0u8; 4 * 1024 * 1024];
             let mut off = NCZ_UNCOMPRESSED_PREFIX as u64;
             while off < total {
@@ -340,6 +376,33 @@ pub fn compress_container_to_nsz_or_xcz(
     smart_size_guard: bool,
     on_progress: Option<&dyn Fn(u64, u64)>,
 ) -> Result<()> {
+    compress_container_to_nsz_or_xcz_ext(
+        input_path,
+        output_path,
+        keys,
+        output_is_xcz,
+        level,
+        block_mode,
+        1,
+        0,
+        smart_size_guard,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compress_container_to_nsz_or_xcz_ext(
+    input_path: &std::path::Path,
+    output_path: &std::path::Path,
+    keys: &SwitchKeySet,
+    output_is_xcz: bool,
+    level: i32,
+    block_mode: bool,
+    block_size_mb: u32,
+    threads: u32,
+    smart_size_guard: bool,
+    on_progress: Option<&dyn Fn(u64, u64)>,
+) -> Result<()> {
     let st: Arc<dyn VirtualStorage> = Arc::new(crate::hac::storage::FileStorage::open(input_path)?);
     let in_ext = input_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let entries: Vec<(String, Arc<dyn VirtualStorage>)> = if in_ext == "xci" || in_ext == "xcz" {
@@ -372,7 +435,7 @@ pub fn compress_container_to_nsz_or_xcz(
                 let ncz_name = format!("{}.ncz", &name[..name.len() - 4]);
                 let tmp_ncz = tmp_dir.join(&ncz_name);
                 let mut f = std::fs::File::create(&tmp_ncz)?;
-                let ok = compress_nca_to_ncz_writer(est.as_ref(), keys, &mut f, level, block_mode, smart_size_guard, None)?;
+                let ok = compress_nca_to_ncz_writer_ext(est.as_ref(), keys, &mut f, level, block_mode, block_size_mb, threads, smart_size_guard, None)?;
                 drop(f);
                 if ok {
                     sources.push(Pfs0WriteSource::from_file(ncz_name, &tmp_ncz)?);

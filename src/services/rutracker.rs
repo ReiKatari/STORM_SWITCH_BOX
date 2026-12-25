@@ -290,7 +290,222 @@ pub async fn resolve_cloud_direct_url(client: &reqwest::Client, url: &str) -> Re
             return Ok(m.as_str().to_string());
         }
     }
+    if low.contains("cloud.mail.ru/public/") {
+        let weblink = url.split("/public/").nth(1).unwrap_or("").trim_end_matches('/').split('?').next().unwrap_or("");
+        if !weblink.is_empty() {
+            let disp: Value = client.get("https://cloud.mail.ru/api/v2/dispatcher?api=2").send().await?.json().await?;
+            let base = disp.pointer("/body/weblink_get/0/url").and_then(|v| v.as_str()).unwrap_or("");
+            if !base.is_empty() {
+                let info_url = format!("https://cloud.mail.ru/api/v2/file?weblink={weblink}&api=2");
+                if let Ok(info) = client.get(&info_url).send().await?.json::<Value>().await {
+                    if info.pointer("/body/kind").and_then(|v| v.as_str()) == Some("folder") {
+                        let f_url = format!("https://cloud.mail.ru/api/v2/folder?weblink={weblink}&api=2");
+                        if let Ok(fv) = client.get(&f_url).send().await?.json::<Value>().await {
+                            if let Some(list) = fv.pointer("/body/list").and_then(|v| v.as_array()) {
+                                let picked = list
+                                    .iter()
+                                    .filter(|it| {
+                                        let n = it.get("name").and_then(|x| x.as_str()).unwrap_or("").to_ascii_lowercase();
+                                        n.ends_with(".zip") || n.ends_with(".7z") || n.ends_with(".rar")
+                                            || n.ends_with(".nsp") || n.ends_with(".nsz") || n.ends_with(".xci")
+                                    })
+                                    .max_by_key(|it| it.get("name").and_then(|x| x.as_str()).unwrap_or(""));
+                                if let Some(item) = picked {
+                                    if let Some(wl) = item.get("weblink").and_then(|x| x.as_str()) {
+                                        return Ok(format!("{base}/{wl}"));
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        return Ok(format!("{base}/{weblink}"));
+                    }
+                }
+            }
+        }
+    }
+    if low.contains("github.com/") && low.contains("/releases") {
+        if let Some((owner, repo, tag)) = parse_github_release_url(url) {
+            let api = match tag {
+                Some(t) => format!("https://api.github.com/repos/{owner}/{repo}/releases/tags/{t}"),
+                None => format!("https://api.github.com/repos/{owner}/{repo}/releases/latest"),
+            };
+            let rel: Value = client
+                .get(&api)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "STORM_SWITCH_BOX")
+                .send()
+                .await?
+                .json()
+                .await?;
+            if let Some(assets) = rel.get("assets").and_then(|v| v.as_array()) {
+                for a in assets {
+                    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
+                    if name.ends_with(".zip") || name.ends_with(".7z") || name.ends_with(".rar")
+                        || name.ends_with(".nsp") || name.ends_with(".nsz") || name.ends_with(".xci")
+                    {
+                        if let Some(dl) = a.get("browser_download_url").and_then(|v| v.as_str()) {
+                            return Ok(dl.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if low.contains("mega.nz/") || low.contains("mega.co.nz/") {
+        if let Some((id, key_b64)) = parse_mega_file_url(url) {
+            let info = resolve_mega_download(&client, &id, &key_b64).await?;
+            return Ok(format!("mega-resolved://{}#{}|{}", info.url, key_b64, info.filename));
+        }
+    }
     Err(anyhow!("Could not resolve direct URL for cloud link: {url}"))
+}
+
+#[derive(Debug, Clone)]
+pub struct MegaFileInfo {
+    pub url: String,
+    pub filename: String,
+    pub aes_key: [u8; 16],
+    pub iv_prefix: [u8; 8],
+}
+
+pub fn parse_github_release_url(url: &str) -> Option<(String, String, Option<String>)> {
+    let parsed = url::Url::parse(url).ok()?;
+    let segs: Vec<&str> = parsed.path_segments()?.collect();
+    if segs.len() < 3 || segs[2] != "releases" {
+        return None;
+    }
+    let owner = segs[0].to_string();
+    let repo = segs[1].to_string();
+    let tag = if segs.len() >= 5 && segs[3] == "tag" {
+        Some(segs[4].to_string())
+    } else {
+        None
+    };
+    Some((owner, repo, tag))
+}
+
+pub fn parse_mega_file_url(url: &str) -> Option<(String, String)> {
+    // mega.nz/file/<id>#<key> or mega.nz/#!<id>!<key>
+    if let Some(idx) = url.find("/file/") {
+        let rest = &url[idx + 6..];
+        let (id, key) = rest.split_once('#')?;
+        let clean_key = key.split(['?', '&', '/']).next()?;
+        if !id.is_empty() && !clean_key.is_empty() {
+            return Some((id.to_string(), clean_key.to_string()));
+        }
+    }
+    if let Some(idx) = url.find("#!") {
+        let rest = &url[idx + 2..];
+        let (id, key) = rest.split_once('!')?;
+        let clean_key = key.split(['?', '&', '/']).next()?;
+        if !id.is_empty() && !clean_key.is_empty() {
+            return Some((id.to_string(), clean_key.to_string()));
+        }
+    }
+    None
+}
+
+pub fn derive_mega_key(key_b64url: &str) -> Result<([u8; 16], [u8; 8])> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let clean = key_b64url.trim_end_matches('=');
+    let raw = URL_SAFE_NO_PAD.decode(clean).map_err(|e| anyhow!("Invalid MEGA key: {e}"))?;
+    if raw.len() < 32 {
+        return Err(anyhow!("MEGA key too short: {} bytes", raw.len()));
+    }
+    let mut aes_key = [0u8; 16];
+    for i in 0..16 {
+        aes_key[i] = raw[i] ^ raw[i + 16];
+    }
+    let mut iv_prefix = [0u8; 8];
+    iv_prefix.copy_from_slice(&raw[16..24]);
+    Ok((aes_key, iv_prefix))
+}
+
+pub fn decrypt_mega_attributes(at_b64url: &str, aes_key: &[u8; 16]) -> Option<String> {
+    use aes::cipher::{BlockDecryptMut, KeyIvInit};
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let clean = at_b64url.trim_end_matches('=');
+    let mut buf = URL_SAFE_NO_PAD.decode(clean).ok()?;
+    if buf.len() % 16 != 0 || buf.is_empty() {
+        return None;
+    }
+    let zero_iv = [0u8; 16];
+    let mut dec = cbc::Decryptor::<aes::Aes128>::new(aes_key.into(), (&zero_iv).into());
+    for chunk in buf.chunks_mut(16) {
+        dec.decrypt_block_mut(chunk.into());
+    }
+    let txt = String::from_utf8_lossy(&buf);
+    let json_part = txt.strip_prefix("MEGA")?;
+    let trimmed = json_part.trim_end_matches('\0');
+    let v: Value = serde_json::from_str(trimmed).ok()?;
+    v.get("n").and_then(|x| x.as_str()).map(|s| s.to_string())
+}
+
+pub async fn resolve_mega_download(client: &reqwest::Client, id: &str, key_b64url: &str) -> Result<MegaFileInfo> {
+    let (aes_key, iv_prefix) = derive_mega_key(key_b64url)?;
+    let req_id: u32 = rand::random::<u32>() % 9_000_000 + 1_000_000;
+    let body = serde_json::json!([{ "a": "g", "g": 1, "p": id }]);
+    let resp: Value = client
+        .post(format!("https://g.api.mega.co.nz/cs?id={req_id}"))
+        .json(&body)
+        .send()
+        .await?
+        .json()
+        .await?;
+    let url = resp
+        .pointer("/0/g")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow!("MEGA API did not return download URL"))?
+        .to_string();
+    let filename = resp
+        .pointer("/0/at")
+        .and_then(|v| v.as_str())
+        .and_then(|at| decrypt_mega_attributes(at, &aes_key))
+        .unwrap_or_else(|| format!("mega_{id}.bin"));
+    Ok(MegaFileInfo { url, filename, aes_key, iv_prefix })
+}
+
+/// Streams a MEGA encrypted HTTP body to `dest_path` decrypting on-the-fly with AES-128-CTR.
+pub async fn download_mega_stream_to_file(
+    client: &reqwest::Client,
+    info: &MegaFileInfo,
+    dest_path: &Path,
+) -> Result<u64> {
+    use aes::cipher::{KeyIvInit, StreamCipher};
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let resp = client.get(&info.url).send().await?;
+    if !resp.status().is_success() {
+        return Err(anyhow!("MEGA CDN HTTP {}", resp.status()));
+    }
+    let mut iv = [0u8; 16];
+    iv[0..8].copy_from_slice(&info.iv_prefix);
+    let mut cipher = ctr::Ctr128BE::<aes::Aes128>::new((&info.aes_key).into(), (&iv).into());
+    if let Some(p) = dest_path.parent() { tokio::fs::create_dir_all(p).await?; }
+    let mut file = tokio::fs::File::create(dest_path).await?;
+    let mut stream = resp.bytes_stream();
+    let mut written = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let mut buf = chunk?.to_vec();
+        cipher.apply_keystream(&mut buf);
+        file.write_all(&buf).await?;
+        written += buf.len() as u64;
+    }
+    file.flush().await?;
+    Ok(written)
+}
+
+pub fn load_seeding_state(path: &Path) -> Vec<crate::models::PersistedSeedingRecord> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Vec<crate::models::PersistedSeedingRecord>>(t.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_seeding_state(path: &Path, records: &[crate::models::PersistedSeedingRecord]) -> Result<()> {
+    let data = serde_json::to_vec_pretty(records)?;
+    crate::storage::atomic_write_bytes(path, &data)
 }
 
 pub fn check_catalog_updates(
@@ -868,5 +1083,46 @@ mod tests {
             !t.title.chars().any(|c| matches!(c, '\u{2012}'..='\u{2015}'))
                 && !t.game_name.chars().any(|c| matches!(c, '\u{2012}'..='\u{2015}'))
         }));
+    }
+
+    #[test]
+    fn mega_github_parsers_and_seeding_state_roundtrip() {
+        assert_eq!(
+            parse_mega_file_url("https://mega.nz/file/AbC123#XYZkey456"),
+            Some(("AbC123".into(), "XYZkey456".into()))
+        );
+        assert_eq!(
+            parse_mega_file_url("https://mega.nz/#!oldId!oldKey"),
+            Some(("oldId".into(), "oldKey".into()))
+        );
+        let key_bytes = [0x11u8; 32];
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        let b64 = URL_SAFE_NO_PAD.encode(key_bytes);
+        let (k, iv) = derive_mega_key(&b64).unwrap();
+        assert_eq!(k, [0u8; 16]);
+        assert_eq!(iv, [0x11u8; 8]);
+
+        assert_eq!(
+            parse_github_release_url("https://github.com/ReiKatari/STORM_SWITCH_BOX/releases/tag/10.2.0"),
+            Some(("ReiKatari".into(), "STORM_SWITCH_BOX".into(), Some("10.2.0".into())))
+        );
+        assert_eq!(
+            parse_github_release_url("https://github.com/owner/repo/releases/latest"),
+            Some(("owner".into(), "repo".into(), None))
+        );
+
+        let tmp = std::env::temp_dir().join(format!("ssb_seed_test_{}.json", rand::random::<u32>()));
+        let rec = crate::models::PersistedSeedingRecord {
+            info_hash: "deadbeef".into(),
+            display_title: "Test Game".into(),
+            total_uploaded_bytes: 4096,
+            ..Default::default()
+        };
+        save_seeding_state(&tmp, &[rec]).unwrap();
+        let loaded = load_seeding_state(&tmp);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].info_hash, "deadbeef");
+        assert_eq!(loaded[0].total_uploaded_bytes, 4096);
+        let _ = std::fs::remove_file(&tmp);
     }
 }

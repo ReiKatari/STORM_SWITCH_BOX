@@ -64,7 +64,12 @@ class StormBackgroundService : Service() {
             ACT_CANCEL -> runCatching { RustCore.cancelAllTasks() }
             ACT_STOP -> {
                 runCatching { RustCore.stopServers() }
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
                 stopSelf()
             }
         }
@@ -80,13 +85,18 @@ class StormBackgroundService : Service() {
     }
 
     private fun buildNotification(text: String): Notification {
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_IMMUTABLE
+        } else {
+            0
+        }
         val openPi = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            piFlags or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val pausePi = PendingIntent.getService(this, 1, Intent(this, StormBackgroundService::class.java).setAction(ACT_PAUSE), PendingIntent.FLAG_IMMUTABLE)
-        val resumePi = PendingIntent.getService(this, 2, Intent(this, StormBackgroundService::class.java).setAction(ACT_RESUME), PendingIntent.FLAG_IMMUTABLE)
-        val cancelPi = PendingIntent.getService(this, 3, Intent(this, StormBackgroundService::class.java).setAction(ACT_CANCEL), PendingIntent.FLAG_IMMUTABLE)
+        val pausePi = PendingIntent.getService(this, 1, Intent(this, StormBackgroundService::class.java).setAction(ACT_PAUSE), piFlags)
+        val resumePi = PendingIntent.getService(this, 2, Intent(this, StormBackgroundService::class.java).setAction(ACT_RESUME), piFlags)
+        val cancelPi = PendingIntent.getService(this, 3, Intent(this, StormBackgroundService::class.java).setAction(ACT_CANCEL), piFlags)
         val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CH_ID)
         } else {

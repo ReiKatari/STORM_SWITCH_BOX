@@ -16,7 +16,7 @@ use crate::hac::ivfc::{build_hierarchical_sha256_pfs0, build_ivfc_section_from_b
 use crate::hac::keys::{aes_ecb_encrypt_block, apply_aes_ctr_at, build_section_ctr_iv, SwitchKeySet};
 use crate::hac::nacp::patch_nacp_in_place;
 use crate::hac::nca::{NcaContentType, NcaHeader, OpenedNca, NCA_HEADER_SIZE};
-use crate::hac::ncz::compress_container_to_nsz_or_xcz;
+use crate::hac::ncz::compress_container_to_nsz_or_xcz_ext;
 use crate::hac::npdm::patch_npdm_title_id;
 use crate::hac::pfs0::{build_pfs0_bytes, write_pfs0_to_writer, Pfs0Header, Pfs0WriteSource};
 use crate::hac::romfs::{build_romfs_bytes, RomFsInputSource};
@@ -363,13 +363,15 @@ pub fn pack_game_container(
             write_pfs0_to_writer(&mut f, &sources, None)?;
         }
         drop(f);
-        let res = compress_container_to_nsz_or_xcz(
+        let res = compress_container_to_nsz_or_xcz_ext(
             &tmp_base,
             &opts.output_path,
             keys,
             fmt == "xcz",
             opts.compress_level.clamp(1, 22),
             true,
+            1,
+            0,
             true,
             None,
         );
@@ -478,7 +480,96 @@ pub fn pack_nro_forwarder(
     )
 }
 
-/// Fast in-place replacement of Control NCA (`control.nacp` + `icon_*.dat`) and Meta CNMT inside NSP/XCI
+/// Reads `(title_id, nacp_bytes, icon_jpg_bytes)` from `.nsp`, `.nsz`, `.xci`, or `.xcz`,
+/// transparently decompressing small `.ncz` Control NCAs in memory.
+pub fn read_control_metadata_from_container(
+    path: &Path,
+    keys: &SwitchKeySet,
+) -> Result<(u64, Option<Vec<u8>>, Option<Vec<u8>>)> {
+    let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(path)?);
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let entries: Vec<(String, Arc<dyn VirtualStorage>)> = if ext == "xci" || ext == "xcz" {
+        let xci = OpenedXci::open(st)?;
+        let sec = xci.secure_hfs0.as_ref().ok_or_else(|| anyhow!("XCI missing secure HFS0"))?;
+        sec.entries.iter().map(|e| (e.name.clone(), sec.open_entry(xci.storage.clone(), e))).collect()
+    } else {
+        let pfs0 = Pfs0Header::parse(st.as_ref())?;
+        pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
+    };
+    let eff_keys = crate::hac::ticket::harvest_tickets_into_keys(&entries, keys);
+    let mut tid = 0u64;
+    let mut nacp = None;
+    let mut icon = None;
+    for (name, est) in &entries {
+        let low = name.to_ascii_lowercase();
+        let nca_st: Option<Arc<dyn VirtualStorage>> = if low.ends_with(".nca") {
+            Some(est.clone())
+        } else if low.ends_with(".ncz") && est.size() <= 64 * 1024 * 1024 {
+            let mut dec = Vec::new();
+            crate::hac::ncz::decompress_ncz_to_writer(est.as_ref(), &mut dec, None)
+                .ok()
+                .map(|_| Arc::new(crate::hac::storage::MemoryStorage::new(dec)) as Arc<dyn VirtualStorage>)
+        } else {
+            None
+        };
+        let Some(ns) = nca_st else { continue; };
+        if let Ok(nca) = OpenedNca::open(ns, &eff_keys) {
+            if nca.header.content_type == NcaContentType::Control {
+                tid = nca.header.title_id;
+                if let Ok(rfs) = nca.open_romfs(0, None) {
+                    nacp = rfs.read_file_by_path("control.nacp").ok();
+                    if let Ok(list) = rfs.list_files() {
+                        if let Some(ic) = list.iter().find(|f| f.path.to_ascii_lowercase().ends_with(".dat")) {
+                            icon = rfs.open_file(ic).read_vec(0, ic.size as usize).ok();
+                        }
+                    }
+                }
+                break;
+            } else if tid == 0 && nca.header.content_type == NcaContentType::Program {
+                tid = nca.header.title_id;
+            }
+        }
+    }
+    Ok((tid, nacp, icon))
+}
+
+fn should_keep_romfs_path(path: &str, keep_langs: &[String]) -> bool {
+    if keep_langs.is_empty() {
+        return true;
+    }
+    // Only filter explicit localized folders/tags when clearly matching a known foreign language code
+    let known = [
+        ("ja", &["jpn", "ja-jp", "japanese", "ja_jp"][..]),
+        ("en", &["eng", "en-us", "en-gb", "english", "en_us", "en_gb"][..]),
+        ("ru", &["rus", "ru-ru", "russian", "ru_ru"][..]),
+        ("fr", &["fra", "fre", "fr-fr", "fr-ca", "french", "fr_fr"][..]),
+        ("de", &["deu", "ger", "de-de", "german", "de_de"][..]),
+        ("es", &["spa", "es-es", "es-419", "spanish", "es_es"][..]),
+        ("it", &["ita", "it-it", "italian", "it_it"][..]),
+        ("pt", &["por", "pt-br", "pt-pt", "portuguese", "pt_br"][..]),
+        ("nl", &["nld", "dut", "nl-nl", "dutch"][..]),
+        ("ko", &["kor", "ko-kr", "korean", "ko_kr"][..]),
+        ("zh", &["zhs", "zht", "chi", "zh-cn", "zh-tw", "zh-hans", "zh-hant", "chinese"][..]),
+    ];
+    let keep_prefixes: Vec<String> = keep_langs
+        .iter()
+        .map(|l| l.trim().to_ascii_lowercase().split(['-', '_']).next().unwrap_or("").to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if keep_prefixes.is_empty() {
+        return true;
+    }
+    for seg in path.split('/').map(|s| s.to_ascii_lowercase()) {
+        for (code, aliases) in &known {
+            if aliases.iter().any(|a| *a == seg) {
+                return keep_prefixes.iter().any(|kp| kp == code);
+            }
+        }
+    }
+    true
+}
+
+/// Fast in-place replacement of Control NCA (`control.nacp` + `icon_*.dat`) and Meta CNMT inside NSP/NSZ/XCI/XCZ
 /// without rebuilding Program NCA!
 pub fn patch_container_control_in_place(
     input_path: &Path,
@@ -487,6 +578,30 @@ pub fn patch_container_control_in_place(
     new_title_ru: Option<&str>,
     new_publisher: Option<&str>,
     new_icon_jpg: Option<&[u8]>,
+    keys: &SwitchKeySet,
+) -> Result<()> {
+    patch_container_control_in_place_ext(
+        input_path,
+        output_path,
+        new_title_en,
+        new_title_ru,
+        new_publisher,
+        new_icon_jpg,
+        None,
+        None,
+        keys,
+    )
+}
+
+pub fn patch_container_control_in_place_ext(
+    input_path: &Path,
+    output_path: &Path,
+    new_title_en: Option<&str>,
+    new_title_ru: Option<&str>,
+    new_publisher: Option<&str>,
+    new_icon_jpg: Option<&[u8]>,
+    badge_preset: Option<&str>,
+    badge_text: Option<&str>,
     keys: &SwitchKeySet,
 ) -> Result<()> {
     let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(input_path)?);
@@ -553,7 +668,13 @@ pub fn patch_container_control_in_place(
 
     let ctrl_i = ctrl_idx.ok_or_else(|| anyhow!("No Control NCA found in container"))?;
     let nacp = patched_nacp.ok_or_else(|| anyhow!("Failed to read control.nacp from Control NCA"))?;
-    let icon = new_icon_jpg.map(|b| b.to_vec()).or(existing_icon);
+    let mut icon = new_icon_jpg.map(|b| b.to_vec()).or(existing_icon);
+    if let (Some(raw_ic), Some(bp)) = (icon.as_deref(), badge_preset.filter(|s| !s.is_empty())) {
+        let bt = badge_text.unwrap_or("");
+        if let Ok(badged) = overlay_badge_on_image(raw_ic, bt, bp, true) {
+            icon = Some(badged);
+        }
+    }
     let new_ctrl = pack_control_nca(title_id, key_gen, nacp, icon, keys)?;
 
     // Rebuild Meta CNMT if present (handles .cnmt.nca)
@@ -754,8 +875,55 @@ pub fn pack_program_nca_streaming(
     res
 }
 
-/// HardPatch pipeline: mounts Base (+ optional Update BKTR), overlays RomFS/ExeFS mod dirs,
-/// applies IPS/BPS/.pchtxt patches, optionally optimizes mod assets (oxipng), and packs container.
+fn open_container_entries_for_hp(
+    path: &Path,
+) -> Result<Vec<(String, Arc<dyn VirtualStorage>)>> {
+    let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(path)?);
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext == "xci" || ext == "xcz" {
+        let xci = OpenedXci::open(st)?;
+        let sec = xci.secure_hfs0.as_ref().ok_or_else(|| anyhow!("XCI missing secure HFS0"))?;
+        Ok(sec.entries.iter().map(|e| (e.name.clone(), sec.open_entry(xci.storage.clone(), e))).collect())
+    } else {
+        let pfs0 = Pfs0Header::parse(st.as_ref())?;
+        Ok(pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect())
+    }
+}
+
+fn materialize_nca_if_ncz(name: &str, est: Arc<dyn VirtualStorage>, tmp_dir: &Path) -> Option<Arc<dyn VirtualStorage>> {
+    let low = name.to_ascii_lowercase();
+    if low.ends_with(".nca") {
+        return Some(est);
+    }
+    if low.ends_with(".ncz") {
+        let dst = tmp_dir.join(format!("dec_{}_{}.nca", rand::random::<u32>(), name.replace(".ncz", "")));
+        let mut f = File::create(&dst).ok()?;
+        if crate::hac::ncz::decompress_ncz_to_writer(est.as_ref(), &mut f, None).is_ok() {
+            drop(f);
+            return FileStorage::open(&dst).ok().map(|fs| Arc::new(fs) as Arc<dyn VirtualStorage>);
+        }
+        let _ = fs::remove_file(&dst);
+    }
+    None
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct HardPatchOptions<'a> {
+    pub optimize_mods: bool,
+    pub auto_inject_60fps: bool,
+    pub keep_languages: &'a [String],
+    pub strip_titlerights: bool,
+    pub rsv_cap: Option<u32>,
+    pub compress_level: i32,
+    pub block_compression: bool,
+    pub block_size_mb: u32,
+    pub threads: u32,
+    pub patch_search_dirs: &'a [PathBuf],
+}
+
+/// HardPatch pipeline supporting NSP/NSZ/XCI/XCZ inputs, multiple updates, RomFS/ExeFS mod dirs,
+/// IPS/BPS/.pchtxt + auto 60FPS patches, language filtering, optional oxipng/Rust optimization,
+/// and constant-RAM streaming Program NCA packing (`pack_program_nca_streaming`).
 pub fn hard_patch_game(
     base_path: &Path,
     update_path: Option<&Path>,
@@ -766,153 +934,237 @@ pub fn hard_patch_game(
     keys: &SwitchKeySet,
     on_progress: Option<&dyn Fn(u64, u64)>,
 ) -> Result<()> {
-    let base_st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(base_path)?);
-    let pfs_base = Pfs0Header::parse(base_st.as_ref())?;
-    let base_entries: Vec<(String, Arc<dyn VirtualStorage>)> = pfs_base
-        .entries
-        .iter()
-        .map(|e| (e.name.clone(), pfs_base.open_entry(base_st.clone(), e)))
-        .collect();
-    let eff_keys = crate::hac::ticket::harvest_tickets_into_keys(&base_entries, keys);
-
-    let mut base_prog: Option<OpenedNca> = None;
-    let mut ctrl_nacp = None;
-    let mut ctrl_icon = None;
-    let mut title_id = 0u64;
-    let mut key_gen = 1u8;
-
-    for (name, est) in &base_entries {
-        if !name.to_ascii_lowercase().ends_with(".nca") { continue; }
-        if let Ok(nca) = OpenedNca::open(est.clone(), &eff_keys) {
-            if nca.header.content_type == NcaContentType::Program && base_prog.is_none() {
-                title_id = nca.header.title_id;
-                key_gen = nca.header.key_generation().max(1);
-                base_prog = Some(nca);
-            } else if nca.header.content_type == NcaContentType::Control && ctrl_nacp.is_none() {
-                if let Ok(rfs) = nca.open_romfs(0, None) {
-                    ctrl_nacp = rfs.read_file_by_path("control.nacp").ok();
-                    if let Ok(list) = rfs.list_files() {
-                        if let Some(ic) = list.iter().find(|f| f.path.to_ascii_lowercase().ends_with(".dat")) {
-                            ctrl_icon = rfs.open_file(ic).read_vec(0, ic.size as usize).ok();
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let mut active_prog = base_prog.as_ref().ok_or_else(|| anyhow!("Base Program NCA not found"))?;
-    let upd_holder: Option<OpenedNca>;
-    if let Some(up) = update_path {
-        let up_st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(up)?);
-        let pfs_up = Pfs0Header::parse(up_st.as_ref())?;
-        let up_entries: Vec<(String, Arc<dyn VirtualStorage>)> = pfs_up.entries.iter().map(|e| (e.name.clone(), pfs_up.open_entry(up_st.clone(), e))).collect();
-        let up_keys = crate::hac::ticket::harvest_tickets_into_keys(&up_entries, &eff_keys);
-        let mut found = None;
-        for (name, est) in &up_entries {
-            if !name.to_ascii_lowercase().ends_with(".nca") { continue; }
-            if let Ok(nca) = OpenedNca::open(est.clone(), &up_keys) {
-                if nca.header.content_type == NcaContentType::Program && found.is_none() {
-                    key_gen = key_gen.max(nca.header.key_generation());
-                    found = Some(nca);
-                } else if nca.header.content_type == NcaContentType::Control {
-                    if let Ok(rfs) = nca.open_romfs(0, None) {
-                        if let Ok(n) = rfs.read_file_by_path("control.nacp") { ctrl_nacp = Some(n); }
-                    }
-                }
-            }
-        }
-        upd_holder = found;
-        if let Some(ref u) = upd_holder {
-            let _ = u;
-        }
-    } else {
-        upd_holder = None;
-    }
-
-    let mut romfs_map: BTreeMap<String, RomFsInputSource> = BTreeMap::new();
-    let mut exefs_map: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-
-    // Base/update virtual RomFS + ExeFS overlay
-    let (rfs_nca, rfs_base) = if let Some(ref u) = upd_holder { (u, base_prog.as_ref()) } else { (active_prog, None) };
-    active_prog = rfs_nca;
-    for fh in &active_prog.header.fs_headers {
-        if fh.fs_type == 0 {
-            if let Ok(rfs) = active_prog.open_romfs(fh.index, rfs_base) {
-                if let Ok(list) = rfs.list_files() {
-                    for f in list {
-                        romfs_map.insert(f.path.clone(), RomFsInputSource::Storage(rfs.open_file(&f)));
-                    }
-                }
-            }
-        } else if fh.fs_type == 1 {
-            if let Ok((pfs, pst)) = active_prog.open_pfs0(fh.index) {
-                for e in &pfs.entries {
-                    if let Ok(b) = pfs.open_entry(pst.clone(), e).read_vec(0, e.size as usize) {
-                        exefs_map.insert(e.name.clone(), b);
-                    }
-                }
-            }
-        }
-    }
-
-    // Apply mod directories (RomFS/ExeFS + IPS/BPS/.pchtxt)
-    for md in mod_dirs {
-        if optimize_mods {
-            let _ = crate::services::graphics_patch::optimize_mod_directory(md, true);
-        }
-        let rdir = md.join("romfs");
-        let edir = md.join("exefs");
-        if rdir.is_dir() {
-            for (k, v) in crate::hac::romfs::collect_dir_for_romfs(&rdir)? {
-                romfs_map.insert(k, v);
-            }
-        }
-        if edir.is_dir() {
-            for e in walkdir::WalkDir::new(&edir).into_iter().filter_map(|x| x.ok()) {
-                if !e.file_type().is_file() { continue; }
-                let fname = e.file_name().to_string_lossy().to_string();
-                let low = fname.to_ascii_lowercase();
-                if low.ends_with(".ips") {
-                    if let (Some(main_buf), Ok(pbytes)) = (exefs_map.get_mut("main"), fs::read(e.path())) {
-                        let _ = crate::services::graphics_patch::apply_ips_patch(main_buf, &pbytes);
-                    }
-                } else if low.ends_with(".bps") {
-                    if let (Some(main_buf), Ok(pbytes)) = (exefs_map.get("main"), fs::read(e.path())) {
-                        if let Ok(patched) = crate::services::graphics_patch::apply_bps_patch(main_buf, &pbytes) {
-                            exefs_map.insert("main".into(), patched);
-                        }
-                    }
-                } else if low.ends_with(".pchtxt") {
-                    if let (Some(main_buf), Ok(ptxt)) = (exefs_map.get_mut("main"), fs::read_to_string(e.path())) {
-                        let _ = crate::services::graphics_patch::apply_pchtxt_patch(main_buf, &ptxt);
-                    }
-                } else if let Ok(data) = fs::read(e.path()) {
-                    exefs_map.insert(fname, data);
-                }
-            }
-        }
-    }
-
-    let nacp = ctrl_nacp.unwrap_or_else(|| crate::hac::nacp::build_nacp("Patched Game", None, "STORM", "1.0.0", title_id));
-    pack_game_container(
-        &PackGameOptions {
-            title_id,
-            version: 0,
-            key_generation: key_gen,
-            exefs_files: exefs_map,
-            romfs_files: romfs_map,
-            nacp_bytes: nacp,
-            icon_bytes: ctrl_icon,
-            output_path: output_path.to_path_buf(),
-            output_format: output_format.to_string(),
-            compress_level: 15,
-            rsv_cap: None,
+    let upds: Vec<PathBuf> = update_path.map(|p| vec![p.to_path_buf()]).unwrap_or_default();
+    hard_patch_game_ext(
+        base_path,
+        &upds,
+        mod_dirs,
+        output_path,
+        output_format,
+        &HardPatchOptions {
+            optimize_mods,
             strip_titlerights: true,
+            compress_level: 15,
+            block_compression: true,
+            ..Default::default()
         },
-        &eff_keys,
+        keys,
         on_progress,
     )
+}
+
+pub fn hard_patch_game_ext(
+    base_path: &Path,
+    update_paths: &[PathBuf],
+    mod_dirs: &[PathBuf],
+    output_path: &Path,
+    output_format: &str,
+    opts: &HardPatchOptions<'_>,
+    keys: &SwitchKeySet,
+    on_progress: Option<&dyn Fn(u64, u64)>,
+) -> Result<()> {
+    let hp_tmp = std::env::temp_dir().join(format!("STORM_TMP_HPG_{}", rand::random::<u32>()));
+    fs::create_dir_all(&hp_tmp)?;
+    let res = (|| -> Result<()> {
+        let base_entries = open_container_entries_for_hp(base_path)?;
+        let eff_keys = crate::hac::ticket::harvest_tickets_into_keys(&base_entries, keys);
+
+        let mut base_prog: Option<OpenedNca> = None;
+        let mut ctrl_nacp = None;
+        let mut ctrl_icon = None;
+        let mut title_id = 0u64;
+        let mut key_gen = 1u8;
+
+        for (name, est) in &base_entries {
+            let Some(ns) = materialize_nca_if_ncz(name, est.clone(), &hp_tmp) else { continue; };
+            if let Ok(nca) = OpenedNca::open(ns, &eff_keys) {
+                if nca.header.content_type == NcaContentType::Program && base_prog.is_none() {
+                    title_id = nca.header.title_id;
+                    key_gen = nca.header.key_generation().max(1);
+                    base_prog = Some(nca);
+                } else if nca.header.content_type == NcaContentType::Control && ctrl_nacp.is_none() {
+                    if let Ok(rfs) = nca.open_romfs(0, None) {
+                        ctrl_nacp = rfs.read_file_by_path("control.nacp").ok();
+                        if let Ok(list) = rfs.list_files() {
+                            if let Some(ic) = list.iter().find(|f| f.path.to_ascii_lowercase().ends_with(".dat")) {
+                                ctrl_icon = rfs.open_file(ic).read_vec(0, ic.size as usize).ok();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut active_prog = base_prog.as_ref().ok_or_else(|| anyhow!("Base Program NCA not found"))?;
+        let mut upd_holder: Option<OpenedNca> = None;
+        for up in update_paths {
+            let up_entries = open_container_entries_for_hp(up)?;
+            let up_keys = crate::hac::ticket::harvest_tickets_into_keys(&up_entries, &eff_keys);
+            for (name, est) in &up_entries {
+                let Some(ns) = materialize_nca_if_ncz(name, est.clone(), &hp_tmp) else { continue; };
+                if let Ok(nca) = OpenedNca::open(ns, &up_keys) {
+                    if nca.header.content_type == NcaContentType::Program {
+                        key_gen = key_gen.max(nca.header.key_generation());
+                        upd_holder = Some(nca);
+                    } else if nca.header.content_type == NcaContentType::Control {
+                        if let Ok(rfs) = nca.open_romfs(0, None) {
+                            if let Ok(n) = rfs.read_file_by_path("control.nacp") { ctrl_nacp = Some(n); }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut romfs_map: BTreeMap<String, RomFsInputSource> = BTreeMap::new();
+        let mut exefs_map: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+
+        let (rfs_nca, rfs_base) = if let Some(ref u) = upd_holder { (u, base_prog.as_ref()) } else { (active_prog, None) };
+        active_prog = rfs_nca;
+        for fh in &active_prog.header.fs_headers {
+            if fh.fs_type == 0 {
+                if let Ok(rfs) = active_prog.open_romfs(fh.index, rfs_base) {
+                    if let Ok(list) = rfs.list_files() {
+                        for f in list {
+                            if should_keep_romfs_path(&f.path, opts.keep_languages) {
+                                romfs_map.insert(f.path.clone(), RomFsInputSource::Storage(rfs.open_file(&f)));
+                            }
+                        }
+                    }
+                }
+            } else if fh.fs_type == 1 {
+                if let Ok((pfs, pst)) = active_prog.open_pfs0(fh.index) {
+                    for e in &pfs.entries {
+                        if let Ok(b) = pfs.open_entry(pst.clone(), e).read_vec(0, e.size as usize) {
+                            exefs_map.insert(e.name.clone(), b);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Apply explicit mod directories (RomFS/ExeFS + IPS/BPS/.pchtxt)
+        for md in mod_dirs {
+            if opts.optimize_mods {
+                let _ = crate::services::graphics_patch::optimize_mod_directory(md, true);
+            }
+            let rdir = md.join("romfs");
+            let edir = md.join("exefs");
+            if rdir.is_dir() {
+                for (k, v) in crate::hac::romfs::collect_dir_for_romfs(&rdir)? {
+                    if should_keep_romfs_path(&k, opts.keep_languages) {
+                        romfs_map.insert(k, v);
+                    }
+                }
+            }
+            if edir.is_dir() {
+                for e in walkdir::WalkDir::new(&edir).into_iter().filter_map(|x| x.ok()) {
+                    if !e.file_type().is_file() { continue; }
+                    let fname = e.file_name().to_string_lossy().to_string();
+                    let low = fname.to_ascii_lowercase();
+                    if low.ends_with(".ips") {
+                        if let (Some(main_buf), Ok(pbytes)) = (exefs_map.get_mut("main"), fs::read(e.path())) {
+                            let _ = crate::services::graphics_patch::apply_ips_patch(main_buf, &pbytes);
+                        }
+                    } else if low.ends_with(".bps") {
+                        if let (Some(main_buf), Ok(pbytes)) = (exefs_map.get("main"), fs::read(e.path())) {
+                            if let Ok(patched) = crate::services::graphics_patch::apply_bps_patch(main_buf, &pbytes) {
+                                exefs_map.insert("main".into(), patched);
+                            }
+                        }
+                    } else if low.ends_with(".pchtxt") {
+                        if let (Some(main_buf), Ok(ptxt)) = (exefs_map.get_mut("main"), fs::read_to_string(e.path())) {
+                            let _ = crate::services::graphics_patch::apply_pchtxt_patch(main_buf, &ptxt);
+                        }
+                    } else if let Ok(data) = fs::read(e.path()) {
+                        exefs_map.insert(fname, data);
+                    }
+                }
+            }
+        }
+
+        // Auto-inject 60 FPS / graphics patches matching BuildID from tools/patches/{TitleID}/
+        if opts.auto_inject_60fps {
+            if let Some(main_buf) = exefs_map.get_mut("main") {
+                let _ = crate::services::graphics_patch::try_inject_graphics_patches(
+                    main_buf,
+                    title_id,
+                    opts.patch_search_dirs,
+                );
+            }
+        }
+
+        if let Some(cb) = on_progress { cb(2, 5); }
+        // Stream Program NCA directly to disk (constant low RAM even for multi-GB games!)
+        let prog_out = hp_tmp.join("program.nca");
+        let (prog_id, prog_sha, prog_size, prog_fname) = pack_program_nca_streaming(
+            title_id,
+            key_gen,
+            exefs_map,
+            romfs_map,
+            &prog_out,
+            &eff_keys,
+        )?;
+        let prog_st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(&prog_out)?);
+
+        if let Some(cb) = on_progress { cb(3, 5); }
+        let nacp = ctrl_nacp.unwrap_or_else(|| crate::hac::nacp::build_nacp("Patched Game", None, "STORM", "1.0.0", title_id));
+        let ctrl = pack_control_nca(title_id, key_gen, nacp, ctrl_icon, &eff_keys)?;
+        let records = vec![
+            CnmtContentRecord { hash: prog_sha, nca_id: prog_id, size: prog_size, content_type: CONTENT_PROGRAM, id_offset: 0 },
+            CnmtContentRecord { hash: ctrl.sha256, nca_id: ctrl.nca_id, size: ctrl.size, content_type: CONTENT_CONTROL, id_offset: 0 },
+        ];
+        let cnmt = CnmtFile {
+            title_id,
+            version: 0,
+            meta_type: CNMT_TYPE_APPLICATION,
+            attributes: 0,
+            patch_or_app_title_id: title_id + 0x800,
+            required_system_version: opts.rsv_cap.unwrap_or(0),
+            contents: records,
+            raw_ext_extra: Vec::new(),
+            raw_tail: Vec::new(),
+            digest: [0u8; 32],
+        };
+        let meta = pack_meta_nca(&cnmt, key_gen, &eff_keys)?;
+
+        let sources = vec![
+            Pfs0WriteSource::Storage(prog_fname, prog_st),
+            Pfs0WriteSource::Bytes(ctrl.file_name, ctrl.bytes),
+            Pfs0WriteSource::Bytes(meta.file_name, meta.bytes),
+        ];
+
+        if let Some(cb) = on_progress { cb(4, 5); }
+        if let Some(p) = output_path.parent() { fs::create_dir_all(p)?; }
+        let fmt = output_format.to_ascii_lowercase();
+        if fmt == "nsz" || fmt == "xcz" {
+            let tmp_raw = hp_tmp.join(if fmt == "xcz" { "out.xci" } else { "out.nsp" });
+            {
+                let mut f = File::create(&tmp_raw)?;
+                if fmt == "xcz" { write_xci_to_writer(&mut f, &sources, None)?; }
+                else { write_pfs0_to_writer(&mut f, &sources, None)?; }
+            }
+            compress_container_to_nsz_or_xcz_ext(
+                &tmp_raw,
+                output_path,
+                &eff_keys,
+                fmt == "xcz",
+                opts.compress_level.clamp(1, 22),
+                opts.block_compression,
+                opts.block_size_mb.max(1),
+                opts.threads,
+                true,
+                None,
+            )?;
+        } else {
+            let mut f = File::create(output_path)?;
+            if fmt == "xci" { write_xci_to_writer(&mut f, &sources, None)?; }
+            else { write_pfs0_to_writer(&mut f, &sources, None)?; }
+        }
+        if let Some(cb) = on_progress { cb(5, 5); }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&hp_tmp);
+    res
 }
 
 #[cfg(test)]

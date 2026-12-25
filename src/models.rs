@@ -11,6 +11,8 @@ pub struct AppSettings {
     pub language: String,
     pub window_width: i32,
     pub window_height: i32,
+    pub window_x: Option<i32>,
+    pub window_y: Option<i32>,
     pub window_maximized: bool,
     pub app_font: String,
     pub app_theme: String,
@@ -97,6 +99,7 @@ pub struct AppSettings {
     pub task_panel_visible: bool,
     pub log_panel_height: i32,
     pub column_visibility: HashMap<String, bool>,
+    pub column_widths: HashMap<String, i32>,
     // RuTracker
     pub ru_tracker_mirror: String,
     pub ru_tracker_use_doh: bool,
@@ -128,9 +131,11 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             version: APP_VERSION.to_string(),
-            language: "en".to_string(),
+            language: "auto".to_string(),
             window_width: 1280,
             window_height: 800,
+            window_x: None,
+            window_y: None,
             window_maximized: false,
             app_font: "century".to_string(),
             app_theme: "midnight".to_string(),
@@ -211,6 +216,7 @@ impl Default for AppSettings {
             task_panel_visible: true,
             log_panel_height: 190,
             column_visibility: HashMap::new(),
+            column_widths: HashMap::new(),
             ru_tracker_mirror: "https://rutracker.org".to_string(),
             ru_tracker_use_doh: true,
             ru_tracker_proxy: String::new(),
@@ -314,6 +320,47 @@ pub struct RuTrackerTransfer {
     pub cloud_paths: Vec<String>,
     #[serde(default)]
     pub local_paths: Vec<String>,
+    #[serde(default)]
+    pub slots_json: String,
+    #[serde(default)]
+    pub file_slot_map: HashMap<String, usize>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct RuTrackerSlotPlan {
+    pub index: usize,
+    pub enabled: bool,
+    pub title: String,
+    pub title_en: String,
+    pub title_ru: String,
+    pub title_id: String,
+    pub display_version: String,
+    pub internal_version: u32,
+    pub publisher: String,
+    pub format: String,
+    pub icon_base64: String,
+    pub badge_preset: String,
+    pub badge_text: String,
+    pub audio_wav_base64: String,
+    pub extra_links: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct PersistedSeedingRecord {
+    pub info_hash: String,
+    pub display_title: String,
+    pub topic_id: String,
+    pub topic_title: String,
+    pub content_dir: String,
+    pub torrent_file_path: String,
+    pub magnet_link: String,
+    pub selected_relative_paths: Vec<String>,
+    pub total_size_bytes: u64,
+    pub total_uploaded_bytes: u64,
+    pub added_at: String,
+    pub is_paused: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -348,6 +395,8 @@ pub struct CatalogItem {
     pub region: String,
     pub dlc_count: u32,
     pub dlc_total: u32,
+    #[serde(default)]
+    pub missing_dlcs: Vec<String>,
     pub size: u64,
     pub is_mod: bool,
     pub mod_label: String,

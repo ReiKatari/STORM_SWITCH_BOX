@@ -249,6 +249,61 @@ async fn api_events(State(st): State<Arc<WebState>>) -> Sse<impl futures_util::S
     Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("ping"))
 }
 
+fn get_embedded_font(name: &str) -> Option<&'static [u8]> {
+    match name {
+        "geist_0.woff2" => Some(include_bytes!("../ui/fonts/geist_0.woff2")),
+        "geist_1.woff2" => Some(include_bytes!("../ui/fonts/geist_1.woff2")),
+        "geist_2.woff2" => Some(include_bytes!("../ui/fonts/geist_2.woff2")),
+        "geist_3.woff2" => Some(include_bytes!("../ui/fonts/geist_3.woff2")),
+        "inter_0.woff2" => Some(include_bytes!("../ui/fonts/inter_0.woff2")),
+        "inter_1.woff2" => Some(include_bytes!("../ui/fonts/inter_1.woff2")),
+        "inter_2.woff2" => Some(include_bytes!("../ui/fonts/inter_2.woff2")),
+        "inter_3.woff2" => Some(include_bytes!("../ui/fonts/inter_3.woff2")),
+        "jakarta_0.woff2" => Some(include_bytes!("../ui/fonts/jakarta_0.woff2")),
+        "jakarta_1.woff2" => Some(include_bytes!("../ui/fonts/jakarta_1.woff2")),
+        "jakarta_2.woff2" => Some(include_bytes!("../ui/fonts/jakarta_2.woff2")),
+        "jetbrains_0.woff2" => Some(include_bytes!("../ui/fonts/jetbrains_0.woff2")),
+        "jetbrains_1.woff2" => Some(include_bytes!("../ui/fonts/jetbrains_1.woff2")),
+        "jetbrains_2.woff2" => Some(include_bytes!("../ui/fonts/jetbrains_2.woff2")),
+        "jetbrains_3.woff2" => Some(include_bytes!("../ui/fonts/jetbrains_3.woff2")),
+        "manrope_0.woff2" => Some(include_bytes!("../ui/fonts/manrope_0.woff2")),
+        "manrope_1.woff2" => Some(include_bytes!("../ui/fonts/manrope_1.woff2")),
+        "manrope_2.woff2" => Some(include_bytes!("../ui/fonts/manrope_2.woff2")),
+        "manrope_3.woff2" => Some(include_bytes!("../ui/fonts/manrope_3.woff2")),
+        "montserrat_0.woff2" => Some(include_bytes!("../ui/fonts/montserrat_0.woff2")),
+        "montserrat_1.woff2" => Some(include_bytes!("../ui/fonts/montserrat_1.woff2")),
+        "montserrat_2.woff2" => Some(include_bytes!("../ui/fonts/montserrat_2.woff2")),
+        "montserrat_3.woff2" => Some(include_bytes!("../ui/fonts/montserrat_3.woff2")),
+        "outfit_0.woff2" => Some(include_bytes!("../ui/fonts/outfit_0.woff2")),
+        "outfit_1.woff2" => Some(include_bytes!("../ui/fonts/outfit_1.woff2")),
+        "rajdhani_0.woff2" => Some(include_bytes!("../ui/fonts/rajdhani_0.woff2")),
+        "rajdhani_1.woff2" => Some(include_bytes!("../ui/fonts/rajdhani_1.woff2")),
+        "rajdhani_2.woff2" => Some(include_bytes!("../ui/fonts/rajdhani_2.woff2")),
+        "rajdhani_3.woff2" => Some(include_bytes!("../ui/fonts/rajdhani_3.woff2")),
+        "rajdhani_4.woff2" => Some(include_bytes!("../ui/fonts/rajdhani_4.woff2")),
+        "rajdhani_5.woff2" => Some(include_bytes!("../ui/fonts/rajdhani_5.woff2")),
+        "rubik_0.woff2" => Some(include_bytes!("../ui/fonts/rubik_0.woff2")),
+        "rubik_1.woff2" => Some(include_bytes!("../ui/fonts/rubik_1.woff2")),
+        "rubik_2.woff2" => Some(include_bytes!("../ui/fonts/rubik_2.woff2")),
+        _ => None,
+    }
+}
+
+async fn serve_font(AxumPath(name): AxumPath<String>) -> Response {
+    if name.contains("..") || name.contains('/') || name.contains('\\') {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    match get_embedded_font(&name) {
+        Some(bytes) => Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, "font/woff2")
+            .header(CACHE_CONTROL, "public, max-age=31536000, immutable")
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn serve_guide_img(AxumPath(name): AxumPath<String>) -> Response {
     match name.as_str() {
         "01_Queue_Converter.png" => resp_bytes(StatusCode::OK, "image/png", SCR_01),
@@ -291,6 +346,7 @@ pub fn start_server(
             .route("/assets/icon.png", get(|| async { resp_bytes(StatusCode::OK, "image/png", ICON_PNG) }))
             .route("/favicon.ico", get(|| async { resp_bytes(StatusCode::OK, "image/png", ICON_PNG) }))
             .route("/assets/guide/{name}", get(serve_guide_img))
+            .route("/fonts/{name}", get(serve_font))
             .route("/api/icon/{name}", get(serve_cached_icon))
             .route("/api/cover", get(serve_library_cover))
             .route("/api/ipc", post(api_ipc))

@@ -1,4 +1,4 @@
-/* STORM SWITCH BOX 10.2.0 - Styled Modals, Custom Select Portal, 3-Pane RuTracker (Slots/Files/Login/Limits), Studio, Inspector, Sender, Auditor */
+/* STORM SWITCH BOX 10.3.0 - Styled Modals, Custom Select Portal, 3-Pane RuTracker (Slots/Files/Login/Limits), Studio, Inspector, Sender, Auditor */
 (function () {
   "use strict";
 
@@ -847,6 +847,9 @@
       const files = selectedTopic.files || [];
       const only = selectedFileIdxs.size && selectedFileIdxs.size < files.length ? Array.from(selectedFileIdxs) : null;
       const firstFmt = (gameSlots[0] && gameSlots[0].format) || "NSZ";
+      const slotMapObj = {};
+      if (fileSlotMap && fileSlotMap.forEach) { fileSlotMap.forEach((v, k) => { slotMapObj[String(k)] = v; }); }
+      else if (fileSlotMap && typeof fileSlotMap === "object") { Object.assign(slotMapObj, fileSlotMap); }
       const r = await app.ipc("rutracker_download", {
         infoHash: selectedTopic.info_hash,
         torrentPath: selectedTopic.torrent_path || "",
@@ -854,6 +857,8 @@
         onlyFiles: only,
         autoBuild: true,
         targetFormat: firstFmt.toLowerCase(),
+        slots: gameSlots.slice(0, 10),
+        fileSlotMap: slotMapObj,
         localPaths: localFilesAdded,
         deleteSource: body.querySelector("#rtDelSrc").checked
       });
@@ -880,6 +885,7 @@
           <input class="storm-input" id="inspPath" value="${app.esc(initialPath || "")}" placeholder="${app.esc(app.t("insp_ph"))}"/>
           <button class="btn-3d btn-ghost" id="inspPick" type="button">${ico("folder")}<span>${app.esc(app.t("btn_browse"))}</span></button>
           <button class="btn-3d btn-primary" id="inspGo" type="button">${ico("inspector")}<span>${app.esc(app.t("insp_go"))}</span></button>
+          <button class="btn-3d btn-amber" id="inspDec3ds" type="button">${ico("unlock")}<span>${app.esc(app.t("btn_dec_3ds") || "Decrypt 3DS")}</span></button>
         </div>
         <div class="field-row">
           <input class="storm-input" id="inspFilter" placeholder="${app.esc(app.t("search_ph"))}"/>
@@ -916,6 +922,13 @@
       }
     };
 
+    const decBtn = body.querySelector("#inspDec3ds");
+    if (decBtn) decBtn.onclick = async () => {
+      const fp = body.querySelector("#inspPath").value.trim();
+      if (!fp) return;
+      const r = await app.ipc("decrypt_3ds_file", { path: fp });
+      app.toast(r.ok ? "ok" : "err", r.ok ? (r.data.outputPath || "OK") : r.error);
+    };
     async function doExtract() {
       const fp = body.querySelector("#inspPath").value.trim();
       const r = await app.ipc("extract_virtual_file", { path: fp, entry: activeEntry, innerPath: activeInner, destDir });
@@ -1090,7 +1103,9 @@
             <input class="storm-input tabular" id="sndPort" value="8765" style="max-width:95px"/>
             <button class="btn-3d btn-sm btn-primary" id="sndStart" type="button">${ico("qr")}<span>${app.esc(app.t("snd_start"))}</span></button>
             <button class="btn-3d btn-sm btn-danger" id="sndStop" type="button">${ico("stop")}<span>${app.esc(app.t("snd_stop"))}</span></button>
+            <select class="storm-select compact" id="sndDbiTarget" style="width:142px"><option value="microsd">5: MicroSD</option><option value="nand">6: NAND</option></select>
             <button class="btn-3d btn-sm btn-amber" id="sndUsb" type="button">${ico("chip")}<span>DBI USB</span></button>
+            <button class="btn-3d btn-sm btn-emerald" id="sndSdCopy" type="button">${ico("folder")}<span>SD / USB</span></button>
           </div>
           <div class="setting-section">
             <div style="display:flex;align-items:center;justify-content:space-between">
@@ -1118,12 +1133,18 @@
       "sender"
     );
 
-    activePickerCallback = (mode, paths) => {
+    activePickerCallback = async (mode, paths) => {
       if (mode === "sender") {
         const cur = body.querySelector("#sndPaths").value.trim();
         body.querySelector("#sndPaths").value = (cur ? cur + "\n" : "") + paths.join("\n");
+      } else if (mode === "extract_dest" && paths[0]) {
+        const fp = body.querySelector("#sndPaths").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+        if (!fp.length) return;
+        const rr = await app.ipc("copy_to_sd_usb", { paths: fp, destDir: paths[0] });
+        app.toast(rr.ok ? "ok" : "err", rr.ok ? `${rr.data.copied.length} -> ${paths[0]}` : rr.error);
       }
     };
+    body.querySelector("#sndSdCopy").onclick = () => app.ipc("pick_folder", { target: "extract_dest" });
     body.querySelector("#sndPick").onclick = () => app.ipc("pick_files", { mode: "sender" });
     body.querySelector("#sndStart").onclick = async () => {
       const paths = body.querySelector("#sndPaths").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
@@ -1143,7 +1164,8 @@
     body.querySelector("#sndUsb").onclick = async () => {
       const paths = body.querySelector("#sndPaths").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
       if (!paths.length) return;
-      const r = await app.ipc("dbi_usb_install", { path: paths[0] });
+      const tgt = (body.querySelector("#sndDbiTarget") && body.querySelector("#sndDbiTarget").value) || "microsd";
+      const r = await app.ipc("dbi_usb_install", { path: paths[0], target: tgt });
       app.toast(r.ok ? "ok" : "err", r.ok ? (r.data.device || "OK") : (r.error || "DBI USB error"));
     };
     body.querySelector("#sndScanLan").onclick = async () => {
@@ -1186,6 +1208,7 @@
       </div>`,
       "modal-xl",
       `<button class="btn-3d btn-primary" id="audEnqueue" type="button">${ico("play")}<span>${app.esc(app.t("aud_enqueue"))}</span></button>
+       <button class="btn-3d btn-danger" id="audDelOld" type="button">${ico("trash")}<span>${app.esc(app.t("aud_del_old") || "Delete old patches")}</span></button>
        <button class="btn-3d btn-ghost" id="audExport" type="button">${ico("download")}<span>${app.esc(app.t("aud_export"))}</span></button>
        <button class="btn-3d btn-ghost" id="audClose" type="button">${app.esc(app.t("btn_close"))}</button>`,
       "auditor"
@@ -1228,6 +1251,15 @@
       if (!paths.length) return;
       const rr = await app.ipc("enqueue_audit_fixes", { paths });
       if (rr.ok) { app.toast("ok", `${rr.data.added || paths.length}`); closeModal(); }
+    };
+    document.getElementById("audDelOld").onclick = async () => {
+      const oldPaths = findings.filter((f) => f.category === "SupersededUpdate").map((f) => f.path);
+      if (!oldPaths.length) { app.toast("info", app.t("aud_none")); return; }
+      const ok = await styledConfirm(app.t("aud_del_old") || "Delete old patches", `${oldPaths.length} file(s)?`);
+      if (!ok) return;
+      const rr = await app.ipc("delete_superseded_patches", { paths: oldPaths });
+      if (rr.ok) { app.toast("ok", `${rr.data.deleted} (${fmtBytes(rr.data.freedBytes)})`); closeModal(); }
+      else app.toast("err", rr.error);
     };
     document.getElementById("audExport").onclick = async () => {
       const rr = await app.ipc("export_audit_report");
@@ -1337,15 +1369,120 @@
     };
   }
 
+
+  function openMultiSelectMenu(title, options, selectedArr, onApply) {
+    const app = window.STORM_APP;
+    closeSelectMenu();
+    const selSet = new Set(selectedArr || []);
+    const portal = document.createElement("div");
+    portal.id = "stormSelectPortal";
+    portal.className = "ss-portal";
+    const card = document.createElement("div");
+    card.className = "ss-menu";
+    card.style.minWidth = "290px";
+    card.innerHTML = `<div class="ss-head"><span class="ss-head-title">${app.esc(title)}</span><button type="button" class="storm-sq-btn storm-sq-sm storm-sq-close" id="msClose">${ico("close")}</button></div>
+      <div style="padding:8px 10px">
+        <input class="storm-input ms-portal-search" id="msSearch" placeholder="${app.esc(app.t("search_ph"))}"/>
+        <div class="ss-list" id="msList" style="max-height:280px;overflow:auto"></div>
+        <div class="ms-actions">
+          <button class="btn-3d btn-sm btn-ghost" id="msAll" type="button">${app.esc(app.t("flt_all") || "All")}</button>
+          <button class="btn-3d btn-sm btn-ghost" id="msClear" type="button">${app.esc(app.t("btn_clear"))}</button>
+          <div class="grow"></div>
+          <button class="btn-3d btn-sm btn-primary" id="msApply" type="button">${app.esc(app.t("btn_apply"))}</button>
+        </div>
+      </div>`;
+    portal.appendChild(card);
+    document.body.appendChild(portal);
+    const listEl = card.querySelector("#msList");
+    const renderList = (q) => {
+      const ql = (q || "").toLowerCase();
+      const filtered = (options || []).filter((o) => !ql || String(o).toLowerCase().includes(ql)).slice(0, 200);
+      listEl.innerHTML = filtered.map((o) => `<label class="ms-row"><input class="storm-check" type="checkbox" value="${app.esc(o)}" ${selSet.has(o) ? "checked" : ""}/><span>${app.esc(o)}</span></label>`).join("") || `<div style="padding:12px;color:var(--muted);text-align:center">-</div>`;
+      listEl.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+        cb.onchange = () => { if (cb.checked) selSet.add(cb.value); else selSet.delete(cb.value); };
+      });
+    };
+    renderList("");
+    card.querySelector("#msSearch").oninput = (e) => renderList(e.target.value);
+    card.querySelector("#msAll").onclick = () => { (options || []).forEach((o) => selSet.add(o)); renderList(card.querySelector("#msSearch").value); };
+    card.querySelector("#msClear").onclick = () => { selSet.clear(); renderList(card.querySelector("#msSearch").value); };
+    card.querySelector("#msClose").onclick = closeSelectMenu;
+    card.querySelector("#msApply").onclick = () => { closeSelectMenu(); onApply(Array.from(selSet)); };
+    portal.addEventListener("click", (ev) => { if (ev.target === portal) closeSelectMenu(); });
+  }
+
+  function openFullscreenGallery(urls, startIdx) {
+    const ov = document.getElementById("fsImgOverlay");
+    const img = document.getElementById("fsImgEl");
+    const cnt = document.getElementById("fsImgCounter");
+    if (!ov || !img || !Array.isArray(urls) || !urls.length) return;
+    let idx = Math.max(0, Math.min(urls.length - 1, startIdx || 0));
+    const paint = () => {
+      img.src = urls[idx];
+      cnt.textContent = `${idx + 1} / ${urls.length}`;
+    };
+    paint();
+    ov.classList.remove("hidden");
+    const close = () => { ov.classList.add("hidden"); document.removeEventListener("keydown", onKey); };
+    const onKey = (e) => {
+      if (e.key === "Escape") close();
+      else if (e.key === "ArrowRight") { idx = (idx + 1) % urls.length; paint(); }
+      else if (e.key === "ArrowLeft") { idx = (idx - 1 + urls.length) % urls.length; paint(); }
+    };
+    document.addEventListener("keydown", onKey);
+    document.getElementById("fsImgPrev").onclick = () => { idx = (idx - 1 + urls.length) % urls.length; paint(); };
+    document.getElementById("fsImgNext").onclick = () => { idx = (idx + 1) % urls.length; paint(); };
+    document.getElementById("fsImgClose").onclick = close;
+    document.getElementById("fsImgSave").onclick = async () => {
+      const app = window.STORM_APP;
+      const r = await app.ipc("save_cover_image", { url: urls[idx], fileName: `screenshot_${idx + 1}.png` });
+      app.toast(r.ok ? "ok" : "err", r.ok ? r.data.path : r.error);
+    };
+  }
+
+  function open3dsFormatGuide() {
+    const app = window.STORM_APP;
+    const isRu = app.lang() === "ru";
+    const rows = [
+      ["BCCI", isRu ? "Бандл CCI (база + патч + DLC в одном TAR)" : "CCI bundle (Base + Update + DLC in one TAR)"],
+      ["BCXI", isRu ? "Бандл CXI (расшифрованный NCCH + DLC)" : "CXI bundle (decrypted NCCH + DLC)"],
+      ["ZCCI", isRu ? "Сжатый CCI (Z3DS v1 Seekable Zstd)" : "Compressed CCI (Z3DS v1 Seekable Zstd)"],
+      ["ZCXI", isRu ? "Сжатый CXI (Z3DS v1 Seekable Zstd)" : "Compressed CXI (Z3DS v1 Seekable Zstd)"],
+      ["BCIA", isRu ? "Бандл CIA для установки на консоль" : "CIA bundle for console install"],
+      ["ZCIA", isRu ? "Сжатый CIA (Z3DS v1)" : "Compressed CIA (Z3DS v1)"],
+      ["CCI", isRu ? "Образ картриджа (обрезанный)" : "Cartridge image (trimmed)"],
+      ["3DS", isRu ? "Образ картриджа Nintendo 3DS" : "Nintendo 3DS cartridge ROM"],
+      ["CXI", isRu ? "Исполняемый раздел NCCH" : "Executable NCCH partition"],
+      ["CIA", isRu ? "Установочный пакет 3DS" : "3DS installable archive"],
+      ["3DSX", isRu ? "Домашняя программа Homebrew" : "Homebrew executable"],
+      ["Z3DSX", isRu ? "Сжатый 3DSX (Z3DS v1)" : "Compressed 3DSX (Z3DS v1)"],
+      ["Z3DS", isRu ? "Сжатый ROM (Z3DS v1)" : "Compressed ROM (Z3DS v1)"],
+      ["Z3DS (Auto)", isRu ? "Автовыбор сжатого формата" : "Auto-selected Z3DS target"],
+      ["3DS + CIA", isRu ? "Двойной вывод: картридж + пакет" : "Dual output: trimmed ROM + CIA"],
+      ["3DS + ZCCI", isRu ? "Двойной вывод: картридж + сжатый" : "Dual output: trimmed ROM + ZCCI"],
+    ];
+    openModal(
+      isRu ? "Справочник форматов Nintendo 3DS (16 + 3)" : "Nintendo 3DS Format Guide (16 + 3)",
+      `<div class="storm-table-wrap"><table class="storm-table"><thead><tr><th>Format</th><th>${isRu ? "Назначение" : "Description"}</th></tr></thead><tbody>
+        ${rows.map(([f, d]) => `<tr><td class="mono"><strong>${app.esc(f)}</strong></td><td>${app.esc(d)}</td></tr>`).join("")}
+      </tbody></table></div>
+      <div style="margin-top:10px;color:var(--muted);font-size:12px"><strong>${isRu ? "Только входные:" : "Input-only:"}</strong> APP, CFA, ELF</div>`,
+      "modal-lg",
+      `<button class="btn-3d btn-ghost" id="fgClose" type="button">${app.esc(app.t("btn_close"))}</button>`,
+      "3ds_guide"
+    );
+    document.getElementById("fgClose").onclick = closeModal;
+  }
+
   window.StormUI = {
-    openSelectMenu, closeSelectMenu, syncSelects, syncRange, syncRanges,
+    openSelectMenu, openMultiSelectMenu, closeSelectMenu, syncSelects, syncRange, syncRanges,
     openCtxMenu, closeCtxMenu, openModal, closeModal,
     confirm: styledConfirm, prompt: styledPrompt,
     playChime, fmtBytes, fmtSpeed
   };
   window.StormModals = {
     openRuTracker, openInspector, openControlStudio, openSender, openAuditor,
-    openMultiCart, openErrorCodes, openNroForwarder,
+    openMultiCart, openErrorCodes, openNroForwarder, open3dsFormatGuide, openFullscreenGallery,
     handlePicked, updateTransfers, closeModal
   };
 })();

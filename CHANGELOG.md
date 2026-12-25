@@ -1,3 +1,21 @@
+## 10.3.0 (2026-12-25)
+
+### Русский
+- **Установщик StormInstaller (Законы 62 и 65)**: полная переработка на 1-колоночной базе `STORM LIMITS` (`StormTextBox`, 60 FPS `StormProgressBar`, hover-preview `StormComboBox`, 11 встроенных TTF-шрифтов, `Century Gothic` по умолчанию, 16 языков с автовыбором ОС, непрозрачный `bodyPanel`, логотип `STORM SOFT`, `Mutex`).
+- **Полный паритет Rust и 21 активная настройка**: `build_mode`, потоковый `hard_patch_game_ext` (NSP/NSZ/XCI/XCZ, мульти-обновления, 60 FPS, фильтр языков), `convert_to_standard_crypto`, все 12 `switch2_*` опций (`pack_dlc_unlocker_nsp`), `used_cores`, `sdmc_archive_folder`, `complex_folders`, фоновый `TicketHarvester` и авто-снятие `Zone.Identifier`.
+- **Нативный 3DS**: чистая Rust-распаковка NCCH/NCSD/CIA/Z3DS, дешифровка (`Decrypt 3DS`), нативная конвертация `CCI/3DS <-> CIA`, кодирование иконок/бейджей `SMDH`, запись `CBMD/BCWAV` аудио с проверкой ошибок и справочник форматов 16 + 3.
+- **RuTracker, консоль, библиотека, Закон 66 и производительность**: MEGA (AES-CTR), Mail.ru, GitHub Releases, реальный `reannounce`, персистентное сидирование `rutracker_seeding_state.json`, 10-слотовый `rtFootBuild`, `AutoHeadroom` (`reserve_mbps`), потоковый `serve_range_file` без обрезки 8 MiB, DBI `5: MicroSD` / `6: NAND` и сброс на SD/USB, `SupersededUpdate`/`UnmergedSet` + удаление старых патчей, онлайн-ключи Switch (`23.0.0..19.0.1` + 6 ячеек), 19 чипов систем, мульти-фильтры, полноэкранные скриншоты, поиск eShop, вкладка `О программе` (Закон 66), 34 встроенных шрифта WOFF2 и оптимизация Canvas/SSE.
+- **Android Modern + Legacy APK (minSdk 21)**: восстановлена сборка `STORM_SWITCH_BOX_10.3.0_LEGACY.apk` (`armeabi-v7a`, `x86`, защита API 21-24) с `libtorrent4j` и `7-Zip-JBinding-4Android`.
+
+### English
+- **Rebuilt StormInstaller (Laws 62/65)**: 1-column `STORM LIMITS` architecture (`StormTextBox`, 60 FPS `StormProgressBar`, hover-preview `StormComboBox`, 11 embedded TTF fonts, `Century Gothic` default, 16 OS-auto languages, opaque `bodyPanel`, `STORM SOFT` logo, single-instance mutex).
+- **Complete Rust core parity and 21 active settings**: explicit `build_mode`, streaming `hard_patch_game_ext` (NSP/NSZ/XCI/XCZ, multi-update, 60 FPS auto-patches, language filter), `convert_to_standard_crypto`, all 12 `switch2_*` options (`pack_dlc_unlocker_nsp`), `used_cores`, `sdmc_archive_folder`, `complex_folders`, background `TicketHarvester`, and startup `Zone.Identifier` unblocking.
+- **Native 3DS engine**: pure-Rust NCCH/NCSD/CIA/Z3DS extraction, decrypt (`Decrypt 3DS`), native `CCI/3DS <-> CIA` conversion, `SMDH` icon/badge encoding, `CBMD/BCWAV` audio patching with error propagation, and 16 + 3 format guide modal.
+- **RuTracker, Console Sender, Library, Law 66 About tab, and performance**: MEGA (AES-CTR), Mail.ru and GitHub Releases resolvers, real `reannounce`, persistent seeding, 10-slot builds, `AutoHeadroom` (`reserve_mbps`), full non-Range HTTP streaming, DBI `5: MicroSD` / `6: NAND` + SD/USB copy, Auditor `SupersededUpdate`/`UnmergedSet` + 1-click delete, online Switch keys (`23.0.0..19.0.1` + 6-cell version boxes), 19 system chips, searchable multi-select filters, fullscreen screenshots, eShop lookup, Law 66 About tab, 34 embedded WOFF2 fonts, and Canvas/SSE optimizations.
+- **Android Modern + Legacy APK (minSdk 21)**: restored `STORM_SWITCH_BOX_10.3.0_LEGACY.apk` (`armeabi-v7a`, `x86`, API 21-24 guards) with `libtorrent4j` and `7-Zip-JBinding-4Android`.
+
+---
+
 ## 10.2.0 (2026-12-25)
 
 ### Русский

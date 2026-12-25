@@ -24,7 +24,7 @@
         <button class="storm-sq-btn storm-sq-sm" id="btnToggleSidebar" type="button" data-i18n-title="tip_toggle_sidebar" data-icon="burger"></button>
         <img src="/assets/icon.png" alt="STORM" class="title-icon"/>
         <span class="title-text">STORM SWITCH BOX</span>
-        <span class="title-ver tabular" id="titleVer">10.2.0</span>
+        <span class="title-ver tabular" id="titleVer">10.3.0</span>
         <span class="live-pill"><span class="pulse-dot" id="liveDot"></span><span id="liveText" data-i18n="live_ready">READY</span></span>
       </div>
       <div class="tb-drag" data-drag="1"></div>
@@ -101,6 +101,7 @@
               <option value="3ds">Nintendo 3DS</option>
             </select>
             <select id="selTargetFmt" class="storm-select tb-sel-fmt" data-i18n-title="tip_target_fmt"></select>
+            <button class="storm-sq-btn" id="btn3dsFormatGuide" type="button" data-i18n-title="tip_3ds_guide" data-icon="guide"></button>
             <span class="tool-sep"></span>
             <button class="btn-3d btn-primary" id="btnStartAll" type="button" data-i18n-title="tip_start_all"><span data-icon="play"></span><span data-i18n="btn_start_all">Start all</span></button>
             <button class="btn-3d btn-amber" id="btnPauseAll" type="button" data-i18n-title="tip_pause_all"><span data-icon="pause"></span><span data-i18n="btn_pause_all">Pause</span></button>
@@ -155,13 +156,17 @@
         <section class="page" id="page-library">
           <div class="toolbar lib-toolbar">
             <select id="libSystem" class="storm-select lib-sel-sys"></select>
-            <select id="libGenre" class="storm-select lib-sel-genre"></select>
+            <button class="btn-3d btn-sm btn-ghost ms-trigger" id="libGenreBtn" type="button" data-i18n="lib_genre">Genre</button>
+            <button class="btn-3d btn-sm btn-ghost ms-trigger" id="libDevBtn" type="button" data-i18n="lib_dev">Developer</button>
+            <button class="btn-3d btn-sm btn-ghost ms-trigger" id="libPubBtn" type="button" data-i18n="lbl_publisher">Publisher</button>
+            <button class="btn-3d btn-sm btn-ghost ms-trigger" id="libLangBtn" type="button" data-i18n="lib_lang">Language</button>
             <select id="libRegion" class="storm-select lib-sel-region"></select>
             <select id="libSort" class="storm-select lib-sel-sort"></select>
             <input type="text" class="storm-input search grow lib-search-input" id="libSearch" data-i18n-title="tip_search_input" data-i18n-placeholder="search_ph" placeholder="Search..."/>
             <button class="btn-3d btn-primary" id="btnLibSearch" type="button"><span data-icon="search"></span><span data-i18n="btn_search">Search</span></button>
             <span class="badge accent tabular" id="libTotalBadge">0</span>
           </div>
+          <div class="sys-chips-strip" id="libSysChips"></div>
           <div class="card-grid" id="libGrid"></div>
           <div class="pagination-bar" id="libPager">
             <button class="btn-3d btn-sm btn-ghost" id="btnLibFirst" type="button" data-i18n="lib_first">First</button>
@@ -307,6 +312,38 @@
         <button class="btn-3d btn-danger" id="btnConfirmExit" type="button" data-i18n="btn_exit">Exit</button>
         <button class="btn-3d btn-ghost" id="btnCancelExit" type="button" data-i18n="btn_cancel">Cancel</button>
       </div>
+    </div>
+  </div>
+
+  <div id="spAbout" class="settings-pane hidden">
+    <div class="about-header">
+      <img class="about-icon" src="/assets/icon.png" alt="STORM SWITCH BOX"/>
+      <div class="about-header-body">
+        <div class="about-title"><span class="brand-storm">STORM</span> SWITCH BOX</div>
+        <div id="aboutVersion" class="about-ver">10.3.0</div>
+        <div id="aboutDesc" class="about-desc" data-i18n="about_desc">Universal native Rust suite for Nintendo Switch, Switch 2, and 3DS.</div>
+        <div class="about-actions">
+          <button class="btn-3d btn-primary" id="btnCheckUpdatesAbout" type="button" data-i18n="upd_check">Check updates</button>
+          <button class="btn-3d btn-ghost" type="button" data-open-url="https://stormgamesworld.ru/programs?repo=STORM_SWITCH_BOX">STORM GAMES WORLD</button>
+          <button class="btn-3d btn-ghost" type="button" data-open-url="https://github.com/ReiKatari/STORM_SWITCH_BOX">GitHub</button>
+        </div>
+      </div>
+    </div>
+    <div id="aboutSysCard" class="about-sys-grid"></div>
+    <div class="about-ack-card">
+      <strong data-i18n="about_ack_hdr">Acknowledgments and ecosystem</strong>
+      <p data-i18n="about_credits">Built on native Rust, WebView2, Android JNI, libtorrent4j, 7-Zip-JBinding, Zstandard, and STORM AURORA FLUID interface technology.</p>
+    </div>
+  </div>
+
+  <div id="fsImgOverlay" class="fs-img-overlay hidden">
+    <img id="fsImgEl" src="" alt=""/>
+    <div class="fs-img-bar">
+      <button class="btn-3d btn-sm btn-ghost" id="fsImgPrev" type="button">Prev</button>
+      <span id="fsImgCounter" class="mono" style="color:#fff">1 / 1</span>
+      <button class="btn-3d btn-sm btn-ghost" id="fsImgNext" type="button">Next</button>
+      <button class="btn-3d btn-sm btn-primary" id="fsImgSave" type="button">Save PNG</button>
+      <button class="btn-3d btn-sm btn-danger" id="fsImgClose" type="button">Close</button>
     </div>
   </div>
 

@@ -46,6 +46,11 @@ impl HostBridge for AndroidHostBridge {
                 self.emit("update_download", json!({ "downloaded": downloaded, "total": total, "percent": percent, "status": status }))
             }
             UserEvent::SetFullscreen(on) => self.emit("action", json!({ "action": "fullscreen", "on": on })),
+            UserEvent::EvalJs(payload) => {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&payload) {
+                    self.emit("action", v);
+                }
+            }
             _ => {}
         }
     }
@@ -251,4 +256,49 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_cancelAllTasks(_env: JN
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_stopServers(_env: JNIEnv, _class: JClass) {
     if let Some(h) = SERVER.get() { h.ctrl.stop_console_sender(); }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_storm_switchbox_RustCore_onAndroidTorrentUpdate(
+    mut env: JNIEnv,
+    _class: JClass,
+    updates_json: JString,
+) {
+    let Some(h) = SERVER.get() else { return; };
+    let raw = jstr(&mut env, updates_json);
+    let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) else { return; };
+    let mut to_auto_build = Vec::new();
+    {
+        let mut g = h.ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for item in list {
+            let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if id.is_empty() { continue; }
+            if let Some(tr) = g.transfers.iter_mut().find(|t| t.id == id) {
+                if let Some(p) = item.get("progress").and_then(|v| v.as_f64()) { tr.progress = p as f32; }
+                if let Some(d) = item.get("downloaded").and_then(|v| v.as_u64()) { tr.downloaded = d; }
+                if let Some(t) = item.get("total").and_then(|v| v.as_u64()) { tr.total = t; }
+                if let Some(u) = item.get("uploaded").and_then(|v| v.as_u64()) { tr.uploaded = u; }
+                if let Some(db) = item.get("downBps").and_then(|v| v.as_u64()) { tr.down_bps = db; }
+                if let Some(ub) = item.get("upBps").and_then(|v| v.as_u64()) { tr.up_bps = ub; }
+                if let Some(pr) = item.get("peers").and_then(|v| v.as_u64()) { tr.peers = pr as u32; }
+                if let Some(st) = item.get("stage").and_then(|v| v.as_str()) {
+                    tr.stage = st.to_string();
+                    tr.seeding = st == "seeding";
+                    tr.paused = st == "paused";
+                    if (st == "seeding" || st == "completed") && tr.auto_build && !tr.auto_built {
+                        tr.auto_built = true;
+                        to_auto_build.push((tr.save_dir.clone(), tr.target_format.clone()));
+                    }
+                }
+            }
+        }
+    }
+    h.ctrl.emit_transfers();
+    for (dir, fmt) in to_auto_build {
+        let p = PathBuf::from(dir);
+        if p.exists() {
+            h.ctrl.add_paths_as_tasks(vec![p.to_string_lossy().to_string()], "multi", &fmt, None);
+            h.ctrl.start_all_tasks();
+        }
+    }
 }

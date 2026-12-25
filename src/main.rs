@@ -260,6 +260,39 @@ impl HostBridge for HeadlessHostBridge {
     fn show_in_folder(&self, _path: String) {}
 }
 
+fn unblock_zone_identifier_async(exe_dir: std::path::PathBuf) {
+    std::thread::spawn(move || {
+        use windows_sys::Win32::Storage::FileSystem::DeleteFileW;
+        let strip = |p: &std::path::Path| {
+            let s = format!("{}:Zone.Identifier", p.to_string_lossy());
+            let w = wide(&s);
+            unsafe { let _ = DeleteFileW(w.as_ptr()); }
+        };
+        if let Ok(rd) = std::fs::read_dir(&exe_dir) {
+            for e in rd.filter_map(|x| x.ok()) {
+                let p = e.path();
+                if p.is_file() {
+                    let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+                    if matches!(ext.as_str(), "exe" | "dll" | "pri") {
+                        strip(&p);
+                    }
+                }
+            }
+        }
+        let tools_dir = exe_dir.join("tools");
+        if tools_dir.is_dir() {
+            for e in walkdir::WalkDir::new(&tools_dir).into_iter().filter_map(|x| x.ok()) {
+                if e.file_type().is_file() {
+                    let ext = e.path().extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+                    if matches!(ext.as_str(), "exe" | "dll") {
+                        strip(e.path());
+                    }
+                }
+            }
+        }
+    });
+}
+
 fn main() {
     // Headless self-test mode
     if std::env::args().any(|a| a == "--self-test") {
@@ -342,14 +375,27 @@ fn main() {
     let win_w = init_settings.window_width.clamp(960, 3840) as f64;
     let win_h = init_settings.window_height.clamp(640, 2160) as f64;
 
-    let window = WindowBuilder::new()
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            unblock_zone_identifier_async(d.to_path_buf());
+        }
+    }
+
+    let mut wb = WindowBuilder::new()
         .with_title("STORM SWITCH BOX")
         .with_decorations(false)
         .with_inner_size(LogicalSize::new(win_w, win_h))
         .with_min_inner_size(Size::Logical(LogicalSize::new(960.0, 640.0)))
-        .with_window_icon(load_window_icon())
-        .build(&event_loop)
-        .expect("Failed to create window");
+        .with_window_icon(load_window_icon());
+    if let (Some(wx), Some(wy)) = (init_settings.window_x, init_settings.window_y) {
+        if wx >= -200 && wy >= -200 && wx < 7680 && wy < 4320 {
+            wb = wb.with_position(tao::dpi::PhysicalPosition::new(wx, wy));
+        }
+    }
+    if init_settings.window_maximized {
+        wb = wb.with_maximized(true);
+    }
+    let window = wb.build(&event_loop).expect("Failed to create window");
 
     let hwnd = window.hwnd();
     unsafe {
@@ -391,9 +437,35 @@ fn main() {
     let win_arc = Arc::new(Mutex::new(window));
     let mut auth_win: Option<(tao::window::WindowId, tao::window::Window, wry::WebView, String)> = None;
     let wv2_auth_dir = paths.local_dir.join("WebView2Rust");
+    let mut last_geom_save = std::time::Instant::now();
     event_loop.run(move |event, el_target, flow| {
         *flow = ControlFlow::Wait;
         match event {
+            Event::WindowEvent { event: WindowEvent::Resized(_) | WindowEvent::Moved(_), .. } => {
+                if last_geom_save.elapsed() >= std::time::Duration::from_millis(600) {
+                    last_geom_save = std::time::Instant::now();
+                    if let Ok(w) = win_arc.lock() {
+                        if !w.is_minimized() {
+                            let is_max = w.is_maximized();
+                            let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                            g.settings.window_maximized = is_max;
+                            if !is_max {
+                                let sf = w.scale_factor();
+                                let sz = w.inner_size().to_logical::<f64>(sf);
+                                if sz.width >= 640.0 && sz.height >= 480.0 {
+                                    g.settings.window_width = sz.width.round() as i32;
+                                    g.settings.window_height = sz.height.round() as i32;
+                                }
+                                if let Ok(pos) = w.outer_position() {
+                                    g.settings.window_x = Some(pos.x);
+                                    g.settings.window_y = Some(pos.y);
+                                }
+                            }
+                            let _ = storage::save_settings(&g.paths, &g.settings);
+                        }
+                    }
+                }
+            }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
                 if let Some((aid, _, ref awv, ref aurl)) = auth_win {
                     if aid == window_id {

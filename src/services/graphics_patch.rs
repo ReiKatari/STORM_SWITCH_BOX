@@ -201,20 +201,89 @@ pub fn optimize_mod_directory(dir: &Path, run_oxipng: bool) -> (usize, usize) {
         if oxipng.is_file() {
             for batch in pngs.chunks(30) {
                 let mut cmd = Command::new(&oxipng);
-                cmd.args(["-o", "2", "--quiet"]);
+                cmd.args(["-o", "4", "--strip", "safe", "--quiet"]);
                 for p in batch { cmd.arg(p); }
                 #[cfg(target_os = "windows")]
                 {
                     use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x0800_0000);
+                    cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
                 }
                 if cmd.status().map(|s| s.success()).unwrap_or(false) {
                     optimized += batch.len();
                 }
             }
+        } else {
+            // Native Rust lossless PNG re-encode fallback (Android / missing oxipng.exe)
+            for p in &pngs {
+                if let Ok(raw_len) = std::fs::metadata(p).map(|m| m.len()) {
+                    if let Ok(img) = image::open(p) {
+                        let mut buf = Vec::new();
+                        if img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png).is_ok()
+                            && !buf.is_empty()
+                            && (buf.len() as u64) < raw_len
+                        {
+                            let _ = std::fs::write(p, &buf);
+                            optimized += 1;
+                        }
+                    }
+                }
+            }
         }
     }
     (removed, optimized)
+}
+
+/// Scans patch directories (`tools/patches/{TitleId}/` and custom roots) for `.ips`/`.bps`/`.pchtxt`
+/// matching the NSO `main` BuildID at offset `0x40` and applies them in place.
+pub fn try_inject_graphics_patches(
+    main_nso: &mut Vec<u8>,
+    title_id: u64,
+    extra_roots: &[std::path::PathBuf],
+) -> usize {
+    if main_nso.len() < 0x60 || &main_nso[0..4] != b"NSO0" {
+        return 0;
+    }
+    let build_id_hex: String = main_nso[0x40..0x60]
+        .iter()
+        .take_while(|&&b| b != 0 || main_nso[0x40..0x50].iter().any(|&x| x != 0))
+        .take(32)
+        .map(|b| format!("{b:02X}"))
+        .collect();
+    let bid_short = build_id_hex.trim_end_matches('0').to_ascii_lowercase();
+    let tid_hex = format!("{title_id:016X}");
+    let mut roots = vec![std::path::PathBuf::from("tools").join("patches").join(&tid_hex)];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            roots.push(d.join("tools").join("patches").join(&tid_hex));
+        }
+    }
+    for er in extra_roots {
+        roots.push(er.join(&tid_hex));
+    }
+    let mut applied = 0usize;
+    for dir in roots {
+        if !dir.is_dir() { continue; }
+        for e in walkdir::WalkDir::new(&dir).into_iter().filter_map(|x| x.ok()) {
+            if !e.file_type().is_file() { continue; }
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            let matches_bid = bid_short.is_empty() || name.contains(&bid_short[..bid_short.len().min(16)]) || !name.chars().take(8).all(|c| c.is_ascii_hexdigit());
+            if !matches_bid { continue; }
+            if name.ends_with(".ips") {
+                if let Ok(p) = std::fs::read(e.path()) {
+                    if apply_ips_patch(main_nso, &p).is_ok() { applied += 1; }
+                }
+            } else if name.ends_with(".bps") {
+                if let Ok(p) = std::fs::read(e.path()) {
+                    if let Ok(out) = apply_bps_patch(main_nso, &p) { *main_nso = out; applied += 1; }
+                }
+            } else if name.ends_with(".pchtxt") {
+                if let Ok(t) = std::fs::read_to_string(e.path()) {
+                    if apply_pchtxt_patch(main_nso, &t).is_ok() { applied += 1; }
+                }
+            }
+        }
+    }
+    applied
 }
 
 #[cfg(test)]

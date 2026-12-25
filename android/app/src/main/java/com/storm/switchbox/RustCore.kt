@@ -15,4 +15,5 @@ object RustCore {
     external fun pauseAllTasks()
     external fun cancelAllTasks()
     external fun stopServers()
+    external fun onAndroidTorrentUpdate(updatesJson: String)
 }

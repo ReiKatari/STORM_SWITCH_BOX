@@ -15,12 +15,13 @@ New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
 # Read version from Cargo.toml
 $cargoTxt = Get-Content (Join-Path $baseDir "Cargo.toml") -Raw
-$appVersion = "10.2.0"
+$appVersion = "10.3.0"
 if ($cargoTxt -match '(?m)^version\s*=\s*"([^"]+)"') { $appVersion = $Matches[1] }
 
 $portableZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Portable.zip"
 $outputSetupExePath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Setup.exe"
 $outputApkPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}.apk"
+$outputLegacyApkPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_LEGACY.apk"
 
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "   STORM SWITCH BOX $appVersion - RUST NATIVE PIPELINE" -ForegroundColor Cyan
@@ -107,8 +108,8 @@ try {
     Copy-Item $instExe $outputSetupExePath -Force
     Invoke-StormSign $outputSetupExePath
 
-    # Step 4: Cross-compile Android Rust core (.so) via NDK 28
-    Write-Host "[4/5] Cross-compiling libstorm_switch_core.so for Android (arm64-v8a, x86_64)..." -ForegroundColor Yellow
+    # Step 4: Cross-compile Android Rust core (.so) via NDK 28 (modern API 26 + legacy API 21)
+    Write-Host "[4/5] Cross-compiling libstorm_switch_core.so for Android (arm64-v8a, x86_64, armeabi-v7a, x86)..." -ForegroundColor Yellow
     $ndkRoot = "C:\Users\ReiKa\AppData\Local\Android\Sdk\ndk\28.0.13004108"
     $ndkBin = "$ndkRoot\toolchains\llvm\prebuilt\windows-x86_64\bin"
     $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = "$ndkBin\aarch64-linux-android26-clang.cmd"
@@ -117,23 +118,37 @@ try {
     $env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER = "$ndkBin\x86_64-linux-android26-clang.cmd"
     $env:CC_x86_64_linux_android = "$ndkBin\x86_64-linux-android26-clang.cmd"
     $env:AR_x86_64_linux_android = "$ndkBin\llvm-ar.exe"
+    $env:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER = "$ndkBin\armv7a-linux-androideabi21-clang.cmd"
+    $env:CC_armv7_linux_androideabi = "$ndkBin\armv7a-linux-androideabi21-clang.cmd"
+    $env:AR_armv7_linux_androideabi = "$ndkBin\llvm-ar.exe"
+    $env:CARGO_TARGET_I686_LINUX_ANDROID_LINKER = "$ndkBin\i686-linux-android21-clang.cmd"
+    $env:CC_i686_linux_android = "$ndkBin\i686-linux-android21-clang.cmd"
+    $env:AR_i686_linux_android = "$ndkBin\llvm-ar.exe"
 
     Push-Location $baseDir
     cargo build --release --lib --target aarch64-linux-android --jobs 3
     if ($LASTEXITCODE -ne 0) { throw "Android arm64 Rust build failed" }
     cargo build --release --lib --target x86_64-linux-android --jobs 3
     if ($LASTEXITCODE -ne 0) { throw "Android x86_64 Rust build failed" }
+    cargo build --release --lib --target armv7-linux-androideabi --jobs 3
+    if ($LASTEXITCODE -ne 0) { throw "Android armeabi-v7a Rust build failed" }
+    cargo build --release --lib --target i686-linux-android --jobs 3
+    if ($LASTEXITCODE -ne 0) { throw "Android x86 Rust build failed" }
     Pop-Location
 
-    $armDst = Join-Path $baseDir "android\app\src\main\jniLibs\arm64-v8a"
-    $x64Dst = Join-Path $baseDir "android\app\src\main\jniLibs\x86_64"
-    New-Item -ItemType Directory -Path $armDst -Force | Out-Null
-    New-Item -ItemType Directory -Path $x64Dst -Force | Out-Null
-    Copy-Item (Join-Path $baseDir "target\aarch64-linux-android\release\libstorm_switch_core.so") $armDst -Force
-    Copy-Item (Join-Path $baseDir "target\x86_64-linux-android\release\libstorm_switch_core.so") $x64Dst -Force
+    foreach ($pair in @(
+        @("aarch64-linux-android", "arm64-v8a"),
+        @("x86_64-linux-android", "x86_64"),
+        @("armv7-linux-androideabi", "armeabi-v7a"),
+        @("i686-linux-android", "x86")
+    )) {
+        $dst = Join-Path $baseDir ("android\app\src\main\jniLibs\" + $pair[1])
+        New-Item -ItemType Directory -Path $dst -Force | Out-Null
+        Copy-Item (Join-Path $baseDir ("target\" + $pair[0] + "\release\libstorm_switch_core.so")) $dst -Force
+    }
 
-    # Step 5: Build signed Android APK
-    Write-Host "[5/5] Building signed Android APK (modernRelease)..." -ForegroundColor Yellow
+    # Step 5: Build signed Android APKs (modern + legacy)
+    Write-Host "[5/5] Building signed Android APKs (modernRelease + legacyRelease)..." -ForegroundColor Yellow
     foreach ($jdkCandidate in @("C:\Program Files\Android\openjdk\jdk-21.0.8", "C:\Program Files\Java\jdk-21")) {
         if (Test-Path $jdkCandidate) {
             $env:JAVA_HOME = $jdkCandidate
@@ -142,20 +157,23 @@ try {
         }
     }
     Push-Location (Join-Path $baseDir "android")
-    .\gradlew.bat assembleModernRelease --no-build-cache --max-workers=3 "-Dorg.gradle.priority=low"
+    .\gradlew.bat assembleModernRelease assembleLegacyRelease --no-build-cache --max-workers=3 "-Dorg.gradle.priority=low"
     if ($LASTEXITCODE -ne 0) { throw "Android Gradle build failed" }
     Pop-Location
 
     $apkSrc = Join-Path $baseDir "android\app\build\outputs\apk\modern\release\app-modern-release.apk"
+    $legacyApkSrc = Join-Path $baseDir "android\app\build\outputs\apk\legacy\release\app-legacy-release.apk"
     Copy-Item $apkSrc $outputApkPath -Force
+    Copy-Item $legacyApkSrc $outputLegacyApkPath -Force
 
-    # Copy canonical 3 artifacts to Files\ and purge older release versions there
+    # Copy canonical 4 artifacts to Files\ and purge older release versions there
     Get-ChildItem $filesDir -File -ErrorAction SilentlyContinue | Where-Object {
         $_.Name -like "STORM_SWITCH_BOX_*" -and $_.Name -notlike "*_${appVersion}_*" -and $_.Name -ne "STORM_SWITCH_BOX_${appVersion}.apk"
     } | Remove-Item -Force -ErrorAction SilentlyContinue
     Copy-Item $outputSetupExePath (Join-Path $filesDir (Split-Path $outputSetupExePath -Leaf)) -Force
     Copy-Item $portableZipPath (Join-Path $filesDir (Split-Path $portableZipPath -Leaf)) -Force
     Copy-Item $outputApkPath (Join-Path $filesDir (Split-Path $outputApkPath -Leaf)) -Force
+    Copy-Item $outputLegacyApkPath (Join-Path $filesDir (Split-Path $outputLegacyApkPath -Leaf)) -Force
 
     Write-Host "============================================================" -ForegroundColor Green
     Write-Host "RELEASE $appVersion COMPLETE!" -ForegroundColor Green

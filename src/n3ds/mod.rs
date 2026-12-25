@@ -4,3 +4,4 @@ pub mod crypto;
 pub mod formats;
 pub mod z3ds;
 pub mod bundle;
+pub mod packer;

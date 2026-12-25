@@ -7,3 +7,5 @@ pub mod auditor;
 pub mod temp_cleanup;
 pub mod updater;
 pub mod watch_folder;
+pub mod keys;
+pub mod ticket_harvester;

@@ -490,9 +490,13 @@ pub fn load_nintendo_library(system_filter: Option<&str>, query: Option<&str>, l
     games
 }
 
-pub fn load_nintendo_library_paged(
-    system_filter: Option<&str>,
-    genre_filter: Option<&str>,
+#[allow(clippy::too_many_arguments)]
+pub fn load_nintendo_library_paged_multi(
+    systems: &[String],
+    genres_filter: &[String],
+    developers_filter: &[String],
+    publishers_filter: &[String],
+    languages_filter: &[String],
     region_filter: Option<&str>,
     query: Option<&str>,
     sort: &str,
@@ -500,29 +504,40 @@ pub fn load_nintendo_library_paged(
     page_size: usize,
 ) -> serde_json::Value {
     let all = CACHED_LIBRARY.get_or_init(load_all_library_games);
-    let sf = system_filter.unwrap_or("").trim();
-    let has_sf = !sf.is_empty() && !sf.eq_ignore_ascii_case("all");
-    let gf = genre_filter.unwrap_or("").trim();
-    let has_gf = !gf.is_empty() && !gf.eq_ignore_ascii_case("all");
     let rf = region_filter.unwrap_or("").trim();
     let has_rf = !rf.is_empty() && !rf.eq_ignore_ascii_case("all");
     let q = query.unwrap_or("").trim().to_ascii_lowercase();
     let has_q = !q.is_empty();
 
+    let mut all_systems_set = std::collections::BTreeSet::new();
     let mut genres_set = std::collections::BTreeSet::new();
+    let mut devs_set = std::collections::BTreeSet::new();
+    let mut pubs_set = std::collections::BTreeSet::new();
+    let mut langs_set = std::collections::BTreeSet::new();
     let mut regions_set = std::collections::BTreeSet::new();
     let mut matched: Vec<&LibraryGame> = Vec::new();
     for g in all {
-        if has_sf && !g.system.eq_ignore_ascii_case(sf) {
+        if !g.system.is_empty() { all_systems_set.insert(g.system.clone()); }
+        if !systems.is_empty() && !systems.iter().any(|s| s.eq_ignore_ascii_case(&g.system)) {
             continue;
         }
-        if !g.genre.is_empty() {
-            genres_set.insert(g.genre.clone());
+        if !g.genre.is_empty() { genres_set.insert(g.genre.clone()); }
+        if !g.developer.is_empty() { devs_set.insert(g.developer.clone()); }
+        if !g.publisher.is_empty() { pubs_set.insert(g.publisher.clone()); }
+        if !g.region.is_empty() { regions_set.insert(g.region.clone()); }
+        for part in g.language.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            langs_set.insert(part.to_string());
         }
-        if !g.region.is_empty() {
-            regions_set.insert(g.region.clone());
+        if !genres_filter.is_empty() && !genres_filter.iter().any(|gf| g.genre.eq_ignore_ascii_case(gf)) {
+            continue;
         }
-        if has_gf && !g.genre.eq_ignore_ascii_case(gf) {
+        if !developers_filter.is_empty() && !developers_filter.iter().any(|df| g.developer.eq_ignore_ascii_case(df)) {
+            continue;
+        }
+        if !publishers_filter.is_empty() && !publishers_filter.iter().any(|pf| g.publisher.eq_ignore_ascii_case(pf)) {
+            continue;
+        }
+        if !languages_filter.is_empty() && !languages_filter.iter().any(|lf| g.language.to_ascii_lowercase().contains(&lf.to_ascii_lowercase())) {
             continue;
         }
         if has_rf && !g.region.eq_ignore_ascii_case(rf) {
@@ -552,18 +567,34 @@ pub fn load_nintendo_library_paged(
     let pg = page.clamp(1, total_pages.max(1));
     let start = (pg - 1) * ps;
     let items: Vec<LibraryGame> = matched.into_iter().skip(start).take(ps).cloned().collect();
-    let genres: Vec<String> = genres_set.into_iter().collect();
-    let regions: Vec<String> = regions_set.into_iter().collect();
     serde_json::json!({
         "items": items,
         "total": total,
         "page": pg,
         "pageSize": ps,
         "totalPages": total_pages.max(1),
-        "genres": genres,
-        "regions": regions,
+        "allSystems": all_systems_set.into_iter().collect::<Vec<_>>(),
+        "genres": genres_set.into_iter().collect::<Vec<_>>(),
+        "developers": devs_set.into_iter().collect::<Vec<_>>(),
+        "publishers": pubs_set.into_iter().collect::<Vec<_>>(),
+        "languages": langs_set.into_iter().collect::<Vec<_>>(),
+        "regions": regions_set.into_iter().collect::<Vec<_>>(),
         "systemTotal": all.len(),
     })
+}
+
+pub fn load_nintendo_library_paged(
+    system_filter: Option<&str>,
+    genre_filter: Option<&str>,
+    region_filter: Option<&str>,
+    query: Option<&str>,
+    sort: &str,
+    page: usize,
+    page_size: usize,
+) -> serde_json::Value {
+    let sys = system_filter.filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all")).map(|s| vec![s.to_string()]).unwrap_or_default();
+    let gen = genre_filter.filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all")).map(|s| vec![s.to_string()]).unwrap_or_default();
+    load_nintendo_library_paged_multi(&sys, &gen, &[], &[], &[], region_filter, query, sort, page, page_size)
 }
 
 pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir: &Path) -> Vec<CatalogItem> {
@@ -612,6 +643,7 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
                 region: "WW".into(),
                 dlc_count: 0,
                 dlc_total: 0,
+                missing_dlcs: Vec::new(),
                 size,
                 is_mod,
                 mod_label,
@@ -704,8 +736,39 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
         }
     }
 
+    if settings.enable_dlc_completeness_check {
+        compute_dlc_completeness(&mut items);
+    }
     items.sort_by(|a, b| a.title_en.to_lowercase().cmp(&b.title_en.to_lowercase()));
     items
+}
+
+/// Checks Switch catalog items against known DLC TitleIDs in `nutdb.json.zst` (13-hex prefix grouping).
+pub fn compute_dlc_completeness(items: &mut [CatalogItem]) {
+    let all = CACHED_LIBRARY.get_or_init(load_all_library_games);
+    let mut dlc_by_base: HashMap<String, Vec<String>> = HashMap::new();
+    for g in all {
+        let tid = g.title_id.trim().to_ascii_uppercase();
+        if tid.len() == 16 && (tid.starts_with("01") || tid.starts_with("04")) && !tid.ends_with("000") && !tid.ends_with("800") {
+            let base = format!("{}000", &tid[..13]);
+            dlc_by_base.entry(base).or_default().push(format!("{} ({})", g.name, tid));
+        }
+    }
+    for it in items.iter_mut() {
+        if it.platform == "switch" || it.platform == "switch2" {
+            let tid = it.title_id.trim().to_ascii_uppercase();
+            if tid.len() == 16 {
+                let base = format!("{}000", &tid[..13]);
+                if let Some(known) = dlc_by_base.get(&base) {
+                    let tot = known.len() as u32;
+                    it.dlc_total = it.dlc_total.max(tot);
+                    if tot > it.dlc_count {
+                        it.missing_dlcs = known.iter().skip(it.dlc_count as usize).take(20).cloned().collect();
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, prefer_lang: &str, item: &mut CatalogItem) {
@@ -728,8 +791,19 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
     let mut best_flag = 0u32;
     let mut ctrl_candidates: Vec<(u64, crate::hac::nacp::NacpInfo, Option<Vec<u8>>)> = Vec::new();
     for (name, est) in entries {
-        if !name.to_ascii_lowercase().ends_with(".nca") { continue; }
-        let Ok(nca) = OpenedNca::open(est, keys) else { continue; };
+        let low = name.to_ascii_lowercase();
+        let nca_st: Option<Arc<dyn VirtualStorage>> = if low.ends_with(".nca") {
+            Some(est)
+        } else if low.ends_with(".ncz") && est.size() <= 64 * 1024 * 1024 {
+            let mut dec = Vec::new();
+            crate::hac::ncz::decompress_ncz_to_writer(est.as_ref(), &mut dec, None)
+                .ok()
+                .map(|_| Arc::new(crate::hac::storage::MemoryStorage::new(dec)) as Arc<dyn VirtualStorage>)
+        } else {
+            None
+        };
+        let Some(ns) = nca_st else { continue; };
+        let Ok(nca) = OpenedNca::open(ns, keys) else { continue; };
         match nca.header.content_type {
             NcaContentType::Control => {
                 if let Ok((nacp, icon)) = nca.read_control_data_lang(prefer_lang) {
@@ -837,21 +911,140 @@ pub fn lookup_error_codes(query: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
-pub async fn fetch_eshop_cover(title: &str) -> Result<Option<String>> {
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EshopGameInfo {
+    pub title: String,
+    pub description: String,
+    pub publisher: String,
+    pub developer: String,
+    pub genres: Vec<String>,
+    pub release_date: String,
+    pub cover_url: String,
+    pub screenshots: Vec<String>,
+}
+
+fn clean_eshop_query(raw: &str) -> String {
+    let mut out = String::new();
+    let mut depth_sq = 0usize;
+    let mut depth_pa = 0usize;
+    for ch in raw.chars() {
+        match ch {
+            '[' => depth_sq += 1,
+            ']' => depth_sq = depth_sq.saturating_sub(1),
+            '(' => depth_pa += 1,
+            ')' => depth_pa = depth_pa.saturating_sub(1),
+            '®' | '™' | '©' => {}
+            _ if depth_sq == 0 && depth_pa == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn score_eshop_match(query: &str, candidate: &str) -> f64 {
+    let q = query.to_ascii_lowercase();
+    let c = candidate.to_ascii_lowercase();
+    if q.is_empty() || c.is_empty() { return 0.0; }
+    if q == c { return 1.0; }
+    if c.contains(&q) || q.contains(&c) {
+        return 0.78;
+    }
+    let qt: std::collections::HashSet<&str> = q.split(|ch: char| !ch.is_alphanumeric()).filter(|s| s.len() >= 2).collect();
+    let ct: std::collections::HashSet<&str> = c.split(|ch: char| !ch.is_alphanumeric()).filter(|s| s.len() >= 2).collect();
+    if qt.is_empty() || ct.is_empty() { return 0.0; }
+    let common = qt.intersection(&ct).count() as f64;
+    common / qt.len().max(ct.len()) as f64
+}
+
+pub async fn search_eshop_game_info(title: &str) -> Result<Option<EshopGameInfo>> {
+    let cleaned = clean_eshop_query(title);
+    if cleaned.is_empty() {
+        return Ok(None);
+    }
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
+        .timeout(std::time::Duration::from_secs(10))
         .build()?;
     let url = format!(
-        "https://search.nintendo-europe.com/en/select?q={}&fq=type:GAME&rows=3&wt=json",
-        url::form_urlencoded::byte_serialize(title.as_bytes()).collect::<String>()
+        "https://search.nintendo-europe.com/en/select?q={}&fq=type:GAME&rows=5&wt=json",
+        url::form_urlencoded::byte_serialize(cleaned.as_bytes()).collect::<String>()
     );
     let val: Value = client.get(url).send().await?.json().await?;
-    let doc = val.pointer("/response/docs/0");
-    let img = doc
-        .and_then(|d| d.get("image_url_sq_s").or_else(|| d.get("image_url")))
+    let Some(docs) = val.pointer("/response/docs").and_then(|v| v.as_array()) else {
+        return Ok(None);
+    };
+    let mut best_score = 0.0f64;
+    let mut best_doc: Option<&Value> = None;
+    for d in docs {
+        let t = d.get("title").and_then(|v| v.as_str()).unwrap_or("");
+        let sc = score_eshop_match(&cleaned, t);
+        if sc > best_score {
+            best_score = sc;
+            best_doc = Some(d);
+        }
+    }
+    let Some(doc) = best_doc.filter(|_| best_score >= 0.45) else {
+        return Ok(None);
+    };
+    let fix_url = |s: &str| -> String {
+        if s.starts_with("//") { format!("https:{s}") } else { s.to_string() }
+    };
+    let cover_url = doc
+        .get("image_url_sq_s")
+        .or_else(|| doc.get("image_url"))
         .and_then(|v| v.as_str())
-        .map(|s| if s.starts_with("//") { format!("https:{s}") } else { s.to_string() });
-    Ok(img)
+        .map(fix_url)
+        .unwrap_or_default();
+    let mut screenshots = Vec::new();
+    if let Some(arr) = doc.get("screenshot_img_url_list").and_then(|v| v.as_array()) {
+        for x in arr {
+            if let Some(s) = x.as_str() {
+                if !s.is_empty() { screenshots.push(fix_url(s)); }
+            }
+        }
+    }
+    for key in ["image_url_h16x9_s", "image_url_h2x1_s", "wishlist_email_banner640w_image_url_s"] {
+        if let Some(s) = doc.get(key).and_then(|v| v.as_str()) {
+            let u = fix_url(s);
+            if !u.is_empty() && !screenshots.contains(&u) {
+                screenshots.push(u);
+            }
+        }
+    }
+    let genres = doc
+        .get("pretty_game_categories_txt")
+        .or_else(|| doc.get("game_categories_txt"))
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default();
+    let release_date = doc
+        .pointer("/dates_released_dts/0")
+        .and_then(|v| v.as_str())
+        .map(|iso| {
+            let d = iso.split('T').next().unwrap_or("");
+            let p: Vec<&str> = d.split('-').collect();
+            if p.len() == 3 { format!("{}.{}.{}", p[2], p[1], p[0]) } else { d.to_string() }
+        })
+        .unwrap_or_default();
+    Ok(Some(EshopGameInfo {
+        title: sanitize_dashes(doc.get("title").and_then(|v| v.as_str()).unwrap_or("")),
+        description: sanitize_dashes(
+            doc.get("excerpt")
+                .or_else(|| doc.get("product_catalog_description_s"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(""),
+        ),
+        publisher: doc.get("publisher").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        developer: doc.get("developer").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        genres,
+        release_date,
+        cover_url,
+        screenshots,
+    }))
+}
+
+pub async fn fetch_eshop_cover(title: &str) -> Result<Option<String>> {
+    Ok(search_eshop_game_info(title).await?.map(|g| g.cover_url).filter(|s| !s.is_empty()))
 }
 
 #[cfg(test)]

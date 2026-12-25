@@ -69,8 +69,11 @@ class MainActivity : Activity() {
     private fun hasAllFilesAccess(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
-        } else {
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        } else {
+            // API 21-22 grants WRITE_EXTERNAL_STORAGE at install time
+            true
         }
     }
 
@@ -148,6 +151,15 @@ class MainActivity : Activity() {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url?.toString() ?: return false
+                if (u.startsWith(originPrefix) || u == "about:blank") return false
+                if (u.startsWith("https://") || u.startsWith("http://")) {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
+                }
+                return true
+            }
+            @Suppress("DEPRECATION")
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                val u = url ?: return false
                 if (u.startsWith(originPrefix) || u == "about:blank") return false
                 if (u.startsWith("https://") || u.startsWith("http://")) {
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
@@ -420,6 +432,33 @@ class MainActivity : Activity() {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("STORM", obj.optString("text")))
                         Toast.makeText(this@MainActivity, StormAndroidL10n.copied(), Toast.LENGTH_SHORT).show()
+                    }
+                    "torrentAdd" -> {
+                        AndroidTorrentEngine.addMagnet(
+                            obj.optString("id"),
+                            obj.optString("magnet"),
+                            obj.optString("saveDir"),
+                            obj.optBoolean("autoSeed", false),
+                            activeDataDir(),
+                        )
+                    }
+                    "torrentAction" -> {
+                        AndroidTorrentEngine.action(obj.optString("cmd"), obj.optString("id"))
+                    }
+                    "torrentLimits" -> {
+                        AndroidTorrentEngine.setLimits(obj.optInt("dlBps", 0), obj.optInt("ulBps", 0))
+                    }
+                    "extractArchive" -> {
+                        val src = obj.optString("path")
+                        val dst = obj.optString("destDir")
+                        ioExecutor.execute {
+                            val res = AndroidArchiveExtractor.extract(src, dst)
+                            if (res.isSuccess) {
+                                val arr = JSONArray()
+                                res.getOrNull()?.forEach { arr.put(it) }
+                                RustCore.onFilesPicked(arr.toString(), "convert")
+                            }
+                        }
                     }
                     "installApk" -> {
                         val path = obj.optString("path")

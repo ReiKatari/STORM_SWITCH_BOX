@@ -27,9 +27,9 @@ android {
     defaultConfig {
         applicationId = "com.storm.switchbox"
         targetSdk = 36
-        minSdk = 26
-        versionCode = 10200
-        versionName = "10.2.0"
+        minSdk = 21
+        versionCode = 10300
+        versionName = "10.3.0"
     }
 
     signingConfigs {
@@ -54,6 +54,13 @@ android {
             minSdk = 26
             ndk {
                 abiFilters += listOf("arm64-v8a", "x86_64")
+            }
+        }
+        create("legacy") {
+            dimension = "edition"
+            minSdk = 21
+            ndk {
+                abiFilters += listOf("armeabi-v7a", "x86")
             }
         }
     }
@@ -86,4 +93,10 @@ android {
 }
 
 dependencies {
+    implementation("org.libtorrent4j:libtorrent4j:2.1.0-31")
+    add("modernImplementation", "org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-31")
+    add("modernImplementation", "org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-31")
+    add("legacyImplementation", "org.libtorrent4j:libtorrent4j-android-arm:2.1.0-31")
+    add("legacyImplementation", "org.libtorrent4j:libtorrent4j-android-x86:2.1.0-31")
+    implementation("com.github.omicronapps:7-Zip-JBinding-4Android:Release-16.02-2.02")
 }

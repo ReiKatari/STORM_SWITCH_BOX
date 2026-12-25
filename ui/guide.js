@@ -1,4 +1,4 @@
-/* STORM SWITCH BOX 10.2.0 - Interactive 5-Chapter Guide (31 pins + full-height zero-void layout + shortcuts legend) */
+/* STORM SWITCH BOX 10.3.0 - Interactive 5-Chapter Guide (31 pins + full-height zero-void layout + shortcuts legend) */
 (function () {
   "use strict";
 
@@ -150,8 +150,30 @@
             </div>
           </div>
         </div>
+        <div class="guide-sim-box">
+          <strong style="font-size:12.6px">${app.esc(app.t("guide_sim_title") || "Interactive Smart Processing and Compression Estimator")}</strong>
+          <div class="guide-sim-grid">
+            <label style="font-size:12px">Base (GB): <strong id="gsBaseVal">12</strong><input class="storm-range" id="gsBase" type="range" min="1" max="32" value="12"/></label>
+            <label style="font-size:12px">Update (GB): <strong id="gsUpdVal">3</strong><input class="storm-range" id="gsUpd" type="range" min="0" max="16" value="3"/></label>
+            <label style="font-size:12px">Format: <select class="storm-select compact" id="gsFmt"><option value="0.68">NSZ (Zstd 19)</option><option value="0.72">XCZ (Zstd 18)</option><option value="0.92">NSP (Trim)</option><option value="0.65">ZCCI (3DS Zstd)</option></select></label>
+            <div style="font-size:12.5px;font-weight:800;color:var(--emerald)" id="gsOut">~10.2 GB (save 4.8 GB)</div>
+          </div>
+        </div>
       </div>`;
 
+      const gsCalc = () => {
+        const b = Number((document.getElementById("gsBase") || {}).value || 12);
+        const u = Number((document.getElementById("gsUpd") || {}).value || 3);
+        const ratio = Number((document.getElementById("gsFmt") || {}).value || 0.68);
+        const raw = b + u * 0.85;
+        const est = raw * ratio;
+        const save = Math.max(0, b + u - est);
+        const bv = document.getElementById("gsBaseVal"); if (bv) bv.textContent = String(b);
+        const uv = document.getElementById("gsUpdVal"); if (uv) uv.textContent = String(u);
+        const out = document.getElementById("gsOut"); if (out) out.textContent = `~${est.toFixed(1)} GB (save ${save.toFixed(1)} GB)`;
+      };
+      ["gsBase", "gsUpd", "gsFmt"].forEach((id) => { const el = document.getElementById(id); if (el) { el.addEventListener("input", gsCalc); el.addEventListener("change", gsCalc); } });
+      gsCalc();
       root.querySelectorAll("[data-gch]").forEach((b) => {
         b.onclick = () => {
           this.chapterIdx = Number(b.dataset.gch);
