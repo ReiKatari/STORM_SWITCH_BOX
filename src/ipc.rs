@@ -1,29 +1,49 @@
-//! Shared AppController & IPC command dispatcher used identically by Windows desktop & Android JNI.
+//! Unified IPC command router shared between Windows (WebView2/axum) and Android (JNI/WebView/axum).
+use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::hac::keys::SwitchKeySet;
-use crate::hac::nca::OpenedNca;
-use crate::hac::nup::inspect_nup;
+use crate::hac::nca::{NcaContentType, OpenedNca};
+use crate::hac::nup::{extract_nup, inspect_nup};
 use crate::hac::pfs0::Pfs0Header;
 use crate::hac::storage::{FileStorage, VirtualStorage};
 use crate::hac::xci::OpenedXci;
-use crate::hacpack::patch_container_control_in_place;
+use crate::hacpack::{overlay_badge_on_image, patch_container_control_in_place};
 use crate::models::{
     AppSettings, AuditFinding, CatalogItem, CustomTitleOverride, HistoryEntry, ProcessingTask,
-    UpdateInfo, UserEvent,
+    RuTrackerTransfer, UpdateInfo, UserEvent,
 };
-use crate::n3ds::formats::{inspect_3ds_file, patch_ncch_smdh_in_place};
-use crate::services::console_sender::{self, ConsoleSenderState};
-use crate::services::{auditor, catalog, rutracker, tasks as task_svc, temp_cleanup, updater};
+use crate::n3ds::formats::{inspect_3ds_file, patch_cbmd_bcwav, patch_ncch_smdh_in_place};
+use crate::services::console_sender::ConsoleSenderState;
+use crate::services::{
+    auditor, catalog, console_sender, rutracker, tasks as task_svc, temp_cleanup, updater,
+    watch_folder,
+};
 use crate::storage::{self, StoragePaths};
 
-pub trait HostBridge: Send + Sync {
+#[derive(Debug, Deserialize)]
+pub struct IpcMessage {
+    pub cmd: String,
+    #[serde(default)]
+    pub args: Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct IpcResponse {
+    pub ok: bool,
+    pub data: Option<Value>,
+    pub error: Option<String>,
+}
+
+pub trait HostBridge: Send + Sync + 'static {
     fn platform(&self) -> &'static str;
     fn emit_event(&self, event: UserEvent);
     fn pick_files(&self, ctrl: AppController, mode: String);
@@ -34,23 +54,7 @@ pub trait HostBridge: Send + Sync {
     fn install_update_file(&self, path: String);
     fn set_clipboard(&self, text: String);
     fn show_in_folder(&self, path: String);
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct IpcMessage {
-    pub id: Option<Value>,
-    pub cmd: String,
-    #[serde(default)]
-    pub args: Value,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct IpcResponse {
-    pub ok: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    fn on_settings_changed(&self, _lang: &str, _theme: &str, _accent: &str) {}
 }
 
 pub struct AppInner {
@@ -60,10 +64,15 @@ pub struct AppInner {
     pub history: Vec<HistoryEntry>,
     pub catalog: Vec<CatalogItem>,
     pub audit_findings: Vec<AuditFinding>,
+    pub transfers: Vec<RuTrackerTransfer>,
     pub last_update: Option<UpdateInfo>,
     pub paused: AtomicBool,
     pub cancel_flag: AtomicBool,
     pub active_count: usize,
+    #[cfg(target_os = "windows")]
+    pub rqbit_session: Option<Arc<librqbit::Session>>,
+    #[cfg(target_os = "windows")]
+    pub rqbit_handles: HashMap<String, Arc<librqbit::ManagedTorrent>>,
 }
 
 #[derive(Clone)]
@@ -92,10 +101,15 @@ impl AppController {
             history,
             catalog: Vec::new(),
             audit_findings: Vec::new(),
+            transfers: Vec::new(),
             last_update: None,
             paused: AtomicBool::new(false),
             cancel_flag: AtomicBool::new(false),
             active_count: 0,
+            #[cfg(target_os = "windows")]
+            rqbit_session: None,
+            #[cfg(target_os = "windows")]
+            rqbit_handles: HashMap::new(),
         }));
         let ctrl = Self {
             inner,
@@ -103,11 +117,87 @@ impl AppController {
             rt,
             sender_state: Arc::new(Mutex::new(ConsoleSenderState::default())),
         };
-        // Warm embedded RuTracker offline index in background (~15ms)
         ctrl.rt.spawn_blocking(|| {
             let _ = rutracker::cached_offline_index();
         });
+        watch_folder::spawn_watch_folder_loop(ctrl.clone());
+        #[cfg(target_os = "windows")]
+        ctrl.spawn_transfer_poller();
         ctrl
+    }
+
+    #[cfg(target_os = "windows")]
+    fn spawn_transfer_poller(&self) {
+        let ctrl = self.clone();
+        self.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                let changed = {
+                    let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    if g.rqbit_handles.is_empty() && g.transfers.iter().all(|t| !t.is_cloud || t.stage == "completed" || t.stage == "failed") {
+                        false
+                    } else {
+                        let handles: Vec<(String, Arc<librqbit::ManagedTorrent>)> =
+                            g.rqbit_handles.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                        for (id, h) in handles {
+                            let st = h.stats();
+                            if let Some(tr) = g.transfers.iter_mut().find(|x| x.id == id) {
+                                tr.total = st.total_bytes;
+                                tr.downloaded = st.progress_bytes;
+                                tr.uploaded = st.uploaded_bytes;
+                                tr.progress = if st.total_bytes > 0 {
+                                    ((st.progress_bytes as f64 / st.total_bytes as f64) * 100.0) as f32
+                                } else {
+                                    0.0
+                                };
+                                tr.ratio = if st.progress_bytes > 0 {
+                                    st.uploaded_bytes as f32 / st.progress_bytes as f32
+                                } else {
+                                    0.0
+                                };
+                                if let Some(live) = st.live {
+                                    tr.down_bps = (live.download_speed.mbps * 125_000.0) as u64;
+                                    tr.up_bps = (live.upload_speed.mbps * 125_000.0) as u64;
+                                    tr.peers = live.snapshot.peer_stats.live as u32;
+                                } else {
+                                    tr.down_bps = 0;
+                                    tr.up_bps = 0;
+                                }
+                                tr.paused = h.is_paused();
+                                tr.seeding = st.finished && !h.is_paused();
+                                if let Some(n) = h.name() {
+                                    if !n.is_empty() { tr.title = n; }
+                                }
+                                tr.stage = if let Some(err) = st.error {
+                                    tr.error = err;
+                                    "failed".into()
+                                } else if h.is_paused() {
+                                    "paused".into()
+                                } else if st.finished {
+                                    "seeding".into()
+                                } else if st.total_bytes == 0 {
+                                    "metadata".into()
+                                } else {
+                                    "downloading".into()
+                                };
+                            }
+                        }
+                        true
+                    }
+                };
+                if changed {
+                    ctrl.emit_transfers();
+                }
+            }
+        });
+    }
+
+    pub fn emit_transfers(&self) {
+        let list = self.inner.lock().unwrap_or_else(|e| e.into_inner()).transfers.clone();
+        self.host.emit_event(UserEvent::Toast {
+            kind: "__TRANSFERS__".into(),
+            text: serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()),
+        });
     }
 
     pub fn state_snapshot(&self) -> Value {
@@ -115,10 +205,15 @@ impl AppController {
         let keys = task_svc::resolve_switch_keys(&g.settings, false);
         let s2_keys = task_svc::resolve_switch_keys(&g.settings, true);
         let sender = self.sender_state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut settings_pub = g.settings.clone();
+        // Never leak raw encrypted blobs as editable plaintext secrets
+        settings_pub.ru_tracker_cookie = if settings_pub.ru_tracker_cookie.is_empty() { String::new() } else { "***".into() };
+        settings_pub.ru_tracker_cf_clearance = if settings_pub.ru_tracker_cf_clearance.is_empty() { String::new() } else { "***".into() };
         json!({
             "version": crate::models::APP_VERSION,
             "platform": self.host.platform(),
-            "settings": g.settings,
+            "isPortable": g.paths.is_portable,
+            "settings": settings_pub,
             "keysStatus": {
                 "switchValid": keys.is_valid(),
                 "switchSummary": keys.summary(),
@@ -129,6 +224,7 @@ impl AppController {
             "history": g.history,
             "catalog": g.catalog,
             "auditFindings": g.audit_findings,
+            "transfers": g.transfers,
             "rutrackerCount": rutracker::cached_offline_index().len(),
             "systems": catalog::NINTENDO_SYSTEMS,
             "lastUpdate": g.last_update,
@@ -155,9 +251,21 @@ impl AppController {
         });
     }
 
-    pub fn add_paths_as_tasks(&self, paths: Vec<String>, operation: &str, target_fmt: &str, platform_override: Option<&str>) {
+    pub fn add_paths_as_tasks(
+        &self,
+        paths: Vec<String>,
+        operation: &str,
+        target_fmt: &str,
+        platform_override: Option<&str>,
+    ) {
         if paths.is_empty() { return; }
-        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let (settings_snap, icons_dir, downloads_dir) = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (g.settings.clone(), g.paths.icons_dir.clone(), g.paths.downloads_dir.clone())
+        };
+        let keys = task_svc::resolve_switch_keys(&settings_snap, false);
+        let mut new_tasks = Vec::new();
+
         for p in paths {
             let pb = PathBuf::from(&p);
             let ext = pb.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -175,31 +283,112 @@ impl AppController {
             let in_sz = std::fs::metadata(&pb).map(|m| m.len()).unwrap_or(0);
             let tgt = if target_fmt.is_empty() {
                 match plat.as_str() {
-                    "3ds" => g.settings.default_format3ds.clone(),
-                    "switch2" => g.settings.switch2_output_format.clone(),
+                    "3ds" => settings_snap.default_format3ds.clone(),
+                    "switch2" => settings_snap.switch2_output_format.clone(),
                     _ => "nsz".into(),
                 }
             } else {
                 target_fmt.to_string()
             };
-            let out_dir = if plat == "3ds" && !g.settings.output_folder3ds.is_empty() {
-                PathBuf::from(&g.settings.output_folder3ds)
-            } else if plat == "switch2" && !g.settings.output_folder_switch2.is_empty() {
-                PathBuf::from(&g.settings.output_folder_switch2)
-            } else if !g.settings.output_folder.is_empty() {
-                PathBuf::from(&g.settings.output_folder)
+            let out_dir = if plat == "3ds" && !settings_snap.output_folder3ds.is_empty() {
+                PathBuf::from(&settings_snap.output_folder3ds)
+            } else if plat == "switch2" && !settings_snap.output_folder_switch2.is_empty() {
+                PathBuf::from(&settings_snap.output_folder_switch2)
+            } else if !settings_snap.output_folder.is_empty() {
+                PathBuf::from(&settings_snap.output_folder)
             } else {
-                pb.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| g.paths.downloads_dir.clone())
+                pb.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| downloads_dir.clone())
             };
             let out_path = if operation == "unpack" {
                 out_dir.join(format!("{stem}_unpacked"))
             } else {
                 out_dir.join(format!("{stem}.{tgt}"))
             };
+
+            let mut title_en = String::new();
+            let mut title_ru = String::new();
+            let mut publisher = String::new();
+            let mut title_id = String::new();
+            let mut icon_url = String::new();
+            let mut display_version = String::new();
+            let mut files_count = 1u32;
+            let mut has_romfs = false;
+            let mut has_exefs = false;
+
+            if plat == "3ds" && pb.is_file() {
+                if let Ok(info) = inspect_3ds_file(&pb) {
+                    if info.title_id != 0 { title_id = format!("{:016X}", info.title_id); }
+                    title_en = info.title_en;
+                    title_ru = info.title_ru;
+                    publisher = info.publisher;
+                    if let Some(png) = info.icon_png {
+                        icon_url = cache_icon_url(&icons_dir, &png, "png");
+                    }
+                }
+            } else if plat == "switch2" && ext == "nup" && pb.is_file() {
+                if let Ok(info) = inspect_nup(&pb) {
+                    files_count = info.files.len() as u32;
+                    if let Some(pkg) = info.packages.first() {
+                        if pkg.title_id != 0 { title_id = format!("{:016X}", pkg.title_id); }
+                        title_en = pkg.title.clone();
+                        publisher = pkg.publisher.clone();
+                        display_version = pkg.display_version.clone();
+                        if let Some(ref ic) = pkg.icon {
+                            icon_url = cache_icon_url(&icons_dir, ic, "jpg");
+                        }
+                    }
+                }
+            } else if pb.is_file() && keys.is_valid() {
+                if let Ok(fs_st) = FileStorage::open(&pb) {
+                    let st: Arc<dyn VirtualStorage> = Arc::new(fs_st);
+                    let ents: Vec<(String, Arc<dyn VirtualStorage>)> = if ext == "xci" || ext == "xcz" {
+                        OpenedXci::open(st).ok().and_then(|x| {
+                            let s = x.secure_hfs0.as_ref()?;
+                            Some(s.entries.iter().map(|e| (e.name.clone(), s.open_entry(x.storage.clone(), e))).collect())
+                        }).unwrap_or_default()
+                    } else {
+                        Pfs0Header::parse(st.as_ref()).ok().map(|pf| {
+                            pf.entries.iter().map(|e| (e.name.clone(), pf.open_entry(st.clone(), e))).collect()
+                        }).unwrap_or_default()
+                    };
+                    files_count = ents.len() as u32;
+                    let hk = crate::hac::ticket::harvest_tickets_into_keys(&ents, &keys);
+                    for (ename, est) in ents {
+                        if !ename.to_ascii_lowercase().ends_with(".nca") { continue; }
+                        if let Ok(nca) = OpenedNca::open(est, &hk) {
+                            match nca.header.content_type {
+                                NcaContentType::Control => {
+                                    title_id = format!("{:016X}", nca.header.title_id);
+                                    if let Ok((nacp, ic)) = nca.read_control_data() {
+                                        if title_en.is_empty() { title_en = nacp.primary_title().to_string(); }
+                                        if title_ru.is_empty() { title_ru = nacp.russian_title().to_string(); }
+                                        if publisher.is_empty() { publisher = nacp.primary_publisher().to_string(); }
+                                        if display_version.is_empty() { display_version = nacp.display_version; }
+                                        if let Some(j) = ic {
+                                            icon_url = cache_icon_url(&icons_dir, &j, "jpg");
+                                        }
+                                    }
+                                }
+                                NcaContentType::Program => {
+                                    for fh in &nca.header.fs_headers {
+                                        if fh.fs_type == 0 { has_romfs = true; }
+                                        if fh.fs_type == 1 { has_exefs = true; }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+
             let id = format!("t_{}_{}", Utc::now().timestamp_millis(), rand::random::<u16>());
-            let build_mode = g.settings.multi_content_build_mode.clone();
-            let delete_source = g.settings.delete_source_on_success;
-            g.tasks.push(ProcessingTask {
+            let comp_label = if tgt.eq_ignore_ascii_case("nsz") || tgt.eq_ignore_ascii_case("xcz") {
+                format!("Zstd {}", settings_snap.compression_level)
+            } else {
+                "-".into()
+            };
+            new_tasks.push(ProcessingTask {
                 id,
                 name,
                 platform: plat,
@@ -213,43 +402,57 @@ impl AppController {
                 input_size: in_sz,
                 output_size: 0,
                 logs: String::new(),
-                title_en: String::new(),
-                title_ru: String::new(),
-                publisher: String::new(),
-                title_id: String::new(),
-                icon_base64: String::new(),
-                build_mode,
-                delete_source,
+                title_en,
+                title_ru,
+                publisher,
+                title_id,
+                icon_base64: icon_url,
+                build_mode: settings_snap.multi_content_build_mode.clone(),
+                delete_source: settings_snap.delete_source_on_success,
                 created_at: Utc::now().format("%d.%m.%Y %H:%M").to_string(),
+                mod_paths: Vec::new(),
+                speed_bps: 0,
+                eta_secs: 0,
+                files_count,
+                has_romfs,
+                has_exefs,
+                compression_label: comp_label,
+                display_version,
+                verify_ok: None,
             });
         }
+
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.tasks.extend(new_tasks);
         let _ = storage::save_tasks(&g.paths, &g.tasks);
         drop(g);
         self.push_state();
     }
 
     pub fn start_all_tasks(&self) {
-        let pending_ids: Vec<String> = {
+        let (pending_ids, max_conc) = {
             let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.paused.store(false, Ordering::Relaxed);
             g.cancel_flag.store(false, Ordering::Relaxed);
-            g.tasks
-                .iter()
+            let ids: Vec<String> = g.tasks.iter()
                 .filter(|t| t.status == "pending" || t.status == "paused")
                 .map(|t| t.id.clone())
-                .collect()
+                .collect();
+            (ids, (g.settings.concurrent_tasks.clamp(1, 8)) as usize)
         };
-        if pending_ids.is_empty() {
-            return;
-        }
-        let ctrl = self.clone();
-        self.rt.spawn_blocking(move || {
-            for id in pending_ids {
+        if pending_ids.is_empty() { return; }
+
+        let sem = Arc::new(tokio::sync::Semaphore::new(max_conc));
+        for id in pending_ids {
+            let ctrl = self.clone();
+            let sem_c = sem.clone();
+            self.rt.spawn(async move {
+                let Ok(_permit) = sem_c.acquire().await else { return; };
                 if ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).cancel_flag.load(Ordering::Relaxed) {
-                    break;
+                    return;
                 }
                 while ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).paused.load(Ordering::Relaxed) {
-                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                     if ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).cancel_flag.load(Ordering::Relaxed) {
                         return;
                     }
@@ -257,10 +460,14 @@ impl AppController {
                 let (task_snap, settings_snap) = {
                     let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
                     let task_clone = {
-                        let Some(t) = g.tasks.iter_mut().find(|x| x.id == id) else { continue; };
+                        let Some(t) = g.tasks.iter_mut().find(|x| x.id == id) else { return; };
                         t.status = "running".into();
                         t.progress = 5.0;
-                        t.clone()
+                        let mut tc = t.clone();
+                        for mp in &t.mod_paths {
+                            if !tc.input_paths.contains(mp) { tc.input_paths.push(mp.clone()); }
+                        }
+                        tc
                     };
                     g.active_count += 1;
                     (task_clone, g.settings.clone())
@@ -269,36 +476,54 @@ impl AppController {
 
                 let progress_ctrl = ctrl.clone();
                 let tid = id.clone();
-                let res = task_svc::execute_task(&task_snap, &settings_snap, &|pct, log_str| {
-                    if let Ok(mut g) = progress_ctrl.inner.lock() {
-                        if let Some(t) = g.tasks.iter_mut().find(|x| x.id == tid) {
-                            t.progress = pct;
-                            t.logs = log_str.to_string();
+                let started = std::time::Instant::now();
+                let total_in = task_snap.input_size;
+                let res = tokio::task::spawn_blocking(move || {
+                    task_svc::execute_task(&task_snap, &settings_snap, &|pct, log_str| {
+                        let elapsed = started.elapsed().as_secs_f64().max(0.2);
+                        let done_bytes = (total_in as f64 * (pct as f64 / 100.0)) as u64;
+                        let speed = (done_bytes as f64 / elapsed) as u64;
+                        let eta = if speed > 0 && total_in > done_bytes {
+                            (total_in - done_bytes) / speed
+                        } else { 0 };
+                        if let Ok(mut g) = progress_ctrl.inner.lock() {
+                            if let Some(t) = g.tasks.iter_mut().find(|x| x.id == tid) {
+                                t.progress = pct;
+                                t.speed_bps = speed;
+                                t.eta_secs = eta;
+                                t.logs = log_str.to_string();
+                            }
                         }
-                    }
-                    progress_ctrl.host.emit_event(UserEvent::TaskProgress {
-                        id: tid.clone(),
-                        progress: pct,
-                        status: "running".into(),
-                        log_tail: log_str.to_string(),
-                    });
-                });
+                        progress_ctrl.host.emit_event(UserEvent::TaskProgress {
+                            id: tid.clone(),
+                            progress: pct,
+                            status: "running".into(),
+                            log_tail: log_str.to_string(),
+                        });
+                    })
+                }).await.unwrap_or_else(|e| Err(anyhow::anyhow!(e.to_string())));
 
+                let notify_sound;
                 {
                     let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
                     g.active_count = g.active_count.saturating_sub(1);
+                    notify_sound = g.settings.enable_sound_notifications;
                     let mut hist = None;
                     if let Some(t) = g.tasks.iter_mut().find(|x| x.id == id) {
+                        t.speed_bps = 0;
+                        t.eta_secs = 0;
                         match res {
                             Ok((out_sz, log_str)) => {
                                 t.status = "completed".into();
                                 t.progress = 100.0;
                                 t.output_size = out_sz;
+                                if t.operation == "verify" { t.verify_ok = Some(true); }
                                 t.logs = log_str.clone();
                                 hist = Some(task_svc::make_history_entry(t, "completed", out_sz, log_str));
                             }
                             Err(e) => {
                                 t.status = "failed".into();
+                                if t.operation == "verify" { t.verify_ok = Some(false); }
                                 t.logs = format!("{}\nERROR: {e}", t.logs);
                                 hist = Some(task_svc::make_history_entry(t, "failed", 0, t.logs.clone()));
                             }
@@ -310,17 +535,18 @@ impl AppController {
                     }
                     let _ = storage::save_tasks(&g.paths, &g.tasks);
                 }
+                if notify_sound {
+                    ctrl.host.emit_event(UserEvent::Toast { kind: "__SOUND__".into(), text: "done".into() });
+                }
                 ctrl.push_state();
-            }
-        });
+            });
+        }
     }
 
     pub fn active_summary(&self) -> (usize, String) {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let running: Vec<_> = g.tasks.iter().filter(|t| t.status == "running" || t.status == "pending").collect();
-        if running.is_empty() {
-            (0, String::new())
-        } else {
+        if running.is_empty() { (0, String::new()) } else {
             let first = running[0];
             (running.len(), format!("{} ({:.0}%)", first.name, first.progress))
         }
@@ -330,9 +556,7 @@ impl AppController {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.paused.store(true, Ordering::Relaxed);
         for t in &mut g.tasks {
-            if t.status == "running" || t.status == "pending" {
-                t.status = "paused".into();
-            }
+            if t.status == "running" || t.status == "pending" { t.status = "paused".into(); }
         }
         drop(g);
         self.push_state();
@@ -354,12 +578,35 @@ impl AppController {
 
     pub fn stop_console_sender(&self) {
         let mut s = self.sender_state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(tx) = s.stop_tx.take() {
-            let _ = tx.send(());
-        }
+        if let Some(tx) = s.stop_tx.take() { let _ = tx.send(()); }
         s.running = false;
         s.files.clear();
     }
+}
+
+fn cache_icon_url(icons_dir: &Path, bytes: &[u8], ext: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(bytes);
+    let dig = h.finalize();
+    let name = format!("{}.{}", crate::hac::hex_encode(&dig[..8]), ext);
+    let p = icons_dir.join(&name);
+    if !p.is_file() {
+        let _ = std::fs::create_dir_all(icons_dir);
+        let _ = std::fs::write(&p, bytes);
+    }
+    format!("/api/icon/{name}")
+}
+
+#[cfg(target_os = "windows")]
+async fn get_or_init_rqbit(ctrl: &AppController, dl_dir: PathBuf) -> anyhow::Result<Arc<librqbit::Session>> {
+    if let Some(s) = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).rqbit_session.clone() {
+        return Ok(s);
+    }
+    let _ = std::fs::create_dir_all(&dl_dir);
+    let sess = librqbit::Session::new(dl_dir).await?;
+    ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).rqbit_session = Some(sess.clone());
+    Ok(sess)
 }
 
 pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
@@ -371,46 +618,41 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
 
         "save_settings" => {
             if let Ok(mut new_s) = serde_json::from_value::<AppSettings>(a.clone()) {
-                let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
-                new_s.ru_tracker_cookie = storage::protect_secret(&new_s.ru_tracker_cookie);
-                new_s.ru_tracker_cf_clearance = storage::protect_secret(&new_s.ru_tracker_cf_clearance);
-                let _ = storage::save_settings(&g.paths, &new_s);
-                g.settings = new_s;
-                drop(g);
+                let (lang, theme, accent);
+                {
+                    let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    // Preserve masked DPAPI secrets when UI sends placeholder "***"
+                    if new_s.ru_tracker_cookie == "***" {
+                        new_s.ru_tracker_cookie = g.settings.ru_tracker_cookie.clone();
+                    } else if !new_s.ru_tracker_cookie.is_empty() {
+                        new_s.ru_tracker_cookie = storage::protect_secret(&new_s.ru_tracker_cookie);
+                    }
+                    if new_s.ru_tracker_cf_clearance == "***" {
+                        new_s.ru_tracker_cf_clearance = g.settings.ru_tracker_cf_clearance.clone();
+                    } else if !new_s.ru_tracker_cf_clearance.is_empty() {
+                        new_s.ru_tracker_cf_clearance = storage::protect_secret(&new_s.ru_tracker_cf_clearance);
+                    }
+                    lang = new_s.language.clone();
+                    theme = new_s.app_theme.clone();
+                    accent = new_s.accent_color_theme.clone();
+                    let _ = storage::save_settings(&g.paths, &new_s);
+                    g.settings = new_s;
+                }
+                ctrl.host.on_settings_changed(&lang, &theme, &accent);
                 ctrl.push_state();
                 return IpcResponse { ok: true, data: None, error: None };
             }
             IpcResponse { ok: false, data: None, error: Some("Invalid settings payload".into()) }
         }
 
-        "pick_files" => {
-            ctrl.host.pick_files(ctrl.clone(), s("mode"));
-            IpcResponse { ok: true, data: None, error: None }
-        }
-        "pick_folder" => {
-            ctrl.host.pick_folder(ctrl.clone(), s("target"));
-            IpcResponse { ok: true, data: None, error: None }
-        }
-        "window_cmd" => {
-            ctrl.host.window_cmd(s("action"));
-            IpcResponse { ok: true, data: None, error: None }
-        }
-        "open_external" => {
-            ctrl.host.open_external(s("url"));
-            IpcResponse { ok: true, data: None, error: None }
-        }
-        "open_turnstile" => {
-            ctrl.host.open_turnstile_dialog(s("url"));
-            IpcResponse { ok: true, data: None, error: None }
-        }
-        "show_in_folder" => {
-            ctrl.host.show_in_folder(s("path"));
-            IpcResponse { ok: true, data: None, error: None }
-        }
-        "copy_text" => {
-            ctrl.host.set_clipboard(s("text"));
-            IpcResponse { ok: true, data: None, error: None }
-        }
+        "pick_files" => { ctrl.host.pick_files(ctrl.clone(), s("mode")); IpcResponse { ok: true, data: None, error: None } }
+        "pick_folder" => { ctrl.host.pick_folder(ctrl.clone(), s("target")); IpcResponse { ok: true, data: None, error: None } }
+        "window_cmd" => { ctrl.host.window_cmd(s("action")); IpcResponse { ok: true, data: None, error: None } }
+        "confirm_exit" => { ctrl.host.window_cmd("exit_now".into()); IpcResponse { ok: true, data: None, error: None } }
+        "open_external" => { ctrl.host.open_external(s("url")); IpcResponse { ok: true, data: None, error: None } }
+        "open_turnstile" => { ctrl.host.open_turnstile_dialog(s("url")); IpcResponse { ok: true, data: None, error: None } }
+        "show_in_folder" => { ctrl.host.show_in_folder(s("path")); IpcResponse { ok: true, data: None, error: None } }
+        "copy_text" => { ctrl.host.set_clipboard(s("text")); IpcResponse { ok: true, data: None, error: None } }
 
         "add_tasks" => {
             let paths: Vec<String> = a.get("paths").and_then(|v| v.as_array()).map(|arr| {
@@ -442,9 +684,24 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             ctrl.push_state();
             IpcResponse { ok: true, data: None, error: None }
         }
+        "retry_task" => {
+            let id = s("id");
+            {
+                let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(t) = g.tasks.iter_mut().find(|x| x.id == id) {
+                    t.status = "pending".into();
+                    t.progress = 0.0;
+                    t.logs.clear();
+                }
+                let _ = storage::save_tasks(&g.paths, &g.tasks);
+            }
+            ctrl.start_all_tasks();
+            IpcResponse { ok: true, data: None, error: None }
+        }
         "update_task" => {
             let id = s("id");
             let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let comp_lvl = g.settings.compression_level;
             if let Some(t) = g.tasks.iter_mut().find(|x| x.id == id) {
                 if let Some(tf) = a.get("targetFormat").and_then(|v| v.as_str()) {
                     t.target_format = tf.to_ascii_uppercase();
@@ -453,11 +710,21 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                         let stem = pb.file_stem().unwrap_or_default().to_string_lossy().to_string();
                         t.output_path = parent.join(format!("{stem}.{}", tf.to_ascii_lowercase())).to_string_lossy().to_string();
                     }
+                    t.compression_label = if tf.eq_ignore_ascii_case("nsz") || tf.eq_ignore_ascii_case("xcz") {
+                        format!("Zstd {comp_lvl}")
+                    } else { "-".into() };
                 }
+                if let Some(op) = a.get("operation").and_then(|v| v.as_str()) { t.operation = op.to_string(); }
+                if let Some(bm) = a.get("buildMode").and_then(|v| v.as_str()) { t.build_mode = bm.to_string(); }
+                if let Some(op) = a.get("outputPath").and_then(|v| v.as_str()) { t.output_path = op.to_string(); }
                 if let Some(en) = a.get("titleEn").and_then(|v| v.as_str()) { t.title_en = en.to_string(); }
                 if let Some(ru) = a.get("titleRu").and_then(|v| v.as_str()) { t.title_ru = ru.to_string(); }
                 if let Some(pb) = a.get("publisher").and_then(|v| v.as_str()) { t.publisher = pb.to_string(); }
+                if let Some(tid) = a.get("titleId").and_then(|v| v.as_str()) { t.title_id = tid.to_string(); }
                 if let Some(ds) = a.get("deleteSource").and_then(|v| v.as_bool()) { t.delete_source = ds; }
+                if let Some(mp) = a.get("modPaths").and_then(|v| v.as_array()) {
+                    t.mod_paths = mp.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+                }
                 let _ = storage::save_tasks(&g.paths, &g.tasks);
             }
             drop(g);
@@ -476,22 +743,49 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
         "scan_catalog" => {
             let bg = ctrl.clone();
             let items = tokio::task::spawn_blocking(move || {
-                let s = bg.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
+                let (s, icons_dir) = {
+                    let g = bg.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    (g.settings.clone(), g.paths.icons_dir.clone())
+                };
                 let keys = task_svc::resolve_switch_keys(&s, false);
-                catalog::scan_local_catalog(&s, &keys)
+                catalog::scan_local_catalog(&s, &keys, &icons_dir)
             }).await.unwrap_or_default();
-            {
-                let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
-                g.catalog = items;
-            }
+            ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).catalog = items;
             ctrl.push_state();
             IpcResponse { ok: true, data: None, error: None }
+        }
+        "sync_titledb" => {
+            let cache_dir = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).paths.cache_dir.clone();
+            match catalog::sync_titledb_online(&cache_dir).await {
+                Ok(n) => IpcResponse { ok: true, data: Some(json!({ "count": n })), error: None },
+                Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+            }
+        }
+        "clear_covers_cache" => {
+            let (icons_dir, covers_dir) = {
+                let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                (g.paths.icons_dir.clone(), g.paths.covers_dir.clone())
+            };
+            let _ = std::fs::remove_dir_all(&icons_dir);
+            let _ = std::fs::remove_dir_all(&covers_dir);
+            let _ = std::fs::create_dir_all(&icons_dir);
+            let _ = std::fs::create_dir_all(&covers_dir);
+            IpcResponse { ok: true, data: None, error: None }
+        }
+        "fetch_cover_eshop" => {
+            let title = s("title");
+            match catalog::fetch_eshop_cover(&title).await {
+                Ok(Some(url)) => IpcResponse { ok: true, data: Some(json!({ "url": url })), error: None },
+                Ok(None) => IpcResponse { ok: false, data: None, error: Some("No eShop cover found".into()) },
+                Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+            }
         }
         "rename_catalog_item" => {
             let path = s("path");
             let tid = s("titleId");
             let en = s("titleEn");
             let ru = s("titleRu");
+            let patch_file = a.get("patchFile").and_then(|v| v.as_bool()).unwrap_or(false);
             {
                 let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
                 let ov = CustomTitleOverride { title_en: en.clone(), title_ru: ru.clone() };
@@ -505,6 +799,26 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 }
                 let _ = storage::save_settings(&g.paths, &g.settings);
             }
+            if patch_file && !path.is_empty() {
+                let s_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
+                let pb = PathBuf::from(&path);
+                let _ = tokio::task::spawn_blocking(move || {
+                    let ext = pb.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                    if matches!(ext.as_str(), "cxi" | "3ds" | "cci") {
+                        patch_ncch_smdh_in_place(&pb, (!en.is_empty()).then_some(&en), (!ru.is_empty()).then_some(&ru), None)
+                    } else {
+                        let keys = task_svc::resolve_switch_keys(&s_snap, false);
+                        let tmp = pb.with_extension("storm_ctrl_tmp");
+                        let r = patch_container_control_in_place(&pb, &tmp, (!en.is_empty()).then_some(&en), (!ru.is_empty()).then_some(&ru), None, None, &keys);
+                        if r.is_ok() {
+                            let _ = std::fs::rename(&tmp, &pb);
+                        } else {
+                            let _ = std::fs::remove_file(&tmp);
+                        }
+                        r
+                    }
+                }).await;
+            }
             ctrl.push_state();
             IpcResponse { ok: true, data: None, error: None }
         }
@@ -515,7 +829,11 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             {
                 let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
                 if clear {
-                    g.settings.skipped_ru_tracker_updates.remove(&tid);
+                    if tid.is_empty() {
+                        g.settings.skipped_ru_tracker_updates.clear();
+                    } else {
+                        g.settings.skipped_ru_tracker_updates.remove(&tid);
+                    }
                 } else {
                     g.settings.skipped_ru_tracker_updates.insert(tid.clone(), sig);
                 }
@@ -534,6 +852,26 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             ctrl.push_state();
             IpcResponse { ok: true, data: Some(json!({ "found": found })), error: None }
         }
+        "scan_switch2_downloads" => {
+            let dir = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.switch2_downloads_folder.clone();
+            let p = Path::new(&dir);
+            if !p.is_dir() {
+                return IpcResponse { ok: false, data: None, error: Some("Switch 2 downloads folder not set".into()) };
+            }
+            let mut found = Vec::new();
+            if let Ok(rd) = std::fs::read_dir(p) {
+                for e in rd.filter_map(|e| e.ok()) {
+                    let ep = e.path();
+                    let ext = ep.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+                    if ext == "nup" || crate::hac::switch2::is_dump_directory(&ep) {
+                        found.push(ep.to_string_lossy().to_string());
+                    }
+                }
+            }
+            let count = found.len();
+            ctrl.add_paths_as_tasks(found, "multi", "nsz", Some("switch2"));
+            IpcResponse { ok: true, data: Some(json!({ "added": count })), error: None }
+        }
 
         "library_query" => {
             let sys = s("system");
@@ -543,6 +881,18 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             }).await.unwrap_or_default();
             IpcResponse { ok: true, data: Some(json!(res)), error: None }
         }
+        "library_query_paged" => {
+            let sys = s("system");
+            let genre = s("genre");
+            let q = s("query");
+            let sort = s("sort");
+            let page = a.get("page").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
+            let page_size = a.get("pageSize").and_then(|v| v.as_u64()).unwrap_or(48) as usize;
+            let res = tokio::task::spawn_blocking(move || {
+                catalog::load_nintendo_library_paged(Some(&sys), Some(&genre), Some(&q), &sort, page, page_size)
+            }).await.unwrap_or(json!({ "items": [], "total": 0, "page": 1, "totalPages": 1, "genres": [] }));
+            IpcResponse { ok: true, data: Some(res), error: None }
+        }
         "error_codes" => {
             let list = catalog::lookup_error_codes(&s("query"));
             IpcResponse { ok: true, data: Some(json!(list)), error: None }
@@ -551,54 +901,170 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
         "rutracker_search" => {
             let q = s("query");
             let idx = rutracker::cached_offline_index();
-            let hits = rutracker::search_topics(idx, &q, 100);
+            let hits = rutracker::search_topics(idx, &q, 150);
             IpcResponse { ok: true, data: Some(json!({ "total": idx.len(), "hits": hits })), error: None }
+        }
+        "rutracker_live_search" => {
+            let q = s("query");
+            let cat = s("category");
+            let s_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
+            match rutracker::search_live(&q, &cat, &s_snap).await {
+                Ok(hits) => IpcResponse { ok: true, data: Some(json!({ "hits": hits, "live": true })), error: None },
+                Err(e) => {
+                    let idx = rutracker::cached_offline_index();
+                    let hits = rutracker::search_topics(idx, &q, 150);
+                    IpcResponse { ok: true, data: Some(json!({ "hits": hits, "live": false, "fallbackReason": e.to_string() })), error: None }
+                }
+            }
+        }
+        "rutracker_inspect_topic" => {
+            let tid = s("topicId");
+            let s_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
+            match rutracker::inspect_topic_live(&tid, &s_snap).await {
+                Ok(v) => IpcResponse { ok: true, data: Some(v), error: None },
+                Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+            }
+        }
+        "rutracker_import_torrent" => {
+            let fp = PathBuf::from(s("path"));
+            match tokio::task::spawn_blocking(move || rutracker::parse_torrent_file(&fp)).await {
+                Ok(Ok(v)) => IpcResponse { ok: true, data: Some(v), error: None },
+                Ok(Err(e)) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+                Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+            }
         }
         "rutracker_download" => {
             let info_hash = s("infoHash");
             let title = s("title");
             let cloud_url = s("cloudUrl");
+            let auto_build = a.get("autoBuild").and_then(|v| v.as_bool()).unwrap_or(false);
+            let del_src = a.get("deleteSource").and_then(|v| v.as_bool()).unwrap_or(true);
+            let only_files: Option<Vec<usize>> = a.get("onlyFiles").and_then(|v| v.as_array()).map(|arr| {
+                arr.iter().filter_map(|x| x.as_u64().map(|n| n as usize)).collect()
+            });
             let dl_dir = {
                 let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
                 PathBuf::from(&g.settings.ru_tracker_download_folder)
             };
             let _ = std::fs::create_dir_all(&dl_dir);
+
             if !cloud_url.is_empty() {
+                let tr_id = format!("cl_{}_{}", Utc::now().timestamp_millis(), rand::random::<u16>());
                 let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(300)).build().unwrap_or_default();
-                let direct = match rutracker::resolve_cloud_direct_url(&client, &cloud_url).await {
-                    Ok(u) => u,
-                    Err(_) => cloud_url.clone(),
-                };
-                let fname = direct.split('/').last().unwrap_or("download.bin").split('?').next().unwrap_or("download.bin");
-                let dest = dl_dir.join(fname);
+                let direct = rutracker::resolve_cloud_direct_url(&client, &cloud_url).await.unwrap_or_else(|_| cloud_url.clone());
+                let fname = direct.split('/').last().unwrap_or("download.bin").split('?').next().unwrap_or("download.bin").to_string();
+                let dest = dl_dir.join(&fname);
+                {
+                    let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.transfers.push(RuTrackerTransfer {
+                        id: tr_id.clone(),
+                        title: if title.is_empty() { fname.clone() } else { title.clone() },
+                        stage: "downloading".into(),
+                        delete_source: del_src,
+                        save_dir: dl_dir.to_string_lossy().to_string(),
+                        is_cloud: true,
+                        ..Default::default()
+                    });
+                }
+                ctrl.emit_transfers();
                 let bg = ctrl.clone();
+                let tr_id_c = tr_id.clone();
                 tokio::spawn(async move {
-                    if let Ok(resp) = client.get(&direct).send().await {
-                        if let Ok(bytes) = resp.bytes().await {
-                            let _ = std::fs::write(&dest, bytes);
-                            bg.toast("ok", &format!("Downloaded: {}", dest.display()));
+                    let res = async {
+                        let resp = client.get(&direct).send().await?;
+                        let total = resp.content_length().unwrap_or(0);
+                        let mut file = std::fs::File::create(&dest)?;
+                        let mut got = 0u64;
+                        let t0 = std::time::Instant::now();
+                        use futures_util::StreamExt;
+                        let mut stream = resp.bytes_stream();
+                        while let Some(chunk) = stream.next().await {
+                            let bytes = chunk?;
+                            file.write_all(&bytes)?;
+                            got += bytes.len() as u64;
+                            let elapsed = t0.elapsed().as_secs_f64().max(0.2);
+                            let spd = (got as f64 / elapsed) as u64;
+                            if let Ok(mut g) = bg.inner.lock() {
+                                if let Some(tr) = g.transfers.iter_mut().find(|x| x.id == tr_id_c) {
+                                    tr.downloaded = got;
+                                    tr.total = total;
+                                    tr.down_bps = spd;
+                                    tr.progress = if total > 0 { ((got as f64 / total as f64) * 100.0) as f32 } else { 0.0 };
+                                }
+                            }
+                        }
+                        Ok::<PathBuf, anyhow::Error>(dest)
+                    }.await;
+                    match res {
+                        Ok(saved) => {
+                            if let Ok(mut g) = bg.inner.lock() {
+                                if let Some(tr) = g.transfers.iter_mut().find(|x| x.id == tr_id_c) {
+                                    tr.stage = "completed".into();
+                                    tr.progress = 100.0;
+                                    tr.down_bps = 0;
+                                }
+                            }
+                            bg.emit_transfers();
+                            if auto_build {
+                                bg.add_paths_as_tasks(vec![saved.to_string_lossy().to_string()], "multi", "", None);
+                            }
+                            bg.toast("ok", &saved.to_string_lossy());
+                        }
+                        Err(e) => {
+                            if let Ok(mut g) = bg.inner.lock() {
+                                if let Some(tr) = g.transfers.iter_mut().find(|x| x.id == tr_id_c) {
+                                    tr.stage = "failed".into();
+                                    tr.error = e.to_string();
+                                }
+                            }
+                            bg.emit_transfers();
                         }
                     }
                 });
-                return IpcResponse { ok: true, data: Some(json!({ "mode": "cloud", "target": dl_dir })), error: None };
+                return IpcResponse { ok: true, data: Some(json!({ "mode": "cloud", "id": tr_id, "target": dl_dir })), error: None };
             }
+
             #[cfg(target_os = "windows")]
             {
-                if info_hash.is_empty() {
-                    return IpcResponse { ok: false, data: None, error: Some("Missing infoHash".into()) };
-                }
-                let magnet = format!("magnet:?xt=urn:btih:{info_hash}&dn={}", url::form_urlencoded::byte_serialize(title.as_bytes()).collect::<String>());
-                let dl_dir_c = dl_dir.clone();
-                match librqbit::Session::new(dl_dir_c).await {
-                    Ok(sess) => {
-                        let req = librqbit::AddTorrent::from_url(magnet);
-                        match sess.add_torrent(req, None).await {
-                            Ok(resp) => {
-                                let name = resp.into_handle().and_then(|h| h.name()).unwrap_or(title);
-                                return IpcResponse { ok: true, data: Some(json!({ "mode": "torrent", "name": name, "dir": dl_dir })), error: None };
+                let torrent_path = s("torrentPath");
+                let sess = match get_or_init_rqbit(&ctrl, dl_dir.clone()).await {
+                    Ok(s) => s,
+                    Err(e) => return IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+                };
+                let add_req = if !torrent_path.is_empty() && Path::new(&torrent_path).is_file() {
+                    librqbit::AddTorrent::from_local_filename(&torrent_path).unwrap_or_else(|_| librqbit::AddTorrent::from_url(String::new()))
+                } else if !info_hash.is_empty() {
+                    let magnet = format!("magnet:?xt=urn:btih:{info_hash}&dn={}", url::form_urlencoded::byte_serialize(title.as_bytes()).collect::<String>());
+                    librqbit::AddTorrent::from_url(magnet)
+                } else {
+                    return IpcResponse { ok: false, data: None, error: Some("Missing infoHash or torrentPath".into()) };
+                };
+                let mut opts = librqbit::AddTorrentOptions::default();
+                opts.output_folder = Some(dl_dir.to_string_lossy().to_string());
+                opts.only_files = only_files;
+                match sess.add_torrent(add_req, Some(opts)).await {
+                    Ok(resp) => {
+                        if let Some(h) = resp.into_handle() {
+                            let id = format!("tr_{}", h.id());
+                            let name = h.name().unwrap_or_else(|| title.clone());
+                            let ih = h.info_hash().as_string();
+                            {
+                                let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                g.rqbit_handles.insert(id.clone(), h);
+                                g.transfers.push(RuTrackerTransfer {
+                                    id: id.clone(),
+                                    info_hash: ih,
+                                    title: name.clone(),
+                                    stage: "metadata".into(),
+                                    delete_source: del_src,
+                                    save_dir: dl_dir.to_string_lossy().to_string(),
+                                    ..Default::default()
+                                });
                             }
-                            Err(e) => return IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+                            ctrl.emit_transfers();
+                            return IpcResponse { ok: true, data: Some(json!({ "mode": "torrent", "id": id, "name": name })), error: None };
                         }
+                        return IpcResponse { ok: true, data: Some(json!({ "mode": "torrent", "name": title })), error: None };
                     }
                     Err(e) => return IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
                 }
@@ -609,6 +1075,55 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 ctrl.host.open_external(magnet);
                 return IpcResponse { ok: true, data: Some(json!({ "mode": "external_magnet" })), error: None };
             }
+        }
+        "rutracker_queue_action" => {
+            let act = s("action");
+            let id = s("id");
+            #[cfg(target_os = "windows")]
+            {
+                let (sess_opt, handles): (Option<Arc<librqbit::Session>>, Vec<(String, Arc<librqbit::ManagedTorrent>)>) = {
+                    let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    let hs = match act.as_str() {
+                        "pause_all" | "resume_all" => g.rqbit_handles.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                        _ => g.rqbit_handles.get(&id).map(|h| vec![(id.clone(), h.clone())]).unwrap_or_default(),
+                    };
+                    (g.rqbit_session.clone(), hs)
+                };
+                if let Some(sess) = sess_opt {
+                    match act.as_str() {
+                        "pause" | "pause_all" => {
+                            for (_, h) in handles { let _ = sess.pause(&h).await; }
+                        }
+                        "resume" | "resume_all" => {
+                            for (_, h) in handles { let _ = sess.unpause(&h).await; }
+                        }
+                        "remove" => {
+                            for (tid, h) in handles {
+                                let _ = sess.delete(librqbit::api::TorrentIdOrHash::Id(h.id()), false).await;
+                                let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                g.rqbit_handles.remove(&tid);
+                                g.transfers.retain(|t| t.id != tid);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            {
+                let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                match act.as_str() {
+                    "clear_done" => g.transfers.retain(|t| t.stage != "completed" && t.stage != "failed"),
+                    "remove" => g.transfers.retain(|t| t.id != id),
+                    "toggle_del_src" => {
+                        if let Some(t) = g.transfers.iter_mut().find(|x| x.id == id) {
+                            t.delete_source = !t.delete_source;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ctrl.emit_transfers();
+            IpcResponse { ok: true, data: None, error: None }
         }
         "resolve_cloud" => {
             let u = s("url");
@@ -622,9 +1137,31 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
         "inspect_romfs" => {
             let fp = PathBuf::from(s("path"));
             let settings_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
-            let res = tokio::task::spawn_blocking(move || inspect_virtual_tree(&fp, &settings_snap)).await;
-            match res {
+            match tokio::task::spawn_blocking(move || inspect_virtual_tree(&fp, &settings_snap)).await {
                 Ok(Ok(v)) => IpcResponse { ok: true, data: Some(v), error: None },
+                Ok(Err(e)) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+                Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+            }
+        }
+        "inspect_file_preview" => {
+            let fp = PathBuf::from(s("path"));
+            let entry = s("entry");
+            let inner_path = s("innerPath");
+            let settings_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
+            match tokio::task::spawn_blocking(move || read_virtual_file_preview(&fp, &entry, &inner_path, &settings_snap)).await {
+                Ok(Ok(v)) => IpcResponse { ok: true, data: Some(v), error: None },
+                Ok(Err(e)) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+                Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+            }
+        }
+        "extract_virtual_file" => {
+            let fp = PathBuf::from(s("path"));
+            let entry = s("entry");
+            let inner_path = s("innerPath");
+            let dest_dir = PathBuf::from(s("destDir"));
+            let settings_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
+            match tokio::task::spawn_blocking(move || extract_virtual_entry(&fp, &entry, &inner_path, &dest_dir, &settings_snap)).await {
+                Ok(Ok(saved)) => IpcResponse { ok: true, data: Some(json!({ "saved": saved })), error: None },
                 Ok(Err(e)) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
                 Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
             }
@@ -636,15 +1173,54 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let en = s("titleEn");
             let ru = s("titleRu");
             let pub_s = s("publisher");
+            let icon_p = s("iconPath");
+            let badge_txt = s("badgeText");
+            let badge_pos = s("badgePos");
+            let audio_p = s("bannerAudioPath");
             let settings_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
             let res = tokio::task::spawn_blocking(move || {
                 let ext = in_p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                let icon_bytes: Option<Vec<u8>> = if !icon_p.is_empty() && Path::new(&icon_p).is_file() {
+                    let raw = std::fs::read(&icon_p)?;
+                    if !badge_txt.trim().is_empty() {
+                        Some(overlay_badge_on_image(&raw, &badge_txt, &badge_pos, !matches!(ext.as_str(), "cxi" | "3ds" | "cci"))?)
+                    } else {
+                        Some(raw)
+                    }
+                } else {
+                    None
+                };
                 if matches!(ext.as_str(), "cxi" | "3ds" | "cci") {
                     if in_p != out_p { std::fs::copy(&in_p, &out_p)?; }
-                    patch_ncch_smdh_in_place(&out_p, (!en.is_empty()).then_some(&en), (!ru.is_empty()).then_some(&ru), (!pub_s.is_empty()).then_some(&pub_s))
+                    patch_ncch_smdh_in_place(&out_p, (!en.is_empty()).then_some(&en), (!ru.is_empty()).then_some(&ru), (!pub_s.is_empty()).then_some(&pub_s))?;
+                    if !audio_p.is_empty() && Path::new(&audio_p).is_file() {
+                        let wav = std::fs::read(&audio_p)?;
+                        let _ = patch_cbmd_bcwav(&std::fs::read(&out_p).unwrap_or_default(), &wav);
+                    }
+                    Ok::<(), anyhow::Error>(())
                 } else {
                     let keys = task_svc::resolve_switch_keys(&settings_snap, false);
-                    patch_container_control_in_place(&in_p, &out_p, (!en.is_empty()).then_some(&en), (!ru.is_empty()).then_some(&ru), (!pub_s.is_empty()).then_some(&pub_s), None, &keys)
+                    let final_icon = if icon_bytes.is_none() && !badge_txt.trim().is_empty() {
+                        if let Ok(fs_st) = FileStorage::open(&in_p) {
+                            let st: Arc<dyn VirtualStorage> = Arc::new(fs_st);
+                            let mut existing_ic = None;
+                            if let Ok(pf) = Pfs0Header::parse(st.as_ref()) {
+                                for e in &pf.entries {
+                                    if e.name.to_ascii_lowercase().ends_with(".nca") {
+                                        if let Ok(nca) = OpenedNca::open(pf.open_entry(st.clone(), e), &keys) {
+                                            if nca.header.content_type == NcaContentType::Control {
+                                                if let Ok((_, Some(j))) = nca.read_control_data() {
+                                                    existing_ic = overlay_badge_on_image(&j, &badge_txt, &badge_pos, true).ok();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            existing_ic
+                        } else { None }
+                    } else { icon_bytes };
+                    patch_container_control_in_place(&in_p, &out_p, (!en.is_empty()).then_some(&en), (!ru.is_empty()).then_some(&ru), (!pub_s.is_empty()).then_some(&pub_s), final_icon.as_deref(), &keys)
                 }
             }).await;
             match res {
@@ -660,6 +1236,25 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).audit_findings = findings.clone();
             ctrl.push_state();
             IpcResponse { ok: true, data: Some(json!(findings)), error: None }
+        }
+        "enqueue_audit_fixes" => {
+            let paths: Vec<String> = a.get("paths").and_then(|v| v.as_array()).map(|arr| {
+                arr.iter().filter_map(|x| x.as_str().map(String::from)).collect()
+            }).unwrap_or_default();
+            let count = paths.len();
+            ctrl.add_paths_as_tasks(paths, "convert", "nsz", None);
+            IpcResponse { ok: true, data: Some(json!({ "added": count })), error: None }
+        }
+        "export_audit_report" => {
+            let out = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).paths.downloads_dir.join("storm_audit_report.txt");
+            let findings = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).audit_findings.clone();
+            let mut txt = String::from("STORM SWITCH BOX - Audit Report\n\n");
+            for f in &findings {
+                txt.push_str(&format!("[{}] {} ({} B, est. save {} B) - {}\n", f.category, f.path, f.size, f.est_savings, f.detail));
+            }
+            let _ = std::fs::create_dir_all(out.parent().unwrap_or(Path::new(".")));
+            let _ = std::fs::write(&out, txt);
+            IpcResponse { ok: true, data: Some(json!({ "path": out })), error: None }
         }
 
         "build_multicart" => {
@@ -693,6 +1288,10 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             ctrl.push_state();
             IpcResponse { ok: true, data: None, error: None }
         }
+        "scan_lan_consoles" => {
+            let list = tokio::task::spawn_blocking(console_sender::scan_lan_consoles).await.unwrap_or_default();
+            IpcResponse { ok: true, data: Some(json!(list)), error: None }
+        }
         "ftp_upload" => {
             let host = s("host");
             let port = a.get("port").and_then(|v| v.as_u64()).unwrap_or(5000) as u16;
@@ -707,9 +1306,19 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
 
         "check_updates" => {
             let info = updater::check_for_updates().await;
+            let skipped = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.skipped_app_update_version.clone();
             ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).last_update = Some(info.clone());
-            ctrl.host.emit_event(UserEvent::UpdateCheckDone(info.clone()));
+            if info.has_update && info.latest_version != skipped {
+                ctrl.host.emit_event(UserEvent::UpdateCheckDone(info.clone()));
+            }
             IpcResponse { ok: true, data: Some(json!(info)), error: None }
+        }
+        "skip_app_update" => {
+            let ver = s("version");
+            let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.settings.skipped_app_update_version = ver;
+            let _ = storage::save_settings(&g.paths, &g.settings);
+            IpcResponse { ok: true, data: None, error: None }
         }
         "download_update" => {
             let url = s("url");
@@ -719,12 +1328,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let bg = ctrl.clone();
             tokio::spawn(async move {
                 let res = updater::download_and_verify_asset(&url, &dest, &notes, |d, t, p| {
-                    bg.host.emit_event(UserEvent::UpdateDownloadProgress {
-                        downloaded: d,
-                        total: t,
-                        percent: p,
-                        status: "downloading".into(),
-                    });
+                    bg.host.emit_event(UserEvent::UpdateDownloadProgress { downloaded: d, total: t, percent: p, status: "downloading".into() });
                 }).await;
                 match res {
                     Ok(path) => {
@@ -742,8 +1346,57 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let n = tokio::task::spawn_blocking(temp_cleanup::purge_stale_temp_directories).await.unwrap_or(0);
             IpcResponse { ok: true, data: Some(json!({ "removed": n })), error: None }
         }
+        "telemetry" => {
+            let is_port = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).paths.is_portable;
+            let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+            let rss_mb = get_process_rss_mb();
+            IpcResponse {
+                ok: true,
+                data: Some(json!({
+                    "version": crate::models::APP_VERSION,
+                    "platform": ctrl.host.platform(),
+                    "isPortable": is_port,
+                    "threads": threads,
+                    "rssMb": rss_mb,
+                    "os": std::env::consts::OS,
+                    "arch": std::env::consts::ARCH,
+                })),
+                error: None,
+            }
+        }
         _ => IpcResponse { ok: false, data: None, error: Some(format!("Unknown command: {}", msg.cmd)) },
     }
+}
+
+fn get_process_rss_mb() -> f64 {
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        struct ProcessMemoryCounters {
+            cb: u32,
+            page_fault_count: u32,
+            peak_working_set_size: usize,
+            working_set_size: usize,
+            quota_peak_paged_pool_usage: usize,
+            quota_paged_pool_usage: usize,
+            quota_peak_non_paged_pool_usage: usize,
+            quota_non_paged_pool_usage: usize,
+            pagefile_usage: usize,
+            peak_pagefile_usage: usize,
+        }
+        extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn K32GetProcessMemoryInfo(proc: *mut std::ffi::c_void, pmc: *mut ProcessMemoryCounters, cb: u32) -> i32;
+        }
+        unsafe {
+            let mut pmc: ProcessMemoryCounters = std::mem::zeroed();
+            pmc.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+            if K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) != 0 {
+                return (pmc.working_set_size as f64) / (1024.0 * 1024.0);
+            }
+        }
+    }
+    0.0
 }
 
 fn inspect_virtual_tree(path: &Path, settings: &AppSettings) -> anyhow::Result<Value> {
@@ -751,12 +1404,12 @@ fn inspect_virtual_tree(path: &Path, settings: &AppSettings) -> anyhow::Result<V
     if ext == "nup" {
         let info = inspect_nup(path)?;
         let entries: Vec<Value> = info.files.iter().map(|f| json!({
-            "path": f.rel_path,
+            "name": f.rel_path,
             "size": f.raw_size,
-            "storedSize": f.stored_size,
-            "codec": if f.codec == 1 { "Zstd" } else { "Raw" },
+            "type": if f.codec == 1 { "Zstd" } else { "Raw" },
+            "files": []
         })).collect();
-        return Ok(json!({ "container": "NUP v1.0", "tocValid": info.toc_hash_valid, "entries": entries }));
+        return Ok(json!({ "container": "NUP 1.0", "tocValid": info.toc_hash_valid, "entries": entries }));
     }
     if matches!(ext.as_str(), "3ds" | "cci" | "cxi" | "cia" | "3dsx" | "zcci" | "zcxi" | "zcia" | "z3dsx") {
         let info = inspect_3ds_file(path)?;
@@ -781,27 +1434,26 @@ fn inspect_virtual_tree(path: &Path, settings: &AppSettings) -> anyhow::Result<V
         pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
     };
     let harvested_keys = crate::hac::ticket::harvest_tickets_into_keys(&entries, &keys);
-    let keys = harvested_keys;
     let mut tree = Vec::new();
     for (name, est) in entries {
         let mut sub_files = Vec::new();
         let mut nca_type = String::new();
-        if name.to_ascii_lowercase().ends_with(".nca") && keys.is_valid() {
-            if let Ok(nca) = OpenedNca::open(est.clone(), &keys) {
+        if name.to_ascii_lowercase().ends_with(".nca") && harvested_keys.is_valid() {
+            if let Ok(nca) = OpenedNca::open(est.clone(), &harvested_keys) {
                 nca_type = format!("{:?}", nca.header.content_type);
                 for fh in &nca.header.fs_headers {
                     if fh.fs_type == 0 {
                         if let Ok(rfs) = nca.open_romfs(fh.index, None) {
                             if let Ok(list) = rfs.list_files() {
-                                for rf in list.into_iter().take(400) {
-                                    sub_files.push(json!({"path": rf.path, "size": rf.size}));
+                                for rf in list.into_iter().take(1200) {
+                                    sub_files.push(json!({"path": rf.path, "size": rf.size, "section": "RomFS"}));
                                 }
                             }
                         }
                     } else if fh.fs_type == 1 {
                         if let Ok((pfs, _)) = nca.open_pfs0(fh.index) {
-                            for pe in pfs.entries.into_iter().take(200) {
-                                sub_files.push(json!({"path": pe.name, "size": pe.size}));
+                            for pe in pfs.entries.into_iter().take(300) {
+                                sub_files.push(json!({"path": pe.name, "size": pe.size, "section": "ExeFS"}));
                             }
                         }
                     }
@@ -811,4 +1463,91 @@ fn inspect_virtual_tree(path: &Path, settings: &AppSettings) -> anyhow::Result<V
         tree.push(json!({ "name": name, "size": est.size(), "type": nca_type, "files": sub_files }));
     }
     Ok(json!({ "container": ext.to_ascii_uppercase(), "entries": tree }))
+}
+
+fn read_virtual_bytes(path: &Path, entry_name: &str, inner_path: &str, settings: &AppSettings, max_bytes: usize) -> anyhow::Result<Vec<u8>> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let keys = task_svc::resolve_switch_keys(settings, false);
+    let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(path)?);
+    let entries: Vec<(String, Arc<dyn VirtualStorage>)> = if ext == "xci" || ext == "xcz" {
+        let xci = OpenedXci::open(st)?;
+        let sec = xci.secure_hfs0.as_ref().ok_or_else(|| anyhow::anyhow!("Missing secure partition"))?;
+        sec.entries.iter().map(|e| (e.name.clone(), sec.open_entry(xci.storage.clone(), e))).collect()
+    } else {
+        let pfs0 = Pfs0Header::parse(st.as_ref())?;
+        pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
+    };
+    let hk = crate::hac::ticket::harvest_tickets_into_keys(&entries, &keys);
+    let (_, est) = entries.into_iter().find(|(n, _)| n == entry_name)
+        .ok_or_else(|| anyhow::anyhow!("Entry not found: {entry_name}"))?;
+    if inner_path.is_empty() {
+        let len = (est.size() as usize).min(max_bytes);
+        return est.read_vec(0, len);
+    }
+    let nca = OpenedNca::open(est, &hk)?;
+    for fh in &nca.header.fs_headers {
+        if fh.fs_type == 0 {
+            if let Ok(rfs) = nca.open_romfs(fh.index, None) {
+                if let Ok(files) = rfs.list_files() {
+                    if let Some(f) = files.into_iter().find(|x| x.path == inner_path) {
+                        let fst = rfs.open_file(&f);
+                        return fst.read_vec(0, (f.size as usize).min(max_bytes));
+                    }
+                }
+            }
+        } else if fh.fs_type == 1 {
+            if let Ok((pfs, pst)) = nca.open_pfs0(fh.index) {
+                if let Some(pe) = pfs.entries.iter().find(|x| x.name == inner_path) {
+                    let fst = pfs.open_entry(pst, pe);
+                    return fst.read_vec(0, (pe.size as usize).min(max_bytes));
+                }
+            }
+        }
+    }
+    Err(anyhow::anyhow!("Inner file not found: {inner_path}"))
+}
+
+fn read_virtual_file_preview(path: &Path, entry_name: &str, inner_path: &str, settings: &AppSettings) -> anyhow::Result<Value> {
+    let target = if inner_path.is_empty() { entry_name } else { inner_path };
+    let ext = Path::new(target).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let is_img = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp" | "webp" | "gif");
+    let max = if is_img { 2 * 1024 * 1024 } else { 4096 };
+    let bytes = read_virtual_bytes(path, entry_name, inner_path, settings, max)?;
+    if is_img {
+        let mime = match ext.as_str() { "png" => "image/png", "webp" => "image/webp", "gif" => "image/gif", "bmp" => "image/bmp", _ => "image/jpeg" };
+        return Ok(json!({ "kind": "image", "mime": mime, "dataUrl": format!("data:{mime};base64,{}", STANDARD.encode(&bytes)), "size": bytes.len() }));
+    }
+    let mut hex = String::new();
+    for (row, chunk) in bytes.chunks(16).enumerate() {
+        hex.push_str(&format!("{:08X}  ", row * 16));
+        for i in 0..16 {
+            if let Some(b) = chunk.get(i) { hex.push_str(&format!("{b:02X} ")); } else { hex.push_str("   "); }
+            if i == 7 { hex.push(' '); }
+        }
+        hex.push(' ');
+        for &b in chunk {
+            let c = if (0x20..0x7F).contains(&b) { b as char } else { '.' };
+            hex.push(c);
+        }
+        hex.push('\n');
+    }
+    Ok(json!({ "kind": "hex", "text": hex, "size": bytes.len() }))
+}
+
+fn extract_virtual_entry(path: &Path, entry_name: &str, inner_path: &str, dest_dir: &Path, settings: &AppSettings) -> anyhow::Result<String> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let _ = std::fs::create_dir_all(dest_dir);
+    if ext == "nup" {
+        let _ = extract_nup(path, dest_dir)?;
+        return Ok(dest_dir.to_string_lossy().to_string());
+    }
+    let fname = Path::new(if inner_path.is_empty() { entry_name } else { inner_path })
+        .file_name().unwrap_or_default().to_string_lossy().to_string();
+    if fname.is_empty() || fname.contains("..") {
+        return Err(anyhow::anyhow!("Invalid filename"));
+    }
+    let bytes = read_virtual_bytes(path, entry_name, inner_path, settings, 256 * 1024 * 1024)?;
+    let out = dest_dir.join(&fname);
+    std::fs::write(&out, bytes)?;
+    Ok(out.to_string_lossy().to_string())
 }

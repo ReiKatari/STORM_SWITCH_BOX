@@ -118,17 +118,31 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onFilesPicked(
     let json_s = jstr(&mut env, paths_json);
     let m = jstr(&mut env, mode);
     if let Ok(paths) = serde_json::from_str::<Vec<String>>(&json_s) {
-        if m == "keys" {
-            if let Some(first) = paths.first() {
-                let mut g = h.ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
-                g.settings.keys_path = first.clone();
-                let _ = crate::storage::save_settings(&g.paths, &g.settings);
-                drop(g);
-                h.ctrl.push_state();
+        match m.as_str() {
+            "keys" | "keys_switch2" | "keys_s2_title" | "keys_3ds" => {
+                if let Some(first) = paths.first() {
+                    let mut g = h.ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    match m.as_str() {
+                        "keys_switch2" => g.settings.switch2_keys_path = first.clone(),
+                        "keys_s2_title" => g.settings.switch2_title_keys_path = first.clone(),
+                        "keys_3ds" => g.settings.keys_path3ds = first.clone(),
+                        _ => g.settings.keys_path = first.clone(),
+                    }
+                    let _ = crate::storage::save_settings(&g.paths, &g.settings);
+                    drop(g);
+                    h.ctrl.push_state();
+                }
             }
-        } else {
-            let op = if m.is_empty() { "convert" } else { &m };
-            h.ctrl.add_paths_as_tasks(paths, op, "", None);
+            "icon" | "audio" | "torrent" | "inspector" | "control_in" | "sender" | "multicart" | "mod" | "extract_dest" => {
+                h.ctrl.host.emit_event(UserEvent::Toast {
+                    kind: "__PICKED__".into(),
+                    text: json!({ "mode": m, "paths": paths }).to_string(),
+                });
+            }
+            _ => {
+                let op = if m.is_empty() { "convert" } else { &m };
+                h.ctrl.add_paths_as_tasks(paths, op, "", None);
+            }
         }
     }
 }
@@ -144,14 +158,35 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onFolderPicked(
     let p = jstr(&mut env, path);
     let t = jstr(&mut env, target);
     if p.is_empty() { return; }
+    match t.as_str() {
+        "extract_dest" => {
+            h.ctrl.host.emit_event(UserEvent::Toast {
+                kind: "__PICKED__".into(),
+                text: json!({ "mode": "extract_dest", "paths": [p] }).to_string(),
+            });
+            return;
+        }
+        "add_dir_task" => {
+            h.ctrl.add_paths_as_tasks(vec![p], "pack", "nsp", None);
+            return;
+        }
+        _ => {}
+    }
     let mut g = h.ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
     match t.as_str() {
         "output" => g.settings.output_folder = p,
         "output_switch2" => g.settings.output_folder_switch2 = p,
         "output_3ds" => g.settings.output_folder3ds = p,
+        "switch2_downloads" => g.settings.switch2_downloads_folder = p,
+        "switch2_mods" => g.settings.switch2_mods_folder = p,
+        "sdmc_archive" => g.settings.sdmc_archive_folder = p,
+        "watch_switch" => g.settings.watch_folder_switch = p,
+        "watch_3ds" => g.settings.watch_folder3ds = p,
+        "rutracker_dl" => g.settings.ru_tracker_download_folder = p,
         "catalog" => {
             if !g.settings.catalog_folders.contains(&p) {
-                g.settings.catalog_folders.push(p);
+                g.settings.catalog_folders.push(p.clone());
+                g.settings.catalog_recursive_folders.push(p);
             }
         }
         _ => g.settings.output_folder = p,

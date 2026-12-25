@@ -13,33 +13,41 @@ use crate::models::AuditFinding;
 use crate::n3ds::formats::inspect_3ds_file;
 
 pub fn audit_folders(folders: &[String]) -> Vec<AuditFinding> {
-    let mut findings = Vec::new();
+    use rayon::prelude::*;
+    let mut files = Vec::new();
     for folder in folders {
         let root = Path::new(folder);
         if !root.is_dir() { continue; }
         for entry in walkdir::WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
-            if !entry.file_type().is_file() { continue; }
-            let p = entry.path();
+            if entry.file_type().is_file() {
+                let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                files.push((entry.path().to_path_buf(), sz));
+            }
+        }
+    }
+    files
+        .into_par_iter()
+        .flat_map(|(p, sz)| {
+            let mut local = Vec::new();
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-            let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
             if matches!(ext.as_str(), "nsp" | "xci") && sz > 64 * 1024 * 1024 {
-                findings.push(AuditFinding {
+                local.push(AuditFinding {
                     path: p.to_string_lossy().to_string(),
                     category: "UncompressedContainer".into(),
-                    detail: format!("Can compress {} to {} (est. ~32% smaller)", ext.to_ascii_uppercase(), if ext == "xci" { "XCZ" } else { "NSZ" }),
+                    detail: format!("{} -> {} (~32%)", ext.to_ascii_uppercase(), if ext == "xci" { "XCZ" } else { "NSZ" }),
                     size: sz,
                     est_savings: (sz as f64 * 0.32) as u64,
                 });
             }
             if ext == "xci" {
-                if let Ok(fs) = FileStorage::open(p) {
+                if let Ok(fs) = FileStorage::open(&p) {
                     if let Ok(xci) = OpenedXci::open(Arc::new(fs)) {
                         if xci.is_untrimmed() {
                             let valid = xci.prefix + xci.header.valid_data_end_bytes();
-                            findings.push(AuditFinding {
+                            local.push(AuditFinding {
                                 path: p.to_string_lossy().to_string(),
                                 category: "UntrimmedCartridge".into(),
-                                detail: "XCI contains trailing padding".into(),
+                                detail: "XCI padding".into(),
                                 size: sz,
                                 est_savings: sz.saturating_sub(valid),
                             });
@@ -47,30 +55,30 @@ pub fn audit_folders(folders: &[String]) -> Vec<AuditFinding> {
                     }
                 }
             } else if matches!(ext.as_str(), "3ds" | "cci" | "cxi") {
-                if let Ok(info) = inspect_3ds_file(p) {
+                if let Ok(info) = inspect_3ds_file(&p) {
                     if info.is_encrypted {
-                        findings.push(AuditFinding {
+                        local.push(AuditFinding {
                             path: p.to_string_lossy().to_string(),
                             category: "Encrypted3ds".into(),
-                            detail: "3DS image is encrypted (decrypt for emulator compatibility)".into(),
+                            detail: "3DS encrypted".into(),
                             size: sz,
                             est_savings: 0,
                         });
                     }
                     if info.is_untrimmed {
-                        findings.push(AuditFinding {
+                        local.push(AuditFinding {
                             path: p.to_string_lossy().to_string(),
                             category: "UntrimmedCartridge".into(),
-                            detail: "3DS ROM contains trailing 0xFF padding".into(),
+                            detail: "3DS 0xFF padding".into(),
                             size: sz,
                             est_savings: sz / 4,
                         });
                     }
                 }
             }
-        }
-    }
-    findings
+            local
+        })
+        .collect()
 }
 
 /// Combines multiple NSP/XCI containers into a single multi-game XCI cartridge.

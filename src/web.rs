@@ -30,6 +30,7 @@ const SCR_05: &[u8] = include_bytes!("../Assets/Screenshots/05_Settings_Keys.png
 
 const UI_INDEX_HTML: &str = include_str!("../ui/index.html");
 const UI_STYLES_CSS: &str = include_str!("../ui/styles.css");
+const UI_ICONS_JS: &str = include_str!("../ui/icons.js");
 const UI_I18N_JS: &str = include_str!("../ui/i18n.js");
 const UI_GUIDE_JS: &str = include_str!("../ui/guide.js");
 const UI_APP_JS: &str = include_str!("../ui/app.js");
@@ -127,8 +128,9 @@ async fn security_middleware(
         }
         return r;
     }
-    let is_public_asset = matches!(path, "/styles.css" | "/i18n.js" | "/guide.js" | "/app.js" | "/modals.js" | "/assets/icon.png" | "/favicon.ico")
-        || path.starts_with("/assets/guide/");
+    let is_public_asset = matches!(path, "/styles.css" | "/icons.js" | "/i18n.js" | "/guide.js" | "/app.js" | "/modals.js" | "/assets/icon.png" | "/favicon.ico")
+        || path.starts_with("/assets/guide/")
+        || path.starts_with("/api/icon/");
     if !is_public_asset && !has_valid_token(req.headers(), &st.session_token) && !has_valid_query_token(req.uri().query(), &st.session_token) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -156,12 +158,44 @@ async fn api_ipc(State(st): State<Arc<WebState>>, Json(msg): Json<IpcMessage>) -
 }
 
 async fn api_open_arg(State(st): State<Arc<WebState>>, Json(body): Json<OpenArgBody>) -> Response {
-    if !body.path.is_empty() {
-        if let Some(ctrl) = st.ctrl.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+    if let Some(ctrl) = st.ctrl.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        ctrl.host.window_cmd("focus".into());
+        ctrl.toast("info", "already_running");
+        if !body.path.is_empty() {
             ctrl.add_paths_as_tasks(vec![body.path], "convert", "", None);
         }
     }
     Json(json!({ "ok": true })).into_response()
+}
+
+async fn serve_cached_icon(State(st): State<Arc<WebState>>, AxumPath(name): AxumPath<String>) -> Response {
+    if name.contains("..") || name.contains('/') || name.contains('\\') || name.is_empty() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let dirs = {
+        let g = st.ctrl.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref().map(|c| {
+            let ig = c.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (ig.paths.icons_dir.clone(), ig.paths.covers_dir.clone())
+        })
+    };
+    if let Some((ic, cv)) = dirs {
+        for d in [ic, cv] {
+            let p = d.join(&name);
+            if p.is_file() {
+                if let Ok(bytes) = std::fs::read(&p) {
+                    let mime = if name.ends_with(".png") { "image/png" } else if name.ends_with(".webp") { "image/webp" } else { "image/jpeg" };
+                    return Response::builder()
+                        .status(StatusCode::OK)
+                        .header(CONTENT_TYPE, mime)
+                        .header(CACHE_CONTROL, "public, max-age=86400")
+                        .body(Body::from(bytes))
+                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+            }
+        }
+    }
+    StatusCode::NOT_FOUND.into_response()
 }
 
 async fn api_events(State(st): State<Arc<WebState>>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
@@ -213,6 +247,7 @@ pub fn start_server(
             .route("/", get(serve_index))
             .route("/index.html", get(serve_index))
             .route("/styles.css", get(|| async { resp_bytes(StatusCode::OK, "text/css; charset=utf-8", UI_STYLES_CSS.as_bytes()) }))
+            .route("/icons.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_ICONS_JS.as_bytes()) }))
             .route("/i18n.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_I18N_JS.as_bytes()) }))
             .route("/guide.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_GUIDE_JS.as_bytes()) }))
             .route("/app.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_APP_JS.as_bytes()) }))
@@ -220,6 +255,7 @@ pub fn start_server(
             .route("/assets/icon.png", get(|| async { resp_bytes(StatusCode::OK, "image/png", ICON_PNG) }))
             .route("/favicon.ico", get(|| async { resp_bytes(StatusCode::OK, "image/png", ICON_PNG) }))
             .route("/assets/guide/{name}", get(serve_guide_img))
+            .route("/api/icon/{name}", get(serve_cached_icon))
             .route("/api/ipc", post(api_ipc))
             .route("/api/events", get(api_events))
             .route("/api/open-arg", post(api_open_arg))

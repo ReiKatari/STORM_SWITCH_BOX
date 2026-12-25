@@ -9,6 +9,7 @@ fn main() {
     println!("cargo:rerun-if-changed=Assets/Screenshots/05_Settings_Keys.png");
     println!("cargo:rerun-if-changed=ui/index.html");
     println!("cargo:rerun-if-changed=ui/styles.css");
+    println!("cargo:rerun-if-changed=ui/icons.js");
     println!("cargo:rerun-if-changed=ui/i18n.js");
     println!("cargo:rerun-if-changed=ui/guide.js");
     println!("cargo:rerun-if-changed=ui/app.js");
@@ -26,6 +27,7 @@ fn main() {
         res.set("CompanyName", "STORM TEAM");
         res.set("ProductVersion", pkg_ver);
         res.set("FileVersion", &win_ver);
+        res.set("OriginalFilename", "STORM SWITCH BOX.exe");
         let manifest = format!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">

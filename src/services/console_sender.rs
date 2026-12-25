@@ -199,6 +199,32 @@ pub fn ftp_upload_file(host: &str, port: u16, remote_path: &str, local_path: &Pa
     Ok(())
 }
 
+pub fn scan_lan_consoles() -> Vec<serde_json::Value> {
+    use rayon::prelude::*;
+    use std::net::{SocketAddr, ToSocketAddrs};
+    use std::time::Duration;
+    let ip = local_lan_ip();
+    let octets: Vec<&str> = ip.split('.').collect();
+    if octets.len() != 4 {
+        return Vec::new();
+    }
+    let prefix = format!("{}.{}.{}", octets[0], octets[1], octets[2]);
+    let candidates: Vec<(String, u16, &'static str)> = (1u8..=254)
+        .flat_map(|i| {
+            let host = format!("{prefix}.{i}");
+            vec![(host.clone(), 5000u16, "Switch FTP"), (host, 21u16, "3DS/Switch FTP")]
+        })
+        .collect();
+    candidates
+        .into_par_iter()
+        .filter_map(|(host, port, label)| {
+            let addr: SocketAddr = (host.as_str(), port).to_socket_addrs().ok()?.next()?;
+            TcpStream::connect_timeout(&addr, Duration::from_millis(180)).ok()?;
+            Some(serde_json::json!({ "host": host, "port": port, "label": label }))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

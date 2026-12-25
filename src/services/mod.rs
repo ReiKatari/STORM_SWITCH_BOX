@@ -6,3 +6,4 @@ pub mod graphics_patch;
 pub mod auditor;
 pub mod temp_cleanup;
 pub mod updater;
+pub mod watch_folder;

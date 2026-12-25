@@ -1,37 +1,166 @@
-// Interactive 16-language Guide rendered with real bundled screenshots and numbered callouts.
-window.renderGuidePage = function (root, lang) {
-  const titles = {
-    de: [["1. Aufgabenwarteschlange", "NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA oder Z3DS ablegen und alle 7 Modi ausführen."], ["2. RomFS-Inspektor", "Inhalte ohne vollständiges Entpacken prüfen."], ["3. RuTracker-Downloader", "Offline-Index durchsuchen, DLCs/Mods wählen und Cloud-Links auflösen."], ["4. Katalog und Updates", "Lokale Bibliothek scannen, Titel umbenennen und Updates überspringen."], ["5. Design und Schlüssel", "9 Themes, 13 Akzente, 10 Schriften, 16 Sprachen (inkl. RTL) und Switch/3DS-Schlüssel."]],
-    en: [["1. Task Queue and Converter", "Drop NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA, or Z3DS files and run all 7 modes."], ["2. Virtual RomFS Inspector", "Browse internal container files without full extraction."], ["3. RuTracker and Mod Downloader", "Search the offline index, pick DLCs or mods, and resolve 10 cloud hosters."], ["4. Catalog, TitleDB and Updates", "Scan your local library, rename EN/RU titles, and skip individual updates."], ["5. Settings, Themes and Keys", "9 themes, 13 accents, 10 fonts, 16 alphabetical languages (RTL for Arabic and Urdu), and keys."]],
-    es: [["1. Cola y conversor", "Arrastra NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA o Z3DS y ejecuta los 7 modos."], ["2. Inspector RomFS", "Explora archivos internos sin extraer todo."], ["3. RuTracker y mods", "Busca en el índice offline y resuelve enlaces en la nube."], ["4. Catálogo y actualizaciones", "Escanea tu colección, renombra títulos y omite actualizaciones."], ["5. Temas y claves", "9 temas, 13 acentos, 10 fuentes, 16 idiomas y claves."]],
-    fr: [["1. File et convertisseur", "Déposez NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA ou Z3DS et lancez les 7 modes."], ["2. Inspecteur RomFS", "Parcourez les fichiers internes sans extraction complète."], ["3. RuTracker et mods", "Recherchez dans l'index hors ligne et résolvez les liens cloud."], ["4. Catalogue et mises à jour", "Analysez votre collection, renommez et ignorez des mises à jour."], ["5. Thèmes et clés", "9 thèmes, 13 accents, 10 polices, 16 langues et clés."]],
-    it: [["1. Coda e convertitore", "Trascina NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA o Z3DS e avvia le 7 modalità."], ["2. Ispettore RomFS", "Esplora i file interni senza estrazione completa."], ["3. RuTracker e mod", "Cerca nell'indice offline e risolvi link cloud."], ["4. Catalogo e aggiornamenti", "Scansiona la libreria, rinomina titoli e salta aggiornamenti."], ["5. Temi e chiavi", "9 temi, 13 accenti, 10 caratteri, 16 lingue e chiavi."]],
-    "pt-BR": [["1. Fila e conversor", "Arraste NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA ou Z3DS e execute os 7 modos."], ["2. Inspetor RomFS", "Explore arquivos internos sem extração completa."], ["3. RuTracker e mods", "Pesquise no índice offline e resolva links na nuvem."], ["4. Catálogo e atualizações", "Escaneie sua biblioteca, renomeie títulos e pule atualizações."], ["5. Temas e chaves", "9 temas, 13 destaques, 10 fontes, 16 idiomas e chaves."]],
-    vi: [["1. Hàng đợi và chuyển đổi", "Thả NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA hoặc Z3DS và chạy 7 chế độ."], ["2. Trình xem RomFS", "Duyệt tệp bên trong mà không giải nén toàn bộ."], ["3. RuTracker và mod", "Tìm trong chỉ mục ngoại tuyến và tải từ 10 dịch vụ đám mây."], ["4. Danh mục và cập nhật", "Quét thư viện, đổi tên và bỏ qua cập nhật."], ["5. Giao diện và khóa", "9 giao diện, 13 màu nhấn, 10 phông chữ, 16 ngôn ngữ và khóa."]],
-    be: [["1. Чарга задач і канвертар", "Перацягвайце NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA, Z3DS і запускайце 7 рэжымаў."], ["2. Інспектар RomFS", "Праглядайце файлы без поўнай распакоўкі."], ["3. RuTracker і моды", "Пошук па афлайн-індэксе і воблачных спасылках."], ["4. Каталог і абнаўленні", "Сканіруйце калекцыю, пераназывайце і прапускайце абнаўленні."], ["5. Тэмы і ключы", "9 тэм, 13 акцэнтаў, 10 шрыфтоў, 16 моў і ключы."]],
-    ru: [["1. Очередь задач и конвертер", "Перетаскивайте файлы NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA, Z3DS прямо в окно. Поддерживаются все 7 режимов."], ["2. Виртуальный инспектор RomFS и ExeFS", "Просматривайте структуру файлов внутри контейнеров без полной распаковки на диск."], ["3. RuTracker и загрузчик модов", "Ищите релизы по офлайн-индексу, выбирайте отдельные DLC и моды, поддерживаются 10 облачных сервисов."], ["4. Каталог, TitleDB и обновления", "Сканируйте локальную коллекцию, переименовывайте русские и английские названия, пропускайте обновления."], ["5. Параметры, темы и ключи", "9 тем оформления, 13 акцентов, 10 шрифтов, 16 языков (с RTL для арабского и урду) и вкладки Switch, Switch 2, 3DS."]],
-    uk: [["1. Черга задач і конвертер", "Перетягуйте NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA, Z3DS і запускайте 7 режимів."], ["2. Інспектор RomFS", "Переглядайте вміст без повного розпакування."], ["3. RuTracker і моди", "Пошук в офлайн-індексі та 10 хмарних сервісах."], ["4. Каталог і оновлення", "Скануйте колекцію, перейменовуйте та пропускайте оновлення."], ["5. Теми та ключі", "9 тем, 13 акцентів, 10 шрифтів, 16 мов і ключі."]],
-    ur: [["1. ٹاسک قطار اور کنورٹر", "NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA یا Z3DS فائلیں یہاں ڈراپ کریں۔"], ["2. RomFS انسپکٹر", "پوری فائل نکالے بغیر اندرونی مواد دیکھیں۔"], ["3. RuTracker اور موڈز", "آف لائن انڈیکس میں تلاش اور 10 کلاؤڈ سروسز۔"], ["4. کیٹلاگ اور اپ ڈیٹس", "لائبریری اسکین کریں اور اپ ڈیٹس چھوڑیں۔"], ["5. تھیمز اور کلیدیں", "9 تھیمز، 13 رنگ، 10 فونٹس، 16 زبانیں اور کلیدیں۔"]],
-    ar: [["1. قائمة المهام والمحول", "اسحب ملفات NSP و NSZ و XCI و XCZ و NUP و 3DS و CIA و Z3DS هنا."], ["2. فاحص RomFS", "تصفح الملفات الداخلية دون فك الضغط الكامل."], ["3. RuTracker والمودات", "ابحث في الفهرس دون اتصال وحمل من 10 خدمات سحابية."], ["4. الفهرس والتحديثات", "افحص مكتبتك وأعد التسمية وتخطى التحديثات."], ["5. المظاهر والمفاتيح", "9 مظاهر و 13 لونا و 10 خطوط و 16 لغة مع دعم RTL."]],
-    hi: [["1. कार्य कतार और कनवर्टर", "NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA या Z3DS फ़ाइलें यहाँ छोड़ें।"], ["2. RomFS निरीक्षक", "पूरी तरह निकाले बिना अंदरूनी फ़ाइलें देखें।"], ["3. RuTracker और मॉड", "ऑफ़लाइन इंडेक्स में खोजें और 10 क्लाउड सेवाएं उपयोग करें।"], ["4. कैटलॉग और अपडेट", "लाइब्रेरी स्कैन करें, नाम बदलें और अपडेट छोड़ें।"], ["5. थीम और कुंजियाँ", "9 थीम, 13 रंग, 10 फ़ॉन्ट, 16 भाषाएँ और कुंजियाँ।"]],
-    bn: [["1. কাজের সারি ও রূপান্তরকারী", "NSP, NSZ, XCI, XCZ, NUP, 3DS, CIA বা Z3DS ফাইল এখানে ড্রপ করুন।"], ["2. RomFS পরিদর্শক", "সম্পূর্ণ এক্সট্র্যাক্ট ছাড়াই ভেতরের ফাইল দেখুন।"], ["3. RuTracker ও মোড", "অফলাইন সূচকে খুঁজুন এবং ১০টি ক্লাউড সেবা ব্যবহার করুন।"], ["4. ক্যাটালগ ও আপডেট", "লাইব্রেরি স্ক্যান করুন, নাম বদলান ও আপডেট এড়িয়ে যান।"], ["5. থিম ও কী", "৯টি থিম, ১৩টি রঙ, ১০টি ফন্ট, ১৬টি ভাষা ও কী।"]],
-    ja: [["1. タスクキューと変換", "NSP、NSZ、XCI、XCZ、NUP、3DS、CIA、Z3DS をドロップして7モードを実行。"], ["2. RomFS インスペクター", "全体を展開せずに内部ファイルを確認。"], ["3. RuTracker と Mod", "オフライン索引検索と10種のクラウド対応。"], ["4. カタログと更新", "ライブラリをスキャンし、名前変更や更新スキップに対応。"], ["5. テーマとキー", "9テーマ、13アクセント、10フォント、16言語（RTL対応）。"]],
-    zh: [["1. 任务队列与转换", "拖放 NSP、NSZ、XCI、XCZ、NUP、3DS、CIA 或 Z3DS 并运行全部 7 种模式。"], ["2. RomFS 查看器", "无需完整解包即可浏览容器内部文件。"], ["3. RuTracker 与 Mod 下载", "搜索离线索引，支持 10 个网盘直链解析。"], ["4. 游戏目录与更新", "扫描本地库，支持中英名称编辑和跳过单个更新。"], ["5. 主题与密钥", "9 套主题、13 种强调色、10 种字体、16 种语言（含 RTL）。"]]
-  };
-  const items = titles[lang] || titles.en;
-  const imgs = [
-    "/assets/guide/01_Queue_Converter.png",
-    "/assets/guide/02_Inspector_RomFS.png",
-    "/assets/guide/03_RuTracker_Forwarder.png",
-    "/assets/guide/04_TitleDB_Catalog.png",
-    "/assets/guide/05_Settings_Keys.png"
+/* STORM SWITCH BOX - Interactive 5-Chapter Guide (Law #46, STORM READER parity) */
+(function () {
+  "use strict";
+
+  const CHAPTERS = [
+    {
+      id: "queue",
+      titleKey: "g_ch1",
+      img: "/assets/guide/01_Queue_Converter.png",
+      jumpType: "page",
+      jumpTarget: "tasks",
+      jumpKey: "g_jump1",
+      pins: [
+        { n: 1, x: 10, y: 31, bx: 1, by: 15, bw: 17, bh: 44, tKey: "g1_1_t", dKey: "g1_1_d" },
+        { n: 2, x: 56, y: 11, bx: 19, by: 6, bw: 79, bh: 9, tKey: "g1_2_t", dKey: "g1_2_d" },
+        { n: 3, x: 56, y: 44, bx: 19, by: 16, bw: 79, bh: 48, tKey: "g1_3_t", dKey: "g1_3_d" },
+        { n: 4, x: 56, y: 82, bx: 19, by: 67, bw: 79, bh: 28, tKey: "g1_4_t", dKey: "g1_4_d" }
+      ]
+    },
+    {
+      id: "inspector",
+      titleKey: "g_ch2",
+      img: "/assets/guide/02_Inspector_RomFS.png",
+      jumpType: "modal",
+      jumpTarget: "inspector",
+      jumpKey: "g_jump2",
+      pins: [
+        { n: 1, x: 50, y: 18, bx: 12, by: 12, bw: 76, bh: 10, tKey: "g2_1_t", dKey: "g2_1_d" },
+        { n: 2, x: 34, y: 54, bx: 12, by: 24, bw: 44, bh: 62, tKey: "g2_2_t", dKey: "g2_2_d" },
+        { n: 3, x: 74, y: 54, bx: 58, by: 24, bw: 30, bh: 62, tKey: "g2_3_t", dKey: "g2_3_d" }
+      ]
+    },
+    {
+      id: "rutracker",
+      titleKey: "g_ch3",
+      img: "/assets/guide/03_RuTracker_Forwarder.png",
+      jumpType: "modal",
+      jumpTarget: "rutracker",
+      jumpKey: "g_jump3",
+      pins: [
+        { n: 1, x: 48, y: 16, bx: 6, by: 11, bw: 88, bh: 9, tKey: "g3_1_t", dKey: "g3_1_d" },
+        { n: 2, x: 20, y: 52, bx: 6, by: 22, bw: 27, bh: 54, tKey: "g3_2_t", dKey: "g3_2_d" },
+        { n: 3, x: 64, y: 49, bx: 34, by: 22, bw: 60, bh: 54, tKey: "g3_3_t", dKey: "g3_3_d" },
+        { n: 4, x: 50, y: 84, bx: 6, by: 77, bw: 88, bh: 14, tKey: "g3_4_t", dKey: "g3_4_d" }
+      ]
+    },
+    {
+      id: "library",
+      titleKey: "g_ch4",
+      img: "/assets/guide/04_TitleDB_Catalog.png",
+      jumpType: "page",
+      jumpTarget: "library",
+      jumpKey: "g_jump4",
+      pins: [
+        { n: 1, x: 56, y: 11, bx: 19, by: 6, bw: 79, bh: 10, tKey: "g4_1_t", dKey: "g4_1_d" },
+        { n: 2, x: 56, y: 52, bx: 19, by: 18, bw: 79, bh: 66, tKey: "g4_2_t", dKey: "g4_2_d" },
+        { n: 3, x: 56, y: 90, bx: 36, by: 86, bw: 40, bh: 8, tKey: "g4_3_t", dKey: "g4_3_d" }
+      ]
+    },
+    {
+      id: "settings",
+      titleKey: "g_ch5",
+      img: "/assets/guide/05_Settings_Keys.png",
+      jumpType: "modal",
+      jumpTarget: "settings",
+      jumpKey: "g_jump5",
+      pins: [
+        { n: 1, x: 35, y: 27, bx: 18, by: 20, bw: 64, bh: 12, tKey: "g5_1_t", dKey: "g5_1_d" },
+        { n: 2, x: 50, y: 44, bx: 18, by: 34, bw: 64, bh: 20, tKey: "g5_2_t", dKey: "g5_2_d" },
+        { n: 3, x: 50, y: 65, bx: 18, by: 56, bw: 64, bh: 18, tKey: "g5_3_t", dKey: "g5_3_d" },
+        { n: 4, x: 50, y: 81, bx: 18, by: 76, bw: 64, bh: 11, tKey: "g5_4_t", dKey: "g5_4_d" }
+      ]
+    }
   ];
-  root.innerHTML = `<div class="guide-grid">${items.map((it, i) => `
-    <div class="guide-card">
-      <div style="position:relative">
-        <img src="${imgs[i]}" alt="${it[0]}"/>
-        <span style="position:absolute;top:10px;left:10px;width:28px;height:28px;border-radius:50%;background:var(--accent);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.5)">${i + 1}</span>
-      </div>
-      <div class="gc-txt"><h4>${it[0]}</h4><p class="game-sub">${it[1]}</p></div>
-    </div>`).join("")}</div>`;
-};
+
+  const Guide = {
+    chapterIdx: 0,
+    pinIdx: 0,
+
+    render(root, app) {
+      if (!root) return;
+      const ch = CHAPTERS[this.chapterIdx] || CHAPTERS[0];
+      const activePin = ch.pins[this.pinIdx] || ch.pins[0];
+      const isRtl = document.documentElement.dir === "rtl";
+
+      root.innerHTML = `<div class="guide-shell">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">${app.esc(app.t("guide_title"))}</h1>
+            <p class="page-sub">${app.esc(app.t("guide_sub"))}</p>
+          </div>
+          <button class="btn-3d btn-primary" id="btnGuideJump" type="button">${app.esc(app.t(ch.jumpKey))}</button>
+        </div>
+
+        <div class="guide-tabs">
+          ${CHAPTERS.map((c, i) => `<button class="guide-tab ${i === this.chapterIdx ? "active" : ""}" data-gch="${i}" type="button">${app.esc(app.t(c.titleKey))}</button>`).join("")}
+        </div>
+
+        <div class="guide-grid">
+          <div class="guide-shot-wrap">
+            <img src="${ch.img}" alt="${app.esc(app.t(ch.titleKey))}" draggable="false"/>
+            ${ch.pins.map((p, i) => {
+              const bx = isRtl ? 100 - p.bx - p.bw : p.bx;
+              const px = isRtl ? 100 - p.x : p.x;
+              return `<div class="guide-box ${i === this.pinIdx ? "active" : ""}" style="left:${bx}%;top:${p.by}%;width:${p.bw}%;height:${p.bh}%"></div>
+                <button class="guide-pin ${i === this.pinIdx ? "active" : ""}" data-gpin="${i}" type="button" style="left:${px}%;top:${p.y}%" aria-label="${app.esc(app.t(p.tKey))}">${p.n}</button>`;
+            }).join("")}
+          </div>
+
+          <div class="guide-steps">
+            ${ch.pins.map((p, i) => `<div class="guide-step-card ${i === this.pinIdx ? "active" : ""}" data-gpin="${i}">
+              <div class="guide-card-num">${p.n}</div>
+              <div>
+                <h4>${app.esc(app.t(p.tKey))}</h4>
+                <p>${app.esc(app.t(p.dKey))}</p>
+              </div>
+            </div>`).join("")}
+            <div class="guide-nav-row">
+              <button class="btn-3d btn-sm btn-ghost" id="btnGuidePrev" type="button">${app.esc(app.t("guide_prev"))}</button>
+              <span style="font-size:12px;color:var(--muted)" class="tabular">${activePin.n} / ${ch.pins.length}</span>
+              <button class="btn-3d btn-sm btn-primary" id="btnGuideNext" type="button">${app.esc(app.t("guide_next"))}</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+      root.querySelectorAll("[data-gch]").forEach((b) => {
+        b.onclick = () => {
+          this.chapterIdx = Number(b.dataset.gch);
+          this.pinIdx = 0;
+          this.render(root, app);
+        };
+      });
+      root.querySelectorAll("[data-gpin]").forEach((el) => {
+        el.onclick = () => {
+          this.pinIdx = Number(el.dataset.gpin);
+          this.render(root, app);
+        };
+      });
+      const prev = document.getElementById("btnGuidePrev");
+      if (prev) prev.onclick = () => this.step(-1, app);
+      const next = document.getElementById("btnGuideNext");
+      if (next) next.onclick = () => this.step(1, app);
+      const jump = document.getElementById("btnGuideJump");
+      if (jump) jump.onclick = () => {
+        if (ch.jumpType === "settings" || ch.jumpTarget === "settings") {
+          app.openSettingsModal();
+        } else if (ch.jumpType === "modal") {
+          if (ch.jumpTarget === "inspector") window.StormModals.openInspector();
+          if (ch.jumpTarget === "rutracker") window.StormModals.openRuTracker();
+        } else {
+          app.switchPage(ch.jumpTarget);
+        }
+      };
+    },
+
+    step(delta, app) {
+      const ch = CHAPTERS[this.chapterIdx] || CHAPTERS[0];
+      this.pinIdx = (this.pinIdx + delta + ch.pins.length) % ch.pins.length;
+      const root = document.getElementById("guideRoot");
+      if (root) this.render(root, app);
+    }
+  };
+
+  window.STORM_GUIDE = Guide;
+})();

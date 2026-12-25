@@ -246,6 +246,265 @@ fn compare_dotted_versions(a: &str, b: &str) -> i32 {
     0
 }
 
+fn build_rt_client(settings: &crate::models::AppSettings) -> Result<reqwest::Client> {
+    let mut b = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(18))
+        .user_agent(&settings.ru_tracker_user_agent);
+    if !settings.ru_tracker_proxy.trim().is_empty() {
+        if let Ok(p) = reqwest::Proxy::all(settings.ru_tracker_proxy.trim()) {
+            b = b.proxy(p);
+        }
+    }
+    Ok(b.build()?)
+}
+
+fn decode_cp1251(bytes: &[u8]) -> String {
+    let (cow, _, _) = encoding_rs::WINDOWS_1251.decode(bytes);
+    cow.chars()
+        .map(|c| if matches!(c, '\u{2012}'..='\u{2015}') { '-' } else { c })
+        .collect()
+}
+
+pub fn classify_file_kind(path: &str) -> &'static str {
+    let upper = path.to_ascii_uppercase();
+    if upper.contains("UNLOCKER") {
+        "UNLOCKER"
+    } else if upper.contains("DLC") || upper.contains("[DLC") {
+        "DLC"
+    } else if upper.contains("SAVE") || upper.contains("СЭЙВ") || upper.contains("СОХРАН") {
+        "SAVES"
+    } else if upper.ends_with(".TXT") || upper.ends_with(".NFO") || upper.ends_with(".MD") || upper.ends_with(".PDF") {
+        "INFO"
+    } else if upper.contains("[MOD") || upper.contains("ROMFS") || upper.contains("EXEFS") || upper.contains("RUS") && upper.contains("PATCH") {
+        "MOD"
+    } else if upper.contains("[V") && !upper.contains("[V0]") && !upper.contains("[0]") {
+        "UPDATE"
+    } else if upper.ends_with(".NSP") || upper.ends_with(".NSZ") || upper.ends_with(".XCI") || upper.ends_with(".XCZ") || upper.ends_with(".NUP") {
+        "BASE"
+    } else {
+        "OTHER"
+    }
+}
+
+/// Live inspection of a RuTracker topic HTML page: extracts version, poster URL, and cloud mod/update links.
+pub async fn inspect_topic_live(topic_id: &str, settings: &crate::models::AppSettings) -> Result<serde_json::Value> {
+    let tid = topic_id.trim().trim_start_matches('t');
+    let mirror = if settings.ru_tracker_mirror.trim().is_empty() {
+        "https://rutracker.org"
+    } else {
+        settings.ru_tracker_mirror.trim_end_matches('/')
+    };
+    let url = format!("{mirror}/forum/viewtopic.php?t={tid}");
+    let client = build_rt_client(settings)?;
+    let mut req = client.get(&url);
+    let mut cookies = Vec::new();
+    let ck = crate::storage::unprotect_secret(&settings.ru_tracker_cookie);
+    let cf = crate::storage::unprotect_secret(&settings.ru_tracker_cf_clearance);
+    if !ck.trim().is_empty() { cookies.push(ck); }
+    if !cf.trim().is_empty() { cookies.push(cf); }
+    if !cookies.is_empty() {
+        req = req.header("Cookie", cookies.join("; "));
+    }
+    let resp = req.send().await?;
+    let status = resp.status().as_u16();
+    let raw = resp.bytes().await?;
+    let html = decode_cp1251(&raw);
+    let cloud_links = extract_cloud_links(&html);
+    let ver = extract_display_version(&html);
+    let poster = Regex::new(r#"class="postImg[^"]*"\s+title="([^"]+)""#)
+        .ok()
+        .and_then(|r| r.captures(&html))
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().to_string())
+        .unwrap_or_default();
+    let cf_challenge = status == 403 || status == 503 || html.contains("cf-challenge") || html.contains("Just a moment...");
+    Ok(serde_json::json!({
+        "topicId": tid,
+        "url": url,
+        "httpStatus": status,
+        "cfChallenge": cf_challenge,
+        "displayVersion": ver,
+        "posterUrl": poster,
+        "cloudLinks": cloud_links,
+    }))
+}
+
+/// Live search against RuTracker forum (CP1251), falling back gracefully if blocked/offline.
+pub async fn search_live(query: &str, category: &str, settings: &crate::models::AppSettings) -> Result<Vec<RuTrackerTopic>> {
+    let mirror = if settings.ru_tracker_mirror.trim().is_empty() {
+        "https://rutracker.org"
+    } else {
+        settings.ru_tracker_mirror.trim_end_matches('/')
+    };
+    let f_id = match category {
+        "games" => "1605",
+        "mods" => "2481",
+        _ => "1605,2481",
+    };
+    let (enc, _, _) = encoding_rs::WINDOWS_1251.encode(query.trim());
+    let nm: String = enc.iter().map(|b| format!("%{b:02X}")).collect();
+    let url = format!("{mirror}/forum/tracker.php?f={f_id}&nm={nm}");
+    let client = build_rt_client(settings)?;
+    let mut req = client.get(&url);
+    let ck = crate::storage::unprotect_secret(&settings.ru_tracker_cookie);
+    let cf = crate::storage::unprotect_secret(&settings.ru_tracker_cf_clearance);
+    let mut cookies = Vec::new();
+    if !ck.trim().is_empty() { cookies.push(ck); }
+    if !cf.trim().is_empty() { cookies.push(cf); }
+    if !cookies.is_empty() {
+        req = req.header("Cookie", cookies.join("; "));
+    }
+    let resp = req.send().await?;
+    if !resp.status().is_success() {
+        return Err(anyhow!("RuTracker HTTP {}", resp.status()));
+    }
+    let html = decode_cp1251(&resp.bytes().await?);
+    let re = Regex::new(r#"href="viewtopic\.php\?t=(\d+)"[^>]*>([^<]+)</a>"#)?;
+    let mut out = Vec::new();
+    for cap in re.captures_iter(&html).take(80) {
+        let tid = cap[1].to_string();
+        let title = cap[2].trim().to_string();
+        if title.is_empty() || out.iter().any(|x: &RuTrackerTopic| x.topic_id == tid) {
+            continue;
+        }
+        let ver = extract_display_version(&title);
+        out.push(RuTrackerTopic {
+            topic_id: tid,
+            info_hash: String::new(),
+            seeds: 0,
+            size_bytes: 0,
+            reg_time: 0,
+            has_rus: title.to_ascii_uppercase().contains("RUS") || title.contains("Рус"),
+            game_name: title.clone(),
+            title,
+            title_id: String::new(),
+            display_version: ver,
+            files: Vec::new(),
+            cloud_links: Vec::new(),
+        });
+    }
+    Ok(out)
+}
+
+/// Minimal bencode parser extracting info-hash, torrent name, and file list from local `.torrent` files.
+pub fn parse_torrent_file(path: &std::path::Path) -> Result<serde_json::Value> {
+    let data = std::fs::read(path)?;
+    let (info_start, info_end) = find_bencode_dict_value_span(&data, b"info")
+        .ok_or_else(|| anyhow!("Missing info dictionary in .torrent file"))?;
+    use sha1::{Digest, Sha1};
+    let mut h = Sha1::new();
+    h.update(&data[info_start..info_end]);
+    let hash_hex = crate::hac::hex_encode(&h.finalize()).to_ascii_uppercase();
+
+    let info_bytes = &data[info_start..info_end];
+    let name = find_bencode_string(info_bytes, b"name").unwrap_or_else(|| {
+        path.file_stem().unwrap_or_default().to_string_lossy().to_string()
+    });
+    let mut files = Vec::new();
+    if let Some((f_start, f_end)) = find_bencode_dict_value_span(info_bytes, b"files") {
+        let mut pos = f_start + 1;
+        while pos < f_end && info_bytes[pos] == b'd' {
+            let Some(d_end) = bencode_skip(info_bytes, pos) else { break; };
+            let entry = &info_bytes[pos..d_end];
+            let sz = find_bencode_int(entry, b"length").unwrap_or(0) as u64;
+            let p_parts = find_bencode_string_list(entry, b"path");
+            let rel = p_parts.join("/");
+            if !rel.is_empty() {
+                files.push(RuTrackerFile {
+                    kind: classify_file_kind(&rel).into(),
+                    title_id: String::new(),
+                    size: sz,
+                    path: rel,
+                });
+            }
+            pos = d_end;
+        }
+    } else if let Some(sz) = find_bencode_int(info_bytes, b"length") {
+        files.push(RuTrackerFile {
+            kind: classify_file_kind(&name).into(),
+            title_id: String::new(),
+            size: sz as u64,
+            path: name.clone(),
+        });
+    }
+    Ok(serde_json::json!({
+        "name": name,
+        "infoHash": hash_hex,
+        "files": files,
+    }))
+}
+
+fn bencode_skip(data: &[u8], pos: usize) -> Option<usize> {
+    let b = *data.get(pos)?;
+    if b.is_ascii_digit() {
+        let colon = data[pos..].iter().position(|&c| c == b':')? + pos;
+        let len: usize = std::str::from_utf8(&data[pos..colon]).ok()?.parse().ok()?;
+        let end = colon + 1 + len;
+        (end <= data.len()).then_some(end)
+    } else if b == b'i' {
+        let e = data[pos + 1..].iter().position(|&c| c == b'e')? + pos + 1;
+        Some(e + 1)
+    } else if b == b'l' || b == b'd' {
+        let mut p = pos + 1;
+        while *data.get(p)? != b'e' {
+            p = bencode_skip(data, p)?;
+        }
+        Some(p + 1)
+    } else {
+        None
+    }
+}
+
+fn bencode_read_str(data: &[u8], pos: usize) -> Option<(Vec<u8>, usize)> {
+    let colon = data[pos..].iter().position(|&c| c == b':')? + pos;
+    let len: usize = std::str::from_utf8(&data[pos..colon]).ok()?.parse().ok()?;
+    let start = colon + 1;
+    let end = start + len;
+    (end <= data.len()).then(|| (data[start..end].to_vec(), end))
+}
+
+fn find_bencode_dict_value_span(dict: &[u8], key: &[u8]) -> Option<(usize, usize)> {
+    if dict.first() != Some(&b'd') { return None; }
+    let mut p = 1usize;
+    while p < dict.len() && dict[p] != b'e' {
+        let (k, next_p) = bencode_read_str(dict, p)?;
+        let val_end = bencode_skip(dict, next_p)?;
+        if k == key {
+            return Some((next_p, val_end));
+        }
+        p = val_end;
+    }
+    None
+}
+
+fn find_bencode_string(dict: &[u8], key: &[u8]) -> Option<String> {
+    let (s, _) = find_bencode_dict_value_span(dict, key)?;
+    let (bytes, _) = bencode_read_str(dict, s)?;
+    Some(String::from_utf8_lossy(&bytes).to_string())
+}
+
+fn find_bencode_int(dict: &[u8], key: &[u8]) -> Option<i64> {
+    let (s, e) = find_bencode_dict_value_span(dict, key)?;
+    let inner = std::str::from_utf8(&dict[s + 1..e - 1]).ok()?;
+    inner.parse().ok()
+}
+
+fn find_bencode_string_list(dict: &[u8], key: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some((s, e)) = find_bencode_dict_value_span(dict, key) else { return out; };
+    if dict.get(s) != Some(&b'l') { return out; }
+    let mut p = s + 1;
+    while p + 1 < e && dict[p] != b'e' {
+        if let Some((b, np)) = bencode_read_str(dict, p) {
+            out.push(String::from_utf8_lossy(&b).to_string());
+            p = np;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

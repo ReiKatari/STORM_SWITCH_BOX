@@ -1,8 +1,7 @@
 //! Composable virtual random-access storage primitives matching LibHac `IStorage`.
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 
@@ -89,7 +88,7 @@ impl VirtualStorage for ZeroStorage {
 }
 
 pub struct FileStorage {
-    file: Mutex<File>,
+    file: File,
     len: u64,
 }
 
@@ -97,18 +96,12 @@ impl FileStorage {
     pub fn open(path: &Path) -> Result<Self> {
         let f = File::open(path)?;
         let len = f.metadata()?.len();
-        Ok(Self {
-            file: Mutex::new(f),
-            len,
-        })
+        Ok(Self { file: f, len })
     }
 
     pub fn from_file(file: File) -> Result<Self> {
         let len = file.metadata()?.len();
-        Ok(Self {
-            file: Mutex::new(file),
-            len,
-        })
+        Ok(Self { file, len })
     }
 }
 
@@ -122,10 +115,26 @@ impl VirtualStorage for FileStorage {
             return Ok(0);
         }
         let max_len = ((self.len - offset) as usize).min(buf.len());
-        let mut guard = self.file.lock().map_err(|_| anyhow!("FileStorage mutex poisoned"))?;
-        guard.seek(SeekFrom::Start(offset))?;
-        let n = guard.read(&mut buf[..max_len])?;
-        Ok(n)
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileExt;
+            let n = self.file.seek_read(&mut buf[..max_len], offset)?;
+            Ok(n)
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            let n = self.file.read_at(&mut buf[..max_len], offset)?;
+            Ok(n)
+        }
+        #[cfg(not(any(windows, unix)))]
+        {
+            use std::io::{Read, Seek, SeekFrom};
+            let mut f = self.file.try_clone()?;
+            f.seek(SeekFrom::Start(offset))?;
+            let n = f.read(&mut buf[..max_len])?;
+            Ok(n)
+        }
     }
 }
 

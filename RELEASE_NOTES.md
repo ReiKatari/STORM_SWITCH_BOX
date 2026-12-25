@@ -1,4 +1,4 @@
-> 💡 **Релиз 10.0.0** - *Полный переход STORM SWITCH BOX на нативное ядро Rust (`storm_switch_core`) с собственным движком LibHac, hacPack, NCZ, Switch 2 NUP и 3DS, компактной Windows-оболочкой WebView2, тонким Android JNI клиентом, каталогом SCAT (40 349 игр) и мгновенным поиском RuTracker*
+> 💡 **Релиз 10.1.0** - *Полный переход интерфейса STORM SWITCH BOX на стандарт STORM AURORA FLUID (многоцветные векторные иконки SVG, четкие разделители таблицы, стилизованные окна и списки), 100% локализация на 16 языков с RTL, 3-панельный RuTracker, расширенный инспектор RomFS и студия иконок, интерактивная инструкция на 5 глав, прирост производительности ядра Rust и чистое имя исполняемого файла `STORM SWITCH BOX.exe`*
 
 ---
 
@@ -10,10 +10,9 @@
 
 ### 🚀 Wichtige Verbesserungen und Neuerungen
 
-- 🌟 **Komplette Migration auf natives Rust (`storm_switch_core`)**: Eine einzige gemeinsame Bibliothek ersetzt WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` und `StormNczEngine.kt`.
-- 🌟 **Eigene Engines für Switch, Switch 2 und 3DS**: Native Unterstützung für `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket`, `NCA`, `NCZ` (Solid und `NCZBLOCK`), `NUP` mit SHA-256-Deduplizierung, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS` sowie IPS/BPS/`.pchtxt`.
-- 🌟 **Deutlich kleiner und schneller**: Windows-Portable-Paket schrumpft von 154 MB auf 23,27 MB (`tao` + `wry` + `axum`), Android-APK auf 10,00 MB (`arm64-v8a` und `x86_64` über JNI mit `ForegroundService`).
-- 🌟 **Bibliothek SCAT und RuTracker**: Binärer `SCAT`-Parser für 40 349 Spiele (17 Plattformen), `OnceLock`-Cache für sofortige RuTracker-Suche (7 301 Einträge), `/favicon.ico`-Route, korrigiertes Karten-Raster und sauberes Entfernen von `.portable` bei Standard-Installationen.
+- 🌟 **STORM AURORA FLUID Oberfläche**: Mehrfarbige Vektor-Icons (SVG), 40px-Titelleiste mit Menü-Umschalter, 30px-Telemetrie-Fußzeile (RAM/CPU), vertikale Tabellentrenner, zentrierte eigene Dropdown-Listen, quadratische Checkboxen ohne Häkchen, skalierbares 7-Tab-Einstellungsfenster in einer Zeile, Update-Dialog mit zwei Spiegeln und Verzicht auf native Browser-Dialoge.
+- 🌟 **16 Sprachen und RTL**: Vollständige Lokalisierung auf 342 Schlüssel (inkl. aller 36 Anleitungsmarker, 40 Fehlercode-Erklärungen, Studio, Auditor und Tray-Menü).
+- 🌟 **Erweiterte Funktionen und Leistung**: 3-Spalten-RuTracker (Live-Suche, Themenprüfung, `.torrent`-Import, Rollenfilter, Warteschlange und Seeding über `librqbit`), RomFS/ExeFS-Vorschau (Bild und `HEX + ASCII`), Icon-Badge-Studio, LAN-Konsolenscanner, Überwachungsordner, seitenweise Nintendo-Bibliothek (40 349 Spiele), `rayon`-Parallelisierung und `STORM SWITCH BOX.exe` als sauberer Programmname.
 
 </div>
 
@@ -27,10 +26,9 @@
 
 ### 🚀 Key Improvements and Highlights
 
-- 🌟 **Complete Migration to Native Rust (`storm_switch_core`)**: One shared crate (`rlib` + `cdylib`) replaces WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz`, and `StormNczEngine.kt`.
-- 🌟 **Native Switch, Switch 2, and 3DS Engines**: Built-in support for `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket` harvesting, `NCA`, `NCZ` (Solid and `NCZBLOCK`), `NUP` with SHA-256 deduplication, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS`, and IPS/BPS/`.pchtxt` patching.
-- 🌟 **Dramatically Smaller and Faster**: Portable Windows archive drops to 23.27 MB (`tao` + `wry` + `axum` WebView2), Setup installer drops to 92.58 MB, and Android APK drops to 10.00 MB (`arm64-v8a` and `x86_64` via JNI with `ForegroundService` and immersive fullscreen).
-- 🌟 **SCAT Library and RuTracker Fixes**: Added binary gzipped `SCAT` parser (40,349 games across 17 platforms), cached regex compilation via `OnceLock` for instant RuTracker offline search (7,301 releases), added `/favicon.ico`, fixed library card grid layout, sanitized forbidden dashes, and cleaned `.portable` marker handling in `StormInstaller`.
+- 🌟 **Full STORM AURORA FLUID UI**: Multi-colored semantic SVG icons, 40px titlebar with burger sidebar collapse, 30px 3-zone telemetry footer (RAM and CPU threads), crisp vertical table column dividers, custom centered dropdown portals, solid rounded-square checkboxes without checkmarks, resizable 7-tab Settings modal on a single tab row, canonical 2-mirror Update modal, styled Exit Confirm modal, Law #51 header close-button rule, and zero native `prompt`/`alert`/`confirm` dialogs.
+- 🌟 **Complete 16-Language Localization and RTL**: Regenerated `ui/i18n.js` (342 keys x 16 languages, 295,578 bytes) covering all 36 guide pins, all 40 error code causes and fixes (`2xxx-xxxx`), all modals, auditor categories, badge positions, settings controls, and 16-language tray menus.
+- 🌟 **Expanded Features and Rust Performance**: 3-pane Bento RuTracker (live search, topic HTML inspection, `.torrent` import, role filters, `librqbit` queue and seeding dock), RomFS/ExeFS Inspector with image and `HEX + ASCII` preview and extraction, visual icon badge studio and 3DS banner audio, parallel LAN console scanner, auditor enqueue and export, paginated Nintendo Library (40,349 games), background Watch Folders, TitleDB sync, eShop cover fetch, `rayon` parallelization, lock-free positional `FileStorage` reads, clean `STORM SWITCH BOX.exe` naming, and `Files/` artifact staging.
 
 </div>
 
@@ -44,10 +42,9 @@
 
 ### 🚀 Mejoras y novedades principales
 
-- 🌟 **Migración completa a Rust nativo (`storm_switch_core`)**: Una biblioteca compartida sustituye WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` y `StormNczEngine.kt`.
-- 🌟 **Motores nativos para Switch, Switch 2 y 3DS**: Soporte integrado para `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket`, `NCA`, `NCZ`, `NUP`, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS` e IPS/BPS/`.pchtxt`.
-- 🌟 **Mucho más ligero y rápido**: Archivo portátil de Windows reducido a 23,27 MB (`tao` + `wry` + `axum`) y APK de Android a 10,00 MB (`arm64-v8a` y `x86_64` por JNI con `ForegroundService`).
-- 🌟 **Biblioteca SCAT y RuTracker**: Lector binario `SCAT` (40 349 juegos en 17 plataformas), búsqueda instantánea en RuTracker mediante `OnceLock` (7 301 lanzamientos), ruta `/favicon.ico`, cuadrícula corregida y limpieza de `.portable` en `StormInstaller`.
+- 🌟 **Interfaz STORM AURORA FLUID**: Iconos SVG en color, barra de título de 40px con menú plegable, pie de telemetría de 30px (RAM y CPU), divisores verticales en la tabla, menús desplegables estilizados, casillas cuadradas sólidas, ventana de ajustes redimensionable de 7 pestañas en una sola fila y cero diálogos nativos del navegador.
+- 🌟 **16 idiomas y RTL**: 342 claves localizadas al completo, incluidos los 36 marcadores de la guía interactiva, 40 códigos de error, ventanas modales y menú de bandeja.
+- 🌟 **Más funciones y mayor rendimiento**: RuTracker de 3 paneles (búsqueda en vivo, `.torrent`, filtros por rol, cola y seeding con `librqbit`), inspector RomFS/ExeFS con vista previa de imagen y `HEX + ASCII`, estudio de insignias e iconos, escáner LAN, carpetas vigiladas, biblioteca paginada (40 349 juegos), paralelización con `rayon` y nombre limpio `STORM SWITCH BOX.exe`.
 
 </div>
 
@@ -61,10 +58,9 @@
 
 ### 🚀 Améliorations et nouveautés principales
 
-- 🌟 **Migration complète vers Rust natif (`storm_switch_core`)**: Une bibliothèque commune remplace WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` et `StormNczEngine.kt`.
-- 🌟 **Moteurs natifs Switch, Switch 2 et 3DS**: Gestion complète de `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket`, `NCA`, `NCZ`, `NUP`, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS` et des patchs IPS/BPS/`.pchtxt`.
-- 🌟 **Beaucoup plus compact et rapide**: Archive Windows portable réduite à 23,27 Mo (`tao` + `wry` + `axum`) et APK Android à 10,00 Mo (`arm64-v8a` et `x86_64` via JNI avec `ForegroundService`).
-- 🌟 **Bibliothèque SCAT et RuTracker**: Analyseur binaire `SCAT` (40 349 jeux sur 17 plateformes), cache `OnceLock` pour une recherche RuTracker instantanée (7 301 fiches), `/favicon.ico`, grille corrigée et gestion propre du marqueur `.portable`.
+- 🌟 **Interface STORM AURORA FLUID**: Icônes SVG multicolores, barre de titre 40px avec menu repliable, pied de télémétrie 30px (RAM et CPU), séparateurs verticaux de tableau, listes déroulantes centrées personnalisées, cases carrées pleines, fenêtre Paramètres redimensionnable à 7 onglets sur une ligne et aucun dialogue natif du navigateur.
+- 🌟 **16 langues et RTL**: 342 clés intégralement traduites, incluant les 36 repères du guide interactif, les 40 codes d'erreur, les fenêtres et le menu de notification.
+- 🌟 **Fonctionnalités et performances**: RuTracker en 3 panneaux (recherche en direct, `.torrent`, filtres par rôle, file et seeding via `librqbit`), inspecteur RomFS/ExeFS (aperçu image et `HEX + ASCII`), studio de badges, scanner LAN, dossiers surveillés, bibliothèque paginée (40 349 jeux), parallélisation `rayon` et exécutable propre `STORM SWITCH BOX.exe`.
 
 </div>
 
@@ -78,10 +74,9 @@
 
 ### 🚀 Miglioramenti e novità principali
 
-- 🌟 **Migrazione completa a Rust nativo (`storm_switch_core`)**: Una singola libreria condivisa sostituisce WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` e `StormNczEngine.kt`.
-- 🌟 **Motori nativi Switch, Switch 2 e 3DS**: Supporto completo per `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket`, `NCA`, `NCZ`, `NUP`, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS` e patch IPS/BPS/`.pchtxt`.
-- 🌟 **Molto più leggero e veloce**: Pacchetto portatile Windows ridotto a 23,27 MB (`tao` + `wry` + `axum`) e APK Android a 10,00 MB (`arm64-v8a` e `x86_64` via JNI con `ForegroundService`).
-- 🌟 **Libreria SCAT e RuTracker**: Parser binario `SCAT` (40 349 giochi su 17 piattaforme), cache `OnceLock` per ricerca RuTracker istantanea (7 301 titoli), route `/favicon.ico`, griglia schede corretta e pulizia `.portable` in `StormInstaller`.
+- 🌟 **Interfaccia STORM AURORA FLUID**: Icone SVG colorate, barra del titolo 40px con menu comprimibile, barra di stato 30px (RAM e CPU), divisori verticali nelle tabelle, menu a discesa centrati personalizzati, caselle quadrate piene, finestra Impostazioni ridimensionabile a 7 schede su un'unica riga e zero finestre native del browser.
+- 🌟 **16 lingue e RTL**: 342 chiavi localizzate (36 punti della guida interattiva, 40 codici errore, dialoghi e tray).
+- 🌟 **Funzioni ampliate e prestazioni**: RuTracker a 3 pannelli (ricerca live, `.torrent`, filtri per ruolo, coda e seeding via `librqbit`), ispettore RomFS/ExeFS (anteprima immagine e `HEX + ASCII`), studio badge icone, scanner LAN, cartelle monitorate, libreria paginata (40 349 giochi), parallelizzazione `rayon` e nome eseguibile pulito `STORM SWITCH BOX.exe`.
 
 </div>
 
@@ -95,10 +90,9 @@
 
 ### 🚀 Principais melhorias e novidades
 
-- 🌟 **Migração completa para Rust nativo (`storm_switch_core`)**: Uma única biblioteca compartilhada substitui WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` e `StormNczEngine.kt`.
-- 🌟 **Motores nativos Switch, Switch 2 e 3DS**: Suporte nativo para `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket`, `NCA`, `NCZ`, `NUP`, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS` e patches IPS/BPS/`.pchtxt`.
-- 🌟 **Muito mais leve e rápido**: Arquivo portátil do Windows reduzido para 23,27 MB (`tao` + `wry` + `axum`) e APK Android para 10,00 MB (`arm64-v8a` e `x86_64` via JNI com `ForegroundService`).
-- 🌟 **Biblioteca SCAT e RuTracker**: Parser binário `SCAT` (40 349 jogos em 17 plataformas), cache `OnceLock` para busca instantânea no RuTracker (7 301 tópicos), `/favicon.ico`, grade corrigida e remoção correta de `.portable` no `StormInstaller`.
+- 🌟 **Interface STORM AURORA FLUID**: Ícones SVG coloridos, barra de título de 40px com menu recolhível, rodapé de 30px com telemetria (RAM e CPU), divisórias verticais na tabela, menus suspensos centralizados personalizados, caixas quadradas sólidas, janela de configurações redimensionável de 7 abas em uma linha e zero diálogos nativos do navegador.
+- 🌟 **16 idiomas e RTL**: 342 chaves completas, incluindo os 36 marcadores do guia interativo, 40 códigos de erro, modais e menu da bandeja.
+- 🌟 **Mais recursos e desempenho**: RuTracker em 3 painéis (busca ao vivo, `.torrent`, filtros por função, fila e seeding via `librqbit`), inspetor RomFS/ExeFS (imagem e `HEX + ASCII`), estúdio de emblemas, scanner LAN, pastas monitoradas, biblioteca paginada (40 349 jogos), paralelização `rayon` e executável limpo `STORM SWITCH BOX.exe`.
 
 </div>
 
@@ -112,10 +106,9 @@
 
 ### 🚀 Các cải tiến và điểm nổi bật
 
-- 🌟 **Chuyển đổi hoàn toàn sang Rust gốc (`storm_switch_core`)**: Một thư viện dùng chung thay thế WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` và `StormNczEngine.kt`.
-- 🌟 **Nhân xử lý Switch, Switch 2 và 3DS gốc**: Hỗ trợ `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket`, `NCA`, `NCZ`, `NUP`, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS` và vá IPS/BPS/`.pchtxt`.
-- 🌟 **Nhỏ gọn và nhanh hơn đáng kể**: Bản Portable Windows giảm còn 23,27 MB (`tao` + `wry` + `axum`) và APK Android còn 10,00 MB (`arm64-v8a`, `x86_64` qua JNI với `ForegroundService`).
-- 🌟 **Thư viện SCAT và RuTracker**: Bộ phân tích nhị phân `SCAT` (40 349 trò chơi trên 17 hệ máy), bộ nhớ đệm `OnceLock` giúp tìm RuTracker tức thì (7 301 mục), thêm `/favicon.ico`, sửa lưới thẻ và xử lý đúng tệp `.portable`.
+- 🌟 **Giao diện STORM AURORA FLUID**: Biểu tượng SVG nhiều màu, thanh tiêu đề 40px có nút thu gọn menu, thanh trạng thái 30px (RAM và CPU), đường kẻ dọc rõ ràng trong bảng, danh sách thả xuống tùy chỉnh căn giữa, ô vuông đặc không dấu tick, cửa sổ Cài đặt thay đổi kích thước 7 tab trên 1 hàng và loại bỏ hoàn toàn hộp thoại trình duyệt mặc định.
+- 🌟 **16 ngôn ngữ và RTL**: 342 khóa dịch đầy đủ bao gồm 36 điểm hướng dẫn tương tác, 40 mã lỗi, mọi cửa sổ và menu khay hệ thống.
+- 🌟 **Mở rộng tính năng và tốc độ**: RuTracker 3 khung (tìm trực tiếp, `.torrent`, lọc vai trò tệp, hàng đợi và seeding bằng `librqbit`), trình kiểm tra RomFS/ExeFS (xem ảnh và `HEX + ASCII`), studio huy hiệu biểu tượng, quét LAN, thư mục theo dõi, thư viện phân trang (40 349 game), tăng tốc `rayon` và tên tệp chạy gọn `STORM SWITCH BOX.exe`.
 
 </div>
 
@@ -129,10 +122,9 @@
 
 ### 🚀 Галоўныя паляпшэнні і навінкі
 
-- 🌟 **Поўны перанос на натыўны Rust (`storm_switch_core`)**: Адзіная агульная бібліятэка замяняе WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` і `StormNczEngine.kt`.
-- 🌟 **Уласныя рухавікі Switch, Switch 2 і 3DS**: Падтрымка `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket`, `NCA`, `NCZ`, `NUP`, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS` і патчаў IPS/BPS/`.pchtxt`.
-- 🌟 **Значна меншы памер і хуткасць**: Партатыўны архіў Windows зменшыўся да 23,27 МБ (`tao` + `wry` + `axum`), Android APK да 10,00 МБ (`arm64-v8a`, `x86_64` праз JNI з `ForegroundService`).
-- 🌟 **Каталог SCAT і RuTracker**: Бінарны парсер `SCAT` (40 349 гульняў, 17 платформаў), кэш `OnceLock` для імгненнага пошуку RuTracker (7 301 рэліз), маршрут `/favicon.ico`, выпраўленая сетка картак і карэктнае выдаленне `.portable`.
+- 🌟 **Інтэрфейс STORM AURORA FLUID**: Каляровыя вектарныя іконкі SVG, загаловак 40px са згортваннем меню, радок стану 30px (АЗП і патокі), вертыкальныя раздзяляльнікі табліцы, стылізаваныя спісы па цэнтры, суцэльныя квадратныя чэкбоксы, акно налад на 7 укладак у адзін радок і поўная адмова ад натыўных дыялогаў браўзера.
+- 🌟 **16 моў і RTL**: 342 ключы лакалізацыі (уключаючы ўсе 36 метак інструкцыі, 40 кодаў памылак, вокны і меню трэя).
+- 🌟 **Пашыраны функцыянал і хуткасць**: 3-панэльны RuTracker (жывы пошук, `.torrent`, фільтры роляў, чарга і раздача `librqbit`), інспектар RomFS/ExeFS (выявы і `HEX + ASCII`), студыя бэйджаў іконак, сканер LAN, папкі назірання, бібліятэка з пагінацыяй (40 349 гульняў), паралелізацыя `rayon` і чыстае імя `STORM SWITCH BOX.exe`.
 
 </div>
 
@@ -146,17 +138,9 @@
 
 ### 🚀 Ключевые изменения и улучшения
 
-- 🌟 **Полный перенос на нативный Rust (`storm_switch_core`)**: единый общий крейт (`rlib` + `cdylib`) полностью заменил WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` и монолитный Android `StormNczEngine.kt`.
-- 🌟 **Собственные движки Switch, Switch 2 и 3DS**: нативная реализация `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, сбора `Ticket`, `NCA`, `NCZ` (Solid и `NCZBLOCK` v2 на `rayon`), `NUP` 1.0 с дедупликацией SHA-256 и Zstd, потоковой сборки `hacpack`, `NCSD`/`NCCH`/`CIA`/`SMDH`, `Z3DS` и патчера IPS/BPS/`.pchtxt`.
-- 🌟 **Компактные размеры и высокая скорость**: портативная сборка Windows уменьшилась с 154 МБ до **23,27 МБ** (`tao` + `wry` + `axum` WebView2), установщик до **92,58 МБ**, Android APK до **10,00 МБ** (`arm64-v8a` и `x86_64` через JNI с `ForegroundService` и полноэкранным режимом).
-- 🌟 **Каталог SCAT (40 349 игр) и мгновенный поиск RuTracker (7 301 релиз)**: добавлен бинарный парсер gzipped `SCAT` на 17 платформ, закэшированы regex (`OnceLock`) для мгновенного поиска без задержек, добавлен маршрут `/favicon.ico`, исправлена сетка карточек библиотеки, санитизация тире и удаление `.portable` в `StormInstaller` при стандартной установке и тихом обновлении.
-
-### 📋 Полный список изменений
-
-- 🔹 **[src/hac/, src/hacpack/, src/n3ds/]**: Полностью перенесенные нативные модули работы с контейнерами Switch, Switch 2 и 3DS (26 модульных тестов пройдены).
-- 🔹 **[src/main.rs, src/web.rs, src/ipc.rs, ui/]**: Защищенный локальный HTTP/SSE-сервер (`axum`) с токеном сессии, CSP, 9 темами, 13 акцентами, 10 шрифтами и 16 языками (RTL для `ar` и `ur`).
-- 🔹 **[android/]**: Тонкая оболочка Kotlin (`MainActivity.kt` с immersive fullscreen, `StormBackgroundService.kt`, `RustCore.kt`) над `libstorm_switch_core.so` (`versionCode = 10000`, `versionName = "10.0.0"`).
-- 🔹 **[installer/StormInstaller/Program.cs, Build_Release.ps1]**: Исправлено удаление маркера `.portable` при стандартной установке и тихом обновлении; добавлен автоподбор JDK 21.
+- 🌟 **Полноценный интерфейс STORM AURORA FLUID**: многоцветные векторные иконки SVG, заголовок 40px со сворачиванием меню, 3-зонный футер 30px с телеметрией ОЗУ и потоков ЦП, четкие вертикальные разделители столбцов таблицы, стилизованные выпадающие списки по центру, сплошные квадратные чекбоксы без галочек, масштабируемое окно параметров на 7 вкладок в одну строку, каноническое окно обновления с 2 зеркалами, окно подтверждения выхода и полный отказ от нативных диалогов браузера (`prompt`/`alert`/`confirm`).
+- 🌟 **100% локализация на 16 языков и RTL**: база `ui/i18n.js` расширена до 342 ключей x 16 языков (295 578 байт), включая все 36 подсказок интерактивной инструкции, 40 описаний и решений кодов ошибок (`2xxx-xxxx`), все модальные окна, категории аудитора, позиции бейджей и меню трея.
+- 🌟 **Расширенный функционал и производительность ядра Rust**: 3-панельный RuTracker (живой поиск, разбор тем, импорт `.torrent`, фильтр ролей `BASE`/`UPDATE`/`DLC`/`MOD`, очередь и сидирование через `librqbit`), инспектор RomFS/ExeFS с предпросмотром изображений и `HEX + ASCII` и извлечением файлов, студия бейджей иконок и 3DS-баннеров, параллельный сканер LAN-консолей, экспорт отчетов и постановка задач из аудитора, пагинация и жанры библиотеки (40 349 игр), фоновые папки автонаблюдения, синхронизация TitleDB, загрузка обложек eShop, параллелизация `rayon`, позиционное чтение `FileStorage`, Android JNI паритет и чистое имя `STORM SWITCH BOX.exe` с выводом 3 артефактов в `Files/`.
 
 </div>
 
@@ -168,12 +152,11 @@
 
 <div>
 
-### 🚀 Ключові покращення та новинки
+### 🚀 Ключові зміни та покращення
 
-- 🌟 **Повний перехід на нативний Rust (`storm_switch_core`)**: Єдина спільна бібліотека замінює WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` та `StormNczEngine.kt`.
-- 🌟 **Власні рушії Switch, Switch 2 і 3DS**: Нативна підтримка `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket`, `NCA`, `NCZ`, `NUP`, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS` та патчів IPS/BPS/`.pchtxt`.
-- 🌟 **Значно компактніше та швидше**: Портативна версія Windows зменшилася до 23,27 МБ (`tao` + `wry` + `axum`), Android APK до 10,00 МБ (`arm64-v8a` і `x86_64` через JNI із `ForegroundService`).
-- 🌟 **Каталог SCAT та RuTracker**: Бінарний парсер `SCAT` (40 349 ігор на 17 платформах), кеш `OnceLock` для миттєвого пошуку RuTracker (7 301 реліз), `/favicon.ico`, виправлена сітка карток та прибирання `.portable`.
+- 🌟 **Повноцінний інтерфейс STORM AURORA FLUID**: кольорові векторні іконки SVG, заголовок 40px зі згортанням меню, рядок стану 30px (ОЗП і потоки), чіткі вертикальні роздільники таблиці, стилізовані випадаючі списки по центру, суцільні квадратні чекбокси без галочок, масштабоване вікно параметрів на 7 вкладок в один рядок і повна відмова від нативних діалогів браузера.
+- 🌟 **16 мов та RTL**: 342 ключі локалізації, включно з 36 мітками інтерактивної інструкції, 40 кодами помилок, вікнами та меню трея.
+- 🌟 **Розширений функціонал і швидкодія**: 3-панельний RuTracker (живий пошук, `.torrent`, фільтри ролей, черга та роздача `librqbit`), інспектор RomFS/ExeFS (зображення і `HEX + ASCII`), студія бейджів іконок, сканер LAN, папки спостереження, бібліотека з пагінацією (40 349 ігор), паралелізація `rayon` та чиста назва `STORM SWITCH BOX.exe`.
 
 </div>
 
@@ -185,12 +168,11 @@
 
 <div dir="rtl">
 
-### 🚀 اہم بہتریاں اور نئی خصوصیات
+### 🚀 اہم بہتری اور نئی خصوصیات
 
-- 🌟 **مکمل طور پر مقامی Rust (`storm_switch_core`) پر منتقلی**: ایک مشترکہ لائبریری WinUI 3 (.NET)، `LibHac`، `hacpack`، `hactoolnet`، `yanu-cli`، Python `nsz` اور `StormNczEngine.kt` کی جگہ لیتی ہے۔
-- 🌟 **Switch، Switch 2 اور 3DS کے مقامی انجن**: `PFS0`، `HFS0`، `XCI`، `IVFC`، `BKTR`، `RomFS`، `CNMT`، `NACP`، `NPDM`، `Ticket`، `NCA`، `NCZ`، `NUP`، `NCSD`، `NCCH`، `CIA`، `SMDH`، `Z3DS` اور IPS/BPS/`.pchtxt` پیچز کی مکمل حمایت۔
-- 🌟 **نمایاں طور پر چھوٹا اور تیز**: Windows پورٹیبل آرکائیو 23.27 MB (`tao` + `wry` + `axum`) اور Android APK صرف 10.00 MB (`arm64-v8a` اور `x86_64` بذریعہ JNI اور `ForegroundService`)۔
-- 🌟 **SCAT لائبریری اور RuTracker**: 17 پلیٹ فارمز کے 40,349 گیمز کے لیے بائنری `SCAT` پارسر، فوری RuTracker تلاش کے لیے `OnceLock` کیش (7,301 ریلیزز)، `/favicon.ico`، درست کارڈ گرڈ اور `StormInstaller` میں `.portable` صفائی۔
+- 🌟 **STORM AURORA FLUID انٹرفیس**: رنگین ویکٹر SVG آئیکنز، 40px ٹائٹل بار، 30px ٹیلی میٹری فوٹر (RAM/CPU)، جدول میں عمودی لائنیں، کسٹم سینٹرڈ ڈراپ ڈاؤن، ٹھوس چوکور چیک باکسز، ایک ہی لائن میں 7 ٹیبز والی قابلِ توسیع ترتیبات ونڈو اور براؤزر کے ڈیفالٹ ڈائیلاگز کا مکمل خاتمہ۔
+- 🌟 **16 زبانیں اور RTL**: 342 کلیدیں مکمل طور پر مقامی (36 گائیڈ پوائنٹس، 40 ایرر کوڈز اور ٹرے مینو سمیت)۔
+- 🌟 **وسیع فیچرز اور رفتار**: 3-پینل RuTracker (لائیو تلاش، `.torrent` امپورٹ، `librqbit` قطار اور سیڈنگ)، RomFS/ExeFS پری ویو (تصویر اور `HEX + ASCII`)، آئیکن بیج اسٹوڈیو، LAN اسکینر، واچ فولڈرز، 40 349 گیمز کی پیجینیٹڈ لائبریری، `rayon` تیز رفتاری اور صاف `STORM SWITCH BOX.exe` نام۔
 
 </div>
 
@@ -204,10 +186,9 @@
 
 ### 🚀 أبرز التحسينات والميزات الجديدة
 
-- 🌟 **الانتقال الكامل إلى Rust الأصلي (`storm_switch_core`)**: مكتبة مشتركة واحدة تستبدل WinUI 3 (.NET) و`LibHac` و`hacpack` و`hactoolnet` و`yanu-cli` وPython `nsz` و`StormNczEngine.kt`.
-- 🌟 **محركات أصلية لأجهزة Switch وSwitch 2 و3DS**: دعم مدمج لصيغ `PFS0` و`HFS0` و`XCI` و`IVFC` و`BKTR` و`RomFS` و`CNMT` و`NACP` و`NPDM` و`Ticket` و`NCA` و`NCZ` و`NUP` و`NCSD` و`NCCH` و`CIA` و`SMDH` و`Z3DS` وتعديلات IPS/BPS/`.pchtxt`.
-- 🌟 **حجم أصغر بكثير وأداء أسرع**: انخفضت حزمة Windows المحمولة إلى 23.27 MB (`tao` + `wry` + `axum`) وحزمة Android APK إلى 10.00 MB (`arm64-v8a` و`x86_64` عبر JNI مع `ForegroundService`).
-- 🌟 **مكتبة SCAT وRuTracker**: محلل ثنائي لقاعدة `SCAT` (40,349 لعبة عبر 17 منصة)، وذاكرة `OnceLock` لبحث فوري في RuTracker (7,301 إصدار)، ومسار `/favicon.ico`، وإصلاح شبكة البطاقات وتنظيف `.portable` في `StormInstaller`.
+- 🌟 **واجهة STORM AURORA FLUID المتكاملة**: أيقونات SVG ملونة، شريط عنوان 40px قابل للطي، شريط حالة سفلي 30px (الذاكرة والمعالج)، فواصل أعمدة واضحة بالجداول، قوائم منسدلة مخصصة بالمنتصف، مربعات اختيار صلبة بدون علامة صح، نافذة إعدادات قابلة للتحجيم من 7 تبويبات في صف واحد، وإزالة جميع نوافذ المتصفح الافتراضية.
+- 🌟 **16 لغة مع دعم RTL**: 342 مفتاح ترجمة كامل يشمل 36 نقطة في الدليل التفاعلي و40 رمز خطأ وقائمة الشريط.
+- 🌟 **ميزات موسعة وأداء أعلى**: RuTracker من 3 لوحات (بحث مباشر، `.torrent`، تصفية الأدوار، طابور ومشاركة عبر `librqbit`)، مفتش RomFS/ExeFS (معاينة الصور و`HEX + ASCII`)، استوديو الشارات، ماسح LAN، مجلدات المراقبة، مكتبة مقسمة لصفحات (40 349 لعبة)، تسريع `rayon` واسم تنفيذي نظيف `STORM SWITCH BOX.exe`.
 
 </div>
 
@@ -221,10 +202,9 @@
 
 ### 🚀 मुख्य सुधार और नई सुविधाएँ
 
-- 🌟 **नेटिव Rust (`storm_switch_core`) में पूर्ण माइग्रेशन**: एक साझा लाइब्रेरी WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` और `StormNczEngine.kt` का स्थान लेती है।
-- 🌟 **नेटिव Switch, Switch 2 और 3DS इंजन**: `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket`, `NCA`, `NCZ`, `NUP`, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS` और IPS/BPS/`.pchtxt` पैच का पूर्ण समर्थन।
-- 🌟 **काफी छोटा और तेज़**: Windows पोर्टेबल पैकेज 23.27 MB (`tao` + `wry` + `axum`) और Android APK 10.00 MB (`arm64-v8a`, `x86_64`, JNI और `ForegroundService`)।
-- 🌟 **SCAT लाइब्रेरी और RuTracker**: 17 प्लेटफॉर्म के 40,349 गेम के लिए बाइनरी `SCAT` पार्सर, `OnceLock` कैश से तुरंत RuTracker खोज (7,301 रिलीज़), `/favicon.ico`, ठीक किया गया कार्ड ग्रिड और `StormInstaller` में `.portable` की सफाई।
+- 🌟 **STORM AURORA FLUID इंटरफ़ेस**: रंगीन SVG आइकन, 40px टाइटल बार, 30px टेलीमेट्री फ़ूटर (RAM/CPU), टेबल में स्पष्ट वर्टिकल डिवाइडर, कस्टम सेंटर्ड ड्रॉपडाउन, ठोस चौकोर चेकबॉक्स, एक पंक्ति में 7 टैब वाली रिसाइज़ेबल सेटिंग्स विंडो और नेटिव ब्राउज़र डायलॉग से पूर्ण मुक्ति।
+- 🌟 **16 भाषाएँ और RTL**: 342 कीज़ का पूर्ण स्थानीयकरण (36 गाइड मार्कर, 40 त्रुटि कोड और ट्रे मेनू सहित)।
+- 🌟 **विस्तृत सुविधाएँ और गति**: 3-पैनल RuTracker (लाइव खोज, `.torrent`, भूमिका फ़िल्टर, `librqbit` कतार और सीडिंग), RomFS/ExeFS प्रीव्यू (छवि और `HEX + ASCII`), आइकन बैज स्टूडियो, LAN स्कैनर, वॉच फ़ोल्डर, 40 349 गेम की पेजिनेटेड लाइब्रेरी, `rayon` समानांतर प्रसंस्करण और साफ़ `STORM SWITCH BOX.exe` नाम।
 
 </div>
 
@@ -236,12 +216,11 @@
 
 <div>
 
-### 🚀 প্রধান উন্নতি এবং নতুন বৈশিষ্ট্য
+### 🚀 প্রধান উন্নতি ও নতুন বৈশিষ্ট্য
 
-- 🌟 **নেটিভ Rust (`storm_switch_core`)-এ সম্পূর্ণ মাইগ্রেশন**: একটি একক শেয়ার্ড লাইব্রেরি WinUI 3 (.NET), `LibHac`, `hacpack`, `hactoolnet`, `yanu-cli`, Python `nsz` এবং `StormNczEngine.kt` প্রতিস্থাপন করেছে।
-- 🌟 **নেটিভ Switch, Switch 2 এবং 3DS ইঞ্জিন**: `PFS0`, `HFS0`, `XCI`, `IVFC`, `BKTR`, `RomFS`, `CNMT`, `NACP`, `NPDM`, `Ticket`, `NCA`, `NCZ`, `NUP`, `NCSD`, `NCCH`, `CIA`, `SMDH`, `Z3DS` এবং IPS/BPS/`.pchtxt` প্যাচের পূর্ণ সমর্থন।
-- 🌟 **অনেক ছোট এবং দ্রুত**: Windows পোর্টেবল প্যাকেজ কমে 23.27 MB (`tao` + `wry` + `axum`) এবং Android APK কমে 10.00 MB (`arm64-v8a`, `x86_64`, JNI এবং `ForegroundService`)।
-- 🌟 **SCAT লাইব্রেরি এবং RuTracker**: 17টি প্ল্যাটফর্মের 40,349টি গেমের বাইনারি `SCAT` পার্সার, `OnceLock` ক্যাশের মাধ্যমে তাৎক্ষণিক RuTracker অনুসন্ধান (7,301টি রিলিজ), `/favicon.ico`, সঠিক কার্ড গ্রিড এবং `.portable` মার্কার পরিষ্কারকরণ।
+- 🌟 **STORM AURORA FLUID ইন্টারফেস**: রঙিন SVG আইকন, 40px টাইটেল বার, 30px টেলিমেট্রি ফুটার (RAM/CPU), টেবিলে স্পষ্ট উল্লম্ব বিভাজক, কাস্টম সেন্টারড ড্রপডাউন, সলিড স্কয়ার চেকবক্স, এক সারিতে 7টি ট্যাবসহ রিসাইজেবল সেটিংস উইন্ডো এবং ব্রাউজারের নেটিভ ডায়ালগ সম্পূর্ণ বাদ।
+- 🌟 **16টি ভাষা ও RTL**: 342টি কী সম্পূর্ণ অনূদিত (36টি গাইড মার্কার, 40টি এরর কোড ও ট্রে মেনুসহ)।
+- 🌟 **বর্ধিত ফিচার ও গতি**: 3-প্যানেল RuTracker (লাইভ সার্চ, `.torrent`, রোল ফিল্টার, `librqbit` কিউ ও সিডিং), RomFS/ExeFS প্রিভিউ (ছবি ও `HEX + ASCII`), আইকন ব্যাজ স্টুডিও, LAN স্ক্যানার, ওয়াচ ফোল্ডার, 40 349 গেমের পেজিনেটেড লাইব্রেরি, `rayon` প্যারালাল প্রসেসিং এবং পরিচ্ছন্ন `STORM SWITCH BOX.exe` নাম।
 
 </div>
 
@@ -255,10 +234,9 @@
 
 ### 🚀 主な改善点と新機能
 
-- 🌟 **ネイティブ Rust (`storm_switch_core`) への完全移行**: 単一の共通ライブラリにより WinUI 3 (.NET)、`LibHac`、`hacpack`、`hactoolnet`、`yanu-cli`、Python `nsz`、`StormNczEngine.kt` を置換しました。
-- 🌟 **Switch、Switch 2、3DS ネイティブエンジン**: `PFS0`、`HFS0`、`XCI`、`IVFC`、`BKTR`、`RomFS`、`CNMT`、`NACP`、`NPDM`、`Ticket`、`NCA`、`NCZ`、`NUP`、`NCSD`、`NCCH`、`CIA`、`SMDH`、`Z3DS`、IPS/BPS/`.pchtxt` パッチを内蔵。
-- 🌟 **大幅に軽量化・高速化**: Windows ポータブル版は 23.27 MB (`tao` + `wry` + `axum`)、Android APK は 10.00 MB (`arm64-v8a` / `x86_64`、JNI + `ForegroundService`) に縮小。
-- 🌟 **SCAT ライブラリと RuTracker 修正**: 17 プラットフォーム 40,349 タイトルのバイナリ `SCAT` パーサー、`OnceLock` キャッシュによる高速 RuTracker 検索 (7,301 件)、`/favicon.ico` 対応、カードグリッド修正、`StormInstaller` での `.portable` クリーンアップ。
+- 🌟 **STORM AURORA FLUID UI**: カラフルな SVG アイコン、折りたたみ可能な 40px タイトルバー、RAM/CPU を表示する 30px フッター、表の縦区切り線、中央表示のカスタムドロップダウン、チェックマークなしの四角形チェックボックス、1 行に収まる 7 タブのリサイズ可能設定モーダル、ネイティブブラウザダイアログの完全撤廃。
+- 🌟 **16 言語完全対応と RTL**: 36 個のガイドピン、40 個のエラーコード解説、全モーダルとトレイメニューを含む 342 キーを完全収録。
+- 🌟 **機能強化と高速化**: 3 ペイン RuTracker (ライブ検索、`.torrent` 読込、役割フィルタ、`librqbit` キューとシード)、RomFS/ExeFS プレビュー (画像と `HEX + ASCII`)、アイコンバッジスタジオ、LAN スキャナ、監視フォルダ、ページ分割ゲームライブラリ (40,349 本)、`rayon` 並列処理、クリーンな実行ファイル名 `STORM SWITCH BOX.exe`。
 
 </div>
 
@@ -270,12 +248,11 @@
 
 <div>
 
-### 🚀 核心改进与新特性
+### 🚀 主要改进与新功能
 
-- 🌟 **全面迁移至原生 Rust (`storm_switch_core`)**: 单一共享核心库全面取代 WinUI 3 (.NET)、`LibHac`、`hacpack`、`hactoolnet`、`yanu-cli`、Python `nsz` 及 `StormNczEngine.kt`。
-- 🌟 **原生 Switch、Switch 2 与 3DS 引擎**: 内置支持 `PFS0`、`HFS0`、`XCI`、`IVFC`、`BKTR`、`RomFS`、`CNMT`、`NACP`、`NPDM`、`Ticket`、`NCA`、`NCZ`、`NUP`、`NCSD`、`NCCH`、`CIA`、`SMDH`、`Z3DS` 及 IPS/BPS/`.pchtxt` 补丁。
-- 🌟 **体积大幅缩减、速度显著提升**: Windows 便携版降至 23.27 MB (`tao` + `wry` + `axum`)，安装程序降至 92.58 MB，Android APK 降至 10.00 MB (`arm64-v8a` 与 `x86_64`，JNI + `ForegroundService`)。
-- 🌟 **SCAT 游戏库与 RuTracker 优化**: 新增二进制 `SCAT` 解析器 (17 平台 40,349 款游戏)，通过 `OnceLock` 缓存实现 RuTracker 离线索引秒搜 (7,301 条)，补充 `/favicon.ico`，修复卡片网格布局并完善 `StormInstaller` 的 `.portable` 清理逻辑。
+- 🌟 **完整 STORM AURORA FLUID 界面**: 多色语义 SVG 图标、可折叠侧边栏的 40px 标题栏、显示内存与线程的 30px 状态栏、清晰的表格竖向分隔线、居中定制下拉框、无对勾实心方块复选框、单行 7 标签页可缩放设置弹窗，全面移除原生浏览器弹窗。
+- 🌟 **完整 16 语言与 RTL**: 覆盖全部 342 个词条，包括 36 个交互指南标记、40 条错误代码说明、所有弹窗与系统托盘菜单。
+- 🌟 **功能扩展与性能优化**: 三栏 RuTracker (实时搜索、`.torrent` 导入、文件角色筛选、`librqbit` 下载队列与做种)、RomFS/ExeFS 图片与 `HEX + ASCII` 预览及提取、图标角标工作室、局域网主机扫描、监控文件夹、分页游戏库 (40,349 款游戏)、`rayon` 并行加速及规范可执行文件名 `STORM SWITCH BOX.exe`。
 
 </div>
 
@@ -287,14 +264,14 @@
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-| Файл | Размер | SHA-256 |
-| --- | --- | --- |
-| `STORM_SWITCH_BOX_10.0.0_Setup.exe` | 92.58 MB (97 072 840 B) | `764D6F7C6BB672898361057C5147A3C5C9A1A4ABE67F28685CB9C05A9431C929` |
-| `STORM_SWITCH_BOX_10.0.0_Portable.zip` | 23.27 MB (24 401 714 B) | `65AAAB20337EFACD82A65564175B7CA6FBBAA138FB7FC79E232F6B5D03456172` |
-| `STORM_SWITCH_BOX_10.0.0.apk` | 10.00 MB (10 483 977 B) | `160217CD8D6D5ACBF8AF6EFDE4E45BBB453F2E4B333EBE69BD25D05B1E2099F0` |
+| Файл | Размер (МБ) | Размер (байт) | SHA-256 |
+| --- | ---: | ---: | --- |
+| `STORM_SWITCH_BOX_10.1.0_Setup.exe` | 93.92 MB | 98486360 | `58C232DB57E090BE52306BE177B2F94D2AE80B27FCC90FA3686A613AD63A3012` |
+| `STORM_SWITCH_BOX_10.1.0_Portable.zip` | 24.62 MB | 25815465 | `E881F8D91BCE4D846D9E28AC384CEDF24D318206578F6218D334ECA6211234C7` |
+| `STORM_SWITCH_BOX_10.1.0.apk` | 12.57 MB | 13175466 | `FF36B1C0065216FA8B9ADAADFC61BB395ABE25801EF55FD6757430217EDA2AB2` |
 
-- 📁 **Прикреплённые файлы**: Исполняемые файлы, инсталлятор и APK доступны в секции **Assets** ниже.
-- 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода и подписаны (`CN=STORM TEAM` для Windows, `CN=STORM SERTIFICATE` для Android).
-- 💻 **Установка**: Запустите `STORM_SWITCH_BOX_10.0.0_Setup.exe`, распакуйте `STORM_SWITCH_BOX_10.0.0_Portable.zip` или установите `STORM_SWITCH_BOX_10.0.0.apk`.
+- 📁 **Прикреплённые файлы**: Исполняемые файлы, инсталляторы и архивы доступны в секции **Assets** ниже.
+- 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода и подписаны перед публикацией (`CN=STORM TEAM` для Windows, `CN=STORM SERTIFICATE` для Android).
+- 💻 **Установка**: Запустите `STORM_SWITCH_BOX_10.1.0_Setup.exe` для стандартной установки, распакуйте `STORM_SWITCH_BOX_10.1.0_Portable.zip` и запустите `STORM SWITCH BOX.exe` в портативном режиме, либо установите `STORM_SWITCH_BOX_10.1.0.apk` на Android.
 
 </details>

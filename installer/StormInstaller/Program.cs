@@ -77,9 +77,10 @@ public sealed class VolumetricButton : Button
 public sealed class InstallerForm : Form
 {
     private const string AppDisplayName = "STORM SWITCH BOX";
-    private static readonly string AppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "10.0.0";
+    private static readonly string AppVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "10.1.0";
     private const string AppFolderName = "STORM SWITCH BOX";
-    private const string ExeName = "StormSwitchBox.exe";
+    private const string ExeName = "STORM SWITCH BOX.exe";
+    private const string LegacyExeName = "StormSwitchBox.exe";
     private const string IcoName = "app.ico";
 
     private Panel headerPanel = null!;
@@ -1281,10 +1282,15 @@ public sealed class InstallerForm : Form
             progressBar.Value = 10;
             await Task.Delay(120);
 
-            foreach (var p in Process.GetProcessesByName("StormSwitchBox"))
+            foreach (var procName in new[] { "STORM SWITCH BOX", "StormSwitchBox" })
             {
-                try { p.Kill(); p.WaitForExit(1500); } catch { }
+                foreach (var p in Process.GetProcessesByName(procName))
+                {
+                    try { p.Kill(); p.WaitForExit(1500); } catch { }
+                }
             }
+            string legacyExePath = Path.Combine(targetDir, LegacyExeName);
+            if (File.Exists(legacyExePath)) { try { File.Delete(legacyExePath); } catch { } }
 
             string targetExe = Path.Combine(targetDir, ExeName);
             string targetIco = Path.Combine(targetDir, IcoName);
@@ -1521,6 +1527,7 @@ public sealed class InstallerForm : Form
             string scriptContent =
                 "@echo off\r\n" +
                 "chcp 65001 > nul\r\n" +
+                "taskkill /F /IM \"STORM SWITCH BOX.exe\" > nul 2>&1\r\n" +
                 "taskkill /F /IM StormSwitchBox.exe > nul 2>&1\r\n" +
                 $"del /F /Q \"{desktopLnk}\" > nul 2>&1\r\n" +
                 $"rmdir /S /Q \"{startDir}\" > nul 2>&1\r\n" +
@@ -1625,10 +1632,15 @@ public sealed class InstallerForm : Form
             Directory.CreateDirectory(targetDir);
             bool wasPortable = File.Exists(Path.Combine(targetDir, ".portable"));
 
-            foreach (var p in Process.GetProcessesByName("StormSwitchBox"))
+            foreach (var procName in new[] { "STORM SWITCH BOX", "StormSwitchBox" })
             {
-                try { p.Kill(); p.WaitForExit(1500); } catch { }
+                foreach (var p in Process.GetProcessesByName(procName))
+                {
+                    try { p.Kill(); p.WaitForExit(1500); } catch { }
+                }
             }
+            string legacyExePath = Path.Combine(targetDir, LegacyExeName);
+            if (File.Exists(legacyExePath)) { try { File.Delete(legacyExePath); } catch { } }
 
             string targetExe = Path.Combine(targetDir, ExeName);
             string targetIco = Path.Combine(targetDir, IcoName);

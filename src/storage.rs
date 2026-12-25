@@ -8,6 +8,7 @@ use crate::models::{AppSettings, HistoryEntry, ProcessingTask};
 
 #[derive(Debug, Clone)]
 pub struct StoragePaths {
+    pub is_portable: bool,
     pub local_dir: PathBuf,
     pub roaming_dir: PathBuf,
     pub settings_file: PathBuf,
@@ -24,23 +25,46 @@ pub struct StoragePaths {
 
 impl StoragePaths {
     pub fn resolve(custom_data_dir: Option<&Path>) -> Self {
+        let mut is_portable = false;
         let (local_dir, roaming_dir, downloads_dir) = if let Some(d) = custom_data_dir {
             (d.to_path_buf(), d.to_path_buf(), d.join("Downloads"))
         } else {
             #[cfg(target_os = "windows")]
             {
-                let local = std::env::var_os("LOCALAPPDATA")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(std::env::temp_dir)
-                    .join("StormSwitchBox");
-                let roaming = std::env::var_os("APPDATA")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(std::env::temp_dir)
-                    .join("STORM SWITCH BOX");
-                let docs = std::env::var_os("USERPROFILE")
-                    .map(|p| PathBuf::from(p).join("Documents").join("STORM_SWITCH_BOX_Downloads"))
-                    .unwrap_or_else(|| roaming.join("Downloads"));
-                (local, roaming, docs)
+                let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+                if let Some(ref ed) = exe_dir {
+                    if ed.join(".portable").exists() {
+                        is_portable = true;
+                        let data = ed.join("data");
+                        (data.clone(), data.clone(), data.join("Downloads"))
+                    } else {
+                        let local = std::env::var_os("LOCALAPPDATA")
+                            .map(PathBuf::from)
+                            .unwrap_or_else(std::env::temp_dir)
+                            .join("StormSwitchBox");
+                        let roaming = std::env::var_os("APPDATA")
+                            .map(PathBuf::from)
+                            .unwrap_or_else(std::env::temp_dir)
+                            .join("STORM SWITCH BOX");
+                        let docs = std::env::var_os("USERPROFILE")
+                            .map(|p| PathBuf::from(p).join("Documents").join("STORM_SWITCH_BOX_Downloads"))
+                            .unwrap_or_else(|| roaming.join("Downloads"));
+                        (local, roaming, docs)
+                    }
+                } else {
+                    let local = std::env::var_os("LOCALAPPDATA")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(std::env::temp_dir)
+                        .join("StormSwitchBox");
+                    let roaming = std::env::var_os("APPDATA")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(std::env::temp_dir)
+                        .join("STORM SWITCH BOX");
+                    let docs = std::env::var_os("USERPROFILE")
+                        .map(|p| PathBuf::from(p).join("Documents").join("STORM_SWITCH_BOX_Downloads"))
+                        .unwrap_or_else(|| roaming.join("Downloads"));
+                    (local, roaming, docs)
+                }
             }
             #[cfg(not(target_os = "windows"))]
             {
@@ -50,6 +74,7 @@ impl StoragePaths {
         };
 
         let p = Self {
+            is_portable,
             settings_file: local_dir.join("ssb_native.settings.json"),
             settings_bak: local_dir.join("ssb_native.settings.json.good.bak"),
             history_file: local_dir.join("history.json"),

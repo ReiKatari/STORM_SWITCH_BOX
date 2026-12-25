@@ -119,7 +119,7 @@ pub fn compress_to_z3ds(
     let frame_size = if ext == "cia" { DEFAULT_CIA_FRAME_SIZE } else { DEFAULT_FRAME_SIZE };
 
     let mut meta = extra_meta.unwrap_or_default();
-    meta.entry("compressor".into()).or_insert_with(|| b"STORM SWITCH BOX 10.0.0".to_vec());
+    meta.entry("compressor".into()).or_insert_with(|| format!("STORM SWITCH BOX {}", env!("CARGO_PKG_VERSION")).into_bytes());
     meta.entry("maxframesize".into()).or_insert_with(|| frame_size.to_string().into_bytes());
     meta.entry("date".into()).or_insert_with(|| chrono::Utc::now().format("%d.%m.%Y").to_string().into_bytes());
     let meta_bytes = encode_z3ds_metadata(&meta);
@@ -133,21 +133,45 @@ pub fn compress_to_z3ds(
     dst.write_all(&[0u8; Z3DS_HEADER_SIZE])?;
     dst.write_all(&meta_bytes)?;
 
+    use rayon::prelude::*;
     let mut seek_entries: Vec<(u32, u32)> = Vec::new();
     let mut comp_total = 0u64;
-    let mut buf = vec![0u8; frame_size];
+    let batch_frames = if ext == "cia" { 2usize } else { 32usize };
+    let lvl = level.clamp(1, 22);
     loop {
-        let mut got = 0usize;
-        while got < frame_size {
-            let n = src.read(&mut buf[got..])?;
-            if n == 0 { break; }
-            got += n;
+        let mut chunks: Vec<Vec<u8>> = Vec::with_capacity(batch_frames);
+        let mut eof = false;
+        for _ in 0..batch_frames {
+            let mut buf = vec![0u8; frame_size];
+            let mut got = 0usize;
+            while got < frame_size {
+                let n = src.read(&mut buf[got..])?;
+                if n == 0 {
+                    eof = true;
+                    break;
+                }
+                got += n;
+            }
+            if got == 0 { break; }
+            buf.truncate(got);
+            chunks.push(buf);
+            if eof { break; }
         }
-        if got == 0 { break; }
-        let comp = zstd::bulk::compress(&buf[..got], level.clamp(1, 22))?;
-        dst.write_all(&comp)?;
-        seek_entries.push((comp.len() as u32, got as u32));
-        comp_total += comp.len() as u64;
+        if chunks.is_empty() { break; }
+        let compressed: Result<Vec<(Vec<u8>, u32)>> = chunks
+            .into_par_iter()
+            .map(|c| {
+                let orig_len = c.len() as u32;
+                let out = zstd::bulk::compress(&c, lvl)?;
+                Ok((out, orig_len))
+            })
+            .collect();
+        for (comp, orig_len) in compressed? {
+            dst.write_all(&comp)?;
+            seek_entries.push((comp.len() as u32, orig_len));
+            comp_total += comp.len() as u64;
+        }
+        if eof { break; }
     }
 
     // Write Zstd skippable Seek Table frame (0x184D2A5E)

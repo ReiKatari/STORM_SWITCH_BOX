@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use flate2::read::GzDecoder;
+use rayon::prelude::*;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::hac::format_title_id;
 use crate::hac::keys::SwitchKeySet;
@@ -42,6 +43,24 @@ pub const NINTENDO_SYSTEMS: [&str; 17] = [
 ];
 
 static CACHED_LIBRARY: OnceLock<Vec<LibraryGame>> = OnceLock::new();
+static CACHED_TITLEDB: OnceLock<HashMap<String, (String, String, String)>> = OnceLock::new();
+
+pub fn cached_titledb_names() -> &'static HashMap<String, (String, String, String)> {
+    CACHED_TITLEDB.get_or_init(load_local_titledb_names)
+}
+
+fn save_icon_cached(icons_dir: &Path, data: &[u8], ext: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(data);
+    let dig = h.finalize();
+    let name = format!("{}.{}", crate::hac::hex_encode(&dig[..8]), ext);
+    let path = icons_dir.join(&name);
+    if !path.is_file() {
+        let _ = fs::create_dir_all(icons_dir);
+        let _ = fs::write(&path, data);
+    }
+    format!("/api/icon/{name}")
+}
 
 fn sanitize_dashes(s: &str) -> String {
     if !s.chars().any(|c| matches!(c, '\u{2012}'..='\u{2015}')) {
@@ -275,11 +294,72 @@ pub fn load_nintendo_library(system_filter: Option<&str>, query: Option<&str>, l
     games
 }
 
-pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet) -> Vec<CatalogItem> {
-    let mut items = Vec::new();
-    let exts = ["nsp", "nsz", "xci", "xcz", "nup", "3ds", "cci", "cxi", "cia", "zcci", "zcxi", "zcia", "3dsx", "z3dsx"];
-    let mut idx = 0usize;
+pub fn load_nintendo_library_paged(
+    system_filter: Option<&str>,
+    genre_filter: Option<&str>,
+    query: Option<&str>,
+    sort: &str,
+    page: usize,
+    page_size: usize,
+) -> serde_json::Value {
+    let all = CACHED_LIBRARY.get_or_init(load_all_library_games);
+    let sf = system_filter.unwrap_or("").trim();
+    let has_sf = !sf.is_empty() && !sf.eq_ignore_ascii_case("all");
+    let gf = genre_filter.unwrap_or("").trim();
+    let has_gf = !gf.is_empty() && !gf.eq_ignore_ascii_case("all");
+    let q = query.unwrap_or("").trim().to_ascii_lowercase();
+    let has_q = !q.is_empty();
 
+    let mut genres_set = std::collections::BTreeSet::new();
+    let mut matched: Vec<&LibraryGame> = Vec::new();
+    for g in all {
+        if has_sf && !g.system.eq_ignore_ascii_case(sf) {
+            continue;
+        }
+        if !g.genre.is_empty() {
+            genres_set.insert(g.genre.clone());
+        }
+        if has_gf && !g.genre.eq_ignore_ascii_case(gf) {
+            continue;
+        }
+        if has_q
+            && !g.name.to_ascii_lowercase().contains(&q)
+            && !g.publisher.to_ascii_lowercase().contains(&q)
+            && !g.title_id.to_ascii_lowercase().contains(&q)
+            && !g.genre.to_ascii_lowercase().contains(&q)
+        {
+            continue;
+        }
+        matched.push(g);
+    }
+    match sort {
+        "date_desc" => matched.sort_by(|a, b| b.release_date.cmp(&a.release_date).then_with(|| a.name.cmp(&b.name))),
+        "date_asc" => matched.sort_by(|a, b| a.release_date.cmp(&b.release_date).then_with(|| a.name.cmp(&b.name))),
+        "system" => matched.sort_by(|a, b| a.system.cmp(&b.system).then_with(|| a.name.cmp(&b.name))),
+        "title_desc" => matched.sort_by(|a, b| b.name.to_lowercase().cmp(&a.name.to_lowercase())),
+        _ => matched.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+    }
+    let total = matched.len();
+    let ps = page_size.clamp(1, 500);
+    let total_pages = (total + ps - 1) / ps.max(1);
+    let pg = page.clamp(1, total_pages.max(1));
+    let start = (pg - 1) * ps;
+    let items: Vec<LibraryGame> = matched.into_iter().skip(start).take(ps).cloned().collect();
+    let genres: Vec<String> = genres_set.into_iter().collect();
+    serde_json::json!({
+        "items": items,
+        "total": total,
+        "page": pg,
+        "pageSize": ps,
+        "totalPages": total_pages.max(1),
+        "genres": genres,
+        "systemTotal": all.len(),
+    })
+}
+
+pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir: &Path) -> Vec<CatalogItem> {
+    let exts = ["nsp", "nsz", "xci", "xcz", "nup", "3ds", "cci", "cxi", "cia", "zcci", "zcxi", "zcia", "3dsx", "z3dsx"];
+    let mut found_files: Vec<(PathBuf, String, u64)> = Vec::new();
     for folder in &settings.catalog_folders {
         let p = Path::new(folder);
         if !p.is_dir() { continue; }
@@ -291,12 +371,29 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet) -> Vec<Ca
             let ext = fp.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
             if !exts.contains(&ext.as_str()) { continue; }
             let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            let stem = fp.file_stem().unwrap_or_default().to_string_lossy().to_string();
-            let is_mod = stem.to_ascii_uppercase().contains("[MOD") || stem.to_ascii_uppercase().contains("M. RUS") || stem.to_ascii_uppercase().contains("[RUS]");
-            idx += 1;
+            found_files.push((fp.to_path_buf(), ext, size));
+        }
+    }
 
+    let titledb = cached_titledb_names();
+    let mut items: Vec<CatalogItem> = found_files
+        .into_par_iter()
+        .enumerate()
+        .map(|(idx, (fp, ext, size))| {
+            let stem = fp.file_stem().unwrap_or_default().to_string_lossy().to_string();
+            let up = stem.to_ascii_uppercase();
+            let is_mod = up.contains("[MOD") || up.contains("M. RUS") || up.contains("[RUS]");
+            let mod_label = if up.contains("M. RUS") {
+                "MOD - M. RUS".into()
+            } else if up.contains("[RUS]") {
+                "MOD - RUS".into()
+            } else if is_mod {
+                "MOD".into()
+            } else {
+                String::new()
+            };
             let mut item = CatalogItem {
-                id: format!("cat_{idx}"),
+                id: format!("cat_{}", idx + 1),
                 path: fp.to_string_lossy().to_string(),
                 platform: if ["3ds", "cci", "cxi", "cia", "zcci", "zcxi", "zcia", "3dsx", "z3dsx"].contains(&ext.as_str()) {
                     "3ds"
@@ -307,7 +404,7 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet) -> Vec<Ca
                 }.into(),
                 format: ext.to_ascii_uppercase(),
                 title_id: extract_tid_from_name(&stem),
-                title_en: stem.clone(),
+                title_en: sanitize_dashes(&stem),
                 title_ru: String::new(),
                 publisher: String::new(),
                 version: "0".into(),
@@ -318,7 +415,7 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet) -> Vec<Ca
                 dlc_total: 0,
                 size,
                 is_mod,
-                mod_label: if is_mod { "MOD".into() } else { String::new() },
+                mod_label,
                 icon_url: String::new(),
                 screenshots: Vec::new(),
                 available_update_version: String::new(),
@@ -328,48 +425,60 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet) -> Vec<Ca
             };
 
             if item.platform == "3ds" {
-                if let Ok(info) = inspect_3ds_file(fp) {
+                if let Ok(info) = inspect_3ds_file(&fp) {
                     if info.title_id != 0 { item.title_id = format_title_id(info.title_id); }
-                    if !info.title_en.is_empty() { item.title_en = info.title_en; }
-                    if !info.title_ru.is_empty() { item.title_ru = info.title_ru; }
+                    if !info.title_en.is_empty() { item.title_en = sanitize_dashes(&info.title_en); }
+                    if !info.title_ru.is_empty() { item.title_ru = sanitize_dashes(&info.title_ru); }
                     if !info.publisher.is_empty() { item.publisher = info.publisher; }
                     if let Some(png) = info.icon_png {
-                        item.icon_url = format!("data:image/png;base64,{}", STANDARD.encode(png));
+                        item.icon_url = save_icon_cached(icons_dir, &png, "png");
                     }
                 }
             } else if item.platform == "switch2" {
-                if let Ok(info) = inspect_nup(fp) {
+                if let Ok(info) = inspect_nup(&fp) {
                     if let Some(pkg) = info.packages.first() {
                         if pkg.title_id != 0 { item.title_id = format_title_id(pkg.title_id); }
-                        if !pkg.title.is_empty() { item.title_en = pkg.title.clone(); }
+                        if !pkg.title.is_empty() { item.title_en = sanitize_dashes(&pkg.title); }
                         if !pkg.publisher.is_empty() { item.publisher = pkg.publisher.clone(); }
                         if !pkg.display_version.is_empty() { item.display_version = pkg.display_version.clone(); }
                         item.version = pkg.version.to_string();
                         if let Some(ref ic) = pkg.icon {
-                            item.icon_url = format!("data:image/jpeg;base64,{}", STANDARD.encode(ic));
+                            item.icon_url = save_icon_cached(icons_dir, ic, "jpg");
                         }
                     }
                 }
             } else if keys.is_valid() {
-                enrich_switch_catalog_item(fp, keys, &mut item);
+                enrich_switch_catalog_item(&fp, keys, icons_dir, &mut item);
+            }
+
+            // Enrich missing metadata from local NUTDB (nutdb.json.zst)
+            if !item.title_id.is_empty() {
+                if let Some((t_name, t_pub, t_rel)) = titledb.get(&item.title_id.to_ascii_uppercase()) {
+                    if item.publisher.is_empty() { item.publisher = t_pub.clone(); }
+                    if item.release_date.is_empty() { item.release_date = t_rel.clone(); }
+                    if item.title_en == stem && !t_name.is_empty() {
+                        item.title_en = sanitize_dashes(t_name);
+                    }
+                }
             }
 
             // Apply custom user EN/RU rename overrides
             if let Some(ov) = settings.custom_title_overrides.get(&item.path).or_else(|| settings.custom_title_overrides.get(&item.title_id)) {
-                if !ov.title_en.is_empty() { item.title_en = ov.title_en.clone(); }
-                if !ov.title_ru.is_empty() { item.title_ru = ov.title_ru.clone(); }
+                if !ov.title_en.is_empty() { item.title_en = sanitize_dashes(&ov.title_en); }
+                if !ov.title_ru.is_empty() { item.title_ru = sanitize_dashes(&ov.title_ru); }
             }
             if let Some(sv) = settings.skipped_ru_tracker_updates.get(&item.title_id) {
                 if !sv.is_empty() { item.update_skipped = true; }
             }
-            items.push(item);
-        }
-    }
+            item
+        })
+        .collect();
+
     items.sort_by(|a, b| a.title_en.to_lowercase().cmp(&b.title_en.to_lowercase()));
     items
 }
 
-fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, item: &mut CatalogItem) {
+fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, item: &mut CatalogItem) {
     let Ok(fs_st) = FileStorage::open(fp) else { return; };
     let st: Arc<dyn VirtualStorage> = Arc::new(fs_st);
     let ext = fp.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -391,12 +500,12 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, item: &mut Catalog
             NcaContentType::Control => {
                 item.title_id = format_title_id(nca.header.title_id);
                 if let Ok((nacp, icon)) = nca.read_control_data() {
-                    if !nacp.primary_title().is_empty() { item.title_en = nacp.primary_title().to_string(); }
-                    if !nacp.russian_title().is_empty() { item.title_ru = nacp.russian_title().to_string(); }
+                    if !nacp.primary_title().is_empty() { item.title_en = sanitize_dashes(nacp.primary_title()); }
+                    if !nacp.russian_title().is_empty() { item.title_ru = sanitize_dashes(nacp.russian_title()); }
                     if !nacp.primary_publisher().is_empty() { item.publisher = nacp.primary_publisher().to_string(); }
                     if !nacp.display_version.is_empty() { item.display_version = nacp.display_version; }
                     if let Some(ic) = icon {
-                        item.icon_url = format!("data:image/jpeg;base64,{}", STANDARD.encode(ic));
+                        item.icon_url = save_icon_cached(icons_dir, &ic, "jpg");
                     }
                 }
             }
@@ -414,6 +523,26 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, item: &mut Catalog
     item.dlc_count = dlc_cnt;
 }
 
+pub async fn sync_titledb_online(cache_dir: &Path) -> Result<usize> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .user_agent("STORM-SWITCH-BOX")
+        .build()?;
+    let url = "https://raw.githubusercontent.com/blawar/titledb/master/US.en.json";
+    let resp = client.get(url).send().await?;
+    if !resp.status().is_success() {
+        return Err(anyhow::anyhow!("TitleDB HTTP {}", resp.status()));
+    }
+    let bytes = resp.bytes().await?;
+    let val: Value = serde_json::from_slice(&bytes)?;
+    let count = val.as_object().map(|o| o.len()).unwrap_or(0);
+    if count > 1000 {
+        let _ = fs::create_dir_all(cache_dir);
+        crate::storage::atomic_write_bytes(&cache_dir.join("titledb.json"), &bytes)?;
+    }
+    Ok(count)
+}
+
 fn extract_tid_from_name(stem: &str) -> String {
     static TID_RE: OnceLock<regex::Regex> = OnceLock::new();
     let re = TID_RE.get_or_init(|| regex::Regex::new(r"\[([0-9A-Fa-f]{16})\]").expect("valid tid regex"));
@@ -423,28 +552,36 @@ fn extract_tid_from_name(stem: &str) -> String {
 pub fn lookup_error_codes(query: &str) -> Vec<serde_json::Value> {
     let q = query.trim().to_ascii_lowercase();
     let db = [
-        ("2002-0001", "FS", "File system error / corrupted NCA or invalid keys"),
-        ("2002-2060", "FS", "Game card / SD card read error or FAT32 corruption"),
-        ("2002-3580", "FS", "MMC / eMMC read failure"),
-        ("2002-4058", "FS", "Invalid save data or save owner mismatch"),
-        ("2002-4153", "FS", "Missing base game or incompatible update version"),
-        ("2002-4518", "FS", "Corrupted NSP/XCI signature or missing prod.keys"),
-        ("2005-0003", "NS", "Failed to open content; missing sigpatches or ticket"),
-        ("2011-0301", "ATMOSPHERE", "Outdated Atmosphere or mismatched firmware keys"),
-        ("2107-0445", "HID", "Controller / applet firmware mismatch"),
-        ("2123-0011", "SSL", "Nintendo server SSL verification failed (DNS/90DNS)"),
-        ("2123-1502", "SSL", "Blocked Nintendo telemetry endpoint (normal on emuMMC)"),
-        ("2124-4508", "ACCOUNT", "Console restricted from Nintendo online services"),
-        ("2144-0001", "QLAUNCH", "HOME menu crash (incompatible theme or sysmodule)"),
-        ("2155-8007", "NET", "Network/DNS connection error (check incognito/90DNS)"),
-        ("2162-0002", "AM", "Application crashed (bad RomFS/ExeFS mod or version mismatch)"),
-        ("2168-0002", "CRASH", "Data abort exception (mod / cheat / 60FPS patch incompatibility)"),
-        ("2181-4008", "EC", "eShop access denied"),
-        ("2356-0001", "TINFOIL", "Missing titlekeys or sigpatches for installation"),
+        ("2002-0001", "FS", "fs"),
+        ("2002-2060", "FS", "fs"),
+        ("2002-3502", "FS", "fs"),
+        ("2002-3580", "FS", "fs"),
+        ("2002-4058", "FS", "fs"),
+        ("2002-4153", "FS", "fs"),
+        ("2002-4518", "FS", "keys"),
+        ("2005-0003", "NS", "keys"),
+        ("2011-0301", "ATMOSPHERE", "keys"),
+        ("2016-0641", "FS", "fs"),
+        ("2107-0445", "HID", "crash"),
+        ("2123-0011", "SSL", "net"),
+        ("2123-1502", "SSL", "net"),
+        ("2124-4508", "ACCOUNT", "net"),
+        ("2144-0001", "QLAUNCH", "crash"),
+        ("2155-8007", "NET", "net"),
+        ("2162-0002", "AM", "crash"),
+        ("2168-0002", "CRASH", "crash"),
+        ("2181-4008", "EC", "net"),
+        ("2356-0001", "TINFOIL", "keys"),
     ];
     db.iter()
-        .filter(|(c, cat, desc)| q.is_empty() || c.to_ascii_lowercase().contains(&q) || cat.to_ascii_lowercase().contains(&q) || desc.to_ascii_lowercase().contains(&q))
-        .map(|(c, cat, desc)| serde_json::json!({"code": c, "category": cat, "description": desc}))
+        .filter(|(c, cat, grp)| q.is_empty() || c.to_ascii_lowercase().contains(&q) || cat.to_ascii_lowercase().contains(&q) || grp.contains(&q))
+        .map(|(c, cat, grp)| serde_json::json!({
+            "code": c,
+            "category": cat,
+            "group": grp,
+            "causeKey": format!("ec_{}_cause", c.replace('-', "_")),
+            "fixKey": format!("ec_{}_fix", c.replace('-', "_")),
+        }))
         .collect()
 }
 

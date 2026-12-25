@@ -129,12 +129,22 @@ impl TrayHandle {
 
 fn labels(lang: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
     match lang {
-        "ru" => ("Открыть STORM SWITCH BOX", "Запустить все задачи", "Пауза", "Проверить обновления", "Выход"),
-        "uk" => ("Відкрити STORM SWITCH BOX", "Запустити всі", "Пауза", "Перевірити оновлення", "Вихід"),
-        "be" => ("Адкрыць STORM SWITCH BOX", "Запусціць усе", "Паўза", "Праверыць абнаўленні", "Выхад"),
         "de" => ("STORM SWITCH BOX öffnen", "Alle starten", "Pause", "Nach Updates suchen", "Beenden"),
-        "fr" => ("Ouvrir STORM SWITCH BOX", "Tout démarrer", "Pause", "Vérifier les mises à jour", "Quitter"),
+        "en" => ("Open STORM SWITCH BOX", "Start All", "Pause", "Check Updates", "Exit"),
         "es" => ("Abrir STORM SWITCH BOX", "Iniciar todo", "Pausa", "Buscar actualizaciones", "Salir"),
+        "fr" => ("Ouvrir STORM SWITCH BOX", "Tout démarrer", "Pause", "Vérifier les mises à jour", "Quitter"),
+        "it" => ("Apri STORM SWITCH BOX", "Avvia tutto", "Pausa", "Controlla aggiornamenti", "Esci"),
+        "pt-BR" => ("Abrir STORM SWITCH BOX", "Iniciar tudo", "Pausar", "Verificar atualizações", "Sair"),
+        "vi" => ("Mở STORM SWITCH BOX", "Bắt đầu tất cả", "Tạm dừng", "Kiểm tra cập nhật", "Thoát"),
+        "be" => ("Адкрыць STORM SWITCH BOX", "Запусціць усе", "Паўза", "Праверыць абнаўленні", "Выхад"),
+        "ru" => ("Развернуть STORM SWITCH BOX", "Запустить все задачи", "Пауза", "Проверить обновления", "Выход"),
+        "uk" => ("Розгорнути STORM SWITCH BOX", "Запустити всі", "Пауза", "Перевірити оновлення", "Вихід"),
+        "ur" => ("STORM SWITCH BOX کھولیں", "سب شروع کریں", "وقفہ", "اپڈیٹس چیک کریں", "باہر نکلیں"),
+        "ar" => ("فتح STORM SWITCH BOX", "بدء الكل", "إيقاف مؤقت", "التحقق من التحديثات", "خروج"),
+        "hi" => ("STORM SWITCH BOX खोलें", "सभी शुरू करें", "रोकें", "अपडेट जांचें", "बाहर निकलें"),
+        "bn" => ("STORM SWITCH BOX খুলুন", "সব শুরু করুন", "বিরতি", "আপডেট পরীক্ষা করুন", "প্রস্থান"),
+        "ja" => ("STORM SWITCH BOX を開く", "すべて開始", "一時停止", "アップデートを確認", "終了"),
+        "zh" => ("打开 STORM SWITCH BOX", "全部开始", "暂停", "检查更新", "退出"),
         _ => ("Open STORM SWITCH BOX", "Start All", "Pause", "Check Updates", "Exit"),
     }
 }

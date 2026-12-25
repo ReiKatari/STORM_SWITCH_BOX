@@ -5,15 +5,17 @@ $ErrorActionPreference = "Stop"
 $baseDir = $PSScriptRoot
 if (-not $baseDir) { $baseDir = "F:\STORM SWITCH BOX" }
 $outputDir = Join-Path $baseDir "installer\Output"
+$filesDir = Join-Path $baseDir "Files"
 $stageDir = Join-Path $env:TEMP ("STORM_SB_STAGE_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 $installerProjDir = Join-Path $baseDir "installer\StormInstaller"
 
 if (-not (Test-Path $outputDir)) { New-Item -ItemType Directory -Path $outputDir | Out-Null }
+if (-not (Test-Path $filesDir)) { New-Item -ItemType Directory -Path $filesDir | Out-Null }
 New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
 # Read version from Cargo.toml
 $cargoTxt = Get-Content (Join-Path $baseDir "Cargo.toml") -Raw
-$appVersion = "10.0.0"
+$appVersion = "10.1.0"
 if ($cargoTxt -match '(?m)^version\s*=\s*"([^"]+)"') { $appVersion = $Matches[1] }
 
 $portableZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Portable.zip"
@@ -61,7 +63,7 @@ function Invoke-StormSign([string]$FilePath) {
 
 try {
     # Step 1: Build Windows Rust release binary
-    Write-Host "[1/5] Building Windows StormSwitchBox.exe (Rust Release)..." -ForegroundColor Yellow
+    Write-Host "[1/5] Building Windows STORM SWITCH BOX.exe (Rust Release)..." -ForegroundColor Yellow
     Push-Location $baseDir
     cargo build --release --bin StormSwitchBox --jobs 3
     if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
@@ -70,9 +72,10 @@ try {
     $winExe = Join-Path $baseDir "target\release\StormSwitchBox.exe"
     if (-not (Test-Path $winExe)) { throw "StormSwitchBox.exe not found!" }
 
-    # Step 2: Stage Portable layout (ZERO pdb, ZERO gen_icon.py, ZERO Python nsz bloat)
+    # Step 2: Stage Portable layout (clean STORM SWITCH BOX.exe, ZERO pdb, ZERO gen_icon.py, ZERO Python nsz bloat)
     Write-Host "[2/5] Staging clean Portable package..." -ForegroundColor Yellow
-    Copy-Item $winExe (Join-Path $stageDir "StormSwitchBox.exe") -Force
+    $stagedExe = Join-Path $stageDir "STORM SWITCH BOX.exe"
+    Copy-Item $winExe $stagedExe -Force
     New-Item -ItemType File -Path (Join-Path $stageDir ".portable") -Force | Out-Null
     Copy-Item (Join-Path $baseDir "Assets") (Join-Path $stageDir "Assets") -Recurse -Force
 
@@ -87,7 +90,7 @@ try {
         if (Test-Path $src) { Copy-Item $src (Join-Path $stageTools $f) -Force }
     }
 
-    Invoke-StormSign (Join-Path $stageDir "StormSwitchBox.exe")
+    Invoke-StormSign $stagedExe
     Get-ChildItem $stageTools -Recurse -Filter *.exe | ForEach-Object { Invoke-StormSign $_.FullName }
 
     # Pack canonical Portable.zip
@@ -146,11 +149,20 @@ try {
     $apkSrc = Join-Path $baseDir "android\app\build\outputs\apk\modern\release\app-modern-release.apk"
     Copy-Item $apkSrc $outputApkPath -Force
 
+    # Copy canonical 3 artifacts to Files\ and purge older release versions there
+    Get-ChildItem $filesDir -File -ErrorAction SilentlyContinue | Where-Object {
+        $_.Name -like "STORM_SWITCH_BOX_*" -and $_.Name -notlike "*_${appVersion}_*" -and $_.Name -ne "STORM_SWITCH_BOX_${appVersion}.apk"
+    } | Remove-Item -Force -ErrorAction SilentlyContinue
+    Copy-Item $outputSetupExePath (Join-Path $filesDir (Split-Path $outputSetupExePath -Leaf)) -Force
+    Copy-Item $portableZipPath (Join-Path $filesDir (Split-Path $portableZipPath -Leaf)) -Force
+    Copy-Item $outputApkPath (Join-Path $filesDir (Split-Path $outputApkPath -Leaf)) -Force
+
     Write-Host "============================================================" -ForegroundColor Green
     Write-Host "RELEASE $appVersion COMPLETE!" -ForegroundColor Green
     Write-Host "  Setup:    $outputSetupExePath" -ForegroundColor Green
     Write-Host "  Portable: $portableZipPath" -ForegroundColor Green
     Write-Host "  APK:      $outputApkPath" -ForegroundColor Green
+    Write-Host "  Files/:   $filesDir" -ForegroundColor Green
     Write-Host "============================================================" -ForegroundColor Green
 } finally {
     if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue }

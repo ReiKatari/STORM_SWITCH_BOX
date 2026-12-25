@@ -77,31 +77,49 @@ impl HostBridge for WindowsHostBridge {
             let m = mode.clone();
             let picked = tokio::task::spawn_blocking(move || {
                 let mut dlg = rfd::FileDialog::new();
-                if m == "keys" {
+                if m == "keys" || m == "keys_switch2" || m == "keys_s2_title" || m == "keys_3ds" {
                     dlg = dlg.add_filter("Keys", &["keys", "txt", "bin"]);
-                } else if m == "icon" {
+                } else if m == "icon" || m == "cover_replace" {
                     dlg = dlg.add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"]);
+                } else if m == "audio" {
+                    dlg = dlg.add_filter("Audio", &["wav", "bcwav"]);
+                } else if m == "torrent" {
+                    dlg = dlg.add_filter("Torrent", &["torrent"]);
                 } else {
                     dlg = dlg.add_filter("Nintendo Containers", &[
                         "nsp", "nsz", "xci", "xcz", "nup", "nro", "3ds", "cci", "cxi", "cia",
-                        "3dsx", "zcci", "zcxi", "zcia", "z3dsx", "bcci", "bcxi", "bcia", "zip", "7z",
+                        "3dsx", "zcci", "zcxi", "zcia", "z3dsx", "bcci", "bcxi", "bcia", "zip", "7z", "ips", "bps", "pchtxt",
                     ]);
                 }
                 dlg.pick_files()
             }).await.ok().flatten();
             if let Some(files) = picked {
                 let strs: Vec<String> = files.into_iter().map(|p| p.to_string_lossy().to_string()).collect();
-                if mode == "keys" {
-                    if let Some(k) = strs.first() {
-                        let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
-                        g.settings.keys_path = k.clone();
-                        let _ = storage::save_settings(&g.paths, &g.settings);
-                        drop(g);
-                        ctrl.push_state();
+                match mode.as_str() {
+                    "keys" | "keys_switch2" | "keys_s2_title" | "keys_3ds" => {
+                        if let Some(k) = strs.first() {
+                            let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                            match mode.as_str() {
+                                "keys_switch2" => g.settings.switch2_keys_path = k.clone(),
+                                "keys_s2_title" => g.settings.switch2_title_keys_path = k.clone(),
+                                "keys_3ds" => g.settings.keys_path3ds = k.clone(),
+                                _ => g.settings.keys_path = k.clone(),
+                            }
+                            let _ = storage::save_settings(&g.paths, &g.settings);
+                            drop(g);
+                            ctrl.push_state();
+                        }
                     }
-                } else {
-                    let op = if mode.is_empty() { "convert" } else { &mode };
-                    ctrl.add_paths_as_tasks(strs, op, "", None);
+                    "icon" | "audio" | "torrent" | "inspector" | "control_in" | "sender" | "multicart" | "mod" => {
+                        ctrl.host.emit_event(UserEvent::Toast {
+                            kind: "__PICKED__".into(),
+                            text: json!({ "mode": mode, "paths": strs }).to_string(),
+                        });
+                    }
+                    _ => {
+                        let op = if mode.is_empty() { "convert" } else { &mode };
+                        ctrl.add_paths_as_tasks(strs, op, "", None);
+                    }
                 }
             }
         });
@@ -119,6 +137,20 @@ impl HostBridge for WindowsHostBridge {
                     "output" => g.settings.output_folder = s,
                     "output_switch2" => g.settings.output_folder_switch2 = s,
                     "output_3ds" => g.settings.output_folder3ds = s,
+                    "switch2_downloads" => g.settings.switch2_downloads_folder = s,
+                    "switch2_mods" => g.settings.switch2_mods_folder = s,
+                    "sdmc_archive" => g.settings.sdmc_archive_folder = s,
+                    "watch_switch" => g.settings.watch_folder_switch = s,
+                    "watch_3ds" => g.settings.watch_folder3ds = s,
+                    "rutracker_dl" => g.settings.ru_tracker_download_folder = s,
+                    "extract_dest" => {
+                        drop(g);
+                        ctrl.host.emit_event(UserEvent::Toast {
+                            kind: "__PICKED__".into(),
+                            text: json!({ "mode": "extract_dest", "paths": [s] }).to_string(),
+                        });
+                        return;
+                    }
                     "catalog" => {
                         if !g.settings.catalog_folders.contains(&s) {
                             g.settings.catalog_folders.push(s.clone());
@@ -152,7 +184,17 @@ impl HostBridge for WindowsHostBridge {
     }
 
     fn window_cmd(&self, cmd: String) {
-        let _ = self.proxy.send_event(UserEvent::EvalJs(format!("__WIN_CMD__:{cmd}")));
+        if cmd == "focus" {
+            let _ = self.proxy.send_event(UserEvent::TrayOpen);
+        } else if cmd == "exit_now" {
+            let _ = self.proxy.send_event(UserEvent::TrayExit);
+        } else {
+            let _ = self.proxy.send_event(UserEvent::EvalJs(format!("__WIN_CMD__:{cmd}")));
+        }
+    }
+
+    fn on_settings_changed(&self, lang: &str, _theme: &str, _accent: &str) {
+        let _ = self.proxy.send_event(UserEvent::EvalJs(format!("__TRAY_LANG__:{lang}")));
     }
 
     fn install_update_file(&self, path: String) {
@@ -258,6 +300,7 @@ fn main() {
         paths.local_dir.join("instance.json"),
         json!({"port": port, "token": token}).to_string(),
     );
+    let events_tx_win = events_tx.clone();
     let host: Arc<dyn HostBridge> = Arc::new(WindowsHostBridge { proxy: proxy.clone(), events_tx });
     let ctrl = AppController::new(paths.clone(), None, host, rt.clone());
     *web_state.ctrl.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctrl.clone());
@@ -321,9 +364,7 @@ fn main() {
                 if min_tray {
                     if let Ok(w) = win_arc.lock() { w.set_visible(false); }
                 } else {
-                    tray_handle.shutdown();
-                    ctrl.stop_console_sender();
-                    *flow = ControlFlow::Exit;
+                    let _ = events_tx_win.send(json!({ "event": "exit_confirm", "payload": {} }).to_string());
                 }
             }
             Event::UserEvent(UserEvent::TrayOpen) => {
@@ -351,11 +392,14 @@ fn main() {
                 tb.set_progress(hwnd, progress as u64, 100);
             }
             Event::UserEvent(UserEvent::EvalJs(cmd)) => {
-                if let Some(action) = cmd.strip_prefix("__WIN_CMD__:") {
+                if let Some(new_lang) = cmd.strip_prefix("__TRAY_LANG__:") {
+                    tray_handle.set_language(new_lang);
+                } else if let Some(action) = cmd.strip_prefix("__WIN_CMD__:") {
                     if let Ok(w) = win_arc.lock() {
                         match action {
                             "minimize" => w.set_minimized(true),
                             "maximize" => w.set_maximized(!w.is_maximized()),
+                            "to_tray" => w.set_visible(false),
                             "drag" => { let _ = w.drag_window(); }
                             "resize_n" => { let _ = w.drag_resize_window(ResizeDirection::North); }
                             "resize_s" => { let _ = w.drag_resize_window(ResizeDirection::South); }
@@ -370,9 +414,7 @@ fn main() {
                                 if min_tray {
                                     w.set_visible(false);
                                 } else {
-                                    tray_handle.shutdown();
-                                    ctrl.stop_console_sender();
-                                    *flow = ControlFlow::Exit;
+                                    let _ = events_tx_win.send(json!({ "event": "exit_confirm", "payload": {} }).to_string());
                                 }
                             }
                             _ => {}
