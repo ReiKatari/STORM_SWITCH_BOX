@@ -22,7 +22,10 @@ use crate::hacpack::{pack_nro_forwarder, patch_container_control_in_place_ext};
 use crate::models::{AppSettings, HistoryEntry, ProcessingTask};
 use crate::n3ds::bundle::{create_3ds_bundle, extract_3ds_bundle, is_3ds_bundle_extension};
 use crate::n3ds::crypto::{decrypt_ncch_in_place, discover_3ds_key_files, ThreeDsKeySet};
-use crate::n3ds::formats::{extract_3ds_container, inspect_3ds_file, patch_ncch_smdh_in_place, run_3ds_cli, trim_3ds_rom};
+use crate::n3ds::formats::{
+    extract_3ds_container, hard_patch_3ds_native, inspect_3ds_file, patch_ncch_banner_audio_in_place,
+    patch_ncch_smdh_in_place_ext, run_3ds_cli, trim_3ds_rom,
+};
 use crate::n3ds::packer::convert_3ds_format;
 use crate::n3ds::z3ds::{compress_to_z3ds, decompress_z3ds, is_z3ds_extension};
 
@@ -241,7 +244,7 @@ pub fn execute_task_with_control(
             }
             "unpack" => {
                 append(&format!("Unpacking {} -> {}", in_path.display(), out_path.display()));
-                let count = unpack_switch_container(in_path, out_path)?;
+                let count = unpack_switch_container_with_keys(in_path, out_path, &keys)?;
                 append(&format!("Extracted {count} entries successfully."));
             }
             "homebrew" => {
@@ -447,7 +450,7 @@ pub fn execute_task_with_control(
                         let tmp_dir = std::env::temp_dir().join(format!("STORM_TMP_NUP_{}", rand::random::<u32>()));
                         let _ = fs::create_dir_all(&tmp_dir);
                         let res = (|| -> Result<()> {
-                            let _ = unpack_switch_container(in_path, &tmp_dir)?;
+                            let _ = unpack_switch_container_with_keys(in_path, &tmp_dir, &keys)?;
                             pack_directory_to_nup(&tmp_dir, out_path, tid, 0, &task.name, &task.publisher, "1.0.0", None, settings.compression_level.clamp(1, 19))?;
                             Ok(())
                         })();
@@ -504,9 +507,14 @@ pub fn execute_task_with_control(
         0
     };
 
-    if task.delete_source && out_size > 0 && in_path.is_file() && !crate::storage::same_disk_path(in_path, final_out_path) {
-        let _ = fs::remove_file(in_path);
-        log.push_str("\nDeleted source file after verified completion.");
+    if task.delete_source && out_size > 0 {
+        let (deleted_cnt, skipped_cnt) = delete_task_sources(&task.input_paths, final_out_path);
+        if deleted_cnt > 0 {
+            log.push_str(&format!("\nDeleted {deleted_cnt} source file(s) after verified completion."));
+        }
+        if skipped_cnt > 0 {
+            log.push_str(&format!("\nSkipped {skipped_cnt} source file(s) matching output path."));
+        }
     }
 
     on_progress(100.0, &log);
@@ -555,7 +563,7 @@ fn execute_switch2_task(
             let tmp_dir = std::env::temp_dir().join(format!("STORM_TMP_S2NUP_{}", rand::random::<u32>()));
             let _ = fs::create_dir_all(&tmp_dir);
             let res = (|| -> Result<usize> {
-                let _ = unpack_switch_container(in_path, &tmp_dir)?;
+                let _ = unpack_switch_container_with_keys(in_path, &tmp_dir, keys)?;
                 let info = pack_directory_to_nup(
                     &tmp_dir, out_path, tid, 0, title_str, &task.publisher, "1.0.0", None, settings.compression_level.clamp(1, 19),
                 )?;
@@ -694,40 +702,62 @@ fn execute_3ds_task(
 
     if op == "pack" || (!task.title_en.is_empty() && in_ext == "cxi") {
         let tmp = out_path.to_path_buf();
-        if in_path != tmp { fs::copy(in_path, &tmp)?; }
+        if !crate::storage::same_disk_path(in_path, &tmp) {
+            fs::copy(in_path, &tmp)?;
+        }
         let ks = resolve_3ds_keys(settings);
         if let Ok(mut raw) = fs::read(&tmp) {
             let _ = decrypt_ncch_in_place(&mut raw, &ks);
             let _ = fs::write(&tmp, raw);
         }
-        if !task.title_en.is_empty() || !task.title_ru.is_empty() {
-            let _ = patch_ncch_smdh_in_place(
+        if task_wants_control_patch(task) || !task.title_en.is_empty() || !task.title_ru.is_empty() || !task.publisher.is_empty() {
+            let icon_bytes = (!task.custom_icon_path.trim().is_empty())
+                .then(|| fs::read(task.custom_icon_path.trim()).ok())
+                .flatten();
+            let _ = patch_ncch_smdh_in_place_ext(
                 &tmp,
-                (!task.title_en.is_empty()).then_some(task.title_en.as_str()),
-                (!task.title_ru.is_empty()).then_some(task.title_ru.as_str()),
-                (!task.publisher.is_empty()).then_some(task.publisher.as_str()),
-            );
+                (!task.title_en.trim().is_empty()).then_some(task.title_en.trim()),
+                (!task.title_ru.trim().is_empty()).then_some(task.title_ru.trim()),
+                (!task.publisher.trim().is_empty()).then_some(task.publisher.trim()),
+                icon_bytes.as_deref(),
+                (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
+                (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
+            )?;
+            if !task.audio_path.trim().is_empty() {
+                let wav = fs::read(task.audio_path.trim())?;
+                patch_ncch_banner_audio_in_place(&tmp, &wav)?;
+            }
         }
-        log.push_str("3DS NCCH processed.");
+        log.push_str("3DS NCCH processed with extended SMDH/icon/badge/audio patching.");
         return Ok(());
     }
 
     if tgt == "3ds + cia" || tgt == "3ds + zcci" {
         let cci_out = out_path.with_extension("3ds");
         let saved = trim_3ds_rom(in_path, &cci_out).unwrap_or(0);
-        if saved == 0 && in_path != cci_out { fs::copy(in_path, &cci_out)?; }
+        if saved == 0 && !crate::storage::same_disk_path(in_path, &cci_out) {
+            fs::copy(in_path, &cci_out)?;
+        }
         if tgt == "3ds + zcci" {
             let z_out = out_path.with_extension("zcci");
             compress_to_z3ds(&cci_out, &z_out, settings.compression_level.clamp(1, 22), None)?;
             log.push_str(&format!("Dual 3DS output: {} and {}", cci_out.display(), z_out.display()));
-        } else if find_3ds_tool("makerom.exe").is_some() {
+        } else {
             let cia_out = out_path.with_extension("cia");
             let cia_s = cia_out.to_string_lossy().to_string();
             let in_s = format!("{}:0:0", cci_out.display());
-            let ok = run_3ds_cli("makerom.exe", &["-f", "cia", "-ignoresign", "-target", "p", "-o", &cia_s, "-i", &in_s]).is_ok();
-            log.push_str(&format!("3DS + CIA dual output (makerom ok={ok})."));
-        } else {
-            log.push_str(&format!("Trimmed 3DS ROM created (makerom.exe not bundled): {}", cci_out.display()));
+            let ext_ok = find_3ds_tool("makerom.exe").is_some()
+                && run_3ds_cli("makerom.exe", &["-f", "cia", "-ignoresign", "-target", "p", "-o", &cia_s, "-i", &in_s]).is_ok()
+                && cia_out.is_file();
+            if ext_ok {
+                log.push_str(&format!("3DS + CIA dual output (makerom ok=true): {} and {}", cci_out.display(), cia_out.display()));
+            } else {
+                let raw = fs::read(&cci_out)?;
+                let parts = crate::n3ds::packer::extract_all_ncch_partitions(&raw)?;
+                let refs: Vec<&[u8]> = parts.iter().map(|p| p.as_slice()).collect();
+                crate::n3ds::packer::build_cia_from_ncchs(&refs, &cia_out)?;
+                log.push_str(&format!("3DS + CIA dual output built natively ({} partitions, SMDH Meta): {} and {}", refs.len(), cci_out.display(), cia_out.display()));
+            }
         }
         return Ok(());
     }
@@ -765,66 +795,109 @@ fn execute_3ds_task(
         }
         let tmp_hp = TempDirGuard(std::env::temp_dir().join(format!("STORM_3DS_HP_{}", rand::random::<u32>())));
         fs::create_dir_all(&tmp_hp.0)?;
-        let _ = extract_3ds_container(in_path, &tmp_hp.0, Some(&ks))?;
-        for md in &mod_dirs_3ds {
-            for sub in ["romfs", "exefs"] {
-                let sdir = md.join(sub);
-                if sdir.is_dir() {
-                    let dst_sub = tmp_hp.0.join(sub);
-                    for e in walkdir::WalkDir::new(&sdir).into_iter().filter_map(|x| x.ok()) {
-                        if !e.file_type().is_file() { continue; }
-                        if let Ok(rel) = e.path().strip_prefix(&sdir) {
-                            let target = dst_sub.join(rel);
-                            if let Some(p) = target.parent() { let _ = fs::create_dir_all(p); }
-                            let _ = fs::copy(e.path(), &target);
+        let ext_hp_res: Result<()> = (|| -> Result<()> {
+            if find_3ds_tool("3dstool.exe").is_none() || find_3ds_tool("makerom.exe").is_none() {
+                return Err(anyhow!("External 3dstool.exe/makerom.exe unavailable"));
+            }
+            let _ = extract_3ds_container(in_path, &tmp_hp.0, Some(&ks))?;
+            for md in &mod_dirs_3ds {
+                for sub in ["romfs", "exefs"] {
+                    let sdir = md.join(sub);
+                    if sdir.is_dir() {
+                        let dst_sub = tmp_hp.0.join(sub);
+                        for e in walkdir::WalkDir::new(&sdir).into_iter().filter_map(|x| x.ok()) {
+                            if !e.file_type().is_file() { continue; }
+                            if let Ok(rel) = e.path().strip_prefix(&sdir) {
+                                let target = dst_sub.join(rel);
+                                if let Some(p) = target.parent() { let _ = fs::create_dir_all(p); }
+                                let _ = fs::copy(e.path(), &target);
+                            }
                         }
                     }
                 }
             }
+            let exh_p = tmp_hp.0.join("exheader.bin");
+            if exh_p.is_file() {
+                if let Ok(mut exh) = fs::read(&exh_p) {
+                    if exh.len() > 0x0D { exh[0x0D] &= 0xFE; let _ = fs::write(&exh_p, &exh); }
+                }
+            }
+            let romfs_bin = tmp_hp.0.join("romfs.bin");
+            let rdir_s = tmp_hp.0.join("romfs").to_string_lossy().to_string();
+            let rbin_s = romfs_bin.to_string_lossy().to_string();
+            run_3ds_cli("3dstool.exe", &["-ctf", "romfs", &rbin_s, "--romfs-dir", &rdir_s])?;
+
+            let exefs_bin = tmp_hp.0.join("exefs.bin");
+            let exefs_dir = tmp_hp.0.join("exefs");
+            let has_exefs = if exefs_dir.is_dir() {
+                let edir_s = exefs_dir.to_string_lossy().to_string();
+                let ebin_s = exefs_bin.to_string_lossy().to_string();
+                run_3ds_cli("3dstool.exe", &["-ctf", "exefs", &ebin_s, "--exefs-dir", &edir_s, "--header", &ebin_s]).is_ok()
+                    && exefs_bin.is_file()
+            } else {
+                false
+            };
+
+            let cxi_out = tmp_hp.0.join("rebuilt.cxi");
+            let out_s = cxi_out.to_string_lossy().to_string();
+            let exh_s = exh_p.to_string_lossy().to_string();
+            let ebin_s = exefs_bin.to_string_lossy().to_string();
+            let logo_p = tmp_hp.0.join("logo.bin");
+            let logo_s = logo_p.to_string_lossy().to_string();
+            let plain_p = tmp_hp.0.join("plain.bin");
+            let plain_s = plain_p.to_string_lossy().to_string();
+            let mut mr_args: Vec<&str> = vec!["-f", "ncch", "-o", &out_s, "-exheader", &exh_s, "-romfs", &rbin_s];
+            if has_exefs { mr_args.extend(["-exefs", &ebin_s]); }
+            if logo_p.is_file() { mr_args.extend(["-logo", &logo_s]); }
+            if plain_p.is_file() { mr_args.extend(["-plain", &plain_s]); }
+            run_3ds_cli("makerom.exe", &mr_args)?;
+            if !cxi_out.is_file() {
+                return Err(anyhow!("3DS HardPatch failed: makerom.exe did not produce rebuilt.cxi"));
+            }
+            let _ = convert_3ds_format(&cxi_out, out_path, &tgt, settings.compression_level, &ks)?;
+            Ok(())
+        })();
+        if ext_hp_res.is_ok() {
+            log.push_str("3DS HardPatch rebuilt via 3dstool/makerom.");
+        } else {
+            // Pure-Rust fallback (works on Android and Windows without external .exe tools)
+            let dec_tmp = tmp_hp.0.join(format!("dec_in.{in_ext}"));
+            let mut cur_in = if crate::n3ds::crypto::decrypt_3ds_container(in_path, &dec_tmp, &ks)
+                .map(|s| s.decrypted_sections > 0)
+                .unwrap_or(false)
+            {
+                dec_tmp
+            } else {
+                in_path.to_path_buf()
+            };
+            let mut native_msgs = Vec::new();
+            for (idx, md) in mod_dirs_3ds.iter().enumerate() {
+                let stage_out = tmp_hp.0.join(format!("native_hp_{idx}.{in_ext}"));
+                let msg = hard_patch_3ds_native(&cur_in, md, &stage_out)?;
+                native_msgs.push(msg);
+                cur_in = stage_out;
+            }
+            let _ = convert_3ds_format(&cur_in, out_path, &tgt, settings.compression_level, &ks)?;
+            log.push_str(&format!("3DS HardPatch rebuilt natively ({}).", native_msgs.join("; ")));
         }
-        let exh_p = tmp_hp.0.join("exheader.bin");
-        if exh_p.is_file() {
-            if let Ok(mut exh) = fs::read(&exh_p) {
-                if exh.len() > 0x0D { exh[0x0D] &= 0xFE; let _ = fs::write(&exh_p, &exh); }
+        if task_wants_control_patch(task) {
+            let icon_bytes = (!task.custom_icon_path.trim().is_empty())
+                .then(|| fs::read(task.custom_icon_path.trim()).ok())
+                .flatten();
+            let _ = patch_ncch_smdh_in_place_ext(
+                out_path,
+                (!task.title_en.trim().is_empty()).then_some(task.title_en.trim()),
+                (!task.title_ru.trim().is_empty()).then_some(task.title_ru.trim()),
+                (!task.publisher.trim().is_empty()).then_some(task.publisher.trim()),
+                icon_bytes.as_deref(),
+                (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
+                (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
+            )?;
+            if !task.audio_path.trim().is_empty() {
+                let wav = fs::read(task.audio_path.trim())?;
+                patch_ncch_banner_audio_in_place(out_path, &wav)?;
             }
         }
-        if find_3ds_tool("3dstool.exe").is_none() || find_3ds_tool("makerom.exe").is_none() {
-            return Err(anyhow!("3DS HardPatch requires tools/3ds/3dstool.exe and tools/3ds/makerom.exe"));
-        }
-        let romfs_bin = tmp_hp.0.join("romfs.bin");
-        let rdir_s = tmp_hp.0.join("romfs").to_string_lossy().to_string();
-        let rbin_s = romfs_bin.to_string_lossy().to_string();
-        run_3ds_cli("3dstool.exe", &["-ctf", "romfs", &rbin_s, "--romfs-dir", &rdir_s])?;
-
-        let exefs_bin = tmp_hp.0.join("exefs.bin");
-        let exefs_dir = tmp_hp.0.join("exefs");
-        let has_exefs = if exefs_dir.is_dir() {
-            let edir_s = exefs_dir.to_string_lossy().to_string();
-            let ebin_s = exefs_bin.to_string_lossy().to_string();
-            run_3ds_cli("3dstool.exe", &["-ctf", "exefs", &ebin_s, "--exefs-dir", &edir_s, "--header", &ebin_s]).is_ok()
-                && exefs_bin.is_file()
-        } else {
-            false
-        };
-
-        let cxi_out = tmp_hp.0.join("rebuilt.cxi");
-        let out_s = cxi_out.to_string_lossy().to_string();
-        let exh_s = exh_p.to_string_lossy().to_string();
-        let ebin_s = exefs_bin.to_string_lossy().to_string();
-        let logo_p = tmp_hp.0.join("logo.bin");
-        let logo_s = logo_p.to_string_lossy().to_string();
-        let plain_p = tmp_hp.0.join("plain.bin");
-        let plain_s = plain_p.to_string_lossy().to_string();
-        let mut mr_args: Vec<&str> = vec!["-f", "ncch", "-o", &out_s, "-exheader", &exh_s, "-romfs", &rbin_s];
-        if has_exefs { mr_args.extend(["-exefs", &ebin_s]); }
-        if logo_p.is_file() { mr_args.extend(["-logo", &logo_s]); }
-        if plain_p.is_file() { mr_args.extend(["-plain", &plain_s]); }
-        run_3ds_cli("makerom.exe", &mr_args)?;
-        if !cxi_out.is_file() {
-            return Err(anyhow!("3DS HardPatch failed: makerom.exe did not produce rebuilt.cxi"));
-        }
-        let _ = convert_3ds_format(&cxi_out, out_path, &tgt, settings.compression_level, &ks)?;
-        log.push_str("3DS HardPatch rebuilt via 3dstool/makerom.");
         return Ok(());
     }
 
@@ -928,8 +1001,113 @@ pub fn verify_switch_container(path: &Path, keys: &SwitchKeySet) -> Result<(bool
     Ok((all_ok, report.join("\n")))
 }
 
+/// Deletes every input file in `input_paths` except any path resolving to `out_path`.
+/// Returns `(deleted_count, skipped_same_as_output_count)`.
+pub fn delete_task_sources(input_paths: &[String], out_path: &Path) -> (usize, usize) {
+    let mut deleted = 0usize;
+    let mut skipped = 0usize;
+    let mut seen = std::collections::HashSet::new();
+    for raw in input_paths {
+        let p = Path::new(raw);
+        if !p.is_file() {
+            continue;
+        }
+        let key = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        if !seen.insert(key) {
+            continue;
+        }
+        if crate::storage::same_disk_path(p, out_path) {
+            skipped += 1;
+            continue;
+        }
+        if fs::remove_file(p).is_ok() {
+            deleted += 1;
+        }
+    }
+    (deleted, skipped)
+}
+
+fn sanitize_unpack_rel_path(raw: &str) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for comp in Path::new(&raw.replace('\\', "/")).components() {
+        match comp {
+            std::path::Component::Normal(s) => out.push(s),
+            std::path::Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    (!out.as_os_str().is_empty()).then_some(out)
+}
+
+fn write_storage_to_file(st: &dyn VirtualStorage, dst: &Path) -> Result<()> {
+    if let Some(p) = dst.parent() {
+        fs::create_dir_all(p)?;
+    }
+    let mut out = File::create(dst)?;
+    let mut buf = vec![0u8; 4 * 1024 * 1024];
+    let mut off = 0u64;
+    let total = st.size();
+    while off < total {
+        let want = buf.len().min((total - off) as usize);
+        let n = st.read_at(off, &mut buf[..want])?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n])?;
+        off += n as u64;
+    }
+    out.flush()?;
+    Ok(())
+}
+
+fn extract_romfs_to_dir(romfs: &crate::hac::romfs::RomFsReader, dir: &Path) -> Result<usize> {
+    fs::create_dir_all(dir)?;
+    let mut count = 0usize;
+    for f in romfs.list_files()? {
+        let Some(rel) = sanitize_unpack_rel_path(&f.path) else {
+            continue;
+        };
+        let dst = dir.join(rel);
+        let st = romfs.open_file(&f);
+        write_storage_to_file(st.as_ref(), &dst)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn extract_pfs0_to_dir(pfs: &Pfs0Header, st: Arc<dyn VirtualStorage>, dir: &Path) -> Result<usize> {
+    fs::create_dir_all(dir)?;
+    let mut count = 0usize;
+    for e in &pfs.entries {
+        let Some(rel) = sanitize_unpack_rel_path(&e.name) else {
+            continue;
+        };
+        let dst = dir.join(rel);
+        let est = pfs.open_entry(st.clone(), e);
+        write_storage_to_file(est.as_ref(), &dst)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
 pub fn unpack_switch_container(path: &Path, dest_dir: &Path) -> Result<usize> {
-    fs::create_dir_all(dest_dir)?;
+    unpack_switch_container_with_keys(path, dest_dir, &SwitchKeySet::default())
+}
+
+/// Unpacks Switch NSP/NSZ/XCI/XCZ into structured `basedata/exefs`, `basedata/romfs`, `control`,
+/// and `dlcdata` directories (matching 9.0.1 `SwitchFormatService.cs`), gracefully falling back to
+/// dumping raw `.nca`/`.ncz`/`.tik`/`.cert` files when keys for an NCA are missing.
+pub fn unpack_switch_container_with_keys(
+    path: &Path,
+    dest_dir: &Path,
+    keys: &SwitchKeySet,
+) -> Result<usize> {
+    use crate::hac::nca::NcaContentType;
+    let base_data_dir = dest_dir.join("basedata");
+    let control_dir = dest_dir.join("control");
+    let dlc_data_dir = dest_dir.join("dlcdata");
+    fs::create_dir_all(&base_data_dir)?;
+
     let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(path)?);
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let entries: Vec<(String, Arc<dyn VirtualStorage>)> = if ext == "xci" || ext == "xcz" {
@@ -940,20 +1118,183 @@ pub fn unpack_switch_container(path: &Path, dest_dir: &Path) -> Result<usize> {
         let pfs0 = Pfs0Header::parse(st.as_ref())?;
         pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
     };
-    let mut buf = vec![0u8; 4 * 1024 * 1024];
-    for (name, est) in &entries {
-        if name.contains("..") { continue; }
-        let mut out = File::create(dest_dir.join(name))?;
-        let mut off = 0u64;
-        while off < est.size() {
-            let want = buf.len().min((est.size() - off) as usize);
-            let n = est.read_at(off, &mut buf[..want])?;
-            if n == 0 { break; }
-            out.write_all(&buf[..n])?;
-            off += n as u64;
+
+    let eff_keys = crate::hac::ticket::harvest_tickets_into_keys(&entries, keys);
+    struct TempDirGuard(PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
         }
     }
-    Ok(entries.len())
+    let tmp_guard = TempDirGuard(std::env::temp_dir().join(format!("STORM_UNPACK_SW_{}", rand::random::<u32>())));
+    let mut extracted = 0usize;
+
+    let mut base_progs: Vec<(String, Arc<dyn VirtualStorage>, OpenedNca)> = Vec::new();
+    let mut patch_progs: Vec<(String, Arc<dyn VirtualStorage>, OpenedNca)> = Vec::new();
+    let mut controls: Vec<(String, Arc<dyn VirtualStorage>, OpenedNca)> = Vec::new();
+    let mut dlcs: Vec<(String, Arc<dyn VirtualStorage>, OpenedNca)> = Vec::new();
+
+    for (name, est) in entries {
+        let Some(rel) = sanitize_unpack_rel_path(&name) else {
+            continue;
+        };
+        let low = name.to_ascii_lowercase();
+        if low.ends_with(".tik") || low.ends_with(".cert") {
+            let tickets_dir = base_data_dir.join("tickets");
+            write_storage_to_file(est.as_ref(), &tickets_dir.join(rel))?;
+            extracted += 1;
+            continue;
+        }
+        if !low.ends_with(".nca") && !low.ends_with(".ncz") {
+            write_storage_to_file(est.as_ref(), &base_data_dir.join(rel))?;
+            extracted += 1;
+            continue;
+        }
+        if !eff_keys.is_valid() {
+            write_storage_to_file(est.as_ref(), &base_data_dir.join(rel))?;
+            extracted += 1;
+            continue;
+        }
+
+        let nca_st: Option<Arc<dyn VirtualStorage>> = if low.ends_with(".nca") {
+            Some(est.clone())
+        } else {
+            let _ = fs::create_dir_all(&tmp_guard.0);
+            let tmp_nca = tmp_guard.0.join(format!("dec_{}_{}.nca", extracted, rand::random::<u32>()));
+            let dec_ok = File::create(&tmp_nca)
+                .ok()
+                .and_then(|mut w| crate::hac::ncz::decompress_ncz_to_writer(est.as_ref(), &mut w, None).ok())
+                .is_some();
+            if dec_ok {
+                FileStorage::open(&tmp_nca).ok().map(|f| Arc::new(f) as Arc<dyn VirtualStorage>)
+            } else {
+                let _ = fs::remove_file(&tmp_nca);
+                None
+            }
+        };
+
+        let Some(ns) = nca_st else {
+            write_storage_to_file(est.as_ref(), &base_data_dir.join(rel))?;
+            extracted += 1;
+            continue;
+        };
+
+        match OpenedNca::open(ns, &eff_keys) {
+            Ok(nca) => match nca.header.content_type {
+                NcaContentType::Program => {
+                    let is_patch = nca.header.fs_headers.iter().any(|fh| fh.is_bktr());
+                    if is_patch {
+                        patch_progs.push((name, est, nca));
+                    } else {
+                        base_progs.push((name, est, nca));
+                    }
+                }
+                NcaContentType::Control => controls.push((name, est, nca)),
+                NcaContentType::PublicData | NcaContentType::Data => dlcs.push((name, est, nca)),
+                _ => {
+                    write_storage_to_file(est.as_ref(), &base_data_dir.join(rel))?;
+                    extracted += 1;
+                }
+            },
+            Err(_) => {
+                write_storage_to_file(est.as_ref(), &base_data_dir.join(rel))?;
+                extracted += 1;
+            }
+        }
+    }
+
+    // Extract Program NCAs into basedata/exefs and basedata/romfs
+    if !patch_progs.is_empty() {
+        let base_ref = base_progs.first().map(|(_, _, n)| n);
+        let (pname, pest, pnca) = &patch_progs[patch_progs.len() - 1];
+        let mut any_section = false;
+        for fh in &pnca.header.fs_headers {
+            if fh.fs_type == 1 {
+                if let Ok((pfs, pst)) = pnca.open_pfs0(fh.index) {
+                    if let Ok(n) = extract_pfs0_to_dir(&pfs, pst, &base_data_dir.join("exefs")) {
+                        extracted += n;
+                        any_section = true;
+                    }
+                }
+            } else if fh.fs_type == 0 {
+                if let Some(b) = base_ref {
+                    if let Ok(rfs) = pnca.open_romfs(fh.index, Some(b)) {
+                        if let Ok(n) = extract_romfs_to_dir(&rfs, &base_data_dir.join("romfs")) {
+                            extracted += n;
+                            any_section = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !any_section || base_ref.is_none() {
+            if let Some(rel) = sanitize_unpack_rel_path(pname) {
+                write_storage_to_file(pest.as_ref(), &base_data_dir.join(rel))?;
+                extracted += 1;
+            }
+        }
+    } else if let Some((bname, best, bnca)) = base_progs.first() {
+        let mut any_section = false;
+        for fh in &bnca.header.fs_headers {
+            if fh.fs_type == 1 {
+                if let Ok((pfs, pst)) = bnca.open_pfs0(fh.index) {
+                    if let Ok(n) = extract_pfs0_to_dir(&pfs, pst, &base_data_dir.join("exefs")) {
+                        extracted += n;
+                        any_section = true;
+                    }
+                }
+            } else if fh.fs_type == 0 {
+                if let Ok(rfs) = bnca.open_romfs(fh.index, None) {
+                    if let Ok(n) = extract_romfs_to_dir(&rfs, &base_data_dir.join("romfs")) {
+                        extracted += n;
+                        any_section = true;
+                    }
+                }
+            }
+        }
+        if !any_section {
+            if let Some(rel) = sanitize_unpack_rel_path(bname) {
+                write_storage_to_file(best.as_ref(), &base_data_dir.join(rel))?;
+                extracted += 1;
+            }
+        }
+    }
+
+    // Extract Control NCAs into control/
+    if !controls.is_empty() {
+        let (cname, cest, cnca) = &controls[controls.len() - 1];
+        match cnca.open_romfs(0, None).and_then(|rfs| extract_romfs_to_dir(&rfs, &control_dir)) {
+            Ok(n) if n > 0 => extracted += n,
+            _ => {
+                if let Some(rel) = sanitize_unpack_rel_path(cname) {
+                    write_storage_to_file(cest.as_ref(), &base_data_dir.join(rel))?;
+                    extracted += 1;
+                }
+            }
+        }
+    }
+
+    // Extract DLC NCAs into dlcdata/<TID_HEX>/
+    for (dname, dest, dnca) in dlcs {
+        let tid_dir = dlc_data_dir.join(format!("{:016X}", dnca.header.title_id));
+        match dnca.open_romfs(0, None).and_then(|rfs| extract_romfs_to_dir(&rfs, &tid_dir)) {
+            Ok(n) if n > 0 => extracted += n,
+            _ => {
+                if let Some(rel) = sanitize_unpack_rel_path(&dname) {
+                    write_storage_to_file(dest.as_ref(), &dlc_data_dir.join(rel))?;
+                    extracted += 1;
+                }
+            }
+        }
+    }
+
+    // Release any open temp NCZ-decompressed file handles before tmp_guard cleans up on Windows.
+    drop(base_progs);
+    drop(patch_progs);
+    drop(controls);
+    drop(tmp_guard);
+
+    Ok(extracted)
 }
 
 fn bundle_multi_content_switch(
@@ -1167,5 +1508,91 @@ mod tests {
         assert_eq!(tid1, tid2);
         assert_eq!(tid1 & 0xFF00_0000_0000_0000, 0x0500_0000_0000_0000);
         let _ = fs::remove_file(&p);
+    }
+
+    #[test]
+    fn delete_task_sources_deletes_all_inputs_except_output() {
+        let dir = std::env::temp_dir().join(format!("storm_delsrc_{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+        let in1 = dir.join("base.nsp");
+        let in2 = dir.join("update.nsp");
+        let out = dir.join("merged.nsp");
+        fs::write(&in1, b"1").unwrap();
+        fs::write(&in2, b"2").unwrap();
+        fs::write(&out, b"out").unwrap();
+
+        let inputs = vec![
+            in1.to_string_lossy().to_string(),
+            in2.to_string_lossy().to_string(),
+            out.to_string_lossy().to_string(),
+            in1.to_string_lossy().to_string(), // duplicate ignored
+        ];
+        let (deleted, skipped) = delete_task_sources(&inputs, &out);
+        assert_eq!(deleted, 2);
+        assert_eq!(skipped, 1);
+        assert!(!in1.exists());
+        assert!(!in2.exists());
+        assert!(out.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unpack_switch_container_structured_and_raw_fallback() {
+        let mut ks = SwitchKeySet::default();
+        ks.header_key = Some([0x21u8; 32]);
+        ks.has_kaek_app[0] = true;
+        ks.key_area_key_application[0] = [0x43u8; 16];
+
+        let dir = std::env::temp_dir().join(format!("storm_unp_sw_{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+        let nsp = dir.join("game.nsp");
+        let mut exefs = std::collections::BTreeMap::new();
+        exefs.insert("main".into(), b"MAIN_BIN".to_vec());
+        let mut romfs = std::collections::BTreeMap::new();
+        romfs.insert("data/msg.txt".into(), crate::hac::romfs::RomFsInputSource::Bytes(b"HI".to_vec()));
+        let nacp = crate::hac::nacp::build_nacp("Unpack Test", None, "STORM", "1.0.0", 0x0100_5555_6666_0000);
+        crate::hacpack::pack_game_container(
+            &crate::hacpack::PackGameOptions {
+                title_id: 0x0100_5555_6666_0000,
+                version: 0,
+                key_generation: 1,
+                exefs_files: exefs,
+                romfs_files: romfs,
+                nacp_bytes: nacp,
+                icon_bytes: Some(b"JPG".to_vec()),
+                output_path: nsp.clone(),
+                output_format: "nsp".into(),
+                compress_level: 3,
+                rsv_cap: None,
+                strip_titlerights: true,
+                block_compression: true,
+                block_size_mb: 1,
+                threads: 0,
+            },
+            &ks,
+            None,
+        )
+        .unwrap();
+
+        // With keys -> structured basedata/exefs, basedata/romfs, control
+        let out_struct = dir.join("out_struct");
+        let n_struct = unpack_switch_container_with_keys(&nsp, &out_struct, &ks).unwrap();
+        assert!(n_struct >= 4);
+        assert_eq!(fs::read(out_struct.join("basedata/exefs/main")).unwrap(), b"MAIN_BIN");
+        assert_eq!(fs::read(out_struct.join("basedata/romfs/data/msg.txt")).unwrap(), b"HI");
+        assert!(out_struct.join("control/control.nacp").is_file());
+        assert!(out_struct.join("control/icon_AmericanEnglish.dat").is_file());
+
+        // Without keys -> graceful raw NCA fallback under basedata/
+        let out_raw = dir.join("out_raw");
+        let n_raw = unpack_switch_container(&nsp, &out_raw).unwrap();
+        assert_eq!(n_raw, 3);
+        let raw_ncas: Vec<_> = fs::read_dir(out_raw.join("basedata"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("nca"))
+            .collect();
+        assert_eq!(raw_ncas.len(), 3);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

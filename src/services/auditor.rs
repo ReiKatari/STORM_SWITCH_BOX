@@ -8,11 +8,13 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 
+use crate::hac::keys::SwitchKeySet;
 use crate::hac::pfs0::{Pfs0Header, Pfs0WriteSource};
 use crate::hac::storage::{FileStorage, VirtualStorage};
 use crate::hac::xci::{write_xci_to_writer, OpenedXci};
 use crate::models::AuditFinding;
-use crate::n3ds::formats::inspect_3ds_file;
+use crate::n3ds::crypto::{decrypt_3ds_container, ThreeDsKeySet};
+use crate::n3ds::formats::{inspect_3ds_file, trim_3ds_rom};
 
 fn parse_switch_tid_from_name(name: &str) -> Option<(String, bool, u32)> {
     // Match 16-hex TitleID like [0100ABCD12340000] and optional version [v131072]
@@ -68,6 +70,23 @@ struct ScannedFile {
 }
 
 pub fn audit_folders(folders: &[String]) -> Vec<AuditFinding> {
+    audit_folders_with_keys(folders, None, None)
+}
+
+/// Audits a single library folder with optional Switch and 3DS keysets for deeper inspection.
+pub fn audit_library_folder(
+    folder: &Path,
+    keys_sw: Option<&SwitchKeySet>,
+    keys_3ds: Option<&ThreeDsKeySet>,
+) -> Vec<AuditFinding> {
+    audit_folders_with_keys(&[folder.to_string_lossy().to_string()], keys_sw, keys_3ds)
+}
+
+pub fn audit_folders_with_keys(
+    folders: &[String],
+    keys_sw: Option<&SwitchKeySet>,
+    keys_3ds: Option<&ThreeDsKeySet>,
+) -> Vec<AuditFinding> {
     use rayon::prelude::*;
     let mut raw_files = Vec::new();
     for folder in folders {
@@ -80,6 +99,9 @@ pub fn audit_folders(folders: &[String]) -> Vec<AuditFinding> {
             }
         }
     }
+
+    let sw_valid = keys_sw.filter(|k| k.is_valid());
+    let has_3ds_keys = keys_3ds.map(|k| k.is_valid()).unwrap_or(false);
 
     let scanned: Vec<(ScannedFile, Vec<AuditFinding>)> = raw_files
         .into_par_iter()
@@ -97,6 +119,14 @@ pub fn audit_folders(folders: &[String]) -> Vec<AuditFinding> {
                     group_key = Some(switch_base_group(&tid));
                     is_patch = patch;
                     version = ver;
+                } else if let Some(ks) = sw_valid {
+                    if let Ok((tid_num, _, _)) = crate::hacpack::read_control_metadata_from_container(&p, ks) {
+                        if tid_num != 0 {
+                            let tid_hex = format!("{tid_num:016X}");
+                            group_key = Some(switch_base_group(&tid_hex));
+                            is_patch = tid_hex.ends_with("800");
+                        }
+                    }
                 }
             }
 
@@ -133,10 +163,15 @@ pub fn audit_folders(folders: &[String]) -> Vec<AuditFinding> {
                         is_patch = tid_hex.starts_with("0004000E");
                     }
                     if info.is_encrypted {
+                        let detail = if keys_3ds.is_some() {
+                            if has_3ds_keys { "3DS encrypted (keys ready)" } else { "3DS encrypted (keys missing)" }
+                        } else {
+                            "3DS encrypted"
+                        };
                         local.push(AuditFinding {
                             path: p.to_string_lossy().to_string(),
                             category: "Encrypted3ds".into(),
-                            detail: "3DS encrypted".into(),
+                            detail: detail.into(),
                             size: sz,
                             est_savings: 0,
                         });
@@ -247,8 +282,118 @@ pub fn delete_superseded_patches(paths: &[String], allowed_folders: &[String]) -
     Ok((deleted, freed, errors))
 }
 
-/// Combines multiple NSP/XCI containers into a single multi-game XCI cartridge.
-pub fn build_multi_game_xci(input_paths: &[PathBuf], output_path: &Path) -> Result<usize> {
+fn replace_file_atomically(tmp_path: &Path, target_path: &Path) -> Result<()> {
+    if target_path.exists() {
+        std::fs::remove_file(target_path)?;
+    }
+    std::fs::rename(tmp_path, target_path)?;
+    Ok(())
+}
+
+/// One-click trims untrimmed 3DS cartridges (and XCI dumps when present) and decrypts encrypted
+/// 3DS containers, returning `{ trimmed, decrypted, failed, errors }`.
+pub fn quick_trim_and_decrypt(
+    items: &[AuditFinding],
+    keys_3ds: Option<&ThreeDsKeySet>,
+) -> Result<serde_json::Value> {
+    let mut trimmed = 0u64;
+    let mut decrypted = 0u64;
+    let mut failed = 0u64;
+    let mut errors: Vec<String> = Vec::new();
+    let mut decrypt_done: HashSet<String> = HashSet::new();
+    let mut trim_done: HashSet<String> = HashSet::new();
+
+    // Pass 1: decrypt encrypted 3DS containers before trimming so both steps can succeed on one file.
+    for item in items {
+        if item.category != "Encrypted3ds" || !decrypt_done.insert(item.path.clone()) {
+            continue;
+        }
+        let p = Path::new(&item.path);
+        if !p.is_file() {
+            failed += 1;
+            errors.push(format!("Missing file: {}", item.path));
+            continue;
+        }
+        let Some(ks) = keys_3ds else {
+            failed += 1;
+            errors.push(format!("Missing 3DS keys to decrypt: {}", item.path));
+            continue;
+        };
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+        let tmp = p.with_extension(format!("{ext}.storm_dec.{}", rand::random::<u32>()));
+        match decrypt_3ds_container(p, &tmp, ks) {
+            Ok(summary) if summary.decrypted_sections > 0 => {
+                if let Err(e) = replace_file_atomically(&tmp, p) {
+                    let _ = std::fs::remove_file(&tmp);
+                    failed += 1;
+                    errors.push(format!("{}: replace failed: {e}", item.path));
+                } else {
+                    decrypted += 1;
+                }
+            }
+            Ok(_) => {
+                let _ = std::fs::remove_file(&tmp);
+                failed += 1;
+                errors.push(format!("{}: no sections decrypted (check 3DS keys)", item.path));
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                failed += 1;
+                errors.push(format!("{}: decrypt error: {e}", item.path));
+            }
+        }
+    }
+
+    // Pass 2: trim untrimmed 3DS cartridges (and XCI dumps).
+    for item in items {
+        if item.category != "UntrimmedCartridge" || !trim_done.insert(item.path.clone()) {
+            continue;
+        }
+        let p = Path::new(&item.path);
+        if !p.is_file() {
+            failed += 1;
+            errors.push(format!("Missing file: {}", item.path));
+            continue;
+        }
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let tmp = p.with_extension(format!("{ext}.storm_trim.{}", rand::random::<u32>()));
+        let trim_res = if ext == "xci" {
+            crate::hac::xci::trim_xci_file(p, &tmp)
+        } else if matches!(ext.as_str(), "3ds" | "cci" | "cxi") {
+            trim_3ds_rom(p, &tmp)
+        } else {
+            continue;
+        };
+        match trim_res {
+            Ok(saved) if saved > 0 => {
+                if let Err(e) = replace_file_atomically(&tmp, p) {
+                    let _ = std::fs::remove_file(&tmp);
+                    failed += 1;
+                    errors.push(format!("{}: replace failed: {e}", item.path));
+                } else {
+                    trimmed += 1;
+                }
+            }
+            Ok(_) => {
+                let _ = std::fs::remove_file(&tmp);
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                failed += 1;
+                errors.push(format!("{}: trim error: {e}", item.path));
+            }
+        }
+    }
+
+    Ok(serde_json::json!({
+        "trimmed": trimmed,
+        "decrypted": decrypted,
+        "failed": failed,
+        "errors": errors,
+    }))
+}
+
+fn collect_multi_game_sources(input_paths: &[PathBuf]) -> Result<Vec<Pfs0WriteSource>> {
     let mut sources = Vec::new();
     let mut seen_names = HashSet::new();
     for path in input_paths {
@@ -272,11 +417,68 @@ pub fn build_multi_game_xci(input_paths: &[PathBuf], output_path: &Path) -> Resu
         }
     }
     if sources.is_empty() {
-        return Err(anyhow!("No entries found to merge into multi-game XCI"));
+        return Err(anyhow!("No entries found to merge into multi-game container"));
     }
-    if let Some(p) = output_path.parent() { std::fs::create_dir_all(p)?; }
-    let mut f = File::create(output_path)?;
+    Ok(sources)
+}
+
+/// Combines multiple NSP/XCI containers into a single multi-game XCI or block-compressed XCZ.
+/// Returns the output file size in bytes.
+pub fn build_multi_game_container(
+    inputs: &[PathBuf],
+    out_path: &Path,
+    compress_xcz: bool,
+    keys: &SwitchKeySet,
+    level: i32,
+) -> Result<u64> {
+    let sources = collect_multi_game_sources(inputs)?;
+    if let Some(p) = out_path.parent() {
+        if !p.as_os_str().is_empty() {
+            std::fs::create_dir_all(p)?;
+        }
+    }
+    if compress_xcz {
+        let tmp_xci = std::env::temp_dir().join(format!("STORM_MULTICART_{}.xci", rand::random::<u32>()));
+        let res = (|| -> Result<u64> {
+            {
+                let mut f = File::create(&tmp_xci)?;
+                write_xci_to_writer(&mut f, &sources, None)?;
+            }
+            drop(sources);
+            crate::hac::ncz::compress_container_to_nsz_or_xcz_ext(
+                &tmp_xci,
+                out_path,
+                keys,
+                true,
+                level.clamp(1, 22),
+                true,
+                1,
+                0,
+                true,
+                None,
+            )?;
+            Ok(std::fs::metadata(out_path)?.len())
+        })();
+        let _ = std::fs::remove_file(&tmp_xci);
+        res
+    } else {
+        let mut f = File::create(out_path)?;
+        write_xci_to_writer(&mut f, &sources, None)?;
+        drop(f);
+        Ok(std::fs::metadata(out_path)?.len())
+    }
+}
+
+/// Combines multiple NSP/XCI containers into a single multi-game XCI cartridge.
+pub fn build_multi_game_xci(input_paths: &[PathBuf], output_path: &Path) -> Result<usize> {
+    let sources = collect_multi_game_sources(input_paths)?;
     let count = sources.len();
+    if let Some(p) = output_path.parent() {
+        if !p.as_os_str().is_empty() {
+            std::fs::create_dir_all(p)?;
+        }
+    }
+    let mut f = File::create(output_path)?;
     write_xci_to_writer(&mut f, &sources, None)?;
     Ok(count)
 }
@@ -308,6 +510,105 @@ mod tests {
         assert_eq!(del, 1);
         assert_eq!(freed, 2048);
         assert!(errs.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quick_trim_and_decrypt_trims_3ds_and_reports_missing_keys() {
+        let dir = std::env::temp_dir().join(format!("ssb_qtrim_test_{}", rand::random::<u32>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Build minimal untrimmed NCSD (.3ds) with 0xFF trailing padding
+        let rom_path = dir.join("untrimmed.3ds");
+        let mut rom = vec![0xFFu8; 0x8000];
+        rom[0x100..0x104].copy_from_slice(b"NCSD");
+        rom[0x120..0x124].copy_from_slice(&0x20u32.to_le_bytes()); // part 0 at 0x4000
+        rom[0x124..0x128].copy_from_slice(&0x08u32.to_le_bytes()); // len 0x1000
+        rom[0x4100..0x4104].copy_from_slice(b"NCCH");
+        rom[0x4104..0x4108].copy_from_slice(&0x08u32.to_le_bytes());
+        std::fs::write(&rom_path, &rom).unwrap();
+
+        let enc_dummy = dir.join("enc.3ds");
+        std::fs::write(&enc_dummy, vec![0u8; 0x4200]).unwrap();
+
+        let items = vec![
+            AuditFinding {
+                path: rom_path.to_string_lossy().to_string(),
+                category: "UntrimmedCartridge".into(),
+                detail: "3DS 0xFF padding".into(),
+                size: rom.len() as u64,
+                est_savings: 0x3000,
+            },
+            AuditFinding {
+                path: enc_dummy.to_string_lossy().to_string(),
+                category: "Encrypted3ds".into(),
+                detail: "3DS encrypted".into(),
+                size: 0x4200,
+                est_savings: 0,
+            },
+        ];
+        let res = quick_trim_and_decrypt(&items, None).unwrap();
+        assert_eq!(res["trimmed"], 1);
+        assert_eq!(res["decrypted"], 0);
+        assert_eq!(res["failed"], 1);
+        assert_eq!(res["errors"].as_array().unwrap().len(), 1);
+        assert!(std::fs::metadata(&rom_path).unwrap().len() < rom.len() as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multi_game_container_builds_xci_and_block_xcz() {
+        let mut ks = SwitchKeySet::default();
+        ks.header_key = Some([0x21u8; 32]);
+        ks.has_kaek_app[0] = true;
+        ks.key_area_key_application[0] = [0x43u8; 16];
+
+        let dir = std::env::temp_dir().join(format!("ssb_mcart_test_{}", rand::random::<u32>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let make_game = |name: &str, tid: u64, payload: &[u8]| {
+            let p = dir.join(name);
+            let mut romfs = std::collections::BTreeMap::new();
+            romfs.insert("data/a.bin".into(), crate::hac::romfs::RomFsInputSource::Bytes(payload.to_vec()));
+            let nacp = crate::hac::nacp::build_nacp(name, None, "STORM", "1.0.0", tid);
+            crate::hacpack::pack_game_container(
+                &crate::hacpack::PackGameOptions {
+                    title_id: tid,
+                    version: 0,
+                    key_generation: 1,
+                    exefs_files: std::collections::BTreeMap::new(),
+                    romfs_files: romfs,
+                    nacp_bytes: nacp,
+                    icon_bytes: None,
+                    output_path: p.clone(),
+                    output_format: "nsp".into(),
+                    compress_level: 3,
+                    rsv_cap: None,
+                    strip_titlerights: true,
+                    block_compression: true,
+                    block_size_mb: 1,
+                    threads: 0,
+                },
+                &ks,
+                None,
+            )
+            .unwrap();
+            p
+        };
+
+        let g1 = make_game("g1.nsp", 0x0100_1000_0001_0000, &b"ALPHA".repeat(2000));
+        let g2 = make_game("g2.nsp", 0x0100_2000_0002_0000, &b"BETA_".repeat(2000));
+        let out_xci = dir.join("multi.xci");
+        let out_xcz = dir.join("multi.xcz");
+
+        let xci_sz = build_multi_game_container(&[g1.clone(), g2.clone()], &out_xci, false, &ks, 3).unwrap();
+        assert!(xci_sz > 0);
+        let xci = OpenedXci::open(Arc::new(FileStorage::open(&out_xci).unwrap())).unwrap();
+        assert_eq!(xci.secure_hfs0.unwrap().entries.len(), 6);
+
+        let xcz_sz = build_multi_game_container(&[g1, g2], &out_xcz, true, &ks, 3).unwrap();
+        assert!(xcz_sz > 0);
+        let xcz = OpenedXci::open(Arc::new(FileStorage::open(&out_xcz).unwrap())).unwrap();
+        assert_eq!(xcz.secure_hfs0.unwrap().entries.len(), 6);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

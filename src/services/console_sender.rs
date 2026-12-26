@@ -356,7 +356,9 @@ pub fn dbi_usb_install(local_path: &Path, target: &str) -> Result<String> {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = target;
-        Err(anyhow!("DBI USB MTP install is Windows-only; use HTTP/QR or FTP."))
+        Err(anyhow!(
+            "DBI USB MTP install (5: MicroSD / 6: NAND) is Windows-only. On Android, use DBI Wi-Fi HTTP/Tinfoil streaming or USB-OTG SD copy (copy_to_drive / copy_to_sd_usb)."
+        ))
     }
 }
 

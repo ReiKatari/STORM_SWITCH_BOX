@@ -699,7 +699,7 @@ pub fn patch_container_control_in_place_ext(
                     let mut icon = new_icon_jpg.map(|b| b.to_vec()).or(existing_icon);
                     if let (Some(raw_ic), Some(bp)) = (icon.as_deref(), badge_preset.filter(|s| !s.is_empty())) {
                         let bt = badge_text.unwrap_or("");
-                        if let Ok(badged) = overlay_badge_on_image(raw_ic, bt, bp, true) {
+                        if let Ok(badged) = crate::services::graphics_patch::overlay_badges_on_image_ext(raw_ic, bp, bt, "br", true) {
                             icon = Some(badged);
                         }
                     }
@@ -1377,131 +1377,53 @@ mod tests {
     }
 }
 
-/// Renders a crisp high-contrast corner/bottom-ribbon badge onto an icon image (pure Rust, zero external fonts).
-pub fn overlay_badge_on_image(bytes: &[u8], badge_text: &str, corner: &str, resize_256_jpeg: bool) -> Result<Vec<u8>> {
-    use image::{ImageFormat, Rgba, RgbaImage};
-    let img = image::load_from_memory(bytes)?;
-    let mut rgba: RgbaImage = if resize_256_jpeg {
-        img.resize_exact(256, 256, image::imageops::FilterType::Lanczos3).to_rgba8()
-    } else {
-        img.to_rgba8()
-    };
-    let text = badge_text.trim().to_ascii_uppercase();
-    if !text.is_empty() {
-        let (w, h) = rgba.dimensions();
-        let scale: u32 = if w >= 200 { 2 } else { 1 };
-        let char_w = 6 * scale;
-        let char_h = 7 * scale;
-        let pad_x = 6 * scale;
-        let pad_y = 4 * scale;
-        let tw = (text.len() as u32) * char_w;
-        let th = char_h;
-        let bw = (tw + pad_x * 2).min(w);
-        let bh = (th + pad_y * 2).min(h);
-        let (bx, by, rect_w) = match corner {
-            "tl" => (4 * scale, 4 * scale, bw),
-            "tr" => (w.saturating_sub(bw + 4 * scale), 4 * scale, bw),
-            "bl" => (4 * scale, h.saturating_sub(bh + 4 * scale), bw),
-            "bottom" => (0, h.saturating_sub(bh), w),
-            _ => (w.saturating_sub(bw + 4 * scale), h.saturating_sub(bh + 4 * scale), bw),
-        };
-        let bg = if text.contains("RUS") {
-            Rgba([22, 163, 74, 232])
-        } else if text.contains("60") {
-            Rgba([14, 165, 233, 232])
-        } else if text.contains("DLC") {
-            Rgba([139, 92, 246, 232])
-        } else {
-            Rgba([245, 158, 11, 235])
-        };
-        let border = Rgba([255, 255, 255, 210]);
-        for y in by..(by + bh).min(h) {
-            for x in bx..(bx + rect_w).min(w) {
-                let is_border = corner != "bottom" && (x == bx || x + 1 == bx + rect_w || y == by || y + 1 == by + bh);
-                let dst = rgba.get_pixel_mut(x, y);
-                let src = if is_border { border } else { bg };
-                let a = src[3] as f32 / 255.0;
-                for c in 0..3 {
-                    dst[c] = (src[c] as f32 * a + dst[c] as f32 * (1.0 - a)) as u8;
-                }
-                dst[3] = 255;
-            }
-        }
-        let tx = bx + (rect_w.saturating_sub(tw)) / 2;
-        let ty = by + (bh.saturating_sub(th)) / 2;
-        for (idx, ch) in text.chars().enumerate() {
-            let glyph = bitmap_glyph_5x7(ch);
-            for row in 0..7 {
-                let bits = glyph[row];
-                for col in 0..5 {
-                    if (bits & (1 << (4 - col))) != 0 {
-                        for sy in 0..scale {
-                            for sx in 0..scale {
-                                let px = tx + (idx as u32) * char_w + col * scale + sx;
-                                let py = ty + (row as u32) * scale + sy;
-                                if px < w && py < h {
-                                    rgba.put_pixel(px, py, Rgba([255, 255, 255, 255]));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+/// Patches Control NCA metadata and icon badges while folding active RomFS/ExeFS mod names
+/// into the comma-separated multi-badge overlay (preserving existing signature compatibility).
+#[allow(clippy::too_many_arguments)]
+pub fn patch_container_control_with_mods(
+    input_path: &Path,
+    output_path: &Path,
+    new_title_en: Option<&str>,
+    new_title_ru: Option<&str>,
+    new_publisher: Option<&str>,
+    new_icon_jpg: Option<&[u8]>,
+    badge_preset: Option<&str>,
+    badge_text: Option<&str>,
+    mod_name_romfs: &str,
+    mod_name_exefs: &str,
+    keys: &SwitchKeySet,
+) -> Result<()> {
+    let mut tokens: Vec<String> = Vec::new();
+    if let Some(bp) = badge_preset.map(str::trim).filter(|s| !s.is_empty()) {
+        for tok in bp.split([',', ';']).map(str::trim).filter(|s| !s.is_empty()) {
+            tokens.push(tok.to_string());
         }
     }
-    let mut out = Vec::new();
-    let dyn_img = image::DynamicImage::ImageRgba8(rgba);
-    if resize_256_jpeg {
-        dyn_img.to_rgb8().write_to(&mut std::io::Cursor::new(&mut out), ImageFormat::Jpeg)?;
-    } else {
-        dyn_img.write_to(&mut std::io::Cursor::new(&mut out), ImageFormat::Png)?;
+    if !mod_name_romfs.trim().is_empty() && !tokens.iter().any(|t| t.eq_ignore_ascii_case("MOD")) {
+        tokens.push("MOD".to_string());
     }
-    Ok(out)
+    if !mod_name_exefs.trim().is_empty() {
+        let ex_low = mod_name_exefs.to_ascii_lowercase();
+        let ex_tok = if ex_low.contains("60") { "60FPS" } else { "EXEFS" };
+        if !tokens.iter().any(|t| t.eq_ignore_ascii_case(ex_tok)) {
+            tokens.push(ex_tok.to_string());
+        }
+    }
+    let combined = (!tokens.is_empty()).then(|| tokens.join(","));
+    patch_container_control_in_place_ext(
+        input_path,
+        output_path,
+        new_title_en,
+        new_title_ru,
+        new_publisher,
+        new_icon_jpg,
+        combined.as_deref(),
+        badge_text,
+        keys,
+    )
 }
 
-fn bitmap_glyph_5x7(ch: char) -> [u8; 7] {
-    match ch {
-        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
-        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
-        'D' => [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
-        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
-        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
-        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
-        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
-        'J' => [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
-        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
-        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
-        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
-        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
-        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
-        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
-        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
-        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
-        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
-        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
-        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
-        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
-        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
-        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
-        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
-        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
-        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
-        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
-        '2' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F],
-        '3' => [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E],
-        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
-        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
-        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
-        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
-        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
-        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
-        '+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
-        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
-        '[' => [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
-        ']' => [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
-        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
-        _ => [0x00; 7],
-    }
+/// Renders crisp high-contrast corner/bottom-ribbon or comma-separated multi-badges onto an icon image.
+pub fn overlay_badge_on_image(bytes: &[u8], badge_text: &str, corner: &str, resize_256_jpeg: bool) -> Result<Vec<u8>> {
+    crate::services::graphics_patch::overlay_badges_on_image_ext(bytes, corner, badge_text, "br", resize_256_jpeg)
 }

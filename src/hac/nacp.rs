@@ -15,7 +15,7 @@ pub const NACP_LANG_CODES: [&str; 16] = [
     "nl", "fr-CA", "pt", "ru", "ko", "zh-Hant", "zh-Hans", "pt-BR",
 ];
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct NacpInfo {
     pub titles: Vec<String>,
     pub publishers: Vec<String>,
@@ -24,6 +24,40 @@ pub struct NacpInfo {
     pub add_on_content_base_id: u64,
     pub save_data_owner_id: u64,
     pub supported_language_flag: u32,
+    pub rating_age: String,
+    pub video_capture: bool,
+    pub save_data_size: u64,
+}
+
+/// Parses NACP RatingAge bytes (`0x3040..0x3060`) into readable text such as
+/// `"PEGI 12 / ESRB 13"`, `"12+"`, `"16+"`, or `"18+"` when non-zero and non-`0xFF`.
+pub fn parse_rating_age(rating_bytes: &[u8]) -> String {
+    let valid = |idx: usize| -> Option<u8> {
+        rating_bytes.get(idx).copied().filter(|&b| b != 0 && b != 0xFF)
+    };
+    let mut parts = Vec::new();
+    if let Some(pegi) = valid(6) {
+        parts.push(format!("PEGI {pegi}"));
+    }
+    if let Some(esrb) = valid(3) {
+        parts.push(format!("ESRB {esrb}"));
+    }
+    if !parts.is_empty() {
+        return parts.join(" / ");
+    }
+    if let Some(rars) = valid(9) {
+        return format!("{rars}+");
+    }
+    if let Some(usk) = valid(5) {
+        return format!("USK {usk}");
+    }
+    if let Some(cero) = valid(0) {
+        return format!("CERO {cero}");
+    }
+    if let Some(max_age) = rating_bytes.iter().copied().filter(|&b| b != 0 && b != 0xFF).max() {
+        return format!("{max_age}+");
+    }
+    String::new()
 }
 
 fn read_cstr(slice: &[u8]) -> String {
@@ -88,11 +122,14 @@ impl NacpInfo {
                 publishers.push(read_cstr(&data[base + 0x200..base + 0x300]));
             }
         }
+        let video_capture = data[0x3029] != 0;
         let supported_language_flag = u32::from_le_bytes([data[0x302C], data[0x302D], data[0x302E], data[0x302F]]);
         let presence_group_id = read_u64_le(data, 0x3038);
+        let rating_age = parse_rating_age(&data[0x3040..0x3060]);
         let display_version = read_cstr(&data[0x3060..0x3070]);
         let add_on_content_base_id = read_u64_le(data, 0x3070);
         let save_data_owner_id = read_u64_le(data, 0x3078);
+        let save_data_size = read_u64_le(data, 0x3080).saturating_add(read_u64_le(data, 0x3088));
         Ok(Self {
             titles,
             publishers,
@@ -101,6 +138,9 @@ impl NacpInfo {
             add_on_content_base_id,
             save_data_owner_id,
             supported_language_flag,
+            rating_age,
+            video_capture,
+            save_data_size,
         })
     }
 
@@ -217,5 +257,33 @@ mod tests {
         assert_eq!(parsed.russian_title(), "Легенда о Зельде");
         assert_eq!(parsed.display_version, "1.2.1");
         assert_eq!(parsed.primary_publisher(), "Nintendo");
+        assert_eq!(parsed.rating_age, "");
+        assert!(!parsed.video_capture);
+        assert_eq!(parsed.save_data_size, 0x0080_0000);
+    }
+
+    #[test]
+    fn nacp_parses_rating_video_capture_and_save_size() {
+        let mut raw = build_nacp("Action Game", None, "Pub", "1.0.0", 0x0100_0000_0002_0000);
+        raw[0x3029] = 1; // VideoCapture enabled
+        raw[0x3040..0x3060].fill(0xFF);
+        raw[0x3043] = 13; // ESRB 13
+        raw[0x3046] = 12; // PEGI 12
+        raw[0x3080..0x3088].copy_from_slice(&0x0020_0000u64.to_le_bytes());
+        raw[0x3088..0x3090].copy_from_slice(&0x0010_0000u64.to_le_bytes());
+        let parsed = NacpInfo::parse(&raw).unwrap();
+        assert_eq!(parsed.rating_age, "PEGI 12 / ESRB 13");
+        assert!(parsed.video_capture);
+        assert_eq!(parsed.save_data_size, 0x0030_0000);
+
+        // Single RARS rating (Russia) -> "16+"
+        raw[0x3040..0x3060].fill(0);
+        raw[0x3049] = 16;
+        assert_eq!(NacpInfo::parse(&raw).unwrap().rating_age, "16+");
+
+        // Unknown agency index fallback -> "18+"
+        raw[0x3040..0x3060].fill(0xFF);
+        raw[0x304C] = 18;
+        assert_eq!(NacpInfo::parse(&raw).unwrap().rating_age, "18+");
     }
 }
