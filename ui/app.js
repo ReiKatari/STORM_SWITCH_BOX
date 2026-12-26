@@ -92,9 +92,50 @@
     ["diff", "col_diff"],
     ["comp", "col_comp"],
     ["files", "col_files"],
+    ["romfs", "col_romfs"],
+    ["exefs", "col_exefs"],
+    ["saves", "col_saves"],
     ["status", "col_status"],
     ["progress", "col_progress"],
     ["actions", "col_actions"],
+  ];
+
+  const SETTINGS_TABS = ["appearance", "general", "switch", "switch2", "3ds", "net", "about"];
+
+  const NINTENDO_SYSTEMS_19 = [
+    "Nintendo Color TV-Game",
+    "Nintendo Game & Watch",
+    "NES / Famicom",
+    "Famicom Disk System",
+    "Game Boy",
+    "SNES / Super Famicom",
+    "Satellaview (BS-X)",
+    "Virtual Boy",
+    "Nintendo 64",
+    "Game Boy Color",
+    "Game Boy Advance",
+    "Pokemon mini",
+    "Nintendo GameCube",
+    "Nintendo DS",
+    "Wii",
+    "Nintendo 3DS",
+    "Wii U",
+    "Nintendo Switch",
+    "Nintendo Switch 2",
+  ];
+
+  const RSV_PRESETS = [
+    [1509949440, "FW 23.0 (1509949440)"],
+    [1442840576, "FW 22.0 (1442840576)"],
+    [1375731712, "FW 21.0 (1375731712)"],
+    [1308622848, "FW 20.0 (1308622848)"],
+    [1241513984, "FW 19.0 (1241513984)"],
+    [268435656, "FW 18.0 (268435656)"],
+    [251658240, "FW 17.0 (251658240)"],
+    [234880824, "FW 16.0 (234880824)"],
+    [218103408, "FW 15.0 (218103408)"],
+    [134217728, "FW 10.0 (134217728)"],
+    [65796, "FW 1.0 (65796)"],
   ];
 
   const VERIFY_COLS = [
@@ -258,6 +299,185 @@
       this.updateCanvasState(theme === "storm");
     },
 
+    persistSettingsSilent() {
+      if (!this.state || !this.state.settings) return;
+      this.ipc("save_settings", this.state.settings);
+    },
+
+    rememberLastOutPath(opKey, fileOrDirPath) {
+      if (!opKey || !fileOrDirPath || !this.state || !this.state.settings) return;
+      let clean = String(fileOrDirPath).trim();
+      if (!clean) return;
+      if (/\.[a-z0-9]{2,5}$/i.test(clean)) {
+        const idx = Math.max(clean.lastIndexOf("\\"), clean.lastIndexOf("/"));
+        if (idx > 0) clean = clean.slice(0, idx);
+      }
+      this.state.settings.LastOutPaths = Object.assign({}, this.state.settings.LastOutPaths || {}, { [opKey]: clean });
+      this.persistSettingsSilent();
+    },
+
+    closeStormCtxMenu() {
+      const m = document.getElementById("stormCtxMenu");
+      if (m) m.classList.add("hidden");
+    },
+
+    openStormCtxMenu(x, y, items) {
+      this.closeStormCtxMenu();
+      if (window.StormUI && window.StormUI.closeCtxMenu) window.StormUI.closeCtxMenu();
+      let m = document.getElementById("stormCtxMenu");
+      if (!m) {
+        m = document.createElement("div");
+        m.id = "stormCtxMenu";
+        m.className = "storm-ctx-menu hidden";
+        document.body.appendChild(m);
+      }
+      m.innerHTML = "";
+      items.forEach((it) => {
+        if (!it) return;
+        if (it.sep) {
+          const s = document.createElement("div");
+          s.className = "storm-ctx-sep";
+          m.appendChild(s);
+          return;
+        }
+        if (it.hdr) {
+          const h = document.createElement("div");
+          h.className = "storm-ctx-hdr";
+          h.textContent = it.hdr;
+          m.appendChild(h);
+          return;
+        }
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "storm-ctx-item" + (it.danger ? " danger" : "");
+        if (it.disabled) b.disabled = true;
+        b.innerHTML = (it.icon ? ico(it.icon) : "") + `<span>${this.esc(it.label)}</span>`;
+        b.onclick = () => {
+          this.closeStormCtxMenu();
+          if (!it.disabled && it.onClick) it.onClick();
+        };
+        m.appendChild(b);
+      });
+      m.classList.remove("hidden");
+      const rect = m.getBoundingClientRect();
+      const px = Math.min(x, window.innerWidth - rect.width - 10);
+      const py = Math.min(y, window.innerHeight - rect.height - 10);
+      m.style.left = Math.max(8, px) + "px";
+      m.style.top = Math.max(8, py) + "px";
+    },
+
+    async copyCoverImage(url, fallbackPath) {
+      if (url && /^data:image\//i.test(url)) {
+        const rr = await this.ipc("copy_image_to_clipboard", { dataUrl: url });
+        if (rr.ok) { this.toast("ok", this.t("cat_cover_copied")); return; }
+      }
+      if (url) {
+        try {
+          const resp = await fetch(url);
+          if (resp.ok) {
+            const blob = await resp.blob();
+            const dataUrl = await new Promise((resolve, reject) => {
+              const fr = new FileReader();
+              fr.onload = () => resolve(fr.result);
+              fr.onerror = reject;
+              fr.readAsDataURL(blob);
+            });
+            const rr = await this.ipc("copy_image_to_clipboard", { dataUrl });
+            if (rr.ok) { this.toast("ok", this.t("cat_cover_copied")); return; }
+            if (navigator.clipboard && window.ClipboardItem) {
+              let pngBlob = blob;
+              if (blob.type !== "image/png") {
+                const bmp = await createImageBitmap(blob);
+                const cv = document.createElement("canvas");
+                cv.width = bmp.width;
+                cv.height = bmp.height;
+                cv.getContext("2d").drawImage(bmp, 0, 0);
+                pngBlob = await new Promise((res) => cv.toBlob(res, "image/png"));
+              }
+              if (pngBlob) {
+                await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+                this.toast("ok", this.t("cat_cover_copied"));
+                return;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      if (fallbackPath) {
+        const rr = await this.ipc("copy_image_to_clipboard", { path: fallbackPath });
+        if (rr.ok) { this.toast("ok", this.t("cat_cover_copied")); return; }
+      }
+      this.toast("warn", this.t("btn_copy") + ": failed");
+    },
+
+    openTaskFilesModal(t) {
+      const renderList = () => {
+        const live = (this.state.tasks || []).find((x) => x.id === t.id) || t;
+        const paths = live.input_paths || [];
+        const dispName = (this.lang() === "ru" && live.title_ru) ? live.title_ru : (live.title_en || live.name);
+        const bodyHtml = `<div style="margin-bottom:8px;font-weight:700;color:var(--muted)">${this.esc(dispName)} (${paths.length})</div>
+          <div class="task-files-list">${paths.length
+            ? paths.map((p, idx) => `<div class="task-file-row"><span class="mono">${this.esc(p)}</span><button type="button" class="storm-sq-btn storm-sq-xs danger" data-tfr-idx="${idx}" data-tfr-path="${this.esc(p)}" data-tip="${this.esc(this.t("btn_delete"))}">${ico("trash")}</button></div>`).join("")
+            : `<div style="color:var(--muted);padding:10px;text-align:center">${this.esc(this.t("task_files_empty"))}</div>`}</div>`;
+        const b = window.StormUI.openModal(
+          this.t("task_files_title"),
+          bodyHtml,
+          "modal-lg",
+          `<button class="btn-3d btn-ghost" id="tfClose" type="button">${this.esc(this.t("btn_close"))}</button>`,
+          "folder"
+        );
+        b.querySelectorAll("[data-tfr-idx]").forEach((btn) => {
+          btn.onclick = async () => {
+            const p = btn.dataset.tfrPath;
+            const idx = Number(btn.dataset.tfrIdx);
+            const rr = await this.ipc("remove_task_input_file", { id: live.id, path: p, index: idx });
+            if (!rr.ok) { this.toast("err", rr.error || "Remove failed"); return; }
+            if (live.input_paths) {
+              live.input_paths = live.input_paths.filter((_, i) => i !== idx);
+              live.files_count = live.input_paths.length;
+              if (rr.data && typeof rr.data.inputSize === "number") live.input_size = rr.data.inputSize;
+            }
+            this._tasksStructKey = "";
+            this.renderTasks();
+            renderList();
+          };
+        });
+        document.getElementById("tfClose").onclick = window.StormModals.closeModal;
+      };
+      renderList();
+    },
+
+    openVersionOverrideModal(c) {
+      const title = (this.lang() === "ru" && c.title_ru) ? c.title_ru : (c.title_en || c.title_ru);
+      const curVer = String(c.display_version || c.version || "1.0.0").replace(/^[vV]/, "");
+      const b = window.StormUI.openModal(
+        this.t("cat_override_ver"),
+        `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">${this.esc(title)}</div>
+         <div class="field-block">
+           <label class="field-label">${this.esc(this.t("cat_override_ver_desc"))}</label>
+           <input class="storm-input mono" id="ovVerInput" value="${this.esc(curVer)}" placeholder="1.2.3"/>
+         </div>`,
+        "modal-sm",
+        `<button class="btn-3d btn-primary" id="ovSave" type="button">${this.esc(this.t("btn_save"))}</button>
+         <button class="btn-3d btn-danger" id="ovClear" type="button">${this.esc(this.t("cat_override_clear"))}</button>
+         <button class="btn-3d btn-ghost" id="ovCancel" type="button">${this.esc(this.t("btn_cancel"))}</button>`,
+        "catalog"
+      );
+      document.getElementById("ovCancel").onclick = window.StormModals.closeModal;
+      document.getElementById("ovSave").onclick = async () => {
+        const ver = b.querySelector("#ovVerInput").value.trim().replace(/^[vV]/, "");
+        if (!ver) return;
+        const rr = await this.ipc("set_catalog_version_override", { titleId: c.title_id || "", path: c.path || "", version: ver, clear: false });
+        if (rr.ok) { this.toast("ok", this.t("btn_saved")); window.StormModals.closeModal(); }
+        else this.toast("err", rr.error || "Error");
+      };
+      document.getElementById("ovClear").onclick = async () => {
+        const rr = await this.ipc("set_catalog_version_override", { titleId: c.title_id || "", path: c.path || "", version: "", clear: true });
+        if (rr.ok) { this.toast("ok", this.t("btn_saved")); window.StormModals.closeModal(); }
+        else this.toast("err", rr.error || "Error");
+      };
+    },
+
     translateDOM() {
       document.querySelectorAll("[data-i18n]").forEach((el) => {
         el.textContent = this.t(el.getAttribute("data-i18n"));
@@ -270,6 +490,16 @@
         el.setAttribute("data-tip", txt);
         el.removeAttribute("title");
       });
+      const ps = document.getElementById("libPageSize");
+      if (ps) {
+        ps.dataset.ssEnhanced = "";
+        const oldWrap = ps.closest(".storm-select-wrap");
+        if (oldWrap && oldWrap.parentNode) {
+          oldWrap.parentNode.insertBefore(ps, oldWrap);
+          oldWrap.remove();
+        }
+        window.StormUI.syncSelects(ps.parentNode);
+      }
       this.refreshFooter();
     },
 
@@ -398,6 +628,9 @@
       const sel = document.getElementById("selTargetFmt");
       const fmts = FORMATS_BY_PLAT[plat] || FORMATS_BY_PLAT.switch;
       sel.innerHTML = fmts.map((f) => `<option value="${f.toLowerCase()}">${f}</option>`).join("");
+      const s = (this.state && this.state.settings) || {};
+      const savedIdx = plat === "3ds" ? Number(s.SelectedFormatIndex3ds || 0) : Number(s.SelectedFormatIndex || 0);
+      if (savedIdx >= 0 && savedIdx < sel.options.length) sel.selectedIndex = savedIdx;
       sel.dataset.ssEnhanced = "";
       const oldWrap = sel.closest(".storm-select-wrap");
       if (oldWrap) {
@@ -442,12 +675,13 @@
     visibleCols() {
       if (this.activeMode === "verify") return VERIFY_COLS;
       const vis = (this.state.settings && this.state.settings.ColumnVisibility) || {};
-      const defaultOff = new Set(["comp", "files", "diff"]);
+      const defaultOff = new Set(["comp", "files", "diff", "romfs", "exefs", "saves"]);
       return TASK_COLS.filter(([k]) => vis[k] !== undefined ? vis[k] !== false : !defaultOff.has(k));
     },
 
     renderTasks() {
       const cols = this.visibleCols();
+      const cw = (this.state.settings && this.state.settings.ColumnWidths) || {};
       const q = (document.getElementById("taskSearch").value || "").toLowerCase();
       const allTasks = this.state.tasks || [];
       const filtered = allTasks.filter((t) => {
@@ -455,9 +689,11 @@
         if (q && !(t.name + " " + t.title_en + " " + t.title_ru + " " + t.title_id).toLowerCase().includes(q)) return false;
         return true;
       });
+      const table = document.getElementById("tasksTable");
       const tbody = document.getElementById("tasksTbody");
       const empty = document.getElementById("tasksEmpty");
-      const structKey = `${this.lang()}|${this.activeMode}|${cols.map((c) => c[0]).join(",")}|${filtered.map((t) => `${t.id}:${t.status}:${t.output_size}:${t.verify_ok}:${t.target_format}`).join(";")}`;
+      const cwKey = cols.map(([k]) => `${k}:${cw[k] || 0}`).join(",");
+      const structKey = `${this.lang()}|${this.activeMode}|${cwKey}|${filtered.map((t) => `${t.id}:${t.status}:${t.output_size}:${t.verify_ok}:${t.target_format}:${t.files_count}:${(t.input_paths || []).length}:${t.build_mode}:${t.has_romfs ? 1 : 0}:${t.has_exefs ? 1 : 0}:${t.has_saves ? 1 : 0}`).join(";")}`;
       if (filtered.length && this._tasksStructKey === structKey && tbody.children.length === filtered.length) {
         // Fast path: patch only progress bars, percentages, and speeds without rebuilding DOM or selects
         for (const t of filtered) {
@@ -472,8 +708,43 @@
       }
       this._tasksStructKey = structKey;
 
+      let cg = table.querySelector("colgroup");
+      if (!cg) {
+        cg = document.createElement("colgroup");
+        table.insertBefore(cg, table.firstChild);
+      }
+      cg.innerHTML = cols.map(([k]) => `<col data-col="${k}"${cw[k] > 0 ? ` style="width:${cw[k]}px"` : ""}/>`).join("");
+
       const thead = document.getElementById("tasksThead");
-      thead.innerHTML = `<tr>${cols.map(([, lbl]) => `<th>${this.esc(this.t(lbl))}</th>`).join("")}</tr>`;
+      thead.innerHTML = `<tr>${cols.map(([k, lbl]) => `<th data-col="${k}"${cw[k] > 0 ? ` style="width:${cw[k]}px;min-width:${cw[k]}px"` : ""}>${this.esc(this.t(lbl))}<span class="col-resizer" data-resize-col="${k}"></span></th>`).join("")}</tr>`;
+      thead.querySelectorAll(".col-resizer").forEach((rz) => {
+        rz.onmousedown = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const colKey = rz.dataset.resizeCol;
+          const th = rz.parentElement;
+          const colEl = cg.querySelector(`col[data-col="${colKey}"]`);
+          const startX = e.clientX;
+          const startW = th.getBoundingClientRect().width;
+          let finalW = Math.round(startW);
+          const onMove = (ev) => {
+            finalW = Math.max(44, Math.min(640, Math.round(startW + (ev.clientX - startX))));
+            th.style.width = finalW + "px";
+            th.style.minWidth = finalW + "px";
+            if (colEl) colEl.style.width = finalW + "px";
+          };
+          const onUp = () => {
+            window.removeEventListener("mousemove", onMove);
+            window.removeEventListener("mouseup", onUp);
+            if (!this.state.settings.ColumnWidths) this.state.settings.ColumnWidths = {};
+            this.state.settings.ColumnWidths[colKey] = finalW;
+            this.persistSettingsSilent();
+          };
+          window.addEventListener("mousemove", onMove);
+          window.addEventListener("mouseup", onUp);
+        };
+      });
+
       if (!filtered.length) {
         tbody.innerHTML = "";
         empty.classList.remove("hidden");
@@ -490,6 +761,13 @@
         const fmts = FORMATS_BY_PLAT[t.platform] || FORMATS_BY_PLAT.switch;
         const verResCls = t.verify_ok === true ? "ok" : t.verify_ok === false ? "err" : "accent";
         const verResTxt = t.verify_ok === true ? (t.verify_detail || "OK") : t.verify_ok === false ? (t.verify_detail || "ERR") : this.t(ST_KEYS[t.status] || "st_pending");
+        const fCount = t.files_count || (t.input_paths && t.input_paths.length) || 1;
+        const isPaused = t.status === "paused";
+        const isActiveOrQueued = t.status === "running" || t.status === "pending" || isPaused;
+        const pauseOrResumeBtn = isPaused
+          ? `<button class="storm-sq-btn storm-sq-xs" data-act="resume" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("btn_resume"))}">${ico("play")}</button>`
+          : `<button class="storm-sq-btn storm-sq-xs" data-act="pause" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("btn_pause_all"))}"${isActiveOrQueued ? "" : " disabled"}>${ico("pause")}</button>`;
+        const cancelBtn = `<button class="storm-sq-btn storm-sq-xs danger" data-act="cancel" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("btn_cancel"))}"${isActiveOrQueued ? "" : " disabled"}>${ico("stop")}</button>`;
         const cells = {
           icon: `<td class="task-icon-cell">${t.icon_base64 ? `<img class="task-thumb" src="${this.esc(t.icon_base64)}" alt=""/>` : `<span class="task-thumb">${ico("chip")}</span>`}</td>`,
           task: `<td class="task-name-cell"><div class="task-name-title">${this.esc(dispName)}</div><div class="task-name-sub mono">${this.esc(t.title_id || t.platform.toUpperCase())}${t.display_version ? " · " + this.esc(t.display_version) : ""}${t.has_romfs ? " · RomFS" : ""}${t.has_exefs ? " · ExeFS" : ""}${t.has_saves ? " · SAVES" : ""}</div></td>`,
@@ -500,7 +778,10 @@
           out_sz: `<td class="num">${t.output_size > 0 ? fmtBytes(t.output_size) : "-"}</td>`,
           diff: `<td class="num" style="color:${diff < 0 ? "var(--emerald)" : diff > 0 ? "var(--amber)" : "var(--muted)"}">${this.esc(diffStr)}</td>`,
           comp: `<td class="center">${this.esc(t.compression_label || "-")}</td>`,
-          files: `<td class="center">${t.files_count || 1}</td>`,
+          files: `<td class="center"><button type="button" class="task-files-link" data-act="files" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("task_files_title"))}">${fCount}</button></td>`,
+          romfs: `<td class="center">${t.has_romfs ? `<span class="badge ok">${this.esc(this.t("cat_yes"))}</span>` : "-"}</td>`,
+          exefs: `<td class="center">${t.has_exefs ? `<span class="badge ok">${this.esc(this.t("cat_yes"))}</span>` : "-"}</td>`,
+          saves: `<td class="center">${t.has_saves ? `<span class="badge info">${this.esc(this.t("cat_yes"))}</span>` : "-"}</td>`,
           status: `<td class="center"><span class="badge ${stCls}">${this.esc(this.t(ST_KEYS[t.status] || "st_pending"))}</span></td>`,
           progress: `<td class="prog-cell"><div class="prog-track"><div class="prog-fill ${stCls}" data-pfill="${this.esc(t.id)}" style="width:${Number(t.progress || 0).toFixed(1)}%"></div></div><div class="prog-meta"><span data-ppct="${this.esc(t.id)}">${Number(t.progress || 0).toFixed(0)}%</span><span data-pspd="${this.esc(t.id)}">${t.speed_bps ? fmtSpeed(t.speed_bps) : ""}</span></div></td>`,
           ver_type: `<td class="center"><span class="badge">${this.esc(t.verify_type || t.source_format || "-")}</span></td>`,
@@ -510,6 +791,8 @@
           ver_saves: `<td class="center">${t.has_saves ? `<span class="badge info">YES</span>` : "-"}</td>`,
           ver_result: `<td class="center"><span class="badge ${verResCls}">${this.esc(verResTxt)}</span></td>`,
           actions: `<td class="center"><div class="row-actions">
+            ${pauseOrResumeBtn}
+            ${cancelBtn}
             <button class="storm-sq-btn storm-sq-xs" data-act="retry" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("btn_start_all"))}">${ico("retry")}</button>
             <button class="storm-sq-btn storm-sq-xs" data-act="inspect" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("tool_inspector"))}">${ico("inspector")}</button>
             <button class="storm-sq-btn storm-sq-xs" data-act="studio" data-id="${this.esc(t.id)}" data-tip="${this.esc(this.t("tool_studio"))}">${ico("studio")}</button>
@@ -532,10 +815,33 @@
           const t = allTasks.find((x) => x.id === tr.dataset.tid);
           if (!t) return;
           this.selectedTaskId = t.id;
-          window.StormUI.openCtxMenu(e.clientX, e.clientY, [
-            { icon: "play", label: this.t("btn_start_all"), onClick: () => this.ipc("retry_task", { id: t.id }) },
+          const dispName = (this.lang() === "ru" && t.title_ru) ? t.title_ru : (t.title_en || t.name);
+          const bmItems = [
+            ["Smart", "Smart"],
+            ["MultiContent", "Multi-Content"],
+            ["HardPatch", "HardPatch"],
+            ["Individual", this.t("build_mode_individual")],
+          ].map(([val, lbl]) => ({
+            icon: t.build_mode === val ? "check" : "sliders",
+            label: lbl,
+            onClick: () => this.ipc("set_task_build_mode", { id: t.id, buildMode: val }),
+          }));
+          const isPaused = t.status === "paused";
+          const isActiveOrQueued = t.status === "running" || t.status === "pending" || isPaused;
+          this.openStormCtxMenu(e.clientX, e.clientY, [
+            { hdr: dispName },
+            { hdr: this.t("lbl_build_mode") },
+            ...bmItems,
+            { sep: true },
+            isPaused
+              ? { icon: "play", label: this.t("btn_resume"), onClick: () => this.ipc("resume_task", { id: t.id }) }
+              : { icon: "pause", label: this.t("btn_pause_all"), disabled: !isActiveOrQueued, onClick: () => this.ipc("pause_task", { id: t.id }) },
+            { icon: "stop", label: this.t("btn_cancel"), disabled: !isActiveOrQueued, onClick: () => this.ipc("cancel_task", { id: t.id }) },
+            { icon: "retry", label: this.t("btn_start_all"), onClick: () => this.ipc("retry_task", { id: t.id }) },
+            { sep: true },
+            { icon: "studio", label: this.t("tool_studio"), onClick: () => window.StormModals.openControlStudio((t.status === "completed" && t.output_path) ? t.output_path : ((t.input_paths || [])[0] || ""), t.title_en, t.title_ru, t.publisher) },
             { icon: "inspector", label: this.t("tool_inspector"), onClick: () => window.StormModals.openInspector((t.input_paths || [])[0] || "") },
-            { icon: "studio", label: this.t("tool_studio"), onClick: () => window.StormModals.openControlStudio((t.input_paths || [])[0] || "", t.title_en, t.title_ru, t.publisher) },
+            { icon: "folder", label: this.t("task_files_title"), onClick: () => this.openTaskFilesModal(t) },
             { icon: "add_file", label: this.t("ctx_attach_mod"), onClick: () => { this._pendingPickMode = "attach_mod"; this._pendingPickCtx = t.id; this.ipc("pick_files", { mode: "attach_mod" }); } },
             { icon: "check", label: this.t("ctx_toggle_del_src"), onClick: () => this.ipc("update_task", { id: t.id, deleteSource: !t.delete_source }) },
             { sep: true },
@@ -560,7 +866,11 @@
           const t = allTasks.find((x) => x.id === btn.dataset.id);
           if (!t) return;
           const act = btn.dataset.act;
+          if (act === "pause") this.ipc("pause_task", { id: t.id });
+          if (act === "resume") this.ipc("resume_task", { id: t.id });
+          if (act === "cancel") this.ipc("cancel_task", { id: t.id });
           if (act === "retry") this.ipc("retry_task", { id: t.id });
+          if (act === "files") this.openTaskFilesModal(t);
           if (act === "inspect") window.StormModals.openInspector((t.input_paths || [])[0] || "");
           if (act === "studio") window.StormModals.openControlStudio((t.status === "completed" && t.output_path) ? t.output_path : ((t.input_paths || [])[0] || ""), t.title_en, t.title_ru, t.publisher);
           if (act === "folder") this.ipc("show_in_folder", { path: t.output_path || (t.input_paths || [])[0] || "" });
@@ -583,9 +893,10 @@
       }
       const rawOut = t.output_path || "";
       const sepIdx = Math.max(rawOut.lastIndexOf("\\"), rawOut.lastIndexOf("/"));
-      const outDir = sepIdx >= 0 ? rawOut.slice(0, sepIdx) : "";
+      const lastMap = (this.state.settings && this.state.settings.LastOutPaths) || {};
+      const outDir = sepIdx >= 0 ? rawOut.slice(0, sepIdx) : (lastMap[t.operation] || "");
       const outFile = sepIdx >= 0 ? rawOut.slice(sepIdx + 1) : rawOut;
-      const sep = rawOut.includes("\\") ? "\\" : "/";
+      const sep = (rawOut || outDir).includes("\\") ? "\\" : "/";
       box.innerHTML = `
         <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_title_en"))}</label><input class="storm-input" id="tpEn" value="${this.esc(t.title_en || "")}"/></div>
         <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_title_ru"))}</label><input class="storm-input" id="tpRu" value="${this.esc(t.title_ru || "")}"/></div>
@@ -595,6 +906,7 @@
             <option value="Smart" ${t.build_mode === "Smart" ? "selected" : ""}>Smart</option>
             <option value="MultiContent" ${t.build_mode === "MultiContent" ? "selected" : ""}>Multi-Content</option>
             <option value="HardPatch" ${t.build_mode === "HardPatch" ? "selected" : ""}>HardPatch</option>
+            <option value="Individual" ${t.build_mode === "Individual" ? "selected" : ""}>${this.esc(this.t("build_mode_individual"))}</option>
           </select>
         </div>
         <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_out_dir"))}</label><input class="storm-input mono" id="tpOutDir" value="${this.esc(outDir)}"/></div>
@@ -625,7 +937,12 @@
           customIconPath: document.getElementById("tpIcon").value.trim(),
         };
       };
-      document.getElementById("tpSave").onclick = () => this.ipc("update_task", savePayload());
+      document.getElementById("tpSave").onclick = () => {
+        const p = savePayload();
+        const dirVal = document.getElementById("tpOutDir").value.trim();
+        if (dirVal) this.rememberLastOutPath(t.operation, dirVal);
+        this.ipc("update_task", p);
+      };
       document.getElementById("tpApplyNow").onclick = async () => {
         await this.ipc("update_task", savePayload());
         const r = await this.ipc("apply_task_control_now", { id: t.id });
@@ -646,12 +963,125 @@
       }
     },
 
-    // ==================== GAME LIBRARY (40,349 GAMES + LAZY COVERS + REGION + FULL PAGER) ====================
+    // ==================== GAME LIBRARY (19 SYSTEMS + CHUNKED ALL RENDER + RESET / REFRESH) ====================
+    _buildLibCardHtml(g, idx) {
+      const covSrc = g.cover_url || `/api/cover?sys=${encodeURIComponent(g.system || "")}&name=${encodeURIComponent(g.name || "")}&tid=${encodeURIComponent(g.title_id || "")}`;
+      const tidKey = (g.title_id || "").toUpperCase();
+      const nameKey = (g.name || "").toLowerCase();
+      const owned = (this._libCatByTid && tidKey && this._libCatByTid.get(tidKey)) || (this._libCatByName && nameKey && this._libCatByName.get(nameKey));
+      const ownedUpd = owned && owned.available_update_version && !owned.update_skipped;
+      return `<div class="game-card" data-lidx="${idx}">
+        <div class="game-cover-wrap">
+          ${ico("library", "ico-indigo")}
+          <img src="${this.esc(covSrc)}" loading="lazy" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" onerror="this.remove()"/>
+          <div class="game-cover-top">${owned ? `<span class="badge ${ownedUpd ? "warn" : "ok"}">${ownedUpd ? "UPD " + this.esc(owned.available_update_version) : "OWNED"}</span>` : "<span></span>"}${g.edition ? `<span class="badge mod">${this.esc(g.edition)}</span>` : ""}</div>
+          <div class="game-cover-overlay"><span class="badge accent">${this.esc(g.system)}</span>${g.region ? `<span class="badge">${this.esc(g.region)}</span>` : ""}</div>
+        </div>
+        <div class="game-card-body">
+          <div class="game-card-title">${this.esc(g.name)}</div>
+          <div class="game-card-sub">${this.esc(g.genre || g.publisher || g.developer || "-")}</div>
+          <div class="game-meta-row">
+            ${g.release_date ? `<span class="badge tabular">${this.esc(g.release_date)}</span>` : ""}
+            ${g.version ? `<span class="badge info tabular">${this.esc(g.version)}</span>` : ""}
+            ${g.title_id ? `<span class="badge info mono">${this.esc(g.title_id)}</span>` : ""}
+          </div>
+        </div>
+      </div>`;
+    },
+
+    _openLibraryCardDetails(g) {
+      const covSrc = g.cover_url || `/api/cover?sys=${encodeURIComponent(g.system || "")}&name=${encodeURIComponent(g.name || "")}&tid=${encodeURIComponent(g.title_id || "")}`;
+      window.StormUI.openModal(
+        g.name,
+        `<div style="display:flex;gap:14px;flex-wrap:wrap">
+          <div style="width:168px;height:168px;border-radius:12px;overflow:hidden;border:1px solid var(--border);background:var(--bg-2);display:flex;align-items:center;justify-content:center;position:relative;flex-shrink:0">
+            ${ico("library", "ico-indigo")}
+            <img src="${this.esc(covSrc)}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" alt="" onerror="this.remove()"/>
+          </div>
+          <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:6px">
+            <div class="game-meta-row">
+              <span class="badge accent">${this.esc(g.system)}</span>
+              ${g.genre ? `<span class="badge info">${this.esc(g.genre)}</span>` : ""}
+              ${g.region ? `<span class="badge">${this.esc(g.region)}</span>` : ""}
+              ${g.release_date ? `<span class="badge tabular">${this.esc(g.release_date)}</span>` : ""}
+            </div>
+            <div><strong>${this.esc(this.t("lbl_publisher"))}:</strong> ${this.esc(g.publisher || "-")}</div>
+            ${g.developer ? `<div><strong>${this.esc(this.t("lib_dev"))}:</strong> ${this.esc(g.developer)}</div>` : ""}
+            ${g.edition ? `<div><strong>${this.esc(this.t("lib_edition"))}:</strong> ${this.esc(g.edition)}</div>` : ""}
+            ${g.version ? `<div><strong>${this.esc(this.t("lib_ver"))}:</strong> ${this.esc(g.version)}</div>` : ""}
+            <div class="mono"><strong>Title ID:</strong> ${this.esc(g.title_id || "-")}</div>
+            <div><strong>${this.esc(this.t("lib_lang"))}:</strong> ${this.esc(g.language || "-")}</div>
+            <p style="color:var(--muted);line-height:1.5;margin-top:4px">${this.esc(g.description || "")}</p>
+          </div>
+        </div>`,
+        "modal-lg",
+        `<button class="btn-3d btn-emerald" id="lgEshop" type="button">${ico("globe")}<span>${this.esc(this.t("btn_find_online") || "Find info online")}</span></button>
+         <button class="btn-3d btn-ghost" id="lgSaveCov" type="button">${ico("image")}<span>${this.esc(this.t("btn_save_cover") || "Save cover")}</span></button>
+         <button class="btn-3d btn-ghost" id="lgCopyCov" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_cover"))}</span></button>
+         <button class="btn-3d btn-ghost" id="lgCopyInfo" type="button">${ico("copy")}<span>${this.esc(this.t("btn_copy"))}</span></button>
+         <button class="btn-3d btn-primary" id="lgRt" type="button">${ico("rutracker")}<span>RuTracker</span></button>
+         <button class="btn-3d btn-ghost" id="lgClose" type="button">${this.esc(this.t("btn_close"))}</button>`,
+        "library"
+      );
+      const lgBody = document.getElementById("modalBody");
+      const lgImg = lgBody && lgBody.querySelector("img");
+      if (lgImg) {
+        lgImg.oncontextmenu = (ev) => {
+          ev.preventDefault();
+          this.openStormCtxMenu(ev.clientX, ev.clientY, [
+            { icon: "image", label: this.t("btn_save_cover"), onClick: async () => { const rr = await this.ipc("save_cover_image", { url: lgImg.src, fileName: `${g.name.replace(/[^a-zA-Z0-9_-]/g, "_")}.png` }); this.toast(rr.ok ? "ok" : "err", rr.ok ? rr.data.path : rr.error); } },
+            { icon: "copy", label: this.t("cat_copy_cover"), onClick: () => this.copyCoverImage(lgImg.src, "") },
+            { icon: "copy", label: this.t("btn_copy_url") || "Copy image URL", onClick: () => this.ipc("copy_text", { text: lgImg.src }) },
+          ]);
+        };
+      }
+      document.getElementById("lgEshop").onclick = async () => {
+        const rr = await this.ipc("fetch_online_game_info", { title: g.name });
+        if (!rr.ok || !rr.data) { this.toast("warn", rr.error || "Not found"); return; }
+        const info = rr.data;
+        const shots = info.screenshots || [];
+        if (shots.length && lgBody) {
+          const oldG = lgBody.querySelector(".shot-grid");
+          if (oldG) oldG.remove();
+          const sg = document.createElement("div");
+          sg.className = "shot-grid";
+          sg.innerHTML = shots.map((u, si) => `<img class="shot-thumb" src="${this.esc(u)}" data-si="${si}" loading="lazy" alt=""/>`).join("");
+          lgBody.appendChild(sg);
+          sg.querySelectorAll("[data-si]").forEach((im) => { im.onclick = () => window.StormModals.openFullscreenGallery(shots, Number(im.dataset.si)); });
+        }
+        if (info.coverUrl && lgImg) lgImg.src = info.coverUrl;
+        const pEl = lgBody && lgBody.querySelector("p");
+        if (pEl && info.description) pEl.textContent = info.description;
+        this.toast("ok", `${info.title || g.name} (${shots.length} shots)`);
+      };
+      const lgSc = document.getElementById("lgSaveCov");
+      if (lgSc && lgImg) lgSc.onclick = async () => { const rr = await this.ipc("save_cover_image", { url: lgImg.src, fileName: `${g.name.replace(/[^a-zA-Z0-9_-]/g, "_")}.png` }); this.toast(rr.ok ? "ok" : "err", rr.ok ? rr.data.path : rr.error); };
+      const lgCc = document.getElementById("lgCopyCov");
+      if (lgCc && lgImg) lgCc.onclick = () => this.copyCoverImage(lgImg.src, "");
+      const lgCi = document.getElementById("lgCopyInfo");
+      if (lgCi) lgCi.onclick = () => { this.ipc("copy_text", { text: `${g.name}\nSystem: ${g.system}\nTitleID: ${g.title_id || "-"}\nPublisher: ${g.publisher || "-"}\nVersion: ${g.version || "-"}\nRelease: ${g.release_date || "-"}` }); this.toast("ok", this.t("btn_copied")); };
+      document.getElementById("lgRt").onclick = () => window.StormModals.openRuTracker(g.name);
+      document.getElementById("lgClose").onclick = window.StormModals.closeModal;
+    },
+
+    _mergeAllSystems(reported) {
+      const out = [];
+      const seen = new Set();
+      NINTENDO_SYSTEMS_19.forEach((sy) => {
+        if (!seen.has(sy.toLowerCase())) { seen.add(sy.toLowerCase()); out.push(sy); }
+      });
+      (reported || []).forEach((sy) => {
+        if (sy && !seen.has(sy.toLowerCase())) { seen.add(sy.toLowerCase()); out.push(sy); }
+      });
+      return out;
+    },
+
     async initAndQueryLibrary() {
       const sysSel = document.getElementById("libSystem");
       if (!sysSel.options.length) {
+        const allSys = this._mergeAllSystems(this.state.systems);
         sysSel.innerHTML = `<option value="">${this.esc(this.t("flt_all"))}</option>` +
-          (this.state.systems || []).map((sy) => `<option value="${this.esc(sy)}">${this.esc(sy)}</option>`).join("");
+          allSys.map((sy) => `<option value="${this.esc(sy)}">${this.esc(sy)}</option>`).join("");
       }
       const sortSel = document.getElementById("libSort");
       if (!sortSel.options.length) {
@@ -668,14 +1098,41 @@
       await this.queryLibrary(this.libPage);
     },
 
+    _appendLibChunked(grid, items, startIdx, gen, onDone) {
+      let cursor = 0;
+      const chunkSize = 60;
+      const step = () => {
+        if (gen !== this._libRenderGen) return;
+        const end = Math.min(cursor + chunkSize, items.length);
+        const tpl = document.createElement("template");
+        const parts = [];
+        for (let i = cursor; i < end; i++) {
+          parts.push(this._buildLibCardHtml(items[i], startIdx + i));
+        }
+        tpl.innerHTML = parts.join("");
+        grid.appendChild(tpl.content);
+        cursor = end;
+        if (cursor < items.length) {
+          requestAnimationFrame(step);
+        } else if (onDone) {
+          onDone();
+        }
+      };
+      requestAnimationFrame(step);
+    },
+
     async queryLibrary(page) {
+      const gen = (this._libRenderGen || 0) + 1;
+      this._libRenderGen = gen;
       this.libPage = Math.max(1, page || 1);
       const psEl = document.getElementById("libPageSize");
       if (psEl) this.libPageSize = Number(psEl.value || 48);
+      const isAllMode = this.libPageSize === -1;
+      const fetchSize = isAllMode ? 500 : this.libPageSize;
       this._libFilters = this._libFilters || { systems: [], genres: [], devs: [], pubs: [], langs: [] };
       const sysVal = document.getElementById("libSystem").value;
       const systemsArg = this._libFilters.systems.length ? this._libFilters.systems : (sysVal ? [sysVal] : []);
-      const r = await this.ipc("library_query_paged", {
+      const baseArgs = {
         systems: systemsArg,
         genres: this._libFilters.genres,
         developers: this._libFilters.devs,
@@ -684,19 +1141,21 @@
         region: document.getElementById("libRegion").value,
         query: document.getElementById("libSearch").value.trim(),
         sort: document.getElementById("libSort").value || "az",
-        page: this.libPage,
-        pageSize: this.libPageSize,
-      });
-      if (!r.ok || !r.data) return;
+        pageSize: fetchSize,
+      };
+      const r = await this.ipc("library_query_paged", Object.assign({}, baseArgs, { page: isAllMode ? 1 : this.libPage }));
+      if (gen !== this._libRenderGen || !r.ok || !r.data) return;
       const d = r.data;
       this.libTotal = d.total || 0;
-      this.libTotalPages = d.totalPages || 1;
-      this._libFacets = { allSystems: d.allSystems || [], genres: d.genres || [], devs: d.developers || [], pubs: d.publishers || [], langs: d.languages || [] };
+      const allPages = d.totalPages || 1;
+      this.libTotalPages = isAllMode ? 1 : allPages;
+      const allSystems = this._mergeAllSystems(d.allSystems);
+      this._libFacets = { allSystems, genres: d.genres || [], devs: d.developers || [], pubs: d.publishers || [], langs: d.languages || [] };
       const chipsWrap = document.getElementById("libSysChips");
-      if (chipsWrap && this._libFacets.allSystems.length) {
+      if (chipsWrap) {
         const curSet = new Set(this._libFilters.systems);
         chipsWrap.innerHTML = `<button class="filter-pill ${curSet.size === 0 ? "active" : ""}" data-lsys="" type="button">${this.esc(this.t("flt_all"))}</button>` +
-          this._libFacets.allSystems.map((sy) => `<button class="filter-pill ${curSet.has(sy) ? "active" : ""}" data-lsys="${this.esc(sy)}" type="button">${this.esc(sy)}</button>`).join("");
+          allSystems.map((sy) => `<button class="filter-pill ${curSet.has(sy) ? "active" : ""}" data-lsys="${this.esc(sy)}" type="button">${this.esc(sy)}</button>`).join("");
         chipsWrap.querySelectorAll("[data-lsys]").forEach((ch) => {
           ch.onclick = () => {
             const v = ch.dataset.lsys;
@@ -730,107 +1189,61 @@
           d.regions.map((rg) => `<option value="${this.esc(rg)}">${this.esc(rg)}</option>`).join("");
         window.StormUI.syncSelects(document.getElementById("page-library"));
       }
-      document.getElementById("libTotalBadge").textContent = `${this.t("lib_total")}: ${this.libTotal}`;
-      document.getElementById("libPageInfo").textContent = `${this.t("lib_page")} ${d.page} / ${this.libTotalPages}`;
-      const pj = document.getElementById("libPageJump");
-      if (pj) { pj.max = String(this.libTotalPages); pj.value = String(d.page); }
-      const grid = document.getElementById("libGrid");
-      const items = d.items || [];
-      grid.innerHTML = items.map((g, i) => {
-        const covSrc = g.cover_url || `/api/cover?sys=${encodeURIComponent(g.system || "")}&name=${encodeURIComponent(g.name || "")}&tid=${encodeURIComponent(g.title_id || "")}`;
-        const owned = (this.state.catalog || []).find((c) => (g.title_id && c.title_id && c.title_id.toUpperCase() === g.title_id.toUpperCase()) || (c.title_en && g.name && c.title_en.toLowerCase() === g.name.toLowerCase()));
-        const ownedUpd = owned && owned.available_update_version && !owned.update_skipped;
-        return `<div class="game-card" data-lidx="${i}">
-          <div class="game-cover-wrap">
-            ${ico("library", "ico-indigo")}
-            <img src="${this.esc(covSrc)}" loading="lazy" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" onerror="this.remove()"/>
-            <div class="game-cover-top">${owned ? `<span class="badge ${ownedUpd ? "warn" : "ok"}">${ownedUpd ? "UPD " + this.esc(owned.available_update_version) : "OWNED"}</span>` : "<span></span>"}${g.edition ? `<span class="badge mod">${this.esc(g.edition)}</span>` : ""}</div>
-            <div class="game-cover-overlay"><span class="badge accent">${this.esc(g.system)}</span>${g.region ? `<span class="badge">${this.esc(g.region)}</span>` : ""}</div>
-          </div>
-          <div class="game-card-body">
-            <div class="game-card-title">${this.esc(g.name)}</div>
-            <div class="game-card-sub">${this.esc(g.genre || g.publisher || g.developer || "-")}</div>
-            <div class="game-meta-row">
-              ${g.release_date ? `<span class="badge tabular">${this.esc(g.release_date)}</span>` : ""}
-              ${g.version ? `<span class="badge info tabular">${this.esc(g.version)}</span>` : ""}
-              ${g.title_id ? `<span class="badge info mono">${this.esc(g.title_id)}</span>` : ""}
-            </div>
-          </div>
-        </div>`;
-      }).join("");
-      grid.querySelectorAll("[data-lidx]").forEach((card) => {
-        card.onclick = () => {
-          const g = items[Number(card.dataset.lidx)];
-          const covSrc = g.cover_url || `/api/cover?sys=${encodeURIComponent(g.system || "")}&name=${encodeURIComponent(g.name || "")}&tid=${encodeURIComponent(g.title_id || "")}`;
-          window.StormUI.openModal(
-            g.name,
-            `<div style="display:flex;gap:14px;flex-wrap:wrap">
-              <div style="width:168px;height:168px;border-radius:12px;overflow:hidden;border:1px solid var(--border);background:var(--bg-2);display:flex;align-items:center;justify-content:center;position:relative;flex-shrink:0">
-                ${ico("library", "ico-indigo")}
-                <img src="${this.esc(covSrc)}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" alt="" onerror="this.remove()"/>
-              </div>
-              <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:6px">
-                <div class="game-meta-row">
-                  <span class="badge accent">${this.esc(g.system)}</span>
-                  ${g.genre ? `<span class="badge info">${this.esc(g.genre)}</span>` : ""}
-                  ${g.region ? `<span class="badge">${this.esc(g.region)}</span>` : ""}
-                  ${g.release_date ? `<span class="badge tabular">${this.esc(g.release_date)}</span>` : ""}
-                </div>
-                <div><strong>${this.esc(this.t("lbl_publisher"))}:</strong> ${this.esc(g.publisher || "-")}</div>
-                ${g.developer ? `<div><strong>${this.esc(this.t("lib_dev"))}:</strong> ${this.esc(g.developer)}</div>` : ""}
-                ${g.edition ? `<div><strong>${this.esc(this.t("lib_edition"))}:</strong> ${this.esc(g.edition)}</div>` : ""}
-                ${g.version ? `<div><strong>${this.esc(this.t("lib_ver"))}:</strong> ${this.esc(g.version)}</div>` : ""}
-                <div class="mono"><strong>Title ID:</strong> ${this.esc(g.title_id || "-")}</div>
-                <div><strong>${this.esc(this.t("lib_lang"))}:</strong> ${this.esc(g.language || "-")}</div>
-                <p style="color:var(--muted);line-height:1.5;margin-top:4px">${this.esc(g.description || "")}</p>
-              </div>
-            </div>`,
-            "modal-lg",
-            `<button class="btn-3d btn-emerald" id="lgEshop" type="button">${ico("globe")}<span>${this.esc(this.t("btn_find_online") || "Find info online")}</span></button>
-             <button class="btn-3d btn-ghost" id="lgSaveCov" type="button">${ico("image")}<span>${this.esc(this.t("btn_save_cover") || "Save cover")}</span></button>
-             <button class="btn-3d btn-ghost" id="lgCopyInfo" type="button">${ico("copy")}<span>${this.esc(this.t("btn_copy"))}</span></button>
-             <button class="btn-3d btn-primary" id="lgRt" type="button">${ico("rutracker")}<span>RuTracker</span></button>
-             <button class="btn-3d btn-ghost" id="lgClose" type="button">${this.esc(this.t("btn_close"))}</button>`,
-            "library"
-          );
-          const lgBody = document.getElementById("modalBody");
-          const lgImg = lgBody && lgBody.querySelector("img");
-          if (lgImg) {
-            lgImg.oncontextmenu = (ev) => {
-              ev.preventDefault();
-              window.StormUI.openCtxMenu(ev.clientX, ev.clientY, [
-                { label: this.t("btn_save_cover") || "Save cover (PNG)", onClick: async () => { const rr = await this.ipc("save_cover_image", { url: lgImg.src, fileName: `${g.name.replace(/[^a-zA-Z0-9_-]/g,"_")}.png` }); this.toast(rr.ok ? "ok" : "err", rr.ok ? rr.data.path : rr.error); } },
-                { label: this.t("btn_copy_url") || "Copy image URL", onClick: () => this.ipc("copy_text", { text: lgImg.src }) },
-              ]);
-            };
-          }
-          document.getElementById("lgEshop").onclick = async () => {
-            const rr = await this.ipc("fetch_online_game_info", { title: g.name });
-            if (!rr.ok || !rr.data) { this.toast("warn", rr.error || "Not found"); return; }
-            const info = rr.data;
-            const shots = info.screenshots || [];
-            if (shots.length && lgBody) {
-              const oldG = lgBody.querySelector(".shot-grid");
-              if (oldG) oldG.remove();
-              const sg = document.createElement("div");
-              sg.className = "shot-grid";
-              sg.innerHTML = shots.map((u, si) => `<img class="shot-thumb" src="${this.esc(u)}" data-si="${si}" loading="lazy" alt=""/>`).join("");
-              lgBody.appendChild(sg);
-              sg.querySelectorAll("[data-si]").forEach((im) => { im.onclick = () => window.StormModals.openFullscreenGallery(shots, Number(im.dataset.si)); });
-            }
-            if (info.coverUrl && lgImg) lgImg.src = info.coverUrl;
-            const pEl = lgBody && lgBody.querySelector("p");
-            if (pEl && info.description) pEl.textContent = info.description;
-            this.toast("ok", `${info.title || g.name} (${shots.length} shots)`);
-          };
-          const lgSc = document.getElementById("lgSaveCov");
-          if (lgSc && lgImg) lgSc.onclick = async () => { const rr = await this.ipc("save_cover_image", { url: lgImg.src, fileName: `${g.name.replace(/[^a-zA-Z0-9_-]/g,"_")}.png` }); this.toast(rr.ok ? "ok" : "err", rr.ok ? rr.data.path : rr.error); };
-          const lgCi = document.getElementById("lgCopyInfo");
-          if (lgCi) lgCi.onclick = () => { this.ipc("copy_text", { text: `${g.name}\nSystem: ${g.system}\nTitleID: ${g.title_id || "-"}\nPublisher: ${g.publisher || "-"}\nVersion: ${g.version || "-"}\nRelease: ${g.release_date || "-"}` }); this.toast("ok", this.t("btn_copied")); };
-          document.getElementById("lgRt").onclick = () => window.StormModals.openRuTracker(g.name);
-          document.getElementById("lgClose").onclick = window.StormModals.closeModal;
-        };
+      // Build fast owned-game lookup maps once per query
+      this._libCatByTid = new Map();
+      this._libCatByName = new Map();
+      (this.state.catalog || []).forEach((c) => {
+        if (c.title_id) this._libCatByTid.set(c.title_id.toUpperCase(), c);
+        if (c.title_en) this._libCatByName.set(c.title_en.toLowerCase(), c);
       });
+
+      document.getElementById("libTotalBadge").textContent = `${this.t("lib_total")}: ${this.libTotal}`;
+      const pageInfo = document.getElementById("libPageInfo");
+      const pj = document.getElementById("libPageJump");
+      if (isAllMode) {
+        pageInfo.textContent = `${this.t("lib_all")}: ${Math.min((d.items || []).length, this.libTotal)} / ${this.libTotal}`;
+        if (pj) { pj.max = "1"; pj.value = "1"; }
+      } else {
+        pageInfo.textContent = `${this.t("lib_page")} ${d.page} / ${this.libTotalPages}`;
+        if (pj) { pj.max = String(this.libTotalPages); pj.value = String(d.page); }
+      }
+
+      const grid = document.getElementById("libGrid");
+      const firstItems = d.items || [];
+      this._libRenderedItems = firstItems.slice();
+      grid.innerHTML = "";
+      grid.onclick = (e) => {
+        const card = e.target.closest("[data-lidx]");
+        if (!card) return;
+        const g = (this._libRenderedItems || [])[Number(card.dataset.lidx)];
+        if (g) this._openLibraryCardDetails(g);
+      };
+
+      if (!isAllMode) {
+        if (firstItems.length > 96) {
+          this._appendLibChunked(grid, firstItems, 0, gen);
+        } else {
+          grid.innerHTML = firstItems.map((g, i) => this._buildLibCardHtml(g, i)).join("");
+        }
+        return;
+      }
+
+      // Stream all pages sequentially in chunked rAF frames so UI stays responsive with 11,810+ Switch or 51,000+ total games
+      await new Promise((resolve) => this._appendLibChunked(grid, firstItems, 0, gen, resolve));
+      for (let p = 2; p <= allPages; p++) {
+        if (gen !== this._libRenderGen) return;
+        const nextR = await this.ipc("library_query_paged", Object.assign({}, baseArgs, { page: p }));
+        if (gen !== this._libRenderGen || !nextR.ok || !nextR.data) return;
+        const batch = nextR.data.items || [];
+        if (!batch.length) break;
+        const startIdx = this._libRenderedItems.length;
+        this._libRenderedItems.push(...batch);
+        pageInfo.textContent = `${this.t("lib_loading_all")} ${this._libRenderedItems.length} / ${this.libTotal}`;
+        await new Promise((resolve) => this._appendLibChunked(grid, batch, startIdx, gen, resolve));
+      }
+      if (gen === this._libRenderGen) {
+        pageInfo.textContent = `${this.t("lib_all")}: ${this._libRenderedItems.length} / ${this.libTotal}`;
+      }
     },
 
     // ==================== CATALOG / INFORMATION (DETAILS MODAL + REPLACE COVER + ASYNC CHECK) ====================
@@ -838,6 +1251,9 @@
       const title = (this.lang() === "ru" && c.title_ru) ? c.title_ru : (c.title_en || c.title_ru);
       const hasUpd = (c.available_update_version || c.is_outdated || c.available_update_dlc > c.dlc_count);
       const missingDlcs = c.missing_dlcs || [];
+      const missingDlcIds = c.missing_dlc_ids || [];
+      const installedDlcIds = c.installed_dlc_ids || [];
+      const allMissingText = [...missingDlcIds, ...missingDlcs].filter(Boolean).join("\n");
       const shots = c.screenshots || [];
       const b = window.StormUI.openModal(
         title,
@@ -851,6 +1267,9 @@
               <span class="badge">${this.esc(c.format)}</span>
               <span class="badge">${this.esc(c.region || "WW")}</span>
               ${c.release_date ? `<span class="badge tabular">${this.esc(c.release_date)}</span>` : ""}
+              ${c.rating_age ? `<span class="badge warn">${this.esc(this.t("cat_rating"))}: ${this.esc(c.rating_age)}</span>` : ""}
+              <span class="badge ${c.video_capture ? "ok" : ""}">${this.esc(this.t("cat_video_capture"))}: ${this.esc(c.video_capture ? this.t("cat_yes") : this.t("cat_no"))}</span>
+              ${c.save_data_size > 0 ? `<span class="badge tabular">${this.esc(this.t("cat_save_data"))}: ${fmtBytes(c.save_data_size)}</span>` : ""}
               ${c.has_rus ? `<span class="badge ok">RUS</span>` : ""}
               ${c.is_mod || c.has_mod ? `<span class="badge mod">${this.esc(c.mod_label || "MOD")}</span>` : ""}
               <span class="badge tabular">${fmtBytes(c.size)}</span>
@@ -859,28 +1278,33 @@
               <span class="badge ok">${this.esc(c.update_source || "UPDATE")}: ${this.esc(c.display_version || "1.0.0")} -&gt; ${this.esc(c.available_update_version || c.latest_version || "NEW")}</span>
               ${c.available_update_dlc > c.dlc_count ? `<span class="badge warn">DLC: ${c.dlc_count} -&gt; ${c.available_update_dlc}</span>` : ""}
               ${c.update_skipped ? `<span class="badge">${this.esc(this.t("cat_skipped"))}</span>` : ""}
-              <button class="btn-3d btn-sm btn-emerald" id="cdAcceptVer" type="button">${this.esc(this.t("btn_save"))}</button>
-              <button class="btn-3d btn-sm btn-ghost" id="cdToggleSkip" type="button">${this.esc(c.update_skipped ? this.t("cat_unskip") || "Unskip" : this.t("cat_skip"))}</button>
+              <button class="btn-3d btn-sm btn-emerald" id="cdAcceptVer" type="button">${this.esc(this.t("cat_accept_ver"))}</button>
+              <button class="btn-3d btn-sm btn-ghost" id="cdOverrideVer" type="button">${this.esc(this.t("cat_override_ver"))}</button>
+              <button class="btn-3d btn-sm btn-ghost" id="cdToggleSkip" type="button">${this.esc(c.update_skipped ? this.t("cat_unskip") : this.t("cat_skip"))}</button>
             </div>` : ""}
             <div><strong>${this.esc(this.t("lbl_title_en"))}:</strong> ${this.esc(c.title_en || "-")}</div>
             <div><strong>${this.esc(this.t("lbl_title_ru"))}:</strong> ${this.esc(c.title_ru || "-")}</div>
             <div><strong>${this.esc(this.t("lbl_publisher"))}:</strong> ${this.esc(c.publisher || "-")}${c.developer ? ` · <strong>${this.esc(this.t("lib_dev"))}:</strong> ${this.esc(c.developer)}` : ""}</div>
             ${c.category ? `<div><strong>${this.esc(this.t("lib_genre") || "Genre")}:</strong> ${this.esc(c.category)}</div>` : ""}
             ${c.languages && c.languages.length ? `<div><strong>${this.esc(this.t("lib_lang"))}:</strong> ${this.esc(c.languages.join(", "))}</div>` : ""}
-            <div class="mono"><strong>Title ID:</strong> ${this.esc(c.title_id || "-")} · <strong>Ver:</strong> ${this.esc(c.display_version || c.version || "1.0.0")}${c.version_code ? ` (${c.version_code})` : ""} · <strong>DLC:</strong> ${c.dlc_count}${c.dlc_total ? "/" + c.dlc_total : ""}</div>
+            <div class="mono"><strong>Title ID:</strong> ${this.esc(c.title_id || "-")} · <strong>Ver:</strong> ${this.esc(c.display_version || c.version || "1.0.0")}${c.version_code ? ` (${c.version_code})` : ""} · <strong>DLC:</strong> ${c.dlc_count}${c.dlc_total ? "/" + c.dlc_total : ""}${installedDlcIds.length ? ` (${this.esc(this.t("cat_installed_dlc_ids"))}: ${installedDlcIds.length})` : ""}</div>
             <div class="mono selectable" style="font-size:11px;color:var(--muted);word-break:break-all">${this.esc(c.path)}</div>
+            ${c.intro ? `<p style="font-size:12px;color:var(--text);line-height:1.45;margin:2px 0;font-style:italic">${this.esc(c.intro)}</p>` : ""}
             ${c.description ? `<p style="font-size:12px;color:var(--muted);line-height:1.45;margin:2px 0">${this.esc(c.description.slice(0, 420))}</p>` : ""}
-            ${missingDlcs.length ? `<details style="font-size:11.5px;border:1px solid var(--border);border-radius:8px;padding:6px 9px"><summary style="cursor:pointer;font-weight:700">Missing DLC (${missingDlcs.length})</summary><div style="margin-top:6px;display:flex;flex-direction:column;gap:3px">${missingDlcs.map((d) => `<span class="mono">${this.esc(d)}</span>`).join("")}<button class="btn-3d btn-sm btn-ghost" id="cdCopyDlcs" type="button" style="margin-top:4px;align-self:flex-start">${ico("copy")}<span>Copy DLC list</span></button></div></details>` : ""}
+            ${(missingDlcIds.length || missingDlcs.length) ? `<details style="font-size:11.5px;border:1px solid var(--border);border-radius:8px;padding:6px 9px"><summary style="cursor:pointer;font-weight:700">${this.esc(this.t("cat_missing_dlc_ids"))} (${missingDlcIds.length || missingDlcs.length})</summary><div style="margin-top:6px;display:flex;flex-direction:column;gap:3px">${missingDlcIds.length ? `<div class="mono" style="color:var(--amber);font-weight:700">${missingDlcIds.map((id) => this.esc(id)).join(", ")}</div>` : ""}${missingDlcs.map((d) => `<span class="mono">${this.esc(d)}</span>`).join("")}<button class="btn-3d btn-sm btn-ghost" id="cdCopyDlcs" type="button" style="margin-top:4px;align-self:flex-start">${ico("copy")}<span>${this.esc(this.t("cat_copy_missing_dlcs"))}</span></button></div></details>` : ""}
             <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
               <button class="btn-3d btn-sm btn-ghost" id="cdCopyTid" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_tid"))}</span></button>
               <button class="btn-3d btn-sm btn-ghost" id="cdCopyName" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_name"))}</span></button>
               <button class="btn-3d btn-sm btn-ghost" id="cdCopyPath" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_path"))}</span></button>
+              ${!hasUpd ? `<button class="btn-3d btn-sm btn-ghost" id="cdOverrideVer" type="button">${ico("sliders")}<span>${this.esc(this.t("cat_override_ver"))}</span></button>` : ""}
             </div>
           </div>
           ${shots.length ? `<div class="shot-grid" style="width:100%">${shots.map((u, si) => `<img class="shot-thumb" src="${this.esc(u)}" data-csi="${si}" loading="lazy" alt=""/>`).join("")}</div>` : ""}
         </div>`,
         "modal-lg",
-        `<button class="btn-3d btn-ghost" id="cdCovFile" type="button">${ico("image")}<span>${this.esc(this.t("cat_cover_file"))}</span></button>
+        `<button class="btn-3d btn-ghost" id="cdSaveCov" type="button">${ico("download")}<span>${this.esc(this.t("btn_save_cover"))}</span></button>
+         <button class="btn-3d btn-ghost" id="cdCopyCov" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_cover"))}</span></button>
+         <button class="btn-3d btn-ghost" id="cdCovFile" type="button">${ico("image")}<span>${this.esc(this.t("cat_cover_file"))}</span></button>
          <button class="btn-3d btn-ghost" id="cdCovEshop" type="button">${ico("globe")}<span>${this.esc(this.t("cat_cover_eshop"))}</span></button>
          <button class="btn-3d btn-ghost" id="cdStudio" type="button">${ico("studio")}<span>${this.esc(this.t("tool_studio"))}</span></button>
          <button class="btn-3d btn-ghost" id="cdRename" type="button">${ico("studio")}<span>${this.esc(this.t("cat_rename"))}</span></button>
@@ -894,6 +1318,14 @@
       b.querySelector("#cdCopyTid").onclick = () => { this.ipc("copy_text", { text: c.title_id || "" }); this.toast("ok", this.t("btn_copied")); };
       b.querySelector("#cdCopyName").onclick = () => { this.ipc("copy_text", { text: title || "" }); this.toast("ok", this.t("btn_copied")); };
       b.querySelector("#cdCopyPath").onclick = () => { this.ipc("copy_text", { text: c.path || "" }); this.toast("ok", this.t("btn_copied")); };
+      const ovb = b.querySelector("#cdOverrideVer");
+      if (ovb) ovb.onclick = () => this.openVersionOverrideModal(c);
+      document.getElementById("cdSaveCov").onclick = async () => {
+        if (!c.icon_url) { this.toast("warn", this.t("btn_save_cover") + ": -"); return; }
+        const rr = await this.ipc("save_cover_image", { url: c.icon_url, fileName: `${(c.title_en || c.title_id || "cover").replace(/[^a-zA-Z0-9_-]/g, "_")}.png` });
+        this.toast(rr.ok ? "ok" : "err", rr.ok ? (rr.data && rr.data.path ? rr.data.path : this.t("btn_saved")) : rr.error);
+      };
+      document.getElementById("cdCopyCov").onclick = () => this.copyCoverImage(c.icon_url, c.path);
       document.getElementById("cdCovFile").onclick = () => { this._pendingPickMode = "cat_cover_file"; this._pendingPickCtx = { path: c.path, titleId: c.title_id }; this.ipc("pick_files", { mode: "cat_cover_file" }); };
       document.getElementById("cdCovEshop").onclick = async () => {
         const r = await this.ipc("fetch_cover_eshop", { title: c.title_en || c.title_ru });
@@ -910,7 +1342,7 @@
       const tsb = b.querySelector("#cdToggleSkip");
       if (tsb) tsb.onclick = async () => { await this.ipc("skip_catalog_update", { titleId: c.title_id, signature: `${c.available_update_version}:${c.available_update_dlc}`, clear: !!c.update_skipped }); window.StormModals.closeModal(); };
       const cdb = b.querySelector("#cdCopyDlcs");
-      if (cdb) cdb.onclick = () => { this.ipc("copy_text", { text: missingDlcs.join("\n") }); this.toast("ok", this.t("btn_copied")); };
+      if (cdb) cdb.onclick = () => { this.ipc("copy_text", { text: allMissingText }); this.toast("ok", this.t("btn_copied")); };
       b.querySelectorAll("[data-csi]").forEach((im) => { im.onclick = () => window.StormModals.openFullscreenGallery(shots, Number(im.dataset.csi)); });
       document.getElementById("cdStudio").onclick = () => window.StormModals.openControlStudio(c.path, c.title_en, c.title_ru, c.publisher);
       document.getElementById("cdQueue").onclick = async () => { await this.ipc("add_tasks", { paths: [c.path], operation: "convert", platform: c.platform, targetFormat: c.platform === "3ds" ? "zcci" : "nsz" }); this.switchPage("tasks"); window.StormModals.closeModal(); };
@@ -1004,6 +1436,39 @@
         card.onclick = (e) => {
           if (e.target.closest("[data-cact]")) return;
           this.openCatalogDetails(filtered[Number(card.dataset.ci)]);
+        };
+        card.oncontextmenu = (e) => {
+          e.preventDefault();
+          const c = filtered[Number(card.dataset.ci)];
+          if (!c) return;
+          const title = (this.lang() === "ru" && c.title_ru) ? c.title_ru : (c.title_en || c.title_ru);
+          const missingAll = [...(c.missing_dlc_ids || []), ...(c.missing_dlcs || [])].filter(Boolean);
+          const acceptVer = c.available_update_version || c.latest_version || "";
+          this.openStormCtxMenu(e.clientX, e.clientY, [
+            { hdr: title },
+            { icon: "studio", label: this.t("cat_rename"), onClick: () => this.openCatalogRename(c) },
+            { icon: "studio", label: this.t("tool_studio"), onClick: () => window.StormModals.openControlStudio(c.path, c.title_en, c.title_ru, c.publisher) },
+            { icon: "inspector", label: this.t("tool_inspector"), onClick: () => window.StormModals.openInspector(c.path) },
+            { sep: true },
+            { hdr: this.t("cat_copy_group") },
+            { icon: "copy", label: this.t("cat_copy_name"), onClick: () => { this.ipc("copy_text", { text: title || "" }); this.toast("ok", this.t("btn_copied")); } },
+            { icon: "copy", label: this.t("cat_copy_ver"), onClick: () => { this.ipc("copy_text", { text: String(c.display_version || c.version || "1.0.0") }); this.toast("ok", this.t("btn_copied")); } },
+            { icon: "copy", label: this.t("cat_copy_code"), onClick: () => { this.ipc("copy_text", { text: String(c.version_code || 0) }); this.toast("ok", this.t("btn_copied")); } },
+            { icon: "copy", label: this.t("cat_copy_date"), onClick: () => { this.ipc("copy_text", { text: c.release_date || "" }); this.toast("ok", this.t("btn_copied")); } },
+            { icon: "copy", label: this.t("cat_copy_tid"), onClick: () => { this.ipc("copy_text", { text: c.title_id || "" }); this.toast("ok", this.t("btn_copied")); } },
+            { icon: "copy", label: this.t("cat_copy_size"), onClick: () => { this.ipc("copy_text", { text: fmtBytes(c.size) }); this.toast("ok", this.t("btn_copied")); } },
+            { icon: "copy", label: this.t("cat_copy_missing_dlcs"), disabled: !missingAll.length, onClick: () => { this.ipc("copy_text", { text: missingAll.join("\n") }); this.toast("ok", this.t("btn_copied")); } },
+            { icon: "image", label: this.t("cat_copy_cover"), onClick: () => this.copyCoverImage(c.icon_url, c.path) },
+            { sep: true },
+            { icon: "check", label: this.t("cat_accept_ver"), disabled: !acceptVer, onClick: async () => { await this.ipc("accept_catalog_version", { titleId: c.title_id, version: acceptVer }); this.toast("ok", this.t("btn_saved")); } },
+            { icon: "sliders", label: this.t("cat_override_ver"), onClick: () => this.openVersionOverrideModal(c) },
+            { icon: c.update_skipped ? "refresh" : "close", label: c.update_skipped ? this.t("cat_unskip") : this.t("cat_skip"), onClick: async () => { await this.ipc("skip_catalog_update", { titleId: c.title_id, signature: `${c.available_update_version}:${c.available_update_dlc}`, clear: !!c.update_skipped }); } },
+            { sep: true },
+            { icon: "rutracker", label: this.t("tool_rutracker"), onClick: () => window.StormModals.openRuTracker(c.title_en || c.title_ru) },
+            { icon: "convert", label: this.t("cat_add_queue"), onClick: async () => { await this.ipc("add_tasks", { paths: [c.path], operation: "convert", platform: c.platform, targetFormat: c.platform === "3ds" ? "zcci" : "nsz" }); this.switchPage("tasks"); } },
+            { icon: "sender", label: "DBI / QR", onClick: () => window.StormModals.openSender([c.path]) },
+            { icon: "folder", label: this.t("btn_open_folder"), onClick: () => this.ipc("show_in_folder", { path: c.path }) },
+          ]);
         };
       });
       grid.querySelectorAll("[data-cact]").forEach((btn) => {
@@ -1128,7 +1593,16 @@
       const bar = document.getElementById("settingsTabs");
       bar.innerHTML = tabs.map(([id, k, ic]) => `<button class="modal-tab ${this.settingsTab === id ? "active" : ""}" data-stab="${id}" type="button">${ico(ic)}<span>${this.esc(this.t(k))}</span></button>`).join("");
       bar.querySelectorAll("[data-stab]").forEach((b) => {
-        b.onclick = () => { this.settingsTab = b.dataset.stab; this.renderSettingsTabs(); this.renderSettingsTab(); };
+        b.onclick = () => {
+          this.settingsTab = b.dataset.stab;
+          const idx = SETTINGS_TABS.indexOf(this.settingsTab);
+          if (idx >= 0 && this.state && this.state.settings) {
+            this.state.settings.SelectedSettingsTab = idx;
+            this.persistSettingsSilent();
+          }
+          this.renderSettingsTabs();
+          this.renderSettingsTab();
+        };
       });
     },
 
@@ -1189,11 +1663,17 @@
           <div class="setting-section" style="flex-direction:row;flex-wrap:wrap">
             <button class="btn-3d btn-ghost" id="btnPurgeTmp" type="button">${ico("trash")}<span>${this.esc(this.t("set_purge_tmp"))}</span></button>
             <button class="btn-3d btn-ghost" id="btnClearCovers" type="button">${ico("image")}<span>${this.esc(this.t("set_clear_covers"))}</span></button>
+            <button class="btn-3d btn-ghost" id="btnOpenCoversDir" type="button">${ico("folder")}<span>${this.esc(this.t("set_open_covers"))}</span></button>
+            <button class="btn-3d btn-ghost" id="btnOpenLogsDir" type="button">${ico("logs")}<span>${this.esc(this.t("set_open_logs"))}</span></button>
+            <button class="btn-3d btn-ghost" id="btnOpenPatchesDir" type="button">${ico("wrench")}<span>${this.esc(this.t("set_open_patches"))}</span></button>
           </div>`;
         body.querySelector('[data-sk="ConcurrentTasks"]').oninput = (e) => { body.querySelector("#valConc").textContent = e.target.value; };
         body.querySelector('[data-sk="UsedCores"]').oninput = (e) => { body.querySelector("#valCores").textContent = e.target.value; };
         body.querySelector("#btnPurgeTmp").onclick = async () => { const r = await this.ipc("purge_temp"); this.toast("ok", `${this.t("set_purge_tmp")}: ${(r.data && r.data.removed) || 0}`); };
         body.querySelector("#btnClearCovers").onclick = async () => { await this.ipc("clear_covers_cache"); this.toast("ok", this.t("btn_done")); };
+        body.querySelector("#btnOpenCoversDir").onclick = async () => { const r = await this.ipc("open_covers_folder", {}); if (!r.ok) this.toast("err", r.error || "Error"); };
+        body.querySelector("#btnOpenLogsDir").onclick = async () => { const r = await this.ipc("open_logs_folder", {}); if (!r.ok) this.toast("err", r.error || "Error"); };
+        body.querySelector("#btnOpenPatchesDir").onclick = async () => { const r = await this.ipc("open_patches_folder", {}); if (!r.ok) this.toast("err", r.error || "Error"); };
       } else if (tab === "switch") {
         const emuDirs = s.EmulatorDirectories || [];
         body.innerHTML = `
@@ -1232,7 +1712,15 @@
                 </select>
               </div>
               <div class="setting-row"><label>${this.esc(this.t("set_keygen"))}</label><input class="storm-input tabular" type="number" min="1" max="25" data-sk="KeyGeneration" value="${s.KeyGeneration || 19}" style="width:90px"/></div>
-              <div class="setting-row"><label>${this.esc(this.t("set_rsv_val"))}</label><input class="storm-input tabular" type="number" data-sk="RsvCap" value="${s.RsvCap || 268435656}" style="width:140px"/></div>
+              <div class="setting-row"><label>${this.esc(this.t("set_rsv_val"))}</label>
+                <select class="storm-select" id="RsvCapCombo" data-sk="RsvCap" style="width:225px">
+                  ${RSV_PRESETS.map(([val, lbl]) => {
+                    const text = val === 65796 ? `FW 1.0 (65796 - ${this.t("set_rsv_disable")})` : lbl;
+                    return `<option value="${val}" ${Number(s.RsvCap || 268435656) === val ? "selected" : ""}>${this.esc(text)}</option>`;
+                  }).join("")}
+                  ${!RSV_PRESETS.some(([val]) => val === Number(s.RsvCap || 268435656)) ? `<option value="${Number(s.RsvCap)}" selected>Custom (${Number(s.RsvCap)})</option>` : ""}
+                </select>
+              </div>
             </div>
             <div class="field-block"><label class="field-label">${this.esc(this.t("set_keep_langs"))}</label><input class="storm-input" id="setKeepLangs" value="${this.esc((s.KeepLanguages || []).join(","))}" placeholder="en,ru"/></div>
           </div>
@@ -1306,7 +1794,12 @@
               <div class="setting-row"><label>${this.esc(this.t("set_s2_blk"))}</label><input class="storm-input tabular" type="number" min="1" max="16" data-sk="Switch2BlockSizeMb" value="${s.Switch2BlockSizeMb || 1}" style="width:90px"/></div>
               <div class="setting-row"><label>${this.esc(this.t("set_s2_thr"))}</label><input class="storm-input tabular" type="number" min="1" max="16" data-sk="Switch2Threads" value="${s.Switch2Threads || 4}" style="width:90px"/></div>
             </div>
-            <div><button class="btn-3d btn-emerald" id="btnScanS2" type="button">${ico("search")}<span>${this.esc(this.t("set_s2_scan"))}</span></button></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn-3d btn-emerald" id="btnScanS2" type="button">${ico("search")}<span>${this.esc(this.t("set_s2_scan"))}</span></button>
+              <button class="btn-3d btn-primary" id="btnAutoDetectS2Keys" type="button">${ico("key")}<span>${this.esc(this.t("set_auto_detect_s2"))}</span></button>
+              <button class="btn-3d btn-ghost" id="btnPatchEmuExe" type="button">${ico("wrench")}<span>${this.esc(this.t("set_patch_emu_exe"))}</span></button>
+              <button class="btn-3d btn-ghost" id="btnRestoreEmuBak" type="button">${ico("refresh")}<span>${this.esc(this.t("set_restore_emu_bak"))}</span></button>
+            </div>
           </div>
           <div class="setting-section">
             <div class="settings-grid">
@@ -1327,6 +1820,25 @@
         body.querySelector("#btnScanS2").onclick = async () => {
           const r = await this.ipc("scan_switch2_downloads");
           this.toast(r.ok ? "ok" : "warn", r.ok ? `${r.data.added}` : r.error);
+        };
+        body.querySelector("#btnAutoDetectS2Keys").onclick = async () => {
+          const r = await this.ipc("auto_detect_switch2_keys", {});
+          if (r.ok && r.data) {
+            if (r.data.prodKeys) s.Switch2KeysPath = r.data.prodKeys;
+            if (r.data.titleKeys) s.Switch2TitleKeysPath = r.data.titleKeys;
+            this.renderSettingsTab();
+            this.toast(r.data.saved ? "ok" : "warn", r.data.saved ? `${r.data.prodKeys || "-"}` : this.t("keys_missing"));
+          } else {
+            this.toast("err", r.error || "Error");
+          }
+        };
+        body.querySelector("#btnPatchEmuExe").onclick = () => {
+          this._pendingPickMode = "emu_exe";
+          this.ipc("pick_files", { mode: "emu_exe" });
+        };
+        body.querySelector("#btnRestoreEmuBak").onclick = () => {
+          this._pendingPickMode = "emu_bak";
+          this.ipc("pick_files", { mode: "emu_bak" });
         };
       } else if (tab === "3ds") {
         body.innerHTML = `
@@ -1351,7 +1863,7 @@
             <div class="settings-grid">
               <div class="setting-row"><label>${this.esc(this.t("set_watch_action"))}</label>
                 <select class="storm-select" data-sk="WatchFolderAction3ds" style="width:140px">
-                  ${["convert", "pack", "unpack", "multi", "verify"].map((a) => `<option value="${a}" ${(s.WatchFolderAction3ds || "convert") === a ? "selected" : ""}>${a}</option>`).join("")}
+                  ${["convert", "compress", "pack", "unpack", "multi", "verify"].map((a) => `<option value="${a}" ${(s.WatchFolderAction3ds || "convert") === a ? "selected" : ""}>${a}</option>`).join("")}
                 </select>
               </div>
               <div class="setting-row"><label>${this.esc(this.t("set_watch_fmt"))}</label>
@@ -1370,12 +1882,12 @@
             <div class="settings-grid">
               <div class="setting-row"><label>${this.esc(this.t("set_watch_action"))}</label>
                 <select class="storm-select" data-sk="WatchFolderActionSwitch" style="width:140px">
-                  ${["convert", "multi", "pack", "unpack", "verify"].map((a) => `<option value="${a}" ${(s.WatchFolderActionSwitch || "convert") === a ? "selected" : ""}>${a}</option>`).join("")}
+                  ${["convert", "compress", "multi", "pack", "unpack", "verify"].map((a) => `<option value="${a}" ${(s.WatchFolderActionSwitch || "convert") === a ? "selected" : ""}>${a}</option>`).join("")}
                 </select>
               </div>
               <div class="setting-row"><label>${this.esc(this.t("set_watch_fmt"))}</label>
                 <select class="storm-select" data-sk="WatchFolderFormatSwitch" style="width:120px">
-                  ${["nsz", "nsp", "xcz", "xci"].map((f) => `<option value="${f}" ${(s.WatchFolderFormatSwitch || "nsz") === f ? "selected" : ""}>${f.toUpperCase()}</option>`).join("")}
+                  ${["nsz", "nsp", "xcz", "xci", "nup"].map((f) => `<option value="${f}" ${(s.WatchFolderFormatSwitch || "nsz") === f ? "selected" : ""}>${f.toUpperCase()}</option>`).join("")}
                 </select>
               </div>
             </div>
@@ -1471,7 +1983,7 @@
         const k = el.dataset.sk;
         el.addEventListener("change", () => {
           if (el.type === "checkbox") s[k] = el.checked;
-          else if (el.type === "range" || el.type === "number") s[k] = Number(el.value);
+          else if (el.type === "range" || el.type === "number" || k === "RsvCap") s[k] = Number(el.value);
           else s[k] = el.value;
         });
       });
@@ -1493,6 +2005,11 @@
       if (sp && typeof s.SelectedPlatformIndex === "number" && sp.options[s.SelectedPlatformIndex]) {
         sp.selectedIndex = s.SelectedPlatformIndex;
       }
+      if (typeof s.SelectedSettingsTab === "number" && SETTINGS_TABS[s.SelectedSettingsTab]) {
+        this.settingsTab = SETTINGS_TABS[s.SelectedSettingsTab];
+      }
+      if (!s.ColumnWidths || typeof s.ColumnWidths !== "object") s.ColumnWidths = {};
+      if (!s.LastOutPaths || typeof s.LastOutPaths !== "object") s.LastOutPaths = {};
     },
 
     async saveSettingsAndClose() {
@@ -1502,6 +2019,8 @@
         this.state.settings.SettingsModalW = Math.round(r.width);
         this.state.settings.SettingsModalH = Math.round(r.height);
       }
+      const tabIdx = SETTINGS_TABS.indexOf(this.settingsTab);
+      if (tabIdx >= 0) this.state.settings.SelectedSettingsTab = tabIdx;
       const res = await this.ipc("save_settings", this.state.settings);
       if (res.ok) {
         this.toast("ok", this.t("btn_saved"));
@@ -1648,6 +2167,21 @@
         window.StormModals.closeModal();
         return true;
       }
+      if (payload.mode === "emu_exe") {
+        this._pendingPickMode = null;
+        const r = await this.ipc("patch_emulator_exe", { path: paths[0] });
+        this.toast(r.ok ? "ok" : "err", r.ok ? ((r.data && r.data.message) || this.t("btn_saved")) : (r.error || "Error"));
+        return true;
+      }
+      if (payload.mode === "emu_bak") {
+        this._pendingPickMode = null;
+        const r = await this.ipc("restore_emulator_exe", { path: paths[0] });
+        this.toast(r.ok ? "ok" : "err", r.ok ? ((r.data && r.data.message) || this.t("btn_saved")) : (r.error || "Error"));
+        return true;
+      }
+      if (["output", "output_switch2", "output_3ds", "sdmc_archive", "rutracker_dl", "audit_folder", "multicart_out"].includes(payload.mode)) {
+        this.rememberLastOutPath(payload.mode, paths[0]);
+      }
       return false;
     },
 
@@ -1755,6 +2289,8 @@
       let _rszT = 0; window.addEventListener("resize", () => { clearTimeout(_rszT); _rszT = setTimeout(() => this.applyTheme(), 150); }, { passive: true });
       window.__stormOnBack = () => {
         if (document.getElementById("stormSelectPortal")) { window.StormUI.closeSelectMenu(); return "handled"; }
+        const scm = document.getElementById("stormCtxMenu");
+        if (scm && !scm.classList.contains("hidden")) { this.closeStormCtxMenu(); return "handled"; }
         const cm = document.getElementById("ctxMenu");
         if (cm && !cm.classList.contains("hidden")) { window.StormUI.closeCtxMenu(); return "handled"; }
         for (const id of ["exitConfirmModal", "updateModal", "settingsModal", "modalBackdrop"]) {
@@ -1797,7 +2333,21 @@
         this.ipc("pick_files", { mode: this.activeMode, platform: plat, targetFormat: fmt });
       };
       document.getElementById("btnAddFolder").onclick = () => this.ipc("pick_folder", { target: "add_dir_task" });
-      document.getElementById("selPlatform").onchange = () => this.populateFormatSelect();
+      document.getElementById("selPlatform").onchange = (e) => {
+        if (this.state && this.state.settings) {
+          this.state.settings.SelectedPlatformIndex = e.target.selectedIndex;
+          this.persistSettingsSilent();
+        }
+        this.populateFormatSelect();
+      };
+      document.getElementById("selTargetFmt").onchange = (e) => {
+        if (this.state && this.state.settings) {
+          const plat = document.getElementById("selPlatform").value;
+          if (plat === "3ds") this.state.settings.SelectedFormatIndex3ds = e.target.selectedIndex;
+          else this.state.settings.SelectedFormatIndex = e.target.selectedIndex;
+          this.persistSettingsSilent();
+        }
+      };
       document.getElementById("btnStartAll").onclick = () => this.ipc("start_all_tasks");
       document.getElementById("btnPauseAll").onclick = () => this.ipc("pause_all_tasks");
       document.getElementById("btnCancelAll").onclick = () => this.ipc("cancel_all_tasks");
@@ -1814,9 +2364,9 @@
       document.getElementById("btnColumns").onclick = (e) => {
         const rect = e.currentTarget.getBoundingClientRect();
         const vis = (this.state.settings.ColumnVisibility) || {};
-        const defaultOff = new Set(["comp", "files", "diff"]);
+        const defaultOff = new Set(["comp", "files", "diff", "romfs", "exefs", "saves"]);
         const isVis = (k) => vis[k] !== undefined ? vis[k] !== false : !defaultOff.has(k);
-        window.StormUI.openCtxMenu(rect.left, rect.bottom + 6, TASK_COLS.map(([k, lbl]) => ({
+        this.openStormCtxMenu(rect.left, rect.bottom + 6, TASK_COLS.map(([k, lbl]) => ({
           icon: isVis(k) ? "check" : "minus",
           label: this.t(lbl),
           onClick: () => {
@@ -1881,6 +2431,43 @@
 
       // Library
       document.getElementById("btnLibSearch").onclick = () => this.queryLibrary(1);
+      document.getElementById("btnLibReset").onclick = () => {
+        this._libFilters = { systems: [], genres: [], devs: [], pubs: [], langs: [] };
+        document.getElementById("libSystem").value = "";
+        document.getElementById("libRegion").value = "";
+        document.getElementById("libSort").value = "az";
+        document.getElementById("libSearch").value = "";
+        document.getElementById("libPageSize").value = "48";
+        ["libSystem", "libRegion", "libSort", "libPageSize"].forEach((id) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.dataset.ssEnhanced = "";
+          const wrap = el.closest(".storm-select-wrap");
+          if (wrap && wrap.parentNode) { wrap.parentNode.insertBefore(el, wrap); wrap.remove(); }
+        });
+        window.StormUI.syncSelects(document.getElementById("page-library"));
+        this.queryLibrary(1);
+      };
+      document.getElementById("btnLibRefresh").onclick = async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        const r = await this.ipc("refresh_library_db", {});
+        btn.disabled = false;
+        if (r.ok && r.data) {
+          ["libSystem", "libRegion"].forEach((id) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.innerHTML = "";
+            el.dataset.ssEnhanced = "";
+            const wrap = el.closest(".storm-select-wrap");
+            if (wrap && wrap.parentNode) { wrap.parentNode.insertBefore(el, wrap); wrap.remove(); }
+          });
+          this.toast("ok", `${this.t("lib_db_refreshed")}: ${r.data.systems || 19} / ${r.data.totalGames || 0} (RT: ${r.data.ruTrackerTopics || 0})`);
+          await this.initAndQueryLibrary();
+        } else {
+          this.toast("err", r.error || "Error");
+        }
+      };
       document.getElementById("libSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") this.queryLibrary(1); });
       document.getElementById("libSystem").onchange = () => this.queryLibrary(1);
       document.getElementById("libRegion").onchange = () => this.queryLibrary(1);
@@ -2009,11 +2596,15 @@
 
       document.addEventListener("pointerdown", (e) => {
         if (!e.target.closest("#ctxMenu")) window.StormUI.closeCtxMenu();
+        if (!e.target.closest("#stormCtxMenu")) this.closeStormCtxMenu();
       });
+      window.addEventListener("resize", () => this.closeStormCtxMenu(), { passive: true });
       // Global shortcuts: Ctrl+F, Ctrl+O, Delete, F5, Esc, ArrowLeft/Right
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
           if (document.getElementById("stormSelectPortal")) { window.StormUI.closeSelectMenu(); return; }
+          const scm = document.getElementById("stormCtxMenu");
+          if (scm && !scm.classList.contains("hidden")) { this.closeStormCtxMenu(); return; }
           const cm = document.getElementById("ctxMenu");
           if (cm && !cm.classList.contains("hidden")) { window.StormUI.closeCtxMenu(); return; }
           for (const id of ["exitConfirmModal", "updateModal", "settingsModal", "modalBackdrop"]) {

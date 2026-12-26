@@ -164,6 +164,8 @@
             <select id="libSort" class="storm-select lib-sel-sort"></select>
             <input type="text" class="storm-input search grow lib-search-input" id="libSearch" data-i18n-title="tip_search_input" data-i18n-placeholder="search_ph" placeholder="Search..."/>
             <button class="btn-3d btn-primary" id="btnLibSearch" type="button"><span data-icon="search"></span><span data-i18n="btn_search">Search</span></button>
+            <button class="btn-3d btn-ghost" id="btnLibReset" type="button" data-i18n-title="lib_reset_filters"><span data-icon="close"></span><span data-i18n="lib_reset_filters">Reset filters</span></button>
+            <button class="btn-3d btn-ghost" id="btnLibRefresh" type="button" data-i18n-title="lib_refresh_db"><span data-icon="refresh"></span><span data-i18n="lib_refresh_db">Refresh DB</span></button>
             <span class="badge accent tabular" id="libTotalBadge">0</span>
           </div>
           <div class="sys-chips-strip" id="libSysChips"></div>
@@ -175,11 +177,13 @@
             <input type="number" class="storm-input tabular" id="libPageJump" min="1" value="1" style="width:68px;height:28px;text-align:center"/>
             <button class="btn-3d btn-sm btn-primary" id="btnLibNext" type="button" data-i18n="guide_next">Next</button>
             <button class="btn-3d btn-sm btn-ghost" id="btnLibLast" type="button" data-i18n="lib_last">Last</button>
-            <select id="libPageSize" class="storm-select compact" style="width:76px">
+            <select id="libPageSize" class="storm-select compact" style="width:92px">
               <option value="24">24</option>
               <option value="48" selected>48</option>
               <option value="96">96</option>
               <option value="144">144</option>
+              <option value="192">192</option>
+              <option value="-1" data-i18n="lib_all">All</option>
             </select>
           </div>
         </section>
