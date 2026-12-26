@@ -1,29 +1,51 @@
 //! Android JNI bridge exposing `storm_switch_core` + local axum server to thin Kotlin shell.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+#[cfg(target_os = "android")]
+use anyhow::anyhow;
+#[cfg(target_os = "android")]
 use std::sync::{Arc, OnceLock};
 
-use jni::objects::{JClass, JString};
+#[cfg(target_os = "android")]
+use jni::objects::{GlobalRef, JClass, JObject, JString};
+#[cfg(target_os = "android")]
 use jni::sys::{jint, jstring};
-use jni::JNIEnv;
+#[cfg(target_os = "android")]
+use jni::{JNIEnv, JavaVM};
+#[cfg(target_os = "android")]
 use serde_json::json;
+#[cfg(target_os = "android")]
 use tokio::sync::broadcast;
 
+#[cfg(target_os = "android")]
 use crate::ipc::{AppController, HostBridge};
+#[cfg(target_os = "android")]
 use crate::models::UserEvent;
+#[cfg(target_os = "android")]
 use crate::storage::StoragePaths;
+#[cfg(target_os = "android")]
 use crate::web;
 
+#[cfg(target_os = "android")]
 struct AndroidHandle {
     endpoint: String,
     ctrl: AppController,
 }
 
+#[cfg(target_os = "android")]
 static SERVER: OnceLock<AndroidHandle> = OnceLock::new();
+#[cfg(target_os = "android")]
+static JAVA_VM: OnceLock<JavaVM> = OnceLock::new();
+#[cfg(target_os = "android")]
+static MAIN_ACTIVITY_CLASS: OnceLock<GlobalRef> = OnceLock::new();
 
+#[cfg(target_os = "android")]
 struct AndroidHostBridge {
     events_tx: broadcast::Sender<String>,
 }
 
+#[cfg(target_os = "android")]
 impl AndroidHostBridge {
     fn emit(&self, kind: &str, payload: serde_json::Value) {
         let msg = json!({ "event": kind, "payload": payload }).to_string();
@@ -31,6 +53,7 @@ impl AndroidHostBridge {
     }
 }
 
+#[cfg(target_os = "android")]
 impl HostBridge for AndroidHostBridge {
     fn platform(&self) -> &'static str { "android" }
 
@@ -79,10 +102,12 @@ impl HostBridge for AndroidHostBridge {
     }
 }
 
+#[cfg(target_os = "android")]
 fn jstr(env: &mut JNIEnv, s: JString) -> String {
     env.get_string(&s).map(|v| v.into()).unwrap_or_default()
 }
 
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_startServer(
     mut env: JNIEnv,
@@ -90,6 +115,9 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_startServer(
     data_dir: JString,
     os_lang: JString,
 ) -> jstring {
+    if let Ok(vm) = env.get_java_vm() {
+        let _ = JAVA_VM.set(vm);
+    }
     let ddir = jstr(&mut env, data_dir);
     let lang = jstr(&mut env, os_lang);
 
@@ -112,6 +140,87 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_startServer(
         .unwrap_or(std::ptr::null_mut())
 }
 
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_storm_switchbox_MainActivity_nativeRegisterExtractor(
+    env: JNIEnv,
+    this: JObject,
+) {
+    if let Ok(vm) = env.get_java_vm() {
+        let _ = JAVA_VM.set(vm);
+    }
+    if let Ok(cls) = env.get_object_class(&this) {
+        if let Ok(gref) = env.new_global_ref(&cls) {
+            let _ = MAIN_ACTIVITY_CLASS.set(gref);
+        }
+    }
+}
+
+/// Calls MainActivity.extractArchiveNative via JNI on Android so Rust can unpack .7z/.rar/.zip
+/// archives through 7-Zip-JBinding. Returns None when unavailable or on non-Android platforms.
+#[cfg(target_os = "android")]
+pub fn android_extract_archive(archive: &Path, dest: &Path) -> Option<Result<Vec<PathBuf>>> {
+    let vm = JAVA_VM.get()?;
+    let cls_ref = MAIN_ACTIVITY_CLASS.get()?;
+    let archive_s = archive.to_string_lossy().to_string();
+    let dest_s = dest.to_string_lossy().to_string();
+
+    let res: Result<Vec<PathBuf>> = (|| {
+        let mut env = vm
+            .attach_current_thread()
+            .map_err(|e| anyhow!("JNI attach failed: {e}"))?;
+        let out_json: String = env
+            .with_local_frame(16, |env| -> jni::errors::Result<String> {
+                let j_archive = env.new_string(&archive_s)?;
+                let j_dest = env.new_string(&dest_s)?;
+                let cls = JClass::from(env.new_local_ref(cls_ref.as_obj())?);
+                let call_res = env.call_static_method(
+                    cls,
+                    "extractArchiveNative",
+                    "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                    &[(&j_archive).into(), (&j_dest).into()],
+                );
+                let val = match call_res {
+                    Ok(v) => v,
+                    Err(e) => {
+                        if env.exception_check().unwrap_or(false) {
+                            let _ = env.exception_describe();
+                            let _ = env.exception_clear();
+                        }
+                        return Err(e);
+                    }
+                };
+                let obj = val.l()?;
+                if obj.is_null() {
+                    return Ok("ERR:extractArchiveNative returned null".to_string());
+                }
+                let jstr_out = JString::from(obj);
+                let s: String = env.get_string(&jstr_out)?.into();
+                Ok(s)
+            })
+            .map_err(|e| {
+                if env.exception_check().unwrap_or(false) {
+                    let _ = env.exception_clear();
+                }
+                anyhow!("JNI extractArchiveNative failed: {e}")
+            })?;
+
+        if let Some(msg) = out_json.strip_prefix("ERR:") {
+            return Err(anyhow!("Android archive extraction error: {msg}"));
+        }
+        let list: Vec<String> = serde_json::from_str(&out_json)
+            .map_err(|e| anyhow!("Invalid JSON from extractArchiveNative: {e}"))?;
+        Ok(list.into_iter().map(PathBuf::from).collect())
+    })();
+    Some(res)
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn android_extract_archive(_archive: &Path, _dest: &Path) -> Option<Result<Vec<PathBuf>>> {
+    None
+}
+
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_onFilesPicked(
     mut env: JNIEnv,
@@ -153,6 +262,7 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onFilesPicked(
     }
 }
 
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_onFolderPicked(
     mut env: JNIEnv,
@@ -204,6 +314,7 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onFolderPicked(
     h.ctrl.push_state();
 }
 
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_onTurnstileCookies(
     mut env: JNIEnv,
@@ -222,6 +333,7 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onTurnstileCookies(
     h.ctrl.push_state();
 }
 
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_getActiveTaskCount(
     _env: JNIEnv,
@@ -231,6 +343,7 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_getActiveTaskCount(
     h.ctrl.active_summary().0 as jint
 }
 
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_getActiveTaskLabel(
     env: JNIEnv,
@@ -240,26 +353,31 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_getActiveTaskLabel(
     env.new_string(&label).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_startAllTasks(_env: JNIEnv, _class: JClass) {
     if let Some(h) = SERVER.get() { h.ctrl.start_all_tasks(); }
 }
 
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_pauseAllTasks(_env: JNIEnv, _class: JClass) {
     if let Some(h) = SERVER.get() { h.ctrl.pause_all(); }
 }
 
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_cancelAllTasks(_env: JNIEnv, _class: JClass) {
     if let Some(h) = SERVER.get() { h.ctrl.cancel_all(); }
 }
 
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_stopServers(_env: JNIEnv, _class: JClass) {
     if let Some(h) = SERVER.get() { h.ctrl.stop_console_sender(); }
 }
 
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_onAndroidTorrentUpdate(
     mut env: JNIEnv,

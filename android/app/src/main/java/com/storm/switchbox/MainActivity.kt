@@ -54,7 +54,14 @@ class MainActivity : Activity() {
             "icon", "audio", "torrent", "inspector", "control_in",
             "cat_cover_file", "cover_replace"
         )
+
+        @JvmStatic
+        fun extractArchiveNative(archivePath: String, destDir: String): String {
+            return AndroidArchiveExtractor.extractToJson(archivePath, destDir)
+        }
     }
+
+    private external fun nativeRegisterExtractor()
 
     private lateinit var webView: WebView
     private var serverPort: Int = 0
@@ -118,6 +125,7 @@ class MainActivity : Activity() {
         val dataDir = activeDataDir()
         extractForwarderAssets(dataDir)
         val endpoint = RustCore.startServer(dataDir.absolutePath, detectOsLanguage())
+        nativeRegisterExtractor()
         val parts = endpoint.split(":", limit = 2)
         serverPort = parts.getOrNull(0)?.toIntOrNull() ?: 0
         sessionToken = parts.getOrNull(1) ?: ""
@@ -447,13 +455,27 @@ class MainActivity : Activity() {
                             onlyInt,
                             obj.optString("torrentPath", ""),
                             obj.optBoolean("startPaused", false),
+                            obj.optString("title", ""),
                         )
                     }
                     "torrentAction" -> {
                         AndroidTorrentEngine.action(obj.optString("cmd"), obj.optString("id"))
                     }
                     "torrentLimits" -> {
-                        AndroidTorrentEngine.setLimits(obj.optInt("dlBps", 0), obj.optInt("ulBps", 0))
+                        val dlBps = obj.optInt("dlBps", 0)
+                        val ulBps = obj.optInt("ulBps", 0)
+                        val mode = obj.optString("mode", "")
+                        if (obj.has("reserveMbps")) {
+                            val effDl = if (dlBps == 0 && mode.equals("AutoHeadroom", ignoreCase = true)) -1 else dlBps
+                            AndroidTorrentEngine.setLimitsWithReserve(effDl, ulBps, obj.optDouble("reserveMbps", 0.0))
+                        } else if (mode.equals("AutoHeadroom", ignoreCase = true)) {
+                            val effDl = if (dlBps == 0) -1 else dlBps
+                            AndroidTorrentEngine.setLimitsWithReserve(effDl, ulBps, 2.0)
+                        } else if (dlBps < 0) {
+                            AndroidTorrentEngine.setLimitsWithReserve(dlBps, ulBps, 2.0)
+                        } else {
+                            AndroidTorrentEngine.setLimits(dlBps, ulBps)
+                        }
                     }
                     "extractArchive" -> {
                         val src = obj.optString("path")
