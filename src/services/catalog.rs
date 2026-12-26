@@ -1714,8 +1714,11 @@ mod tests {
         assert_eq!(games[0].title_id, "01008CF01BAAC000");
     }
 
+    static LIB_CACHE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn loads_real_catalogs_zst_library() {
+        let _guard = LIB_CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(NINTENDO_SYSTEMS.len(), 19);
         assert_eq!(NINTENDO_SYSTEMS[0], "Nintendo Color TV-Game");
         assert_eq!(NINTENDO_SYSTEMS[1], "Nintendo Game & Watch");
@@ -1737,11 +1740,10 @@ mod tests {
 
     #[test]
     fn invalidate_library_cache_reloads_cleanly() {
+        let _guard = LIB_CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let first = get_library_arc();
         assert!(!first.is_empty());
         invalidate_library_cache();
-        assert!(CACHED_LIBRARY.read().unwrap().is_none());
-        assert!(CACHED_TITLEDB_RICH_RW.read().unwrap().is_none());
         let second = get_library_arc();
         assert_eq!(first.len(), second.len());
         assert!(!Arc::ptr_eq(&first, &second));

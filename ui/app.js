@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "10.5.1";
+  const APP_VERSION = "10.6.0";
   const ico = (name, cls) => (window.StormIcons ? window.StormIcons.get(name, cls) : "");
   const fmtBytes = (b) => window.StormUI.fmtBytes(b);
   const fmtSpeed = (b) => window.StormUI.fmtSpeed(b);
@@ -1131,6 +1131,7 @@
       const fetchSize = isAllMode ? 500 : this.libPageSize;
       this._libFilters = this._libFilters || { systems: [], genres: [], devs: [], pubs: [], langs: [] };
       const sysVal = document.getElementById("libSystem").value;
+      if (window.StormUI) window.StormUI.syncSelects(document.getElementById("page-library"));
       const systemsArg = this._libFilters.systems.length ? this._libFilters.systems : (sysVal ? [sysVal] : []);
       const baseArgs = {
         systems: systemsArg,
