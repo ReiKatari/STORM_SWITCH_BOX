@@ -122,7 +122,8 @@ impl NacpInfo {
                 publishers.push(read_cstr(&data[base + 0x200..base + 0x300]));
             }
         }
-        let video_capture = data[0x3029] != 0;
+        // Switchbrew/LibHac spec: 0x3035 VideoCapture (0 = Disable, 1 = Manual, 2 = Enable).
+        let video_capture = data[0x3035] == 2;
         let supported_language_flag = u32::from_le_bytes([data[0x302C], data[0x302D], data[0x302E], data[0x302F]]);
         let presence_group_id = read_u64_le(data, 0x3038);
         let rating_age = parse_rating_age(&data[0x3040..0x3060]);
@@ -265,7 +266,7 @@ mod tests {
     #[test]
     fn nacp_parses_rating_video_capture_and_save_size() {
         let mut raw = build_nacp("Action Game", None, "Pub", "1.0.0", 0x0100_0000_0002_0000);
-        raw[0x3029] = 1; // VideoCapture enabled
+        raw[0x3035] = 2; // VideoCapture enabled (Switchbrew spec)
         raw[0x3040..0x3060].fill(0xFF);
         raw[0x3043] = 13; // ESRB 13
         raw[0x3046] = 12; // PEGI 12
@@ -285,5 +286,10 @@ mod tests {
         raw[0x3040..0x3060].fill(0xFF);
         raw[0x304C] = 18;
         assert_eq!(NacpInfo::parse(&raw).unwrap().rating_age, "18+");
+
+        // AttributeFlag byte 1 (0x3029) must not falsely enable video_capture
+        raw[0x3035] = 0;
+        raw[0x3029] = 1;
+        assert!(!NacpInfo::parse(&raw).unwrap().video_capture);
     }
 }
