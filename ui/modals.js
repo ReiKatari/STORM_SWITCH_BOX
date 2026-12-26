@@ -11,6 +11,15 @@
     return (n / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2) + " " + u[i];
   };
   const fmtSpeed = (bps) => (Number(bps || 0) > 0 ? fmtBytes(bps) + "/s" : "0 B/s");
+  const tr = (key, ruFallback, enFallback) => {
+    const app = window.STORM_APP;
+    if (app && typeof app.t === "function") {
+      const val = app.t(key);
+      if (val && val !== key) return val;
+    }
+    const isRu = app && typeof app.lang === "function" && app.lang() === "ru";
+    return isRu ? ruFallback : enFallback;
+  };
 
   // Web Audio gentle chime (zero external audio files, respects EnableSoundNotifications)
   function playChime() {
@@ -321,24 +330,45 @@
       queued: "st_pending", metadata: "st_metadata", downloading: "st_downloading",
       seeding: "st_seeding", paused: "st_paused", completed: "st_completed", failed: "st_failed"
     };
-    dock.innerHTML = list.map((tr) => `
+    dock.innerHTML = list.map((item, idx) => `
       <div class="rt-tr-row">
         <div style="flex:1;min-width:0">
-          <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${app.esc(tr.title)}</div>
-          <div class="prog-track" style="margin-top:3px"><div class="prog-fill ${tr.stage === "failed" ? "err" : tr.stage === "completed" || tr.stage === "seeding" ? "ok" : "info"}" style="width:${Number(tr.progress || 0).toFixed(1)}%"></div></div>
+          <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${app.esc(item.title)}</div>
+          <div class="prog-track" style="margin-top:3px"><div class="prog-fill ${item.stage === "failed" ? "err" : item.stage === "completed" || item.stage === "seeding" ? "ok" : "info"}" style="width:${Number(item.progress || 0).toFixed(1)}%"></div></div>
         </div>
-        <span class="badge ${tr.stage === "failed" ? "err" : tr.stage === "seeding" || tr.stage === "completed" ? "ok" : "info"}">${app.esc(app.t(statusMap[tr.stage] || "st_running"))}</span>
-        <span class="tabular" style="font-size:11px;color:var(--muted);min-width:60px;text-align:right">${Number(tr.progress || 0).toFixed(1)}%</span>
-        <span class="tabular" style="font-size:11px;color:var(--muted);min-width:118px;text-align:right">↓ ${fmtSpeed(tr.down_bps)} ↑ ${fmtSpeed(tr.up_bps)}</span>
-        <span class="tabular" style="font-size:11px;color:var(--muted);min-width:56px;text-align:right">${app.esc(app.t("rt_ratio"))}: ${Number(tr.ratio || 0).toFixed(2)}</span>
-        <button class="storm-sq-btn storm-sq-xs" data-tract="open_folder" data-trid="${app.esc(tr.id)}" title="${app.esc(app.t("btn_open_folder"))}">${ico("folder")}</button>
-        <button class="storm-sq-btn storm-sq-xs" data-tract="reannounce" data-trid="${app.esc(tr.id)}" title="${app.esc(app.t("rt_reannounce"))}">${ico("refresh")}</button>
-        <button class="storm-sq-btn storm-sq-xs" data-tract="${tr.paused ? "resume" : "pause"}" data-trid="${app.esc(tr.id)}" title="${app.esc(tr.paused ? app.t("btn_resume_all") : app.t("btn_pause_all"))}">${ico(tr.paused ? "play" : "pause")}</button>
-        <button class="storm-sq-btn storm-sq-xs danger" data-tract="remove" data-trid="${app.esc(tr.id)}" title="${app.esc(app.t("btn_delete"))}">${ico("trash")}</button>
+        <span class="badge ${item.stage === "failed" ? "err" : item.stage === "seeding" || item.stage === "completed" ? "ok" : "info"}">${app.esc(app.t(statusMap[item.stage] || "st_running"))}</span>
+        <span class="tabular" style="font-size:11px;color:var(--muted);min-width:60px;text-align:right">${Number(item.progress || 0).toFixed(1)}%</span>
+        <span class="tabular" style="font-size:11px;color:var(--muted);min-width:118px;text-align:right">↓ ${fmtSpeed(item.down_bps)} ↑ ${fmtSpeed(item.up_bps)}</span>
+        <span class="tabular" style="font-size:11px;color:var(--muted);min-width:56px;text-align:right">${app.esc(app.t("rt_ratio"))}: ${Number(item.ratio || 0).toFixed(2)}</span>
+        ${!seedingOnly ? `<button class="storm-sq-btn storm-sq-xs" data-rtmove="up" data-trid="${app.esc(item.id)}" ${idx === 0 ? "disabled" : ""} title="${app.esc(tr("rt_move_up", "Поднять в очереди", "Move up"))}"><span style="display:inline-flex;transform:rotate(180deg)">${ico("chev_down")}</span></button>
+        <button class="storm-sq-btn storm-sq-xs" data-rtmove="down" data-trid="${app.esc(item.id)}" ${idx === list.length - 1 ? "disabled" : ""} title="${app.esc(tr("rt_move_down", "Опустить в очереди", "Move down"))}">${ico("chev_down")}</button>` : ""}
+        <button class="storm-sq-btn storm-sq-xs" data-tract="open_folder" data-trid="${app.esc(item.id)}" title="${app.esc(app.t("btn_open_folder"))}">${ico("folder")}</button>
+        <button class="storm-sq-btn storm-sq-xs" data-tract="reannounce" data-trid="${app.esc(item.id)}" title="${app.esc(app.t("rt_reannounce"))}">${ico("refresh")}</button>
+        <button class="storm-sq-btn storm-sq-xs" data-tract="${item.paused ? "resume" : "pause"}" data-trid="${app.esc(item.id)}" title="${app.esc(item.paused ? app.t("btn_resume_all") : app.t("btn_pause_all"))}">${ico(item.paused ? "play" : "pause")}</button>
+        <button class="storm-sq-btn storm-sq-xs danger" data-tract="remove" data-trid="${app.esc(item.id)}" title="${app.esc(app.t("btn_delete"))}">${ico("trash")}</button>
       </div>
     `).join("");
     dock.querySelectorAll("[data-tract]").forEach((b) => {
       b.onclick = () => app.ipc("rutracker_queue_action", { action: b.dataset.tract, id: b.dataset.trid });
+    });
+    dock.querySelectorAll("[data-rtmove]").forEach((b) => {
+      b.onclick = async () => {
+        const id = b.dataset.trid;
+        const direction = b.dataset.rtmove;
+        const r = await app.ipc("rt_move_queue", { id, direction });
+        if (!r.ok) { app.toast("err", r.error || "Error"); return; }
+        const curIdx = liveTransfers.findIndex((x) => x.id === id);
+        if (curIdx >= 0) {
+          const targetIdx = r.data && typeof r.data.index === "number"
+            ? Math.max(0, Math.min(liveTransfers.length - 1, r.data.index))
+            : Math.max(0, Math.min(liveTransfers.length - 1, curIdx + (direction === "up" ? -1 : 1)));
+          if (targetIdx !== curIdx) {
+            const [moved] = liveTransfers.splice(curIdx, 1);
+            liveTransfers.splice(targetIdx, 0, moved);
+            renderTransfersDock(dock);
+          }
+        }
+      };
     });
   }
 
@@ -361,6 +391,101 @@
     let topicFilterText = "";
     let fileFilterText = "";
     let activeTab = "all";
+    let fileViewMode = "flat";
+    let collapsedCats = new Set();
+    let allSlotsCollapsed = false;
+    let defaultStitchDlc = false;
+    let defaultAppendTags = true;
+
+    const RT_CAT_ORDER = ["Base", "Update", "DLC", "Mod", "Other"];
+    const fileCategory = (f) => {
+      const k = String((f && f.kind) || "OTHER").toUpperCase();
+      if (k === "BASE") return "Base";
+      if (k === "UPDATE" || k === "PATCH") return "Update";
+      if (k === "DLC" || k === "UNLOCKER") return "DLC";
+      if (k === "MOD") return "Mod";
+      return "Other";
+    };
+    const normalizeExtraLinks = (raw) => {
+      const map = { update: "", dlc: "", mod: "", rus: "" };
+      const extra = [];
+      if (Array.isArray(raw)) {
+        raw.forEach((item) => {
+          const u = String(item || "").trim();
+          if (!u) return;
+          const low = u.toLowerCase();
+          if (!map.update && (low.includes("upd") || low.includes("patch"))) map.update = u;
+          else if (!map.dlc && low.includes("dlc")) map.dlc = u;
+          else if (!map.rus && (low.includes("rus") || low.includes("русс"))) map.rus = u;
+          else if (!map.mod && low.includes("mod")) map.mod = u;
+          else if (!map.update) map.update = u;
+          else if (!map.dlc) map.dlc = u;
+          else if (!map.mod) map.mod = u;
+          else if (!map.rus) map.rus = u;
+          else extra.push(u);
+        });
+      } else if (raw && typeof raw === "object") {
+        map.update = String(raw.update || "").trim();
+        map.dlc = String(raw.dlc || "").trim();
+        map.mod = String(raw.mod || "").trim();
+        map.rus = String(raw.rus || "").trim();
+      }
+      return { map, extra };
+    };
+    const serializeExtraLinks = (sl) => {
+      const m = (sl && sl.extraLinksMap) || {};
+      const rest = Array.isArray(sl && sl.extraLinksExtra) ? sl.extraLinksExtra : [];
+      return [m.update, m.dlc, m.mod, m.rus, ...rest].map((x) => String(x || "").trim()).filter(Boolean);
+    };
+    const normalizeSlot = (raw, si) => {
+      const r = raw || {};
+      const rawLinks = r.extraLinks != null ? r.extraLinks : (r.ExtraLinks != null ? r.ExtraLinks : r.extra_links);
+      const parsedLinks = normalizeExtraLinks(rawLinks);
+      const title = r.title != null ? r.title : (r.Title != null ? r.Title : (r.titleEn != null ? r.titleEn : (r.TitleEn != null ? r.TitleEn : `Game #${si + 1}`)));
+      const stitchRaw = r.stitchDlcUnlocker != null ? r.stitchDlcUnlocker : (r.StitchDlcUnlocker != null ? r.StitchDlcUnlocker : r.stitch_dlc_unlocker);
+      const tagsRaw = r.appendAutoTags != null ? r.appendAutoTags : (r.AppendAutoTags != null ? r.AppendAutoTags : r.append_auto_tags);
+      return {
+        slotIndex: r.slotIndex != null ? r.slotIndex : (r.index != null ? r.index : (r.Index != null ? r.Index : si + 1)),
+        enabled: r.enabled !== undefined ? r.enabled !== false : (r.Enabled !== undefined ? r.Enabled !== false : true),
+        title: String(title || ""),
+        titleEn: String(r.titleEn != null ? r.titleEn : (r.TitleEn != null ? r.TitleEn : (r.title_en != null ? r.title_en : title || ""))),
+        titleRu: String(r.titleRu != null ? r.titleRu : (r.TitleRu != null ? r.TitleRu : (r.title_ru || ""))),
+        publisher: String(r.publisher != null ? r.publisher : (r.Publisher || "")),
+        titleId: String(r.titleId != null ? r.titleId : (r.TitleId != null ? r.TitleId : (r.title_id || ""))),
+        displayVersion: String(r.displayVersion != null ? r.displayVersion : (r.DisplayVersion != null ? r.DisplayVersion : (r.display_version || r.version || ""))),
+        outputFilename: String(r.outputFilename != null ? r.outputFilename : (r.OutputFilename != null ? r.OutputFilename : (r.output_filename || ""))),
+        format: String(r.format != null ? r.format : (r.Format || "NSZ")).toUpperCase(),
+        buildMode: String(r.buildMode != null ? r.buildMode : (r.BuildMode != null ? r.BuildMode : (r.build_mode || ""))),
+        iconPath: String(r.iconPath != null ? r.iconPath : (r.IconPath != null ? r.IconPath : (r.icon_path || ""))),
+        iconUrl: String(r.iconUrl != null ? r.iconUrl : (r.IconUrl || "")),
+        badgePreset: String(r.badgePreset != null ? r.badgePreset : (r.BadgePreset != null ? r.BadgePreset : (r.badge_preset || ""))),
+        badgeText: String(r.badgeText != null ? r.badgeText : (r.BadgeText != null ? r.BadgeText : (r.badge_text || ""))),
+        audioPath: String(r.audioPath != null ? r.audioPath : (r.AudioPath != null ? r.AudioPath : (r.audio_path || ""))),
+        fileIndices: Array.isArray(r.fileIndices) ? r.fileIndices : (Array.isArray(r.FileIndices) ? r.FileIndices : []),
+        extraLinksMap: parsedLinks.map,
+        extraLinksExtra: parsedLinks.extra,
+        stitchDlcUnlocker: stitchRaw != null ? !!stitchRaw : defaultStitchDlc,
+        appendAutoTags: tagsRaw != null ? !!tagsRaw : defaultAppendTags,
+        collapsed: !!allSlotsCollapsed
+      };
+    };
+    const buildSlotMapFromSlots = (slotsArr, filesArr) => {
+      const map = {};
+      slotsArr.forEach((sl, sIdx) => {
+        (sl.fileIndices || []).forEach((fi) => { map[fi] = sIdx; });
+      });
+      if (!Object.keys(map).length && slotsArr.length > 1 && Array.isArray(filesArr)) {
+        filesArr.forEach((f, fi) => {
+          const ftid = String(f.title_id || f.titleId || "").toUpperCase();
+          if (ftid.length >= 13) {
+            const pref = ftid.slice(0, 13);
+            const matchIdx = slotsArr.findIndex((sl) => String(sl.titleId || "").toUpperCase().startsWith(pref));
+            if (matchIdx >= 0) map[fi] = matchIdx;
+          }
+        });
+      }
+      return map;
+    };
 
     const body = openModal(
       app.t("tool_rutracker"),
@@ -432,6 +557,9 @@
               <span>${ico("multi")} ${app.esc(app.t("rt_files_hdr"))}</span>
               <div style="display:flex;gap:4px;flex-wrap:wrap">
                 <button class="btn-3d btn-sm btn-ghost" id="rtAddSlot" type="button">+ ${app.esc(app.t("rt_add_slot"))}</button>
+                <button class="btn-3d btn-sm btn-ghost" id="rtAutoSplit" type="button">${ico("bolt")}<span>${app.esc(tr("rt_auto_split", "Авторазделить игры", "Auto-split games"))}</span></button>
+                <button class="btn-3d btn-sm btn-ghost" id="rtToggleSlots" type="button">${ico("collapse")}<span>${app.esc(tr("rt_collapse_slots", "Свернуть слоты", "Collapse slots"))}</span></button>
+                <button class="btn-3d btn-sm btn-ghost" id="rtViewToggle" type="button">${ico("multi")}<span>${app.esc(tr("rt_view_tree", "Дерево категорий", "Category tree"))}</span></button>
                 <button class="btn-3d btn-sm btn-ghost" id="rtAddPc" type="button">${app.esc(app.t("rt_add_pc"))}</button>
                 <button class="btn-3d btn-sm btn-ghost" id="rtSelAll" type="button">${app.esc(app.t("rt_all_files"))}</button>
                 <button class="btn-3d btn-sm btn-ghost" id="rtSelMods" type="button">${app.esc(app.t("rt_mods_only"))}</button>
@@ -457,6 +585,8 @@
                 </div>
                 <label class="check-row"><input class="storm-check" type="checkbox" id="rtAutoBuild" ${s.RuTrackerAutoBuildTask ? "checked" : ""}/><span>${app.esc(app.t("rt_auto_build"))}</span></label>
                 <label class="check-row"><input class="storm-check" type="checkbox" id="rtDelSrc" ${s.RuTrackerDeleteSourceOnSuccess !== false ? "checked" : ""}/><span>${app.esc(app.t("lbl_del_src"))}</span></label>
+                <label class="check-row"><input class="storm-check" type="checkbox" id="rtDefaultStitchDlc"/><span>${app.esc(tr("rt_stitch_dlc", "Вшить DLC unlocker по умолчанию", "Stitch DLC unlocker by default"))}</span></label>
+                <label class="check-row"><input class="storm-check" type="checkbox" id="rtDefaultAutoTags" checked/><span>${app.esc(tr("rt_auto_tags", "Добавлять авто-теги по умолчанию", "Append auto-tags by default"))}</span></label>
                 <div id="rtCloudResult" class="mono selectable" style="font-size:11px;color:var(--cyan);word-break:break-all"></div>
               </div>
             </div>
@@ -467,6 +597,7 @@
           <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
             <strong style="font-size:12px;white-space:nowrap">${ico("download")} ${app.esc(app.t("rt_queue"))}</strong>
             <div class="grow"></div>
+            <button class="btn-3d btn-sm btn-emerald" id="rtKeepSeeding" type="button">${ico("refresh")}<span>${app.esc(tr("rt_keep_all_seeding", "Оставить всё на раздаче", "Keep all active queue for seeding"))}</span></button>
             <button class="btn-3d btn-sm btn-ghost" id="rtPauseAll" type="button">${ico("pause")}<span>${app.esc(app.t("btn_pause_all"))}</span></button>
             <button class="btn-3d btn-sm btn-ghost" id="rtResumeAll" type="button">${ico("play")}<span>${app.esc(app.t("btn_resume_all"))}</span></button>
             <button class="btn-3d btn-sm btn-ghost" id="rtClearDone" type="button">${ico("trash")}<span>${app.esc(app.t("rt_clear_done"))}</span></button>
@@ -533,15 +664,15 @@
           selectedTopic = sorted[Number(btn.dataset.rti)];
           selectedFileIdxs = new Set((selectedTopic.files || []).map((_, idx) => idx));
           inspectedCloud = selectedTopic.cloud_links || [];
-          gameSlots = [{
+          gameSlots = [normalizeSlot({
             slotIndex: 1,
             title: selectedTopic.game_name || selectedTopic.title || "Game #1",
             titleId: selectedTopic.title_id || "",
-            version: selectedTopic.display_version || "",
+            displayVersion: selectedTopic.display_version || "",
             format: "NSZ",
             fileIndices: Array.from(selectedFileIdxs),
             enabled: true
-          }];
+          }, 0)];
           fileSlotMap = {};
           posterUrl = "";
           loadingFiles = true;
@@ -563,10 +694,8 @@
             if (res.data.displayVersion) selectedTopic.display_version = res.data.displayVersion;
             if (Array.isArray(res.data.cloudLinks)) inspectedCloud = res.data.cloudLinks;
             if (Array.isArray(res.data.slots) && res.data.slots.length) {
-              gameSlots = res.data.slots;
-              gameSlots.forEach((sl, sIdx) => {
-                (sl.fileIndices || []).forEach((fi) => { fileSlotMap[fi] = sIdx; });
-              });
+              gameSlots = res.data.slots.map((sl, si) => normalizeSlot(sl, si));
+              fileSlotMap = buildSlotMapFromSlots(gameSlots, selectedTopic.files || []);
             }
             if (res.data.posterUrl) posterUrl = res.data.posterUrl;
             if (res.data.cfChallenge) app.toast("warn", app.t("rt_cf_check"));
@@ -577,8 +706,26 @@
       });
     }
 
+    function updateRtToolbarLabels() {
+      const tBtn = body.querySelector("#rtToggleSlots");
+      if (tBtn) {
+        const sp = tBtn.querySelector("span");
+        if (sp) sp.textContent = allSlotsCollapsed
+          ? tr("rt_expand_slots", "Развернуть слоты", "Expand slots")
+          : tr("rt_collapse_slots", "Свернуть слоты", "Collapse slots");
+      }
+      const vBtn = body.querySelector("#rtViewToggle");
+      if (vBtn) {
+        const sp = vBtn.querySelector("span");
+        if (sp) sp.textContent = fileViewMode === "tree"
+          ? tr("rt_view_flat", "Плоский список", "Flat list")
+          : tr("rt_view_tree", "Дерево категорий", "Category tree");
+      }
+    }
+
     function renderFiles() {
       const fb = body.querySelector("#rtFilesBody");
+      updateRtToolbarLabels();
       if (!selectedTopic) {
         fb.innerHTML = `<div style="color:var(--muted);padding:16px;text-align:center">${app.esc(app.t("rt_select_topic"))}</div>`;
         return;
@@ -590,21 +737,86 @@
           <div style="font-size:11.2px;font-weight:800;color:var(--muted)">${app.esc(app.t("rt_slots_hdr"))} (${gameSlots.length})</div>
           ${gameSlots.map((sl, si) => {
             const hasCustom = !!(sl.titleEn || sl.titleRu || sl.publisher || sl.iconPath || sl.badgePreset || sl.audioPath || sl.outputFilename);
-            return `<div class="rt-slot-card" style="flex-wrap:wrap">
+            const xm = sl.extraLinksMap || { update: "", dlc: "", mod: "", rus: "" };
+            const isCol = !!sl.collapsed;
+            return `<div class="rt-slot-card${isCol ? " rt-slot-collapsed" : ""}" style="flex-wrap:wrap">
+            <button class="storm-sq-btn storm-sq-xs" data-rtslot-col="${si}" type="button" title="${app.esc(isCol ? tr("rt_expand_slots", "Развернуть", "Expand") : tr("rt_collapse_slots", "Свернуть", "Collapse"))}"><span style="display:inline-flex;transform:rotate(${isCol ? "-90deg" : "0deg"})">${ico("chev_down")}</span></button>
             <input class="storm-check" type="checkbox" data-rtslot-en="${si}" ${sl.enabled !== false ? "checked" : ""}/>
             ${sl.iconUrl ? `<img class="rt-slot-thumb" src="${app.esc(sl.iconUrl)}" alt=""/>` : ""}
             <span class="badge ${hasCustom ? "ok" : "accent"}">${app.esc(app.t("rt_slot_prefix"))} #${si + 1}${hasCustom ? " *" : ""}</span>
             <input class="storm-input" data-rtslot-title="${si}" value="${app.esc(sl.title || "")}" placeholder="${app.esc(app.t("lbl_title_en"))}" style="flex:1;min-width:120px;height:27px;font-size:11.6px"/>
-            <input class="storm-input mono" data-rtslot-outname="${si}" value="${app.esc(sl.outputFilename || "")}" placeholder="${app.esc(app.t("lbl_out_file") || "Output filename")}" style="flex:1;min-width:120px;height:27px;font-size:11.2px"/>
+            ${!isCol ? `<input class="storm-input mono" data-rtslot-outname="${si}" value="${app.esc(sl.outputFilename || "")}" placeholder="${app.esc(app.t("lbl_out_file") || "Output filename")}" style="flex:1;min-width:120px;height:27px;font-size:11.2px"/>
             <select class="storm-select compact" data-rtslot-fmt="${si}" style="width:74px">
               ${["NSZ", "NSP", "XCZ", "XCI"].map((f) => `<option value="${f}" ${(sl.format || "NSZ") === f ? "selected" : ""}>${f}</option>`).join("")}
             </select>
             <button class="btn-3d btn-sm btn-ghost" data-rtslot-studio="${si}" type="button" title="${app.esc(app.t("tool_studio"))}">${ico("studio")}</button>
+            <div style="width:100%;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-top:2px">
+              <label class="check-row" style="font-size:11.2px"><input class="storm-check" type="checkbox" data-rtslot-dlc="${si}" ${sl.stitchDlcUnlocker ? "checked" : ""}/><span>${app.esc(tr("rt_stitch_dlc_short", "Вшить DLC unlocker", "Stitch DLC unlocker"))}</span></label>
+              <label class="check-row" style="font-size:11.2px"><input class="storm-check" type="checkbox" data-rtslot-tags="${si}" ${sl.appendAutoTags !== false ? "checked" : ""}/><span>${app.esc(tr("rt_auto_tags_short", "Авто-теги", "Append auto-tags"))}</span></label>
+            </div>` : ""}
+            <div class="rt-extra-links">
+              <div style="font-size:10.8px;font-weight:700;color:var(--muted)">${app.esc(tr("rt_extra_links_hdr", "Дополнительные ссылки (Mega / облако / HTTP / путь)", "Extra links (Mega / cloud / HTTP / local path)"))}</div>
+              <div class="rt-extra-row"><span class="badge info" style="min-width:58px;justify-content:center">Update</span><input class="storm-input grow" data-rtslot-x="${si}:update" value="${app.esc(xm.update || "")}" placeholder="${app.esc(tr("rt_extra_upd_ph", "Ссылка на патч", "Update URL"))}" style="height:26px;font-size:11.2px"/></div>
+              <div class="rt-extra-row"><span class="badge warn" style="min-width:58px;justify-content:center">DLC</span><input class="storm-input grow" data-rtslot-x="${si}:dlc" value="${app.esc(xm.dlc || "")}" placeholder="${app.esc(tr("rt_extra_dlc_ph", "Ссылка на DLC", "DLC URL"))}" style="height:26px;font-size:11.2px"/></div>
+              <div class="rt-extra-row"><span class="badge ok" style="min-width:58px;justify-content:center">Mod</span><input class="storm-input grow" data-rtslot-x="${si}:mod" value="${app.esc(xm.mod || "")}" placeholder="${app.esc(tr("rt_extra_mod_ph", "Ссылка на мод", "Mod URL"))}" style="height:26px;font-size:11.2px"/></div>
+              <div class="rt-extra-row"><span class="badge accent" style="min-width:58px;justify-content:center">Rus</span><input class="storm-input grow" data-rtslot-x="${si}:rus" value="${app.esc(xm.rus || "")}" placeholder="${app.esc(tr("rt_extra_rus_ph", "Ссылка на русификатор", "Russian translation URL"))}" style="height:26px;font-size:11.2px"/></div>
+            </div>
           </div>`;
           }).join("")}
         </div>` : "";
 
       const localHtml = localFilesAdded.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px">${localFilesAdded.map((p, i) => `<span class="badge ok">${app.esc(p.split(/[\\/]/).pop())} <button style="border:0;background:none;color:inherit;cursor:pointer" data-rmlocal="${i}">x</button></span>`).join("")}</div>` : "";
+
+      const renderFileRow = (f, idx) => {
+        const cls = f.kind === "BASE" ? "accent" : f.kind === "UPDATE" ? "info" : f.kind === "DLC" ? "warn" : f.kind === "MOD" ? "ok" : "";
+        const assigned = fileSlotMap[idx] != null ? fileSlotMap[idx] : 0;
+        return `<div class="check-row" style="padding:4px 7px;border-radius:7px;background:var(--surface-2);border:1px solid var(--border);gap:6px">
+          <input class="storm-check" type="checkbox" data-rtf="${idx}" ${selectedFileIdxs.has(idx) ? "checked" : ""}/>
+          <span class="badge ${cls}">${app.esc(f.kind || "FILE")}</span>
+          <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.4px" title="${app.esc(f.path)}">${app.esc(f.path)}</span>
+          ${gameSlots.length > 1 ? `<select class="storm-select compact" data-rtf-slot="${idx}" style="width:76px">${gameSlots.map((_, si) => `<option value="${si}" ${assigned === si ? "selected" : ""}>#${si + 1}</option>`).join("")}</select>` : ""}
+          <span class="tabular" style="font-size:10.8px;color:var(--muted)">${fmtBytes(f.size)}</span>
+        </div>`;
+      };
+
+      const filteredEntries = files
+        .map((f, idx) => ({ f, idx }))
+        .filter(({ f }) => {
+          if (roleFilter !== "ALL" && (f.kind || "OTHER").toUpperCase() !== roleFilter) return false;
+          if (fLow && !String(f.path || "").toLowerCase().includes(fLow)) return false;
+          return true;
+        });
+
+      const catBadgeCls = { Base: "accent", Update: "info", DLC: "warn", Mod: "ok", Other: "" };
+      const filesContent = loadingFiles
+        ? `<div style="color:var(--cyan);padding:14px;text-align:center">${app.esc(app.t("rt_fetching_files"))}</div>`
+        : !files.length
+          ? `<div style="color:var(--muted);padding:14px;text-align:center;font-size:12px">${app.esc(app.t("rt_files_empty"))}</div>`
+          : !filteredEntries.length
+            ? `<div style="color:var(--muted);padding:14px;text-align:center;font-size:12px">${app.esc(app.t("rt_no_matches"))}</div>`
+            : fileViewMode === "tree"
+              ? RT_CAT_ORDER.map((cat) => {
+                  const items = filteredEntries.filter(({ f }) => fileCategory(f) === cat);
+                  if (!items.length) return "";
+                  const totalCatSize = items.reduce((acc, it) => acc + Number(it.f.size || 0), 0);
+                  const isCatCol = collapsedCats.has(cat);
+                  const allSel = items.every((it) => selectedFileIdxs.has(it.idx));
+                  return `<div class="rt-cat-group">
+                    <div class="rt-cat-hdr" data-rtcat-toggle="${cat}">
+                      <div style="display:flex;align-items:center;gap:6px;min-width:0">
+                        <span style="display:inline-flex;transform:rotate(${isCatCol ? "-90deg" : "0deg"})">${ico("chev_down")}</span>
+                        <span class="badge ${catBadgeCls[cat] || ""}">${cat}</span>
+                        <span class="tabular" style="color:var(--muted)">(${items.length})</span>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:6px">
+                        <span class="tabular" style="font-size:10.8px;color:var(--muted)">${fmtBytes(totalCatSize)}</span>
+                        <button class="btn-3d btn-sm btn-ghost" data-rtcat-sel="${cat}" type="button" style="height:22px;padding:0 7px;font-size:10.6px">${app.esc(allSel ? tr("rt_none_files", "Снять", "None") : tr("rt_all_files", "Все", "All"))}</button>
+                      </div>
+                    </div>
+                    ${!isCatCol ? items.map(({ f, idx }) => renderFileRow(f, idx)).join("") : ""}
+                  </div>`;
+                }).join("")
+              : filteredEntries.map(({ f, idx }) => renderFileRow(f, idx)).join("");
 
       fb.innerHTML = `
         <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding-bottom:6px;border-bottom:1px solid var(--border)">
@@ -620,25 +832,29 @@
           <input class="storm-input grow" id="rtFilesFilter" value="${app.esc(fileFilterText)}" placeholder="${app.esc(app.t("rt_filter_files"))}" style="height:28px;font-size:11.5px;min-width:110px"/>
         </div>
         <div style="display:flex;flex-direction:column;gap:4px">
-          ${loadingFiles ? `<div style="color:var(--cyan);padding:14px;text-align:center">${app.esc(app.t("rt_fetching_files"))}</div>` :
-            !files.length ? `<div style="color:var(--muted);padding:14px;text-align:center;font-size:12px">${app.esc(app.t("rt_files_empty"))}</div>` :
-            files.map((f, idx) => {
-              if (roleFilter !== "ALL" && (f.kind || "OTHER") !== roleFilter) return "";
-              if (fLow && !f.path.toLowerCase().includes(fLow)) return "";
-              const cls = f.kind === "BASE" ? "accent" : f.kind === "UPDATE" ? "info" : f.kind === "DLC" ? "warn" : f.kind === "MOD" ? "ok" : "";
-              const assigned = fileSlotMap[idx] != null ? fileSlotMap[idx] : 0;
-              return `<div class="check-row" style="padding:4px 7px;border-radius:7px;background:var(--surface-2);border:1px solid var(--border);gap:6px">
-                <input class="storm-check" type="checkbox" data-rtf="${idx}" ${selectedFileIdxs.has(idx) ? "checked" : ""}/>
-                <span class="badge ${cls}">${app.esc(f.kind || "FILE")}</span>
-                <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.4px" title="${app.esc(f.path)}">${app.esc(f.path)}</span>
-                ${gameSlots.length > 1 ? `<select class="storm-select compact" data-rtf-slot="${idx}" style="width:76px">${gameSlots.map((_, si) => `<option value="${si}" ${assigned === si ? "selected" : ""}>#${si + 1}</option>`).join("")}</select>` : ""}
-                <span class="tabular" style="font-size:10.8px;color:var(--muted)">${fmtBytes(f.size)}</span>
-              </div>`;
-            }).join("")}
+          ${filesContent}
         </div>`;
 
       window.StormUI.syncSelects(fb);
       fb.querySelectorAll("[data-rtrole]").forEach((b) => { b.onclick = () => { roleFilter = b.dataset.rtrole; renderFiles(); }; });
+      fb.querySelectorAll("[data-rtcat-toggle]").forEach((hdr) => {
+        hdr.onclick = (ev) => {
+          if (ev.target && ev.target.closest("[data-rtcat-sel]")) return;
+          const c = hdr.dataset.rtcatToggle;
+          if (collapsedCats.has(c)) collapsedCats.delete(c); else collapsedCats.add(c);
+          renderFiles();
+        };
+      });
+      fb.querySelectorAll("[data-rtcat-sel]").forEach((b) => {
+        b.onclick = (ev) => {
+          ev.stopPropagation();
+          const c = b.dataset.rtcatSel;
+          const matching = filteredEntries.filter(({ f }) => fileCategory(f) === c);
+          const allSel = matching.every((it) => selectedFileIdxs.has(it.idx));
+          matching.forEach((it) => { if (allSel) selectedFileIdxs.delete(it.idx); else selectedFileIdxs.add(it.idx); });
+          renderFiles();
+        };
+      });
       const ff = fb.querySelector("#rtFilesFilter");
       if (ff) ff.oninput = (e) => { fileFilterText = e.target.value; renderFiles(); };
       fb.querySelectorAll("[data-rtf]").forEach((cb) => {
@@ -650,7 +866,24 @@
       fb.querySelectorAll("[data-rtf-slot]").forEach((sel) => {
         sel.onchange = () => { fileSlotMap[Number(sel.dataset.rtfSlot)] = Number(sel.value); };
       });
+      fb.querySelectorAll("[data-rtslot-col]").forEach((b) => {
+        b.onclick = () => {
+          const sl = gameSlots[Number(b.dataset.rtslotCol)];
+          if (sl) { sl.collapsed = !sl.collapsed; renderFiles(); }
+        };
+      });
       fb.querySelectorAll("[data-rtslot-en]").forEach((cb) => { cb.onchange = () => { gameSlots[Number(cb.dataset.rtslotEn)].enabled = cb.checked; }; });
+      fb.querySelectorAll("[data-rtslot-dlc]").forEach((cb) => { cb.onchange = () => { gameSlots[Number(cb.dataset.rtslotDlc)].stitchDlcUnlocker = cb.checked; }; });
+      fb.querySelectorAll("[data-rtslot-tags]").forEach((cb) => { cb.onchange = () => { gameSlots[Number(cb.dataset.rtslotTags)].appendAutoTags = cb.checked; }; });
+      fb.querySelectorAll("[data-rtslot-x]").forEach((inp) => {
+        inp.oninput = () => {
+          const [siStr, kind] = inp.dataset.rtslotX.split(":");
+          const sl = gameSlots[Number(siStr)];
+          if (!sl) return;
+          if (!sl.extraLinksMap) sl.extraLinksMap = { update: "", dlc: "", mod: "", rus: "" };
+          sl.extraLinksMap[kind] = inp.value;
+        };
+      });
       fb.querySelectorAll("[data-rtslot-title]").forEach((inp) => { inp.oninput = () => { const sl = gameSlots[Number(inp.dataset.rtslotTitle)]; sl.title = inp.value; sl.titleEn = inp.value; }; });
       fb.querySelectorAll("[data-rtslot-outname]").forEach((inp) => { inp.oninput = () => { gameSlots[Number(inp.dataset.rtslotOutname)].outputFilename = inp.value; }; });
       fb.querySelectorAll("[data-rtslot-fmt]").forEach((sel) => { sel.onchange = () => { gameSlots[Number(sel.dataset.rtslotFmt)].format = sel.value; }; });
@@ -765,7 +998,7 @@
             cloud_links: []
           };
           selectedFileIdxs = new Set(selectedTopic.files.map((_, i) => i));
-          gameSlots = [{ slotIndex: 1, title: selectedTopic.game_name, format: "NSZ", fileIndices: Array.from(selectedFileIdxs), enabled: true }];
+          gameSlots = [normalizeSlot({ slotIndex: 1, title: selectedTopic.game_name, format: "NSZ", fileIndices: Array.from(selectedFileIdxs), enabled: true }, 0)];
           renderFiles();
         } else {
           app.toast("err", r.error || "Invalid torrent");
@@ -815,8 +1048,58 @@
     body.querySelector("#rtCfCheck").onclick = () => app.ipc("open_turnstile", { url: body.querySelector("#rtMirror").value.trim() || "https://rutracker.org" });
     body.querySelector("#rtImportTorrent").onclick = () => app.ipc("pick_files", { mode: "torrent" });
     body.querySelector("#rtAddSlot").onclick = () => {
-      gameSlots.push({ slotIndex: gameSlots.length + 1, title: `${app.t("rt_slot_prefix")} #${gameSlots.length + 1}`, format: "NSZ", fileIndices: [], enabled: true });
+      gameSlots.push(normalizeSlot({ slotIndex: gameSlots.length + 1, title: `${app.t("rt_slot_prefix")} #${gameSlots.length + 1}`, format: "NSZ", fileIndices: [], enabled: true }, gameSlots.length));
       renderFiles();
+    };
+    body.querySelector("#rtAutoSplit").onclick = async () => {
+      if (!selectedTopic) return;
+      const r = await app.ipc("rt_auto_split_slots", {
+        topicTitle: selectedTopic.title || selectedTopic.game_name || "",
+        files: selectedTopic.files || []
+      });
+      if (r.ok && r.data && Array.isArray(r.data.slots) && r.data.slots.length) {
+        allSlotsCollapsed = false;
+        gameSlots = r.data.slots.map((sl, si) => normalizeSlot(sl, si));
+        fileSlotMap = buildSlotMapFromSlots(gameSlots, selectedTopic.files || []);
+        renderFiles();
+        app.toast("ok", `${tr("rt_slots_split_ok", "Слотов создано", "Slots created")}: ${gameSlots.length}`);
+      } else {
+        app.toast("err", (r && r.error) || tr("rt_no_matches", "Нет совпадений", "No matches"));
+      }
+    };
+    body.querySelector("#rtToggleSlots").onclick = () => {
+      allSlotsCollapsed = !allSlotsCollapsed;
+      gameSlots.forEach((sl) => { sl.collapsed = allSlotsCollapsed; });
+      renderFiles();
+    };
+    body.querySelector("#rtViewToggle").onclick = () => {
+      fileViewMode = fileViewMode === "tree" ? "flat" : "tree";
+      renderFiles();
+    };
+    body.querySelector("#rtDelSrc").onchange = async (e) => {
+      const checked = !!e.target.checked;
+      const ns = Object.assign({}, app.state.settings, { RuTrackerDeleteSourceOnSuccess: checked });
+      app.state.settings = ns;
+      await app.ipc("save_settings", ns);
+    };
+    body.querySelector("#rtDefaultStitchDlc").onchange = (e) => {
+      defaultStitchDlc = !!e.target.checked;
+      gameSlots.forEach((sl) => { sl.stitchDlcUnlocker = defaultStitchDlc; });
+      renderFiles();
+    };
+    body.querySelector("#rtDefaultAutoTags").onchange = (e) => {
+      defaultAppendTags = !!e.target.checked;
+      gameSlots.forEach((sl) => { sl.appendAutoTags = defaultAppendTags; });
+      renderFiles();
+    };
+    body.querySelector("#rtKeepSeeding").onclick = async () => {
+      const r = await app.ipc("rt_keep_all_seeding", {});
+      if (r.ok && r.data) {
+        if (app.state.settings) app.state.settings.RuTrackerAutoSeed = !!r.data.autoSeed;
+        app.toast("ok", `${tr("rt_keep_seed_ok", "Оставлено на раздаче", "Kept for seeding")}: ${r.data.count || 0}`);
+      } else {
+        app.toast("err", (r && r.error) || "Error");
+      }
     };
     body.querySelector("#rtAddPc").onclick = () => app.ipc("pick_files", { mode: "rt_local" });
     body.querySelector("#rtTopicsFilter").oninput = (e) => { topicFilterText = e.target.value; renderTopics(); };
@@ -924,7 +1207,10 @@
           iconPath: sl.iconPath || "",
           badgePreset: sl.badgePreset || "",
           badgeText: sl.badgePreset || "",
-          audioPath: sl.audioPath || ""
+          audioPath: sl.audioPath || "",
+          extraLinks: serializeExtraLinks(sl),
+          stitchDlcUnlocker: !!sl.stitchDlcUnlocker,
+          appendAutoTags: sl.appendAutoTags !== false
         })),
         fileSlotMap: slotMapObj,
         localPaths: localFilesAdded,
@@ -945,24 +1231,35 @@
     let activeEntry = "";
     let activeInner = "";
     let destDir = "";
+    let activeSection = "ALL";
+    let pendingExtractMode = "single";
 
     const body = openModal(
       app.t("tool_inspector"),
       `<div style="display:flex;flex-direction:column;gap:10px;height:100%;min-height:0">
-        <div class="field-row">
-          <input class="storm-input" id="inspPath" value="${app.esc(initialPath || "")}" placeholder="${app.esc(app.t("insp_ph"))}"/>
+        <div class="field-row" style="flex-wrap:wrap">
+          <input class="storm-input grow" id="inspPath" value="${app.esc(initialPath || "")}" placeholder="${app.esc(app.t("insp_ph"))}"/>
           <button class="btn-3d btn-ghost" id="inspPick" type="button">${ico("folder")}<span>${app.esc(app.t("btn_browse"))}</span></button>
           <button class="btn-3d btn-primary" id="inspGo" type="button">${ico("inspector")}<span>${app.esc(app.t("insp_go"))}</span></button>
           <button class="btn-3d btn-amber" id="inspDec3ds" type="button">${ico("unlock")}<span>${app.esc(app.t("btn_dec_3ds") || "Decrypt 3DS")}</span></button>
         </div>
-        <div class="field-row">
-          <input class="storm-input" id="inspFilter" placeholder="${app.esc(app.t("search_ph"))}"/>
-          <select class="storm-select" id="inspSection" style="width:140px">
-            <option value="ALL">${app.esc(app.t("flt_all"))}</option>
-            <option value="RomFS">RomFS</option>
-            <option value="ExeFS">ExeFS</option>
-          </select>
+        <div class="field-row" style="flex-wrap:wrap;gap:6px">
+          <div class="pill-bar" id="inspSectionPills">
+            ${[
+              ["ALL", app.t("flt_all")],
+              ["Control", "Control"],
+              ["Container", "Container"],
+              ["RomFS", "RomFS"],
+              ["ExeFS", "ExeFS"]
+            ].map(([val, lbl]) => `<button class="filter-pill ${val === "ALL" ? "active" : ""}" data-insp-sec="${val}" type="button">${app.esc(lbl)}</button>`).join("")}
+          </div>
+          <input class="storm-input grow" id="inspFilter" placeholder="${app.esc(app.t("search_ph"))}" style="min-width:140px"/>
+          <button class="btn-3d btn-sm btn-emerald" id="inspExtractFiltered" type="button" disabled>${ico("download")}<span>${app.esc(tr("insp_extract_filtered", "Извлечь всё по фильтру", "Extract all filtered"))}</span></button>
           <span class="badge accent" id="inspMeta">NSP / XCI / NUP / 3DS</span>
+        </div>
+        <div id="inspDestRow" class="hidden" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span class="badge info mono" id="inspDestPill" style="max-width:100%;overflow:hidden;text-overflow:ellipsis"></span>
+          <button class="btn-3d btn-sm btn-ghost" id="inspClearDest" type="button">${app.esc(app.t("btn_clear"))}</button>
         </div>
         <div class="insp-grid">
           <div class="insp-tree" id="inspTree"><div class="empty-state" style="padding:46px 18px">${ico("inspector")}<div>${app.esc(app.t("insp_ph"))}</div></div></div>
@@ -980,13 +1277,29 @@
       "inspector"
     );
 
+    const updateDestUi = () => {
+      const row = body.querySelector("#inspDestRow");
+      const pill = body.querySelector("#inspDestPill");
+      if (!row || !pill) return;
+      if (destDir) {
+        row.classList.remove("hidden");
+        pill.textContent = destDir;
+        pill.title = destDir;
+      } else {
+        row.classList.add("hidden");
+        pill.textContent = "";
+      }
+    };
+
     activePickerCallback = (mode, paths) => {
       if (mode === "inspector" && paths[0]) {
         body.querySelector("#inspPath").value = paths[0];
         inspect();
       } else if (mode === "extract_dest" && paths[0]) {
         destDir = paths[0];
-        doExtract();
+        updateDestUi();
+        if (pendingExtractMode === "filtered") doExtractFiltered();
+        else doExtract();
       }
     };
 
@@ -1003,23 +1316,38 @@
       if (r.ok) app.toast("ok", r.data.saved || destDir);
       else app.toast("err", r.error || "Error");
     }
+    async function doExtractFiltered() {
+      const fp = body.querySelector("#inspPath").value.trim();
+      if (!fp || !destDir) return;
+      const query = body.querySelector("#inspFilter").value.trim();
+      const section = activeSection === "ALL" ? "" : activeSection;
+      const r = await app.ipc("extract_filtered_virtual_files", { path: fp, destDir, section, query });
+      if (r.ok && r.data) {
+        const cnt = Number(r.data.extractedCount || 0);
+        const errs = Array.isArray(r.data.errors) ? r.data.errors : [];
+        app.toast(cnt > 0 || !errs.length ? "ok" : "warn", `${tr("insp_extracted_cnt", "Извлечено файлов", "Extracted files")}: ${cnt} -> ${r.data.destDir || destDir}`);
+        if (errs.length) app.toast("warn", `${tr("insp_extract_errs", "Ошибок при извлечении", "Extraction errors")}: ${errs.length} (${errs[0]})`);
+      } else {
+        app.toast("err", (r && r.error) || "Error");
+      }
+    }
 
     function renderTree() {
       const wrap = body.querySelector("#inspTree");
       if (!treeData) return;
       const q = body.querySelector("#inspFilter").value.toLowerCase();
-      const sec = body.querySelector("#inspSection").value;
+      const sec = activeSection;
       const rows = [];
       (treeData.entries || []).forEach((e) => {
-        if ((!q || e.name.toLowerCase().includes(q)) && sec === "ALL") {
+        if ((!q || String(e.name || "").toLowerCase().includes(q)) && (sec === "ALL" || sec === "Container")) {
           rows.push(`<div class="insp-item ${activeEntry === e.name && !activeInner ? "active" : ""}" data-en="${app.esc(e.name)}" data-in="">
             <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ico("chip")} ${app.esc(e.name)}</span>
-            <span class="badge info">${app.esc(e.type || "ENTRY")} · ${fmtBytes(e.size)}</span>
+            <span class="badge info">${app.esc(e.type || "Container")} · ${fmtBytes(e.size)}</span>
           </div>`);
         }
         (e.files || []).forEach((f) => {
-          if (sec !== "ALL" && f.section !== sec) return;
-          if (q && !f.path.toLowerCase().includes(q)) return;
+          if (sec !== "ALL" && String(f.section || "").toLowerCase() !== sec.toLowerCase()) return;
+          if (q && !String(f.path || "").toLowerCase().includes(q)) return;
           rows.push(`<div class="insp-item ${activeEntry === e.name && activeInner === f.path ? "active" : ""}" style="padding-left:22px" data-en="${app.esc(e.name)}" data-in="${app.esc(f.path)}">
             <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${app.esc(f.path)}</span>
             <span class="tabular" style="font-size:10.5px;color:var(--muted)">${app.esc(f.section)} · ${fmtBytes(f.size)}</span>
@@ -1059,28 +1387,59 @@
       if (!r.ok) { app.toast("err", r.error || "Error"); return; }
       treeData = r.data;
       body.querySelector("#inspMeta").textContent = `${treeData.container || ""} · ${(treeData.entries || []).length}`;
+      body.querySelector("#inspExtractFiltered").disabled = false;
       renderTree();
     }
 
     body.querySelector("#inspPick").onclick = () => app.ipc("pick_files", { mode: "inspector" });
     body.querySelector("#inspGo").onclick = inspect;
     body.querySelector("#inspFilter").oninput = renderTree;
-    body.querySelector("#inspSection").onchange = renderTree;
-    body.querySelector("#inspExtract").onclick = () => app.ipc("pick_folder", { target: "extract_dest" });
+    body.querySelectorAll("[data-insp-sec]").forEach((b) => {
+      b.onclick = () => {
+        activeSection = b.dataset.inspSec;
+        body.querySelectorAll("[data-insp-sec]").forEach((x) => x.classList.toggle("active", x === b));
+        renderTree();
+      };
+    });
+    body.querySelector("#inspExtract").onclick = () => {
+      pendingExtractMode = "single";
+      if (destDir) doExtract();
+      else app.ipc("pick_folder", { target: "extract_dest" });
+    };
+    body.querySelector("#inspExtractFiltered").onclick = () => {
+      if (!treeData) return;
+      pendingExtractMode = "filtered";
+      if (destDir) doExtractFiltered();
+      else app.ipc("pick_folder", { target: "extract_dest" });
+    };
+    body.querySelector("#inspClearDest").onclick = () => { destDir = ""; updateDestUi(); };
     if (initialPath) inspect();
   }
 
   // ==================== 3. NACP / SMDH AND VISUAL ICON BADGE STUDIO ====================
   function openControlStudio(initialPath, initialEn, initialRu, initialPub) {
     const app = window.STORM_APP;
+    const MULTI_BADGES = ["RUS", "MOD", "60FPS", "UPD", "DLC", "CHEATS"];
+    const badgeColor = (lbl) => {
+      const t = String(lbl || "").toUpperCase();
+      if (t.includes("RUS") || t === "RU") return "rgba(22, 163, 74, 0.92)";
+      if (t.includes("60") || t.includes("FPS")) return "rgba(14, 165, 233, 0.92)";
+      if (t.includes("DLC")) return "rgba(139, 92, 246, 0.92)";
+      if (t.includes("UPD")) return "rgba(20, 184, 166, 0.92)";
+      if (t.includes("CHEAT")) return "rgba(236, 72, 153, 0.92)";
+      if (t.includes("MOD")) return "rgba(245, 158, 11, 0.92)";
+      if (t.includes("EXEFS") || t.includes("PATCH") || t.includes("HD") || t.includes("4K")) return "rgba(99, 102, 241, 0.92)";
+      return "rgba(245, 158, 11, 0.92)";
+    };
+    const isCornerToken = (tok) => ["tl", "tr", "bl", "br", "bottom"].includes(String(tok || "").toLowerCase());
+
     const body = openModal(
       app.t("tool_studio"),
       `<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">
-        <div style="width:132px;display:flex;flex-direction:column;align-items:center;gap:6px;flex-shrink:0">
-          <div id="csPreviewBox" style="width:128px;height:128px;border-radius:14px;border:1px solid var(--border);background:var(--bg-2);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden">
-            ${ico("image")}
-            <img id="csPreviewImg" src="" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none"/>
-            <span id="csPreviewBadge" class="badge accent" style="position:absolute;bottom:6px;left:50%;transform:translateX(-50%);display:none;font-size:10px"></span>
+        <div style="width:140px;display:flex;flex-direction:column;align-items:center;gap:6px;flex-shrink:0">
+          <div id="csPreviewBox" style="width:136px;height:136px;border-radius:14px;border:1px solid var(--border);background:var(--bg-2);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden">
+            <canvas id="csPreviewCanvas" width="256" height="256" style="width:136px;height:136px;display:block"></canvas>
+            <img id="csPreviewImg" src="" alt="" style="display:none"/>
           </div>
           <div id="csMetaInfo" class="mono" style="font-size:10.5px;color:var(--muted);text-align:center;word-break:break-all"></div>
         </div>
@@ -1106,6 +1465,14 @@
             <input class="storm-input" id="csPub" value="${app.esc(initialPub || "")}"/>
           </div>
           <div class="field-block">
+            <label class="field-label">${app.esc(tr("cs_mod_romfs", "Имя мода RomFS", "Mod name (RomFS)"))}</label>
+            <input class="storm-input" id="csModRomFs" placeholder="${app.esc(tr("cs_mod_romfs_ph", "Например: Russian Mod", "e.g. Russian Mod"))}"/>
+          </div>
+          <div class="field-block">
+            <label class="field-label">${app.esc(tr("cs_mod_exefs", "Имя мода ExeFS", "Mod name (ExeFS)"))}</label>
+            <input class="storm-input" id="csModExeFs" placeholder="${app.esc(tr("cs_mod_exefs_ph", "Например: 60FPS Patch", "e.g. 60FPS Patch"))}"/>
+          </div>
+          <div class="field-block">
             <label class="field-label">${app.esc(app.t("cs_icon"))}</label>
             <div class="field-row"><input class="storm-input" id="csIcon"/><button class="btn-3d btn-sm btn-ghost" id="csPickIcon" type="button">${ico("image")}</button></div>
           </div>
@@ -1113,12 +1480,15 @@
             <label class="field-label">${app.esc(app.t("cs_audio"))}</label>
             <div class="field-row"><input class="storm-input" id="csAudio"/><button class="btn-3d btn-sm btn-ghost" id="csPickAudio" type="button">${ico("audio")}</button></div>
           </div>
+          <div class="field-block span-2">
+            <label class="field-label">${app.esc(tr("cs_multi_badges", "Комбинируемые бейджи на иконке", "Combinable icon badges"))}</label>
+            <div class="badge-multi-grid" id="csBadgeGrid">
+              ${MULTI_BADGES.map((b) => `<label class="badge-chk-pill"><input class="storm-check cs-badge-chk" type="checkbox" value="${b}"/><span>${b}</span></label>`).join("")}
+            </div>
+          </div>
           <div class="field-block">
             <label class="field-label">${app.esc(app.t("cs_badge"))}</label>
-            <input class="storm-input" id="csBadge" placeholder="RUS / 60 FPS / MOD"/>
-            <div class="pill-bar" style="margin-top:4px">
-              ${["RUS", "60 FPS", "MOD", "ALL DLC", "ENG"].map((b) => `<button class="filter-pill" data-csb="${b}" type="button">${b}</button>`).join("")}
-            </div>
+            <input class="storm-input" id="csBadge" placeholder="${app.esc(tr("cs_badge_custom_ph", "Свой текст: HD, 4K, ENG", "Custom text: HD, 4K, ENG"))}"/>
           </div>
           <div class="field-block">
             <label class="field-label">${app.esc(app.t("cs_badge_pos"))}</label>
@@ -1138,19 +1508,113 @@
       "studio"
     );
 
-    const updateBadgePreview = () => {
-      const bEl = body.querySelector("#csPreviewBadge");
-      const txt = (body.querySelector("#csBadge").value || "").trim();
-      const pos = body.querySelector("#csBadgePos").value || "bottom";
-      if (!txt) { bEl.style.display = "none"; return; }
-      bEl.textContent = txt;
-      bEl.style.display = "inline-flex";
-      bEl.style.top = pos.startsWith("t") ? "6px" : "auto";
-      bEl.style.bottom = pos.startsWith("b") || pos === "bottom" ? "6px" : "auto";
-      bEl.style.left = pos === "bottom" ? "50%" : (pos.endsWith("l") ? "6px" : "auto");
-      bEl.style.right = pos.endsWith("r") ? "6px" : "auto";
-      bEl.style.transform = pos === "bottom" ? "translateX(-50%)" : "none";
+    const canvas = body.querySelector("#csPreviewCanvas");
+    const img = body.querySelector("#csPreviewImg");
+
+    const collectBadges = () => {
+      const seen = new Set();
+      const labels = [];
+      const addTok = (tok) => {
+        const clean = String(tok || "").trim();
+        if (!clean) return;
+        if (isCornerToken(clean) || clean.toLowerCase() === "none") return;
+        const up = clean.toUpperCase();
+        if (!seen.has(up)) { seen.add(up); labels.push(up); }
+      };
+      body.querySelectorAll(".cs-badge-chk:checked").forEach((c) => addTok(c.value));
+      String(body.querySelector("#csBadge").value || "").split(/[,;]/).forEach(addTok);
+      const mr = (body.querySelector("#csModRomFs").value || "").trim();
+      const me = (body.querySelector("#csModExeFs").value || "").trim();
+      if (mr) addTok("MOD");
+      if (me) addTok(me.toLowerCase().includes("60") ? "60FPS" : "EXEFS");
+      return labels;
     };
+
+    const renderBadgePreview = () => {
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      const W = canvas.width;
+      const H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+      if (img && img.complete && img.naturalWidth > 0) {
+        ctx.drawImage(img, 0, 0, W, H);
+      } else {
+        const grad = ctx.createLinearGradient(0, 0, W, H);
+        grad.addColorStop(0, "#1e293b");
+        grad.addColorStop(1, "#0f172a");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(18, 18, W - 36, H - 36);
+        ctx.fillStyle = "rgba(148, 163, 184, 0.65)";
+        ctx.font = "700 22px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("ICON", W / 2, H / 2);
+      }
+      const labels = collectBadges();
+      if (!labels.length) return;
+      const pos = body.querySelector("#csBadgePos").value || "bottom";
+      const pad = 10;
+      const gap = 6;
+      const pillH = labels.length > 6 ? 26 : 30;
+      const fontSize = labels.length > 6 ? 14 : 16;
+      ctx.font = `800 ${fontSize}px sans-serif`;
+      const items = labels.map((lbl) => ({
+        lbl,
+        w: Math.max(44, Math.min(W - pad * 2, Math.ceil(ctx.measureText(lbl).width) + 18))
+      }));
+
+      // Wrap badges into rows matching icon width
+      const rows = [];
+      let curRow = [];
+      let curW = 0;
+      items.forEach((it) => {
+        const nextW = curRow.length ? curW + gap + it.w : it.w;
+        if (curRow.length && nextW > W - pad * 2) {
+          rows.push({ items: curRow, w: curW });
+          curRow = [it];
+          curW = it.w;
+        } else {
+          curRow.push(it);
+          curW = nextW;
+        }
+      });
+      if (curRow.length) rows.push({ items: curRow, w: curW });
+
+      const isTop = pos.startsWith("t");
+      rows.forEach((row, rIdx) => {
+        const by = isTop
+          ? pad + rIdx * (pillH + gap)
+          : H - pad - pillH - (rows.length - 1 - rIdx) * (pillH + gap);
+        let bx = pos === "bottom"
+          ? Math.round((W - row.w) / 2)
+          : (pos.endsWith("l") ? pad : W - pad - row.w);
+        row.items.forEach((it) => {
+          const rx = bx;
+          const ry = by;
+          const rw = it.w;
+          const rh = pillH;
+          ctx.fillStyle = badgeColor(it.lbl);
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(rx, ry, rw, rh, 6);
+          else ctx.rect(rx, ry, rw, rh);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.88)";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.fillStyle = "#ffffff";
+          ctx.font = `800 ${fontSize}px sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(it.lbl, rx + rw / 2, ry + rh / 2 + 1);
+          bx += rw + gap;
+        });
+      });
+    };
+
     const loadMeta = async (fp) => {
       if (!fp) return;
       const r = await app.ipc("read_control_metadata", { path: fp });
@@ -1159,19 +1623,33 @@
         if (!body.querySelector("#csEn").value && d.titleEn) body.querySelector("#csEn").value = d.titleEn;
         if (!body.querySelector("#csRu").value && d.titleRu) body.querySelector("#csRu").value = d.titleRu;
         if (!body.querySelector("#csPub").value && d.publisher) body.querySelector("#csPub").value = d.publisher;
-        const img = body.querySelector("#csPreviewImg");
-        if (d.iconDataUrl) { img.src = d.iconDataUrl; img.style.display = "block"; }
+        if (d.iconDataUrl) {
+          img.onload = renderBadgePreview;
+          img.src = d.iconDataUrl;
+        }
         body.querySelector("#csMetaInfo").textContent = `${d.format || ""} ${d.titleId || ""} ${d.displayVersion || ""}`.trim();
+        renderBadgePreview();
       }
     };
-    body.querySelector("#csBadge").addEventListener("input", updateBadgePreview);
-    body.querySelector("#csBadgePos").addEventListener("change", updateBadgePreview);
+
+    body.querySelectorAll(".cs-badge-chk").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        const pill = chk.closest(".badge-chk-pill");
+        if (pill) pill.classList.toggle("active", chk.checked);
+        renderBadgePreview();
+      });
+    });
+    body.querySelector("#csBadge").addEventListener("input", renderBadgePreview);
+    body.querySelector("#csBadgePos").addEventListener("change", renderBadgePreview);
+    body.querySelector("#csModRomFs").addEventListener("input", renderBadgePreview);
+    body.querySelector("#csModExeFs").addEventListener("input", renderBadgePreview);
     body.querySelector("#csReadMeta").onclick = () => {
       body.querySelector("#csEn").value = "";
       body.querySelector("#csRu").value = "";
       body.querySelector("#csPub").value = "";
       loadMeta(body.querySelector("#csIn").value.trim());
     };
+    renderBadgePreview();
     if (initialPath) setTimeout(() => loadMeta(initialPath), 50);
 
     activePickerCallback = (mode, paths) => {
@@ -1182,9 +1660,16 @@
     body.querySelector("#csPickIn").onclick = () => app.ipc("pick_files", { mode: "control_in" });
     body.querySelector("#csPickIcon").onclick = () => app.ipc("pick_files", { mode: "icon" });
     body.querySelector("#csPickAudio").onclick = () => app.ipc("pick_files", { mode: "audio" });
-    body.querySelectorAll("[data-csb]").forEach((b) => { b.onclick = () => { body.querySelector("#csBadge").value = b.dataset.csb; }; });
     document.getElementById("csClose").onclick = closeModal;
     document.getElementById("csApply").onclick = async () => {
+      const checkedBadges = Array.from(body.querySelectorAll(".cs-badge-chk:checked")).map((c) => c.value);
+      const customBadge = body.querySelector("#csBadge").value.trim();
+      const badgePos = body.querySelector("#csBadgePos").value || "bottom";
+      const badgesCsv = checkedBadges.join(",");
+      const badgesWithPos = checkedBadges.length && badgePos !== "br" ? `${badgePos},${badgesCsv}` : badgesCsv;
+      const badgePreset = checkedBadges.length ? `${badgePos},${badgesCsv}` : badgePos;
+      const modNameRomFs = body.querySelector("#csModRomFs").value.trim();
+      const modNameExeFs = body.querySelector("#csModExeFs").value.trim();
       const r = await app.ipc("patch_control_inplace", {
         inputPath: body.querySelector("#csIn").value.trim(),
         outputPath: body.querySelector("#csOut").value.trim(),
@@ -1192,8 +1677,12 @@
         titleRu: body.querySelector("#csRu").value.trim(),
         publisher: body.querySelector("#csPub").value.trim(),
         iconPath: body.querySelector("#csIcon").value.trim(),
-        badgeText: body.querySelector("#csBadge").value.trim(),
-        badgePos: body.querySelector("#csBadgePos").value,
+        badges: badgesWithPos,
+        badgePreset,
+        badgeText: customBadge,
+        badgePos,
+        modNameRomFs,
+        modNameExeFs,
         bannerAudioPath: body.querySelector("#csAudio").value.trim(),
       });
       if (r.ok) { app.toast("ok", app.t("cs_ok")); closeModal(); }
@@ -1315,10 +1804,25 @@
   // ==================== 5. LIBRARY AUDITOR ====================
   async function openAuditor() {
     const app = window.STORM_APP;
+    let auditFolder = "";
+    let findings = [];
+    let lastQuickSummary = null;
+
     const body = openModal(
       app.t("tool_auditor"),
-      `<div id="audBody" style="display:flex;flex-direction:column;gap:10px;min-height:240px">
-        <div style="color:var(--muted);padding:20px;text-align:center">${app.esc(app.t("aud_scanning"))}</div>
+      `<div id="audShell" style="display:flex;flex-direction:column;gap:10px;min-height:260px">
+        <div class="field-row" style="flex-wrap:wrap;gap:6px;align-items:center">
+          <button class="btn-3d btn-sm btn-ghost" id="audBrowseFolder" type="button">${ico("folder")}<span>${app.esc(tr("aud_browse_folder", "Выбрать папку", "Browse folder"))}</span></button>
+          <span class="badge info mono hidden" id="audFolderPill" style="max-width:340px;overflow:hidden;text-overflow:ellipsis"></span>
+          <button class="btn-3d btn-sm btn-ghost hidden" id="audClearFolder" type="button">${app.esc(app.t("btn_clear"))}</button>
+          <div class="grow"></div>
+          <button class="btn-3d btn-sm btn-amber" id="audQuickTrim" type="button">${ico("bolt")}<span>${app.esc(tr("aud_quick_trim", "Быстрый Trim и расшифровка", "Quick Trim and Decrypt"))}</span></button>
+          <button class="btn-3d btn-sm btn-ghost" id="audRescan" type="button">${ico("refresh")}<span>${app.esc(tr("aud_rescan", "Повторить скан", "Rescan"))}</span></button>
+        </div>
+        <div id="audQuickBanner" class="hidden"></div>
+        <div id="audBody" style="display:flex;flex-direction:column;gap:10px;min-height:180px">
+          <div style="color:var(--muted);padding:20px;text-align:center">${app.esc(app.t("aud_scanning"))}</div>
+        </div>
       </div>`,
       "modal-xl",
       `<button class="btn-3d btn-primary" id="audEnqueue" type="button">${ico("play")}<span>${app.esc(app.t("aud_enqueue"))}</span></button>
@@ -1328,10 +1832,7 @@
       "auditor"
     );
     document.getElementById("audClose").onclick = closeModal;
-    const r = await app.ipc("audit_library");
-    const findings = (r.ok && r.data) || [];
-    const totalSave = findings.reduce((s, f) => s + (f.est_savings || 0), 0);
-    const wrap = body.querySelector("#audBody");
+
     const catMap = {
       Encrypted3ds: "aud_enc_3ds",
       UntrimmedCartridge: "aud_untrimmed",
@@ -1339,29 +1840,106 @@
       SupersededUpdate: "aud_old_upd",
       UnmergedSet: "aud_unmerged",
     };
-    wrap.innerHTML = `
-      <div class="stats-grid">
-        <div class="stat-card"><div class="stat-icon">${ico("auditor")}</div><div><div class="stat-val">${findings.length}</div><div class="stat-lbl">${app.esc(app.t("aud_cat"))}</div></div></div>
-        <div class="stat-card"><div class="stat-icon">${ico("bolt")}</div><div><div class="stat-val">${fmtBytes(totalSave)}</div><div class="stat-lbl">${app.esc(app.t("aud_save"))}</div></div></div>
-      </div>
-      <div class="storm-table-wrap">
-        <table class="storm-table">
-          <thead><tr><th></th><th>${app.esc(app.t("aud_cat"))}</th><th>${app.esc(app.t("col_task"))}</th><th>${app.esc(app.t("aud_detail"))}</th><th>${app.esc(app.t("aud_save"))}</th></tr></thead>
-          <tbody>
-            ${findings.length ? findings.map((f) => `
-              <tr>
-                <td class="center"><input class="storm-check aud-cb" type="checkbox" data-ap="${app.esc(f.path)}" checked/></td>
-                <td><span class="badge warn">${app.esc(catMap[f.category] ? app.t(catMap[f.category]) : f.category)}</span></td>
-                <td class="mono" style="max-width:340px;overflow:hidden;text-overflow:ellipsis">${app.esc(f.path)}</td>
-                <td>${app.esc(f.detail)}</td>
-                <td class="num">${fmtBytes(f.est_savings)}</td>
-              </tr>
-            `).join("") : `<tr><td colspan="5" class="center" style="padding:24px;color:var(--muted)">${app.esc(app.t("aud_none"))}</td></tr>`}
-          </tbody>
-        </table>
+
+    const updateFolderPill = () => {
+      const pill = body.querySelector("#audFolderPill");
+      const clr = body.querySelector("#audClearFolder");
+      if (auditFolder) {
+        pill.textContent = auditFolder;
+        pill.title = auditFolder;
+        pill.classList.remove("hidden");
+        clr.classList.remove("hidden");
+      } else {
+        pill.textContent = "";
+        pill.classList.add("hidden");
+        clr.classList.add("hidden");
+      }
+    };
+
+    const renderQuickBanner = () => {
+      const bn = body.querySelector("#audQuickBanner");
+      if (!lastQuickSummary) { bn.classList.add("hidden"); bn.innerHTML = ""; return; }
+      const d = lastQuickSummary;
+      const errs = Array.isArray(d.errors) ? d.errors : [];
+      bn.classList.remove("hidden");
+      bn.innerHTML = `<div class="setting-section" style="border-color:${d.failed ? "var(--amber)" : "var(--emerald)"}">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <span class="badge ok">${app.esc(tr("aud_trimmed_lbl", "Обрезано", "Trimmed"))}: ${Number(d.trimmed || 0)}</span>
+          <span class="badge info">${app.esc(tr("aud_decrypted_lbl", "Расшифровано", "Decrypted"))}: ${Number(d.decrypted || 0)}</span>
+          <span class="badge ${d.failed ? "err" : ""}">${app.esc(tr("aud_failed_lbl", "Ошибок", "Failed"))}: ${Number(d.failed || 0)}</span>
+        </div>
+        ${errs.length ? `<div class="mono" style="font-size:11px;color:var(--rose);margin-top:4px;word-break:break-all">${errs.slice(0, 4).map((e) => app.esc(e)).join("<br/>")}${errs.length > 4 ? `<br/>+${errs.length - 4}` : ""}</div>` : ""}
       </div>`;
+    };
+
+    async function runAudit() {
+      const wrap = body.querySelector("#audBody");
+      wrap.innerHTML = `<div style="color:var(--muted);padding:20px;text-align:center">${app.esc(app.t("aud_scanning"))}</div>`;
+      const payload = auditFolder ? { folder: auditFolder } : {};
+      const r = await app.ipc("audit_library", payload);
+      findings = (r.ok && Array.isArray(r.data)) ? r.data : [];
+      const totalSave = findings.reduce((s, f) => s + (f.est_savings || 0), 0);
+      wrap.innerHTML = `
+        <div class="stats-grid">
+          <div class="stat-card"><div class="stat-icon">${ico("auditor")}</div><div><div class="stat-val">${findings.length}</div><div class="stat-lbl">${app.esc(app.t("aud_cat"))}</div></div></div>
+          <div class="stat-card"><div class="stat-icon">${ico("bolt")}</div><div><div class="stat-val">${fmtBytes(totalSave)}</div><div class="stat-lbl">${app.esc(app.t("aud_save"))}</div></div></div>
+        </div>
+        <div class="storm-table-wrap">
+          <table class="storm-table">
+            <thead><tr><th></th><th>${app.esc(app.t("aud_cat"))}</th><th>${app.esc(app.t("col_task"))}</th><th>${app.esc(app.t("aud_detail"))}</th><th>${app.esc(app.t("aud_save"))}</th></tr></thead>
+            <tbody>
+              ${findings.length ? findings.map((f) => `
+                <tr>
+                  <td class="center"><input class="storm-check aud-cb" type="checkbox" data-ap="${app.esc(f.path)}" checked/></td>
+                  <td><span class="badge warn">${app.esc(catMap[f.category] ? app.t(catMap[f.category]) : f.category)}</span></td>
+                  <td class="mono" style="max-width:340px;overflow:hidden;text-overflow:ellipsis">${app.esc(f.path)}</td>
+                  <td>${app.esc(f.detail)}</td>
+                  <td class="num">${fmtBytes(f.est_savings)}</td>
+                </tr>
+              `).join("") : `<tr><td colspan="5" class="center" style="padding:24px;color:var(--muted)">${app.esc(app.t("aud_none"))}</td></tr>`}
+            </tbody>
+          </table>
+        </div>`;
+    }
+
+    activePickerCallback = (mode, paths) => {
+      if (mode === "audit_folder" && paths[0]) {
+        auditFolder = paths[0];
+        updateFolderPill();
+        lastQuickSummary = null;
+        renderQuickBanner();
+        runAudit();
+      }
+    };
+    body.querySelector("#audBrowseFolder").onclick = () => app.ipc("pick_folder", { target: "audit_folder" });
+    body.querySelector("#audClearFolder").onclick = () => {
+      auditFolder = "";
+      updateFolderPill();
+      lastQuickSummary = null;
+      renderQuickBanner();
+      runAudit();
+    };
+    body.querySelector("#audRescan").onclick = runAudit;
+    body.querySelector("#audQuickTrim").onclick = async () => {
+      const checked = Array.from(body.querySelectorAll(".aud-cb:checked")).map((c) => c.dataset.ap);
+      const totalCbs = body.querySelectorAll(".aud-cb").length;
+      const args = (checked.length && checked.length < totalCbs) ? { paths: checked } : {};
+      const btn = body.querySelector("#audQuickTrim");
+      btn.disabled = true;
+      const rr = await app.ipc("quick_trim_and_decrypt", args);
+      btn.disabled = false;
+      if (rr.ok && rr.data) {
+        lastQuickSummary = rr.data;
+        renderQuickBanner();
+        const msg = `${tr("aud_trimmed_lbl", "Обрезано", "Trimmed")}: ${rr.data.trimmed || 0}, ${tr("aud_decrypted_lbl", "Расшифровано", "Decrypted")}: ${rr.data.decrypted || 0}, ${tr("aud_failed_lbl", "Ошибок", "Failed")}: ${rr.data.failed || 0}`;
+        app.toast(rr.data.failed ? "warn" : "ok", msg);
+        await runAudit();
+      } else {
+        app.toast("err", (rr && rr.error) || "Error");
+      }
+    };
     document.getElementById("audEnqueue").onclick = async () => {
-      const paths = Array.from(wrap.querySelectorAll(".aud-cb:checked")).map((c) => c.dataset.ap);
+      const paths = Array.from(body.querySelectorAll(".aud-cb:checked")).map((c) => c.dataset.ap);
       if (!paths.length) return;
       const rr = await app.ipc("enqueue_audit_fixes", { paths });
       if (rr.ok) { app.toast("ok", `${rr.data.added || paths.length}`); closeModal(); }
@@ -1372,43 +1950,82 @@
       const ok = await styledConfirm(app.t("aud_del_old") || "Delete old patches", `${oldPaths.length} file(s)?`);
       if (!ok) return;
       const rr = await app.ipc("delete_superseded_patches", { paths: oldPaths });
-      if (rr.ok) { app.toast("ok", `${rr.data.deleted} (${fmtBytes(rr.data.freedBytes)})`); closeModal(); }
+      if (rr.ok) { app.toast("ok", `${rr.data.deleted} (${fmtBytes(rr.data.freedBytes)})`); await runAudit(); }
       else app.toast("err", rr.error);
     };
     document.getElementById("audExport").onclick = async () => {
       const rr = await app.ipc("export_audit_report");
       if (rr.ok) app.toast("ok", rr.data.path || "OK");
     };
+    await runAudit();
   }
 
-  // ==================== 6. MULTI-CARTRIDGE XCI ====================
+  // ==================== 6. MULTI-CARTRIDGE XCI / XCZ ====================
   function openMultiCart() {
     const app = window.STORM_APP;
+    let mcFormat = "xci";
     const body = openModal(
       app.t("tool_multicart"),
       `<div style="display:flex;flex-direction:column;gap:10px">
         <div class="field-block"><label class="field-label">${app.esc(app.t("mc_inputs"))}</label><textarea class="storm-textarea mono" id="mcPaths" rows="6"></textarea></div>
-        <div class="field-row"><button class="btn-3d btn-sm btn-ghost" id="mcPick" type="button">${ico("add_file")}<span>${app.esc(app.t("btn_add_files"))}</span></button></div>
-        <div class="field-block"><label class="field-label">${app.esc(app.t("lbl_output"))}</label><input class="storm-input" id="mcOut" placeholder="Q:\\MultiCart.xci"/></div>
+        <div class="field-row" style="flex-wrap:wrap;gap:6px;align-items:center">
+          <button class="btn-3d btn-sm btn-ghost" id="mcPick" type="button">${ico("add_file")}<span>${app.esc(app.t("btn_add_files"))}</span></button>
+          <button class="btn-3d btn-sm btn-ghost" id="mcClear" type="button">${ico("trash")}<span>${app.esc(tr("btn_clear", "Очистить файлы", "Clear files"))}</span></button>
+          <div class="grow"></div>
+          <div class="pill-bar" id="mcFmtBar">
+            <button class="filter-pill active" data-mcfmt="xci" type="button">XCI</button>
+            <button class="filter-pill" data-mcfmt="xcz" type="button">XCZ</button>
+          </div>
+        </div>
+        <div class="field-block">
+          <label class="field-label">${app.esc(app.t("lbl_output"))}</label>
+          <div class="field-row">
+            <input class="storm-input grow" id="mcOut" placeholder="Q:\\MultiCart.xci"/>
+            <button class="btn-3d btn-sm btn-ghost" id="mcPickOut" type="button">${ico("folder")}<span>${app.esc(tr("mc_browse_out", "Папка вывода", "Browse output folder"))}</span></button>
+          </div>
+        </div>
       </div>`,
       "",
       `<button class="btn-3d btn-primary" id="mcBuild" type="button">${ico("multicart")}<span>${app.esc(app.t("mc_build"))}</span></button>
        <button class="btn-3d btn-ghost" id="mcClose" type="button">${app.esc(app.t("btn_close"))}</button>`,
       "multicart"
     );
+
+    const setFormat = (fmt) => {
+      mcFormat = fmt === "xcz" ? "xcz" : "xci";
+      body.querySelectorAll("[data-mcfmt]").forEach((b) => b.classList.toggle("active", b.dataset.mcfmt === mcFormat));
+      const outEl = body.querySelector("#mcOut");
+      outEl.placeholder = `Q:\\MultiCart.${mcFormat}`;
+      const cur = outEl.value.trim();
+      if (cur) {
+        if (/\.(xci|xcz)$/i.test(cur)) outEl.value = cur.replace(/\.(xci|xcz)$/i, `.${mcFormat}`);
+        else outEl.value = `${cur}.${mcFormat}`;
+      }
+    };
+
     activePickerCallback = (mode, paths) => {
       if (mode === "multicart") {
         const cur = body.querySelector("#mcPaths").value.trim();
         body.querySelector("#mcPaths").value = (cur ? cur + "\n" : "") + paths.join("\n");
+      } else if (mode === "multicart_out" && paths[0]) {
+        const folder = paths[0].replace(/[\\/]+$/, "");
+        const sep = folder.includes("\\") ? "\\" : "/";
+        const cur = body.querySelector("#mcOut").value.trim();
+        const curName = cur ? cur.split(/[\\/]/).pop().replace(/\.(xci|xcz)$/i, "") : "";
+        const stem = curName || "MultiCart";
+        body.querySelector("#mcOut").value = `${folder}${sep}${stem}.${mcFormat}`;
       }
     };
+    body.querySelectorAll("[data-mcfmt]").forEach((b) => { b.onclick = () => setFormat(b.dataset.mcfmt); });
     body.querySelector("#mcPick").onclick = () => app.ipc("pick_files", { mode: "multicart" });
+    body.querySelector("#mcClear").onclick = () => { body.querySelector("#mcPaths").value = ""; };
+    body.querySelector("#mcPickOut").onclick = () => app.ipc("pick_folder", { target: "multicart_out" });
     document.getElementById("mcClose").onclick = closeModal;
     document.getElementById("mcBuild").onclick = async () => {
       const paths = body.querySelector("#mcPaths").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
       const outputPath = body.querySelector("#mcOut").value.trim();
-      const r = await app.ipc("build_multicart", { paths, outputPath });
-      if (r.ok) { app.toast("ok", `${r.data.entries} entries`); closeModal(); }
+      const r = await app.ipc("build_multicart", { paths, outputPath, format: mcFormat });
+      if (r.ok) { app.toast("ok", `${r.data.entries} entries (${String(r.data.format || mcFormat).toUpperCase()})`); closeModal(); }
       else app.toast("err", r.error || "Error");
     };
   }
@@ -1416,10 +2033,25 @@
   // ==================== 7. ERROR CODES (LOCALIZED) ====================
   async function openErrorCodes(initialQ) {
     const app = window.STORM_APP;
+    let activeCat = "";
+    const cats = [
+      ["", tr("flt_all", "Все", "All")],
+      ["fs", "FS"],
+      ["crash", "Crash"],
+      ["keys", "Keys"],
+      ["net", tr("ec_cat_net", "Сеть", "Network")],
+      ["3ds", "3DS"],
+    ];
     const body = openModal(
       app.t("tool_errors"),
       `<div style="display:flex;flex-direction:column;gap:10px;height:100%;min-height:0">
-        <div class="field-row"><input class="storm-input grow" id="ecQuery" value="${app.esc(initialQ || "")}" placeholder="2002-0001"/></div>
+        <div class="field-row" style="gap:6px">
+          <input class="storm-input grow" id="ecQuery" value="${app.esc(initialQ || "")}" placeholder="2002-0001"/>
+          <button class="btn-3d btn-sm btn-ghost" id="ecReset" type="button">${ico("refresh")}<span>${app.esc(tr("btn_reset", "Сбросить", "Reset"))}</span></button>
+        </div>
+        <div class="ec-cat-strip" id="ecCatStrip">
+          ${cats.map(([val, lbl]) => `<button class="ec-cat-chip ${val === "" ? "active" : ""}" data-eccat="${val}" type="button">${app.esc(lbl)}</button>`).join("")}
+        </div>
         <div id="ecList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:7px"></div>
       </div>`,
       "modal-lg",
@@ -1428,26 +2060,47 @@
     );
     document.getElementById("ecClose").onclick = closeModal;
     async function load() {
-      const r = await app.ipc("error_codes", { query: body.querySelector("#ecQuery").value.trim() });
-      const items = (r.ok && r.data) || [];
-      body.querySelector("#ecList").innerHTML = items.map((e) => {
+      const q = body.querySelector("#ecQuery").value.trim();
+      const r = await app.ipc("error_codes", { query: q || activeCat });
+      let items = (r.ok && Array.isArray(r.data)) ? r.data : [];
+      if (q && activeCat) {
+        items = items.filter((e) => {
+          const g = String(e.group || "").toLowerCase();
+          const c = String(e.category || "").toLowerCase();
+          return g === activeCat || c.includes(activeCat);
+        });
+      }
+      body.querySelector("#ecList").innerHTML = items.length ? items.map((e) => {
         const cause = e.causeKey ? app.t(e.causeKey) : e.cause;
         const fix = e.fixKey ? app.t(e.fixKey) : e.fix;
         return `<div class="setting-section">
           <div style="display:flex;align-items:center;gap:8px">
             <span class="badge warn mono">${app.esc(e.code)}</span>
-            <span class="badge info">${app.esc(e.group || "")}</span>
+            <span class="badge info">${app.esc(e.category || e.group || "")}</span>
             <div class="grow"></div>
             <button class="storm-sq-btn storm-sq-xs" data-eccopy="${app.esc(e.code + " - " + cause + " | " + fix)}" title="${app.esc(app.t("btn_copy"))}">${ico("copy")}</button>
           </div>
           <div style="font-size:12.4px"><strong>${app.esc(app.t("ec_cause"))}:</strong> ${app.esc(cause)}</div>
           <div style="font-size:12.2px;color:var(--muted)"><strong>${app.esc(app.t("ec_fix"))}:</strong> ${app.esc(fix)}</div>
         </div>`;
-      }).join("");
+      }).join("") : `<div style="color:var(--muted);text-align:center;padding:24px">${app.esc(tr("rt_no_matches", "Нет совпадений", "No matching codes"))}</div>`;
       body.querySelectorAll("[data-eccopy]").forEach((b) => {
         b.onclick = () => { app.ipc("copy_text", { text: b.dataset.eccopy }); app.toast("ok", app.t("btn_copied")); };
       });
     }
+    body.querySelectorAll("[data-eccat]").forEach((b) => {
+      b.onclick = () => {
+        activeCat = b.dataset.eccat;
+        body.querySelectorAll("[data-eccat]").forEach((x) => x.classList.toggle("active", x === b));
+        load();
+      };
+    });
+    body.querySelector("#ecReset").onclick = () => {
+      activeCat = "";
+      body.querySelector("#ecQuery").value = "";
+      body.querySelectorAll("[data-eccat]").forEach((x) => x.classList.toggle("active", x.dataset.eccat === ""));
+      load();
+    };
     body.querySelector("#ecQuery").oninput = load;
     load();
   }
