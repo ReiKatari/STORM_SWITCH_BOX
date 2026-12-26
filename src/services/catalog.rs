@@ -1,10 +1,10 @@
 //! Local Catalog Scanner, TitleDB (nutdb.json.zst + online sync), 19-platform Nintendo Library (catalogs.zst),
 //! eShop cover lookup, and Switch/Atmosphere Error Codes (2xxx-xxxx).
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use anyhow::Result;
 use flate2::read::GzDecoder;
@@ -22,7 +22,9 @@ use crate::hac::xci::OpenedXci;
 use crate::models::{AppSettings, CatalogItem, LibraryGame};
 use crate::n3ds::formats::inspect_3ds_file;
 
-pub const NINTENDO_SYSTEMS: [&str; 17] = [
+pub const NINTENDO_SYSTEMS: [&str; 19] = [
+    "Nintendo Color TV-Game",
+    "Nintendo Game & Watch",
     "NES / Famicom",
     "Famicom Disk System",
     "Game Boy",
@@ -54,18 +56,74 @@ pub struct TitleDbRich {
     pub category: String,
     pub languages: Vec<String>,
     pub description: String,
+    pub intro: String,
+    pub rating_age: String,
     pub screenshots: Vec<String>,
     pub latest_version_code: u32,
     pub latest_display_version: String,
 }
 
-static CACHED_LIBRARY: OnceLock<Vec<LibraryGame>> = OnceLock::new();
+static CACHED_LIBRARY: RwLock<Option<Arc<Vec<LibraryGame>>>> = RwLock::new(None);
+static CACHED_TITLEDB_NAMES_RW: RwLock<Option<Arc<HashMap<String, (String, String, String, String, u32, String)>>>> = RwLock::new(None);
+static CACHED_TITLEDB_RICH_RW: RwLock<Option<Arc<HashMap<String, TitleDbRich>>>> = RwLock::new(None);
 static CACHED_TITLEDB: OnceLock<HashMap<String, (String, String, String, String, u32, String)>> = OnceLock::new();
 static CACHED_TITLEDB_RICH: OnceLock<HashMap<String, TitleDbRich>> = OnceLock::new();
 static ONLINE_TITLEDB_CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn register_online_titledb_dir(cache_dir: &Path) {
     let _ = ONLINE_TITLEDB_CACHE_DIR.set(cache_dir.to_path_buf());
+}
+
+fn get_library_arc() -> Arc<Vec<LibraryGame>> {
+    if let Ok(g) = CACHED_LIBRARY.read() {
+        if let Some(ref arc) = *g {
+            return Arc::clone(arc);
+        }
+    }
+    let loaded = Arc::new(load_all_library_games());
+    if let Ok(mut w) = CACHED_LIBRARY.write() {
+        *w = Some(Arc::clone(&loaded));
+    }
+    loaded
+}
+
+fn get_titledb_names_arc() -> Arc<HashMap<String, (String, String, String, String, u32, String)>> {
+    if let Ok(g) = CACHED_TITLEDB_NAMES_RW.read() {
+        if let Some(ref arc) = *g {
+            return Arc::clone(arc);
+        }
+    }
+    let loaded = Arc::new(load_local_titledb_names());
+    if let Ok(mut w) = CACHED_TITLEDB_NAMES_RW.write() {
+        *w = Some(Arc::clone(&loaded));
+    }
+    loaded
+}
+
+fn get_titledb_rich_arc() -> Arc<HashMap<String, TitleDbRich>> {
+    if let Ok(g) = CACHED_TITLEDB_RICH_RW.read() {
+        if let Some(ref arc) = *g {
+            return Arc::clone(arc);
+        }
+    }
+    let loaded = Arc::new(load_local_titledb_rich());
+    if let Ok(mut w) = CACHED_TITLEDB_RICH_RW.write() {
+        *w = Some(Arc::clone(&loaded));
+    }
+    loaded
+}
+
+/// Clears cached Nintendo library and TitleDB maps so the next query reloads from disk.
+pub fn invalidate_library_cache() {
+    if let Ok(mut w) = CACHED_LIBRARY.write() {
+        *w = None;
+    }
+    if let Ok(mut w) = CACHED_TITLEDB_NAMES_RW.write() {
+        *w = None;
+    }
+    if let Ok(mut w) = CACHED_TITLEDB_RICH_RW.write() {
+        *w = None;
+    }
 }
 
 /// `(name, publisher, release_date, icon_url, dlc_total, regions)` keyed by uppercase TitleID.
@@ -75,6 +133,34 @@ pub fn cached_titledb_names() -> &'static HashMap<String, (String, String, Strin
 
 pub fn cached_titledb_rich() -> &'static HashMap<String, TitleDbRich> {
     CACHED_TITLEDB_RICH.get_or_init(load_local_titledb_rich)
+}
+
+fn switch_base_title_id(tid: &str) -> Option<String> {
+    let clean = tid.trim();
+    if clean.len() != 16 {
+        return None;
+    }
+    let num = u64::from_str_radix(clean, 16).ok()?;
+    Some(format!("{:016X}", num & 0xFFFF_FFFF_FFFF_E000))
+}
+
+fn is_switch_dlc_title_id(tid: &str) -> bool {
+    let clean = tid.trim();
+    if clean.len() != 16 {
+        return false;
+    }
+    let up = clean.to_ascii_uppercase();
+    if !up.starts_with("01") && !up.starts_with("04") {
+        return false;
+    }
+    u64::from_str_radix(&up, 16)
+        .map(|num| (num & 0x1FFF) >= 0x1000)
+        .unwrap_or(false)
+}
+
+fn normalize_titledb_text(s: &str) -> String {
+    let collapsed = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    sanitize_dashes(&collapsed)
 }
 
 pub fn overlay_versions_json(map: &mut HashMap<String, TitleDbRich>, cache_dir: &Path) {
@@ -127,6 +213,17 @@ pub fn load_local_titledb_rich() -> HashMap<String, TitleDbRich> {
                     .map(|arr| arr.iter().filter_map(|l| l.as_str().map(|s| s.to_ascii_uppercase())).collect::<Vec<_>>())
                     .unwrap_or_default();
                 let description = v.get("description").and_then(|x| x.as_str()).map(sanitize_dashes).unwrap_or_default();
+                let intro = v.get("intro").and_then(|x| x.as_str()).map(normalize_titledb_text).unwrap_or_default();
+                let rating_age = v.get("rating").and_then(|x| {
+                    if let Some(n) = x.as_i64() {
+                        (n >= 0).then(|| format!("{n}+"))
+                    } else if let Some(s) = x.as_str() {
+                        let t = s.trim().trim_end_matches('+');
+                        (!t.is_empty()).then(|| format!("{t}+"))
+                    } else {
+                        None
+                    }
+                }).unwrap_or_default();
                 let screenshots = v.get("screenshots").and_then(|x| x.as_array())
                     .map(|arr| arr.iter().filter_map(|s| s.as_str().map(String::from)).take(12).collect::<Vec<_>>())
                     .unwrap_or_default();
@@ -141,6 +238,8 @@ pub fn load_local_titledb_rich() -> HashMap<String, TitleDbRich> {
                 if !category.is_empty() { entry.category = category; }
                 if !languages.is_empty() { entry.languages = languages; }
                 if !description.is_empty() { entry.description = description; }
+                if !intro.is_empty() { entry.intro = intro; }
+                if !rating_age.is_empty() { entry.rating_age = rating_age; }
                 if !screenshots.is_empty() { entry.screenshots = screenshots; }
                 if ver_code > entry.latest_version_code { entry.latest_version_code = ver_code; }
             }
@@ -174,20 +273,59 @@ pub fn load_local_titledb_rich() -> HashMap<String, TitleDbRich> {
     map
 }
 
-pub fn check_catalog_against_titledb(items: &mut [CatalogItem]) -> usize {
+fn apply_version_override(item: &mut CatalogItem, overrides: &HashMap<String, String>) {
+    if overrides.is_empty() {
+        return;
+    }
+    let tid_up = item.title_id.trim().to_ascii_uppercase();
+    let base_tid = switch_base_title_id(&tid_up).unwrap_or_else(|| tid_up.clone());
+    let ov_opt = overrides
+        .get(&tid_up)
+        .or_else(|| overrides.get(&base_tid))
+        .or_else(|| overrides.get(&item.path))
+        .or_else(|| {
+            overrides.iter().find_map(|(k, v)| {
+                let ku = k.trim().to_ascii_uppercase();
+                ((!tid_up.is_empty() && (ku == tid_up || ku == base_tid)) || k == &item.path).then_some(v)
+            })
+        });
+    let Some(raw) = ov_opt else { return; };
+    let clean = sanitize_dashes(raw.trim()).trim_start_matches(['v', 'V']).trim().to_string();
+    if clean.is_empty() {
+        return;
+    }
+    if let Ok(code) = clean.parse::<u32>() {
+        item.version = code.to_string();
+        item.version_code = code;
+    } else if let Some(hex) = clean.strip_prefix("0x").or_else(|| clean.strip_prefix("0X")) {
+        if let Ok(code) = u32::from_str_radix(hex, 16) {
+            item.version = code.to_string();
+            item.version_code = code;
+        }
+    } else {
+        item.display_version = clean;
+    }
+}
+
+pub fn check_catalog_against_titledb_with_overrides(
+    items: &mut [CatalogItem],
+    version_overrides: &HashMap<String, String>,
+) -> usize {
+    let base_rich = get_titledb_rich_arc();
     let rich_owned = ONLINE_TITLEDB_CACHE_DIR.get()
         .filter(|cd| cd.join("versions.json").is_file())
         .map(|cd| {
-            let mut m = cached_titledb_rich().clone();
+            let mut m = (*base_rich).clone();
             overlay_versions_json(&mut m, cd);
             m
         });
-    let rich = rich_owned.as_ref().unwrap_or_else(|| cached_titledb_rich());
+    let rich: &HashMap<String, TitleDbRich> = rich_owned.as_ref().unwrap_or(base_rich.as_ref());
     let mut outdated = 0usize;
     for item in items.iter_mut() {
+        apply_version_override(item, version_overrides);
         if item.title_id.is_empty() { continue; }
         let tid_up = item.title_id.to_ascii_uppercase();
-        let base_tid = if tid_up.len() == 16 { format!("{}000", &tid_up[..13]) } else { tid_up.clone() };
+        let base_tid = switch_base_title_id(&tid_up).unwrap_or_else(|| tid_up.clone());
         if let Some(info) = rich.get(&tid_up).or_else(|| rich.get(&base_tid)) {
             if info.latest_version_code > 0 {
                 item.latest_version_code = info.latest_version_code;
@@ -201,17 +339,26 @@ pub fn check_catalog_against_titledb(items: &mut [CatalogItem]) -> usize {
                     item.available_update_version = if !item.latest_version.is_empty() {
                         item.latest_version.clone()
                     } else {
-                        format!("v{}", item.latest_version_code)
+                        item.latest_version_code.to_string()
                     };
                 }
                 if item.update_source.is_empty() {
                     item.update_source = "TitleDB".into();
                 }
                 if !item.update_skipped { outdated += 1; }
+            } else if item.version_code >= item.latest_version_code && item.update_source == "TitleDB" {
+                item.is_outdated = false;
+                item.available_update_version.clear();
+                item.update_source.clear();
             }
         }
     }
     outdated
+}
+
+pub fn check_catalog_against_titledb(items: &mut [CatalogItem]) -> usize {
+    let empty = HashMap::new();
+    check_catalog_against_titledb_with_overrides(items, &empty)
 }
 
 fn overlay_online_titledb(map: &mut HashMap<String, (String, String, String, String, u32, String)>, cache_dir: &Path) {
@@ -379,13 +526,122 @@ fn parse_scat_binary(data: &[u8]) -> Option<Vec<LibraryGame>> {
     Some(games)
 }
 
+fn builtin_tvg_and_gw_games() -> Vec<LibraryGame> {
+    let mut out = Vec::with_capacity(64);
+    let tvg: [(&str, &str, &str, &str, &str); 5] = [
+        ("TVG-001", "Color TV-Game 6", "Спорт / Pong", "1977-06-01", "Первая в истории игровая приставка от Nintendo со встроенными вариациями классического тенниса."),
+        ("TVG-002", "Color TV-Game 15", "Спорт / Pong", "1977-06-08", "Расширенная версия консоли с проводными контроллерами и 15 спортивными играми."),
+        ("TVG-003", "Color TV-Game Racing 112", "Гонки", "1978-06-01", "Гоночная приставка с настоящим физическим рулем и рычагом переключения передач от Сигэру Миямото."),
+        ("TVG-004", "Color TV-Game Block Kuzushi", "Аркада / Breakout", "1979-04-23", "Аркадный блок-брейкер, дизайн корпуса которого лично разработал Сигэру Миямото."),
+        ("TVG-005", "Computer TV-Game", "Стратегия / Отелло", "1980-01-01", "Электронная адаптация популярной настольной игры Реверси / Отелло против искусственного интеллекта."),
+    ];
+    for (id, name, genre, date, desc) in tvg {
+        out.push(LibraryGame {
+            title_id: id.into(),
+            name: name.into(),
+            publisher: "Nintendo".into(),
+            developer: "Nintendo R&D2".into(),
+            system: "Nintendo Color TV-Game".into(),
+            genre: genre.into(),
+            region: "JPN".into(),
+            edition: "Original Edition".into(),
+            version: "1.0".into(),
+            release_date: date.into(),
+            language: "JA".into(),
+            description: sanitize_dashes(desc),
+            cover_url: String::new(),
+        });
+    }
+
+    // Complete 59 classic Game & Watch retail releases (GW-001..GW-033 from 9.0.1 + GW-034..GW-059)
+    let gw: [(&str, &str, &str, &str, &str); 59] = [
+        ("GW-001", "Ball (Toss-Up)", "Silver Series", "1980-04-28", "Самая первая карманная игра от Гумпэя Ёкои с жонглированием шариками."),
+        ("GW-002", "Flagman", "Silver Series", "1980-06-05", "Игра на проверку зрительной памяти с показом флажков и цифр."),
+        ("GW-003", "Vermin", "Silver Series", "1980-07-10", "Защита лужайки от кротов с двумя молотками."),
+        ("GW-004", "Fire", "Silver Series", "1980-07-31", "Спасение прыгающих из горящего здания человечков с помощью натяжного батута."),
+        ("GW-005", "Judge", "Silver Series", "1980-10-04", "Игра на реакцию и счет чисел для одного или двоих игроков."),
+        ("GW-006", "Manhole", "Gold Series", "1981-01-29", "Закрывание открытых канализационных люков перед идущими пешеходами."),
+        ("GW-007", "Helmet", "Gold Series", "1981-02-21", "Уворачивание от падающих инструментов строительной площадки."),
+        ("GW-008", "Lion", "Gold Series", "1981-04-29", "Укротители загоняют львов обратно в клетки."),
+        ("GW-009", "Parachute", "Wide Screen", "1981-06-19", "Ловля парашютистов в спасательную лодку над кишащими акулами водами."),
+        ("GW-010", "Octopus", "Wide Screen", "1981-07-16", "Водолазы спускаются за сокровищами на дно океана, уворачиваясь от щупалец гигантского осьминога."),
+        ("GW-011", "Popeye", "Wide Screen", "1981-08-05", "Моряк Попай ловит шпинат и ананасы, спасаясь от Брутуса."),
+        ("GW-012", "Chef", "Wide Screen", "1981-09-08", "Повар подбрасывает сосиски, рыбу и стейки на сковороде."),
+        ("GW-013", "Mickey Mouse", "Wide Screen", "1981-10-09", "Микки Маус ловит яйца, катящиеся из четырех желобов курятника."),
+        ("GW-014", "Egg", "Wide Screen", "1981-10-09", "Классическая ловля яиц волком в корзину."),
+        ("GW-015", "Fire Attack", "Wide Screen", "1982-03-26", "Оборона бревенчатого форта от индейцев с горящими факелами."),
+        ("GW-016", "Snoopy Tennis", "Wide Screen", "1982-04-28", "Снупи отбивает теннисные мячи ракеткой на ветке дерева."),
+        ("GW-017", "Oil Panic", "Multi Screen", "1982-05-28", "Ловля капель масла в ведро на заправочной станции."),
+        ("GW-018", "Donkey Kong", "Multi Screen", "1982-06-03", "Легендарная двухэкранная раскладушка, впервые представившая миру крестовину D-Pad."),
+        ("GW-019", "Donkey Kong Jr.", "Multi Screen", "1982-10-26", "Малыш Донки Конг спасает отца из клетки Марио."),
+        ("GW-020", "Mickey & Donald", "Multi Screen", "1982-11-12", "Микки, Дональд и Гуфи тушат пожар в трехэтажном здании."),
+        ("GW-021", "Greenhouse", "Multi Screen", "1982-12-06", "Защита оранжерейных цветов от пауков и червей инсектицидным спреем."),
+        ("GW-022", "Donkey Kong II", "Multi Screen", "1983-03-07", "Продолжение аркады с цепями, ключами и электрическими искрами."),
+        ("GW-023", "Mario Bros.", "Multi Screen", "1983-03-14", "Марио и Луиджи работают на упаковочной фабрике бутылок в горизонтальной двухэкранной модели."),
+        ("GW-024", "Rain Shower", "Multi Screen", "1983-08-10", "Спасение сушащегося белья от внезапно начавшегося дождя."),
+        ("GW-025", "Lifeboat", "Multi Screen", "1983-10-25", "Спасение людей с тонущего лайнера на две спасательные шлюпки."),
+        ("GW-026", "Pinball", "Multi Screen", "1983-12-05", "Двухэкранный электронный пинбол с флипперами и бамперами."),
+        ("GW-027", "Black Jack", "Multi Screen", "1985-02-15", "Карточная игра Блэкджек против электронного крупье."),
+        ("GW-028", "Squish", "Multi Screen", "1986-04-17", "Зигзагообразный лабиринт с уворачиванием от сдвигающихся стен."),
+        ("GW-029", "Super Mario Bros.", "New Wide Screen", "1986-06-01", "Карманная адаптация приключений Марио через Грибное королевство."),
+        ("GW-030", "Climber", "New Wide Screen", "1986-08-08", "Восхождение альпиниста на вершину башни через ледяные блоки."),
+        ("GW-031", "Balloon Fight", "Crystal Screen", "1986-11-01", "Полеты на воздушных шариках с кристально прозрачным ЖК-экраном."),
+        ("GW-032", "Mario the Juggler", "New Wide Screen", "1991-10-14", "Финальная официальная игра серии Game & Watch с жонглирующим Марио."),
+        ("GW-033", "The Legend of Zelda", "Multi Screen", "1989-08-26", "Портативное приключение Линка по подземельям с мечом и щитом против драконов."),
+        ("GW-034", "Fire (Wide Screen)", "Wide Screen", "1981-12-04", "Широкоэкранное переиздание классической игры о спасении людей из пожара."),
+        ("GW-035", "Turtle Bridge", "Wide Screen", "1982-02-01", "Доставка посылок через реку по спинам ныряющих черепах."),
+        ("GW-036", "Bomb Sweeper", "Multi Screen", "1987-06-15", "Двухэкранная головоломка с поиском пути и обезвреживанием динамита."),
+        ("GW-037", "Safebuster", "Multi Screen", "1988-01-12", "Охрана банковского хранилища от грабителя с бомбами."),
+        ("GW-038", "Gold Cliff", "Multi Screen", "1988-10-19", "Прыжки по разрушающимся скалам в поисках ключей и сокровищ."),
+        ("GW-039", "Mario's Cement Factory (New Wide Screen)", "New Wide Screen", "1983-06-16", "Марио управляет цементными бункерами, не давая бетону перелиться."),
+        ("GW-040", "Manhole (New Wide Screen)", "New Wide Screen", "1983-08-24", "Обновленная широкоэкранная версия игры с закрыванием люков."),
+        ("GW-041", "Donkey Kong Jr. (Table Top)", "Table Top", "1983-04-28", "Настольный цветной мини-автомат со спасением Донки Конга."),
+        ("GW-042", "Mario's Cement Factory (Table Top)", "Table Top", "1983-04-28", "Настольный цветной вариант аркады на цементном заводе."),
+        ("GW-043", "Snoopy (Table Top)", "Table Top", "1983-07-05", "Настольная версия игры со Снупи и музыкальными нотами."),
+        ("GW-044", "Popeye (Table Top)", "Table Top", "1983-08-30", "Настольный цветной бокс Попая против Брутуса."),
+        ("GW-045", "Snoopy (Panorama)", "Panorama Screen", "1983-08-30", "Раскладная модель с зеркальной подсветкой и Снупи."),
+        ("GW-046", "Popeye (Panorama)", "Panorama Screen", "1983-08-30", "Панорамная версия поединка Попая и Брутуса."),
+        ("GW-047", "Donkey Kong Jr. (Panorama)", "Panorama Screen", "1983-10-07", "Панорамное издание с ярким цветным экраном и джунглями."),
+        ("GW-048", "Mario's Bombs Away", "Panorama Screen", "1983-11-10", "Марио переносит бомбы через джунгли, избегая факелов и мин."),
+        ("GW-049", "Donkey Kong Circus", "Panorama Screen", "1984-09-06", "Донки Конг жонглирует ананасами и уворачивается от огня."),
+        ("GW-050", "Spitball Sparky", "Super Color", "1984-02-07", "Вертикальный цветной экран с подбрасыванием шариков вверх."),
+        ("GW-051", "Crab Grab", "Super Color", "1984-02-21", "Ловля и толкание крабов на вертикальном цветном дисплее."),
+        ("GW-052", "Boxing (Micro Vs.)", "Micro Vs. System", "1984-07-31", "Дуэльный бокс для двоих игроков со съемными контроллерами."),
+        ("GW-053", "Donkey Kong 3 (Micro Vs.)", "Micro Vs. System", "1984-08-20", "Соревнование Стэнли и Донки Конга с пчелами и опрыскивателем."),
+        ("GW-054", "Donkey Kong Hockey (Micro Vs.)", "Micro Vs. System", "1984-11-13", "Настольный хоккей с Марио и Донки Конгом на двоих."),
+        ("GW-055", "Super Mario Bros. (Crystal Screen)", "Crystal Screen", "1986-06-25", "Издание Super Mario Bros. с прозрачным кристальным экраном."),
+        ("GW-056", "Climber (Crystal Screen)", "Crystal Screen", "1986-07-04", "Кристально-прозрачный выпуск аркады с восхождением на башню."),
+        ("GW-057", "Balloon Fight (New Wide Screen)", "New Wide Screen", "1988-03-01", "Переиздание Balloon Fight в корпусе серии New Wide Screen."),
+        ("GW-058", "Tropical Fish", "New Wide Screen", "1985-07-08", "Ловля тропических рыб, выпрыгивающих из аквариумов."),
+        ("GW-059", "Super Mario Bros. (Special Edition)", "Special Edition", "1987-08-01", "Редкое призовое желтое издание в футляре Disk-kun для турнира F-1 Grand Prix."),
+    ];
+    for (id, name, series, date, desc) in gw {
+        out.push(LibraryGame {
+            title_id: id.into(),
+            name: name.into(),
+            publisher: "Nintendo".into(),
+            developer: "Nintendo R&D1".into(),
+            system: "Nintendo Game & Watch".into(),
+            genre: "Аркада / Карманная игра".into(),
+            region: "WW".into(),
+            edition: series.into(),
+            version: "1.0".into(),
+            release_date: date.into(),
+            language: String::new(),
+            description: sanitize_dashes(desc),
+            cover_url: String::new(),
+        });
+    }
+    out
+}
+
 fn load_all_library_games() -> Vec<LibraryGame> {
-    let mut games: Vec<LibraryGame> = Vec::new();
+    let mut games: Vec<LibraryGame> = builtin_tvg_and_gw_games();
     if let Some(path) = find_db_file("catalogs.zst") {
         if let Ok(raw) = fs::read(path) {
             if let Some(dec) = decompress_catalog_blob(&raw) {
                 if let Some(scat) = parse_scat_binary(&dec) {
-                    games = scat;
+                    games.extend(scat);
                 } else if let Ok(val) = serde_json::from_slice::<Value>(&dec) {
                     if let Some(obj) = val.as_object() {
                         for (sys, arr_val) in obj {
@@ -426,7 +682,8 @@ fn load_all_library_games() -> Vec<LibraryGame> {
         .filter(|g| g.system == "Nintendo Switch")
         .map(|g| g.name.to_ascii_lowercase())
         .collect();
-    for (tid, info) in cached_titledb_rich() {
+    let rich_db = get_titledb_rich_arc();
+    for (tid, info) in rich_db.iter() {
         if tid.len() != 16 || !tid.ends_with("000") || info.name.is_empty() { continue; }
         if !existing_tids.insert(tid.clone()) { continue; }
         let low = info.name.to_ascii_lowercase();
@@ -440,7 +697,7 @@ fn load_all_library_games() -> Vec<LibraryGame> {
             genre: info.category.clone(),
             region: info.regions.clone(),
             edition: String::new(),
-            version: if info.latest_version_code > 0 { format!("v{}", info.latest_version_code) } else { String::new() },
+            version: if info.latest_version_code > 0 { info.latest_version_code.to_string() } else { String::new() },
             release_date: info.release_date.clone(),
             language: info.languages.join(", "),
             description: info.description.clone(),
@@ -642,13 +899,13 @@ pub async fn fetch_and_cache_library_cover(
 }
 
 pub fn load_nintendo_library(system_filter: Option<&str>, query: Option<&str>, limit: usize) -> Vec<LibraryGame> {
-    let all = CACHED_LIBRARY.get_or_init(load_all_library_games);
+    let all = get_library_arc();
     let sf = system_filter.unwrap_or("").trim();
     let has_sf = !sf.is_empty() && !sf.eq_ignore_ascii_case("all");
     let q = query.unwrap_or("").trim().to_ascii_lowercase();
     let has_q = !q.is_empty();
     let mut games = Vec::new();
-    for g in all {
+    for g in all.iter() {
         if has_sf && !g.system.eq_ignore_ascii_case(sf) {
             continue;
         }
@@ -681,7 +938,7 @@ pub fn load_nintendo_library_paged_multi(
     page: usize,
     page_size: usize,
 ) -> serde_json::Value {
-    let all = CACHED_LIBRARY.get_or_init(load_all_library_games);
+    let all = get_library_arc();
     let rf = region_filter.unwrap_or("").trim();
     let has_rf = !rf.is_empty() && !rf.eq_ignore_ascii_case("all");
     let q = query.unwrap_or("").trim().to_ascii_lowercase();
@@ -694,7 +951,7 @@ pub fn load_nintendo_library_paged_multi(
     let mut langs_set = std::collections::BTreeSet::new();
     let mut regions_set = std::collections::BTreeSet::new();
     let mut matched: Vec<&LibraryGame> = Vec::new();
-    for g in all {
+    for g in all.iter() {
         if !g.system.is_empty() { all_systems_set.insert(g.system.clone()); }
         if !systems.is_empty() && !systems.iter().any(|s| s.eq_ignore_ascii_case(&g.system)) {
             continue;
@@ -793,8 +1050,10 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
         }
     }
 
-    let titledb = cached_titledb_names();
-    let rich_db = cached_titledb_rich();
+    let titledb_arc = get_titledb_names_arc();
+    let titledb = titledb_arc.as_ref();
+    let rich_db_arc = get_titledb_rich_arc();
+    let rich_db = rich_db_arc.as_ref();
     static DLC_TAG_RE: OnceLock<regex::Regex> = OnceLock::new();
     let dlc_re = DLC_TAG_RE.get_or_init(|| regex::Regex::new(r"(?i)\+(\d+)D\b").unwrap());
     let mut items: Vec<CatalogItem> = found_files
@@ -883,7 +1142,7 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
             let mut tdb_reg = String::new();
             if !item.title_id.is_empty() {
                 let tid_up = item.title_id.to_ascii_uppercase();
-                let base_tid = if tid_up.len() == 16 { format!("{}000", &tid_up[..13]) } else { tid_up.clone() };
+                let base_tid = switch_base_title_id(&tid_up).unwrap_or_else(|| tid_up.clone());
                 if let Some((t_name, t_pub, t_rel, t_icon, t_dlc, t_reg)) = titledb.get(&tid_up).or_else(|| titledb.get(&base_tid)) {
                     if item.publisher.is_empty() { item.publisher = t_pub.clone(); }
                     if item.release_date.is_empty() { item.release_date = t_rel.clone(); }
@@ -900,6 +1159,8 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
                     if item.languages.is_empty() { item.languages = ri.languages.clone(); }
                     if ri.languages.iter().any(|l| l == "RU") { item.has_rus = true; }
                     if item.description.is_empty() { item.description = ri.description.clone(); }
+                    if item.intro.is_empty() && !ri.intro.is_empty() { item.intro = ri.intro.clone(); }
+                    if item.rating_age.is_empty() && !ri.rating_age.is_empty() { item.rating_age = ri.rating_age.clone(); }
                     if item.screenshots.is_empty() { item.screenshots = ri.screenshots.clone(); }
                     if ri.latest_version_code > item.latest_version_code {
                         item.latest_version_code = ri.latest_version_code;
@@ -912,6 +1173,9 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
             if !item.title_ru.is_empty() { item.has_rus = true; }
             item.region = derive_region_from_flag(0, &stem, &tdb_reg);
 
+            // Apply per-TitleID / per-path version override before update checks
+            apply_version_override(&mut item, &settings.version_overrides);
+
             // Apply custom user EN/RU rename overrides
             if let Some(ov) = settings.custom_title_overrides.get(&item.path).or_else(|| settings.custom_title_overrides.get(&item.title_id)) {
                 if !ov.title_en.is_empty() { item.title_en = sanitize_dashes(&ov.title_en); }
@@ -921,66 +1185,175 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
         })
         .collect();
 
-    // Aggregate sibling standalone [DLC] files sharing the same 13-hex Base TitleID prefix
-    let mut sibling_dlc: HashMap<String, u32> = HashMap::new();
-    for it in &items {
-        if it.title_id.len() == 16 && (it.title_id.starts_with("0100") || it.title_id.starts_with("0400")) {
-            let up = it.path.to_ascii_uppercase();
-            if up.contains("[DLC") {
-                if let Ok(num) = u64::from_str_radix(&it.title_id, 16) {
-                    let base = format!("{:016X}", num & 0xFFFF_FFFF_FFFF_E000);
-                    *sibling_dlc.entry(base).or_insert(0) += 1;
-                }
-            }
-        }
-    }
-    if !sibling_dlc.is_empty() {
-        for it in &mut items {
-            if it.title_id.len() == 16 && !it.path.to_ascii_uppercase().contains("[DLC") {
-                if let Ok(num) = u64::from_str_radix(&it.title_id, 16) {
-                    let base = format!("{:016X}", num & 0xFFFF_FFFF_FFFF_E000);
-                    if let Some(&cnt) = sibling_dlc.get(&base) {
-                        if cnt > it.dlc_count { it.dlc_count = cnt; }
-                    }
-                }
-            }
-        }
-    }
+    // Aggregate sibling standalone DLC files sharing the same Base TitleID (tid & 0x1FFF >= 0x1000)
+    aggregate_sibling_dlc_ids(&mut items);
 
     if settings.enable_dlc_completeness_check {
         compute_dlc_completeness(&mut items);
     }
-    let _ = check_catalog_against_titledb(&mut items);
+    let _ = check_catalog_against_titledb_with_overrides(&mut items, &settings.version_overrides);
     items.sort_by(|a, b| a.title_en.to_lowercase().cmp(&b.title_en.to_lowercase()));
     items
 }
 
-/// Checks Switch catalog items against known DLC TitleIDs in `nutdb.json.zst` (13-hex prefix grouping).
-pub fn compute_dlc_completeness(items: &mut [CatalogItem]) {
-    let all = CACHED_LIBRARY.get_or_init(load_all_library_games);
-    let mut dlc_by_base: HashMap<String, Vec<String>> = HashMap::new();
-    for g in all {
-        let tid = g.title_id.trim().to_ascii_uppercase();
-        if tid.len() == 16 && (tid.starts_with("01") || tid.starts_with("04")) && !tid.ends_with("000") && !tid.ends_with("800") {
-            let base = format!("{}000", &tid[..13]);
-            dlc_by_base.entry(base).or_default().push(format!("{} ({})", g.name, tid));
-        }
-    }
-    for it in items.iter_mut() {
-        if it.platform == "switch" || it.platform == "switch2" {
-            let tid = it.title_id.trim().to_ascii_uppercase();
-            if tid.len() == 16 {
-                let base = format!("{}000", &tid[..13]);
-                if let Some(known) = dlc_by_base.get(&base) {
-                    let tot = known.len() as u32;
-                    it.dlc_total = it.dlc_total.max(tot);
-                    if tot > it.dlc_count {
-                        it.missing_dlcs = known.iter().skip(it.dlc_count as usize).take(20).cloned().collect();
-                    }
+fn aggregate_sibling_dlc_ids(items: &mut [CatalogItem]) {
+    let mut sibling_dlc_ids: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for it in items.iter() {
+        let tid_up = it.title_id.trim().to_ascii_uppercase();
+        if let Some(base) = switch_base_title_id(&tid_up) {
+            if is_switch_dlc_title_id(&tid_up) {
+                sibling_dlc_ids.entry(base.clone()).or_default().insert(tid_up);
+            }
+            for dlc_id in &it.installed_dlc_ids {
+                let du = dlc_id.trim().to_ascii_uppercase();
+                if is_switch_dlc_title_id(&du) {
+                    sibling_dlc_ids.entry(base.clone()).or_default().insert(du);
                 }
             }
         }
     }
+    if sibling_dlc_ids.is_empty() {
+        return;
+    }
+    for it in items.iter_mut() {
+        let tid_up = it.title_id.trim().to_ascii_uppercase();
+        if is_switch_dlc_title_id(&tid_up) {
+            continue;
+        }
+        if let Some(base) = switch_base_title_id(&tid_up) {
+            if let Some(found) = sibling_dlc_ids.get(&base) {
+                let mut merged: BTreeSet<String> = it
+                    .installed_dlc_ids
+                    .iter()
+                    .map(|s| s.trim().to_ascii_uppercase())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                for f in found {
+                    merged.insert(f.clone());
+                }
+                it.installed_dlc_ids = merged.into_iter().collect();
+                let cnt = it.installed_dlc_ids.len() as u32;
+                if cnt > it.dlc_count {
+                    it.dlc_count = cnt;
+                }
+            }
+        }
+    }
+}
+
+/// Checks Switch catalog items against exact DLC TitleIDs in `nutdb.json.zst` / online TitleDB
+/// (using Horizon bitwise base grouping `tid & 0xFFFF_FFFF_FFFF_E000`).
+pub fn compute_dlc_completeness(items: &mut [CatalogItem]) {
+    aggregate_sibling_dlc_ids(items);
+    let rich_db = get_titledb_rich_arc();
+    let lib_arc = get_library_arc();
+    let mut dlc_map_by_base: HashMap<String, HashMap<String, String>> = HashMap::new();
+    for (tid, info) in rich_db.iter() {
+        let tid_up = tid.trim().to_ascii_uppercase();
+        if is_switch_dlc_title_id(&tid_up) {
+            if let Some(base) = switch_base_title_id(&tid_up) {
+                let clean = if info.name.is_empty() { tid_up.clone() } else { normalize_titledb_text(&info.name) };
+                dlc_map_by_base.entry(base).or_default().insert(tid_up, clean);
+            }
+        }
+    }
+    for g in lib_arc.iter() {
+        let tid_up = g.title_id.trim().to_ascii_uppercase();
+        if is_switch_dlc_title_id(&tid_up) {
+            if let Some(base) = switch_base_title_id(&tid_up) {
+                let clean = if g.name.is_empty() { tid_up.clone() } else { normalize_titledb_text(&g.name) };
+                dlc_map_by_base.entry(base).or_default().entry(tid_up).or_insert(clean);
+            }
+        }
+    }
+    for it in items.iter_mut() {
+        if it.platform != "switch" && it.platform != "switch2" {
+            continue;
+        }
+        let tid_up = it.title_id.trim().to_ascii_uppercase();
+        if is_switch_dlc_title_id(&tid_up) {
+            continue;
+        }
+        let Some(base) = switch_base_title_id(&tid_up) else { continue; };
+        let Some(known_map) = dlc_map_by_base.get(&base) else { continue; };
+        let mut known: Vec<(&String, &String)> = known_map.iter().collect();
+        known.sort_by(|a, b| a.0.cmp(b.0));
+        let tot = known.len() as u32;
+        it.dlc_total = it.dlc_total.max(tot);
+        let installed_set: HashSet<String> = it
+            .installed_dlc_ids
+            .iter()
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !installed_set.is_empty() {
+            it.installed_dlc_ids = {
+                let mut v: Vec<String> = installed_set.iter().cloned().collect();
+                v.sort();
+                v
+            };
+            it.dlc_count = it.dlc_count.max(it.installed_dlc_ids.len() as u32);
+            let missing: Vec<(&String, &String)> = known
+                .into_iter()
+                .filter(|(id, _)| !installed_set.contains(*id))
+                .collect();
+            it.missing_dlc_ids = missing.iter().map(|(id, _)| (*id).clone()).collect();
+            it.missing_dlcs = missing.iter().take(50).map(|(id, name)| format!("{name} ({id})")).collect();
+        } else if tot > it.dlc_count {
+            let missing: Vec<(&String, &String)> = known
+                .into_iter()
+                .skip(it.dlc_count as usize)
+                .collect();
+            it.missing_dlc_ids = missing.iter().map(|(id, _)| (*id).clone()).collect();
+            it.missing_dlcs = missing.iter().take(50).map(|(id, name)| format!("{name} ({id})")).collect();
+        } else {
+            it.missing_dlc_ids.clear();
+            it.missing_dlcs.clear();
+        }
+    }
+}
+
+fn extract_nacp_extra_metadata(raw: &[u8]) -> (String, bool, u64) {
+    if raw.len() < 0x3090 {
+        return (String::new(), false, 0);
+    }
+    let pegi = raw[0x3042] as i8;
+    let esrb = raw[0x3041] as i8;
+    let cero = raw[0x3040] as i8;
+    let rating_age = if (0..=30).contains(&pegi) {
+        format!("PEGI {pegi}+")
+    } else if (0..=30).contains(&esrb) {
+        format!("ESRB {esrb}+")
+    } else if (0..=30).contains(&cero) {
+        format!("CERO {cero}+")
+    } else {
+        String::new()
+    };
+    // Switch NACP spec (LibHac/Switchbrew): VideoCapture is offset 0x3035 (0=Disable, 1=Manual, 2=Enable/Automatic).
+    let video_capture = raw[0x3035] == 2;
+    let save_sz = crate::hac::read_u64_le(raw, 0x3080);
+    let save_data_size = if save_sz > 0 { save_sz } else { crate::hac::read_u64_le(raw, 0x3088) };
+    (rating_age, video_capture, save_data_size)
+}
+
+fn extract_dlc_ids_from_tickets(entries: &[(String, Arc<dyn VirtualStorage>)]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for (name, st) in entries {
+        if !name.to_ascii_lowercase().ends_with(".tik") {
+            continue;
+        }
+        let len = st.size().min(0x1000) as usize;
+        if let Ok(raw) = st.read_vec(0, len) {
+            if let Ok(tik) = crate::hac::ticket::TicketInfo::parse(&raw) {
+                let tid_num = u64::from_be_bytes(tik.rights_id[..8].try_into().unwrap_or([0; 8]));
+                let tid_hex = format_title_id(tid_num);
+                if is_switch_dlc_title_id(&tid_hex) {
+                    out.insert(tid_hex);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, prefer_lang: &str, item: &mut CatalogItem) {
@@ -995,13 +1368,14 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
         let Ok(pfs0) = Pfs0Header::parse(st.as_ref()) else { return; };
         pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
     };
+    let mut installed_dlc_ids = extract_dlc_ids_from_tickets(&entries);
     let harvested_keys = crate::hac::ticket::harvest_tickets_into_keys(&entries, keys);
     let keys = &harvested_keys;
     let mut dlc_cnt = 0u32;
     let mut primary_base_tid = u64::from_str_radix(&item.title_id, 16).unwrap_or(0) & 0xFFFF_FFFF_FFFF_E000;
     let mut best_ctrl_rank = -1i32;
     let mut best_flag = 0u32;
-    let mut ctrl_candidates: Vec<(u64, crate::hac::nacp::NacpInfo, Option<Vec<u8>>)> = Vec::new();
+    let mut ctrl_candidates: Vec<(u64, crate::hac::nacp::NacpInfo, Option<Vec<u8>>, (String, bool, u64))> = Vec::new();
     for (name, est) in entries {
         let low = name.to_ascii_lowercase();
         let nca_st: Option<Arc<dyn VirtualStorage>> = if low.ends_with(".nca") {
@@ -1019,10 +1393,27 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
         match nca.header.content_type {
             NcaContentType::Control => {
                 if let Ok((nacp, icon)) = nca.read_control_data_lang(prefer_lang) {
-                    ctrl_candidates.push((nca.header.title_id, nacp, icon));
+                    let extra = nca.open_romfs(0, None).ok().and_then(|romfs| {
+                        romfs
+                            .read_file_by_path("control.nacp")
+                            .or_else(|_| romfs.read_file_by_path("Acd_1/control.nacp"))
+                            .ok()
+                    }).map(|raw| extract_nacp_extra_metadata(&raw)).unwrap_or_default();
+                    ctrl_candidates.push((nca.header.title_id, nacp, icon, extra));
                 }
             }
-            NcaContentType::PublicData => dlc_cnt += 1,
+            NcaContentType::PublicData => {
+                dlc_cnt += 1;
+                let nca_tid = format_title_id(nca.header.title_id);
+                if is_switch_dlc_title_id(&nca_tid) {
+                    installed_dlc_ids.insert(nca_tid);
+                } else if nca.header.has_rights_id() {
+                    let rid_tid = format_title_id(u64::from_be_bytes(nca.header.rights_id[..8].try_into().unwrap_or([0; 8])));
+                    if is_switch_dlc_title_id(&rid_tid) {
+                        installed_dlc_ids.insert(rid_tid);
+                    }
+                }
+            }
             NcaContentType::Meta => {
                 if let Ok(cnmt) = nca.read_cnmt() {
                     if cnmt.meta_type == 0x80 {
@@ -1033,14 +1424,24 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
                             primary_base_tid = cnmt.title_id & 0xFFFF_FFFF_FFFF_E000;
                         }
                         item.version = cnmt.version.to_string();
+                    } else if cnmt.meta_type == 0x82 {
+                        let aoc_tid = format_title_id(cnmt.title_id);
+                        if is_switch_dlc_title_id(&aoc_tid) {
+                            installed_dlc_ids.insert(aoc_tid);
+                        }
                     }
                 }
             }
             _ => {}
         }
     }
+    // Filter ticket-derived DLC IDs to match primary base TitleID when known
+    if primary_base_tid != 0 {
+        let base_hex = format!("{:016X}", primary_base_tid);
+        installed_dlc_ids.retain(|id| switch_base_title_id(id).as_deref() == Some(base_hex.as_str()));
+    }
     // Rank Control NCAs against container primary Base TitleID (fixes companion apps like Dave the Diver)
-    for (ctid, nacp, icon) in ctrl_candidates {
+    for (ctid, nacp, icon, (rating_age, video_capture, save_data_size)) in ctrl_candidates {
         let rank = if primary_base_tid != 0 && (ctid & 0xFFFF_FFFF_FFFF_E000) == primary_base_tid { 10 } else { 1 };
         if rank > best_ctrl_rank {
             best_ctrl_rank = rank;
@@ -1049,6 +1450,9 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
             if !nacp.russian_title().is_empty() { item.title_ru = sanitize_dashes(nacp.russian_title()); }
             if !nacp.primary_publisher().is_empty() { item.publisher = nacp.primary_publisher().to_string(); }
             if !nacp.display_version.is_empty() { item.display_version = nacp.display_version; }
+            if !rating_age.is_empty() { item.rating_age = rating_age; }
+            item.video_capture = video_capture;
+            if save_data_size > 0 { item.save_data_size = save_data_size; }
             best_flag = nacp.supported_language_flag;
             if let Some(ic) = icon { item.icon_url = save_icon_cached(icons_dir, &ic, "jpg"); }
         }
@@ -1057,7 +1461,8 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
         let stem = fp.file_stem().unwrap_or_default().to_string_lossy();
         item.region = derive_region_from_flag(best_flag, &stem, "");
     }
-    item.dlc_count = dlc_cnt;
+    item.installed_dlc_ids = installed_dlc_ids.into_iter().collect();
+    item.dlc_count = dlc_cnt.max(item.installed_dlc_ids.len() as u32);
 }
 
 pub async fn sync_titledb_online(cache_dir: &Path) -> Result<usize> {
@@ -1077,6 +1482,7 @@ pub async fn sync_titledb_online(cache_dir: &Path) -> Result<usize> {
     if count > 1000 {
         crate::storage::atomic_write_bytes(&cache_dir.join("titledb.json"), &bytes)?;
         let _ = ONLINE_TITLEDB_CACHE_DIR.set(cache_dir.to_path_buf());
+        invalidate_library_cache();
     }
     // Also fetch TitleDB versions.json for accurate Switch latest version_code comparison
     if let Ok(vr) = client.get("https://raw.githubusercontent.com/blawar/titledb/master/versions.json").send().await {
@@ -1084,6 +1490,7 @@ pub async fn sync_titledb_online(cache_dir: &Path) -> Result<usize> {
             if let Ok(vb) = vr.bytes().await {
                 if vb.len() > 10_000 {
                     let _ = crate::storage::atomic_write_bytes(&cache_dir.join("versions.json"), &vb);
+                    invalidate_library_cache();
                 }
             }
         }
@@ -1309,12 +1716,100 @@ mod tests {
 
     #[test]
     fn loads_real_catalogs_zst_library() {
-        let all = load_nintendo_library(None, None, 50_000);
+        assert_eq!(NINTENDO_SYSTEMS.len(), 19);
+        assert_eq!(NINTENDO_SYSTEMS[0], "Nintendo Color TV-Game");
+        assert_eq!(NINTENDO_SYSTEMS[1], "Nintendo Game & Watch");
+        let all = load_nintendo_library(None, None, 60_000);
         assert!(all.len() > 35_000, "expected >35000 games from catalogs.zst, got {}", all.len());
+        let tvg = load_nintendo_library(Some("Nintendo Color TV-Game"), None, 50);
+        assert_eq!(tvg.len(), 5, "expected 5 Color TV-Game entries, got {}", tvg.len());
+        let gw = load_nintendo_library(Some("Nintendo Game & Watch"), None, 200);
+        assert!(gw.len() >= 50, "expected >=50 Game & Watch entries, got {}", gw.len());
         let sw_all = load_nintendo_library(Some("Nintendo Switch"), None, 50_000);
         assert!(sw_all.len() > 10_000, "expected >10000 merged Switch titles from nutdb, got {}", sw_all.len());
         let zelda = load_nintendo_library(Some("Nintendo Switch"), Some("Zelda"), 50);
         assert!(!zelda.is_empty(), "expected Switch Zelda games in library");
-        assert!(all.iter().all(|g| !g.name.chars().any(|c| matches!(c, '\u{2012}'..='\u{2015}'))));
+        assert!(all.iter().all(|g| {
+            !g.name.chars().any(|c| matches!(c, '\u{2012}'..='\u{2015}'))
+                && !g.description.chars().any(|c| matches!(c, '\u{2012}'..='\u{2015}'))
+        }));
+    }
+
+    #[test]
+    fn invalidate_library_cache_reloads_cleanly() {
+        let first = get_library_arc();
+        assert!(!first.is_empty());
+        invalidate_library_cache();
+        assert!(CACHED_LIBRARY.read().unwrap().is_none());
+        assert!(CACHED_TITLEDB_RICH_RW.read().unwrap().is_none());
+        let second = get_library_arc();
+        assert_eq!(first.len(), second.len());
+        assert!(!Arc::ptr_eq(&first, &second));
+    }
+
+    #[test]
+    fn computes_exact_dlc_completeness_with_sibling_aggregation() {
+        let mut base = CatalogItem {
+            id: "base".into(),
+            platform: "switch".into(),
+            title_id: "01007EF00011E000".into(),
+            title_en: "Zelda BotW".into(),
+            ..Default::default()
+        };
+        let dlc1 = CatalogItem {
+            id: "dlc1".into(),
+            platform: "switch".into(),
+            title_id: "01007EF00011F001".into(),
+            title_en: "Zelda BotW DLC 1".into(),
+            ..Default::default()
+        };
+        let mut items = vec![base.clone(), dlc1];
+        compute_dlc_completeness(&mut items);
+        base = items[0].clone();
+        assert!(base.dlc_total >= 2, "expected BotW dlc_total >= 2, got {}", base.dlc_total);
+        assert!(base.installed_dlc_ids.contains(&"01007EF00011F001".to_string()));
+        assert!(!base.missing_dlc_ids.contains(&"01007EF00011F001".to_string()));
+        assert!(base.missing_dlc_ids.contains(&"01007EF00011F002".to_string()));
+        assert!(!base.missing_dlcs.is_empty());
+    }
+
+    #[test]
+    fn applies_version_overrides_during_update_check() {
+        let mut items = vec![CatalogItem {
+            id: "botw".into(),
+            platform: "switch".into(),
+            title_id: "01007EF00011E000".into(),
+            title_en: "The Legend of Zelda: Breath of the Wild".into(),
+            version: "0".into(),
+            version_code: 0,
+            ..Default::default()
+        }];
+        let mut overrides = HashMap::new();
+        overrides.insert("01007EF00011E000".into(), "1".into());
+        let outdated = check_catalog_against_titledb_with_overrides(&mut items, &overrides);
+        assert_eq!(items[0].version_code, 1);
+        assert_eq!(items[0].version, "1");
+        if items[0].latest_version_code > 1 {
+            assert!(items[0].is_outdated);
+            assert_eq!(outdated, 1);
+        }
+        overrides.insert("01007EF00011E000".into(), items[0].latest_version_code.max(999_999_999).to_string());
+        let outdated_after = check_catalog_against_titledb_with_overrides(&mut items, &overrides);
+        assert_eq!(outdated_after, 0);
+        assert!(!items[0].is_outdated);
+    }
+
+    #[test]
+    fn extracts_nacp_extra_metadata_from_raw_bytes() {
+        let mut raw = vec![0u8; 0x4000];
+        raw[0x3035] = 2; // VideoCapture enabled
+        raw[0x3040] = 0xFF; // CERO unspecified
+        raw[0x3041] = 10; // ESRB E10+
+        raw[0x3042] = 12; // PEGI 12+
+        raw[0x3080..0x3088].copy_from_slice(&0x0000_0000_0400_0000u64.to_le_bytes());
+        let (rating, vc, save) = extract_nacp_extra_metadata(&raw);
+        assert_eq!(rating, "PEGI 12+");
+        assert!(vc);
+        assert_eq!(save, 0x0400_0000);
     }
 }

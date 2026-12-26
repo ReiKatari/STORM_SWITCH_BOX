@@ -14,7 +14,7 @@ use regex::Regex;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::{json, Value};
 
-use crate::models::{AppSettings, CatalogItem, CloudLink, RuTrackerFile, RuTrackerTopic};
+use crate::models::{AppSettings, CatalogItem, CloudLink, RuTrackerFile, RuTrackerSlotPlan, RuTrackerTopic};
 
 const EMBEDDED_INDEX_GZ: &[u8] = include_bytes!("../../Assets/rutracker_switch_index.json.gz");
 const MIRRORS: [&str; 3] = ["https://rutracker.org", "https://rutracker.net", "https://rutracker.nl"];
@@ -955,6 +955,269 @@ fn parse_viewtorrent_html(html: &str) -> Vec<RuTrackerFile> {
     out
 }
 
+fn sanitize_filename_segment(s: &str) -> String {
+    let cleaned = sanitize_dashes(s)
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            _ => c,
+        })
+        .collect::<String>();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches('.').to_string()
+}
+
+fn switch_base_tid(raw: &str) -> String {
+    let up = raw.trim().to_ascii_uppercase();
+    if up.len() == 16 && (up.starts_with("01") || up.starts_with("04")) {
+        if let Ok(v) = u64::from_str_radix(&up, 16) {
+            return format!("{:016X}", v & 0xFFFF_FFFF_FFFF_E000);
+        }
+    }
+    String::new()
+}
+
+fn file_slot_prefix(path: &str) -> String {
+    let norm = path.replace('\\', "/");
+    let parts: Vec<&str> = norm.split('/').filter(|p| !p.is_empty()).collect();
+    let candidate = if parts.len() >= 2 {
+        parts[0]
+    } else {
+        parts.first().copied().unwrap_or("")
+    };
+    let stem = candidate
+        .rsplit_once('.')
+        .filter(|(base, ext)| !base.is_empty() && matches!(ext.to_ascii_lowercase().as_str(), "nsp" | "nsz" | "xci" | "xcz" | "nup" | "zip" | "7z" | "rar"))
+        .map(|(base, _)| base)
+        .unwrap_or(candidate);
+    normalize_game_key(&clean_title_to_game(stem))
+}
+
+/// Splits multi-game packs into typed `RuTrackerSlotPlan` entries grouped by Base TitleID
+/// and normalized game prefix.
+pub fn auto_split_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<RuTrackerSlotPlan> {
+    let titledb = crate::services::catalog::cached_titledb_names();
+    struct SlotGroup {
+        base_tid: String,
+        norm_prefix: String,
+        label: String,
+        version: String,
+        has_rus: bool,
+        has_mod: bool,
+        dlc_count: usize,
+    }
+    let mut groups: Vec<SlotGroup> = Vec::new();
+    let topic_has_rus = {
+        let up = topic_title.to_ascii_uppercase();
+        up.contains("RUS") || topic_title.contains("Рус") || topic_title.contains("рус")
+    };
+    let topic_ver = extract_display_version(topic_title);
+
+    for f in files {
+        let kind = if f.kind.is_empty() { classify_file_kind(&f.path) } else { f.kind.as_str() };
+        let is_aux = matches!(kind, "INFO" | "SAVES" | "OTHER");
+        let raw_tid = if !f.title_id.is_empty() { f.title_id.clone() } else { extract_title_id(&f.path) };
+        let base_tid = switch_base_tid(&raw_tid);
+        let prefix = file_slot_prefix(&f.path);
+        let up_path = f.path.to_ascii_uppercase();
+        let f_rus = up_path.contains("RUS") || f.path.contains("Рус") || f.path.contains("рус");
+        let f_mod = kind == "MOD";
+        let f_dlc = matches!(kind, "DLC" | "UNLOCKER");
+        let f_ver = extract_display_version(&f.path);
+
+        let match_idx = if !base_tid.is_empty() {
+            groups.iter().position(|g| g.base_tid == base_tid).or_else(|| {
+                if prefix.len() >= 6 {
+                    groups.iter().position(|g| {
+                        g.base_tid.is_empty() && !g.norm_prefix.is_empty() && (g.norm_prefix == prefix || g.norm_prefix.starts_with(&prefix) || prefix.starts_with(&g.norm_prefix))
+                    })
+                } else {
+                    None
+                }
+            })
+        } else if prefix.len() >= 4 && !is_aux {
+            groups.iter().position(|g| {
+                !g.norm_prefix.is_empty() && (g.norm_prefix == prefix || (prefix.len() >= 8 && g.norm_prefix.starts_with(&prefix)) || (g.norm_prefix.len() >= 8 && prefix.starts_with(&g.norm_prefix)))
+            })
+        } else if !groups.is_empty() {
+            Some(0)
+        } else {
+            None
+        };
+
+        if let Some(idx) = match_idx {
+            let g = &mut groups[idx];
+            if g.base_tid.is_empty() && !base_tid.is_empty() {
+                g.base_tid = base_tid.clone();
+                if let Some(tdb) = titledb.get(&base_tid) {
+                    if !tdb.0.is_empty() {
+                        g.label = sanitize_dashes(&tdb.0);
+                    }
+                }
+            }
+            if g.norm_prefix.is_empty() && !prefix.is_empty() {
+                g.norm_prefix = prefix;
+            }
+            if !f_ver.is_empty() && (g.version.is_empty() || compare_dotted_versions(&f_ver, &g.version) > 0) {
+                g.version = f_ver;
+            }
+            g.has_rus |= f_rus;
+            g.has_mod |= f_mod;
+            if f_dlc {
+                g.dlc_count += 1;
+            }
+        } else if !is_aux || groups.is_empty() {
+            let label = if !base_tid.is_empty() {
+                titledb
+                    .get(&base_tid)
+                    .map(|x| sanitize_dashes(&x.0))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        let first_seg = f.path.split(['/', '\\']).next().unwrap_or(&f.path);
+                        clean_title_to_game(first_seg)
+                    })
+            } else {
+                let first_seg = f.path.split(['/', '\\']).next().unwrap_or(&f.path);
+                let cleaned = clean_title_to_game(first_seg);
+                if cleaned.is_empty() { clean_title_to_game(topic_title) } else { cleaned }
+            };
+            groups.push(SlotGroup {
+                base_tid,
+                norm_prefix: prefix,
+                label,
+                version: f_ver,
+                has_rus: f_rus || (files.len() == 1 && topic_has_rus),
+                has_mod: f_mod,
+                dlc_count: usize::from(f_dlc),
+            });
+        }
+    }
+
+    if groups.is_empty() {
+        let base_tid = switch_base_tid(&extract_title_id(topic_title));
+        let label = if !base_tid.is_empty() {
+            titledb
+                .get(&base_tid)
+                .map(|x| sanitize_dashes(&x.0))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| clean_title_to_game(topic_title))
+        } else {
+            clean_title_to_game(topic_title)
+        };
+        groups.push(SlotGroup {
+            base_tid,
+            norm_prefix: normalize_game_key(&label),
+            label,
+            version: topic_ver.clone(),
+            has_rus: topic_has_rus,
+            has_mod: false,
+            dlc_count: extract_dlc_count(topic_title) as usize,
+        });
+    }
+
+    groups.sort_by(|a, b| a.norm_prefix.cmp(&b.norm_prefix).then_with(|| a.base_tid.cmp(&b.base_tid)));
+
+    groups
+        .into_iter()
+        .enumerate()
+        .map(|(idx, g)| {
+            let title = if g.label.trim().is_empty() {
+                format!("Game #{}", idx + 1)
+            } else {
+                g.label.trim().to_string()
+            };
+            let publisher = titledb.get(&g.base_tid).map(|x| x.1.clone()).unwrap_or_default();
+            let display_version = if !g.version.is_empty() {
+                g.version
+            } else {
+                topic_ver.clone()
+            };
+            RuTrackerSlotPlan {
+                index: idx,
+                enabled: true,
+                output_filename: sanitize_filename_segment(&title),
+                title_en: title.clone(),
+                title,
+                title_id: g.base_tid,
+                display_version,
+                publisher,
+                format: "NSZ".into(),
+                build_mode: "Smart".into(),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+/// Appends normalized release tags (`[1.2.3]`, `[+5 DLC]`, `[RUS]`, `[MOD]`) without duplicating
+/// tags already present in `base_name` and without any `v` prefix on versions.
+pub fn format_auto_tags(base_name: &str, has_rus: bool, has_mod: bool, dlc_count: usize, version: &str) -> String {
+    static DLC_TAG_RE: OnceLock<Regex> = OnceLock::new();
+    let mut out = sanitize_dashes(base_name.trim());
+    let up = out.to_ascii_uppercase();
+
+    let ver_clean = sanitize_dashes(version.trim())
+        .trim_start_matches(['v', 'V'])
+        .trim()
+        .to_string();
+    if !ver_clean.is_empty() && ver_clean != "0" {
+        let ver_up = ver_clean.to_ascii_uppercase();
+        let has_ver = up.contains(&format!("[{ver_up}]"))
+            || up.contains(&format!("[V{ver_up}]"))
+            || up.contains(&format!("({ver_up})"))
+            || up.contains(&format!("(V{ver_up})"));
+        if !has_ver {
+            out.push(' ');
+            out.push_str(&format!("[{ver_clean}]"));
+        }
+    }
+
+    if dlc_count > 0 {
+        let dlc_re = DLC_TAG_RE.get_or_init(|| Regex::new(r"(?i)\+\s*\d+\s*(?:DLC|D)\b").expect("dlc tag regex"));
+        if !dlc_re.is_match(&up) && !up.contains("[DLC") && !up.contains(" DLC]") {
+            out.push(' ');
+            out.push_str(&format!("[+{dlc_count} DLC]"));
+        }
+    }
+
+    if has_rus && !up.contains("[RUS]") && !up.contains("(RUS)") && !up.contains("M. RUS") && !out.contains("РУС") && !out.contains("Рус") {
+        out.push(' ');
+        out.push_str("[RUS]");
+    }
+
+    if has_mod && !up.contains("[MOD") && !up.contains("(MOD") && !up.contains("MOD -") {
+        out.push(' ');
+        out.push_str("[MOD]");
+    }
+
+    out.trim().to_string()
+}
+
+/// Groups RuTracker files into `{ Base, Update, DLC, Mod, Other }`.
+pub fn group_files_by_category(files: &[RuTrackerFile]) -> Value {
+    let mut base: Vec<&RuTrackerFile> = Vec::new();
+    let mut update: Vec<&RuTrackerFile> = Vec::new();
+    let mut dlc: Vec<&RuTrackerFile> = Vec::new();
+    let mut mod_files: Vec<&RuTrackerFile> = Vec::new();
+    let mut other: Vec<&RuTrackerFile> = Vec::new();
+    for f in files {
+        let k = if f.kind.is_empty() { classify_file_kind(&f.path) } else { f.kind.as_str() };
+        match k.to_ascii_uppercase().as_str() {
+            "BASE" => base.push(f),
+            "UPDATE" | "PATCH" => update.push(f),
+            "DLC" | "UNLOCKER" => dlc.push(f),
+            "MOD" => mod_files.push(f),
+            _ => other.push(f),
+        }
+    }
+    json!({
+        "Base": base,
+        "Update": update,
+        "DLC": dlc,
+        "Mod": mod_files,
+        "Other": other,
+    })
+}
+
 /// Groups resolved files into Multi-Game Slots (`#1`, `#2`...) enriched from NUTDB.
 pub fn build_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<Value> {
     let titledb = crate::services::catalog::cached_titledb_names();
@@ -1277,5 +1540,84 @@ mod tests {
         assert_eq!(extract_display_version("Game Name [1.4.2] + 5 DLC"), "1.4.2");
         assert_eq!(extract_dlc_count("Game Name [1.4.2] + 5 DLC"), 5);
         assert_eq!(normalize_game_key("The Legend of Zelda™: Breath (EUR)"), "the legend of zelda breath");
+    }
+
+    #[test]
+    fn auto_split_groups_multi_game_pack_by_base_tid_and_prefix() {
+        let files = vec![
+            RuTrackerFile {
+                path: "Bayonetta [010076F0049A2000][v0].nsp".into(),
+                size: 1000,
+                title_id: "010076F0049A2000".into(),
+                kind: "BASE".into(),
+            },
+            RuTrackerFile {
+                path: "Bayonetta [010076F0049A2800][v1.2.0].nsp".into(),
+                size: 200,
+                title_id: "010076F0049A2800".into(),
+                kind: "UPDATE".into(),
+            },
+            RuTrackerFile {
+                path: "Bayonetta 2/Bayonetta 2 [01007960049A0000][v0].nsp".into(),
+                size: 2000,
+                title_id: "01007960049A0000".into(),
+                kind: "BASE".into(),
+            },
+            RuTrackerFile {
+                path: "Bayonetta 2/Bayonetta 2 DLC [01007960049A1001].nsp".into(),
+                size: 50,
+                title_id: "01007960049A1001".into(),
+                kind: "DLC".into(),
+            },
+            RuTrackerFile {
+                path: "README.txt".into(),
+                size: 10,
+                title_id: String::new(),
+                kind: "INFO".into(),
+            },
+        ];
+        let slots = auto_split_game_slots("Bayonetta 1+2 Collection", &files);
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots[0].index, 0);
+        assert_eq!(slots[1].index, 1);
+        let tids: Vec<&str> = slots.iter().map(|s| s.title_id.as_str()).collect();
+        assert!(tids.contains(&"010076F0049A2000"));
+        assert!(tids.contains(&"01007960049A0000"));
+        let bayo1 = slots.iter().find(|s| s.title_id == "010076F0049A2000").unwrap();
+        assert_eq!(bayo1.display_version, "1.2.0");
+    }
+
+    #[test]
+    fn format_auto_tags_omits_v_prefix_and_deduplicates() {
+        assert_eq!(
+            format_auto_tags("My Game", true, true, 5, "v1.2.3"),
+            "My Game [1.2.3] [+5 DLC] [RUS] [MOD]"
+        );
+        assert_eq!(
+            format_auto_tags("My Game [1.2.3] [RUS] [MOD] [+5 DLC]", true, true, 5, "v1.2.3"),
+            "My Game [1.2.3] [RUS] [MOD] [+5 DLC]"
+        );
+        assert_eq!(
+            format_auto_tags("My Game [v2.0.0]", false, false, 0, "2.0.0"),
+            "My Game [v2.0.0]"
+        );
+    }
+
+    #[test]
+    fn group_files_by_category_buckets_all_five_categories() {
+        let files = vec![
+            RuTrackerFile { path: "game.nsp".into(), size: 10, title_id: String::new(), kind: "BASE".into() },
+            RuTrackerFile { path: "upd.nsp".into(), size: 5, title_id: String::new(), kind: "UPDATE".into() },
+            RuTrackerFile { path: "dlc.nsp".into(), size: 2, title_id: String::new(), kind: "DLC".into() },
+            RuTrackerFile { path: "unlocker.nsp".into(), size: 1, title_id: String::new(), kind: "UNLOCKER".into() },
+            RuTrackerFile { path: "mod.zip".into(), size: 3, title_id: String::new(), kind: "MOD".into() },
+            RuTrackerFile { path: "readme.txt".into(), size: 1, title_id: String::new(), kind: "INFO".into() },
+        ];
+        let g = group_files_by_category(&files);
+        assert_eq!(g["Base"].as_array().unwrap().len(), 1);
+        assert_eq!(g["Update"].as_array().unwrap().len(), 1);
+        assert_eq!(g["DLC"].as_array().unwrap().len(), 2);
+        assert_eq!(g["Mod"].as_array().unwrap().len(), 1);
+        assert_eq!(g["Other"].as_array().unwrap().len(), 1);
     }
 }
