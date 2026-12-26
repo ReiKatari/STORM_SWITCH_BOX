@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace StormConnect.Installer
+namespace StormSwitchBox.Installer
 {
     public sealed class VolumetricButton : Button
     {
@@ -1296,12 +1296,12 @@ namespace StormConnect.Installer
     public sealed class InstallerForm : Form
     {
         private const string AppDisplayName = "STORM SWITCH BOX";
-        private const string AppVersion = "10.6.1";
+        private const string AppVersion = "10.7.0";
         private const string AppFolderName = "STORM SWITCH BOX";
         private const string ExeName = "STORM SWITCH BOX.exe";
         private const string UninstallExeName = "Uninstall STORM SWITCH BOX.exe";
-        private const string UninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM SWITCH BOX";
-        private const string LegacyUninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM_SWITCH_BOX";
+        internal const string UninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM SWITCH BOX";
+        internal const string LegacyUninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM_SWITCH_BOX";
 
         private static readonly LangPack[] Languages = BuildLanguages();
 
@@ -1792,7 +1792,7 @@ namespace StormConnect.Installer
 
         public InstallerForm()
         {
-            try { SetCurrentProcessExplicitAppUserModelID("STORM.CONNECT.INSTALLER"); } catch { }
+            try { SetCurrentProcessExplicitAppUserModelID("STORM.SWITCH.BOX.INSTALLER"); } catch { }
             detectedInstallLocation = DetectExistingInstall();
             LoadEmbeddedAssets();
             InitializeComponent();
@@ -2665,8 +2665,9 @@ namespace StormConnect.Installer
                 lblStatus.Text = currentPack.StepDone;
                 isCompleted = true;
                 btnInstall.Text = currentPack.DoneBtn;
-                btnInstall.Enabled = true;
+                btnInstall.Enabled = false;
                 btnCancel.Text = currentPack.CloseBtn;
+                btnCancel.Enabled = false;
                 btnInstall.Invalidate();
                 btnCancel.Invalidate();
 
@@ -2674,8 +2675,12 @@ namespace StormConnect.Installer
                 {
                     Process.Start(new ProcessStartInfo { FileName = targetExe, WorkingDirectory = targetDir, UseShellExecute = true });
                     await Task.Delay(350);
-                    this.Close();
                 }
+                else
+                {
+                    await Task.Delay(700);
+                }
+                this.Close();
             }
             catch (Exception ex)
             {
@@ -3012,8 +3017,8 @@ namespace StormConnect.Installer
                 string dir = "";
                 try
                 {
-                    using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM CONNECT")
-                                ?? Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM_CONNECT");
+                    using var k = Registry.CurrentUser.OpenSubKey(InstallerForm.UninstallSubKey)
+                                ?? Registry.CurrentUser.OpenSubKey(InstallerForm.LegacyUninstallSubKey);
                     dir = k?.GetValue("InstallLocation") as string ?? "";
                 }
                 catch { }

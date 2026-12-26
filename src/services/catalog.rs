@@ -67,8 +67,6 @@ pub struct TitleDbRich {
 static CACHED_LIBRARY: RwLock<Option<Arc<Vec<LibraryGame>>>> = RwLock::new(None);
 static CACHED_TITLEDB_NAMES_RW: RwLock<Option<Arc<HashMap<String, (String, String, String, String, u32, String)>>>> = RwLock::new(None);
 static CACHED_TITLEDB_RICH_RW: RwLock<Option<Arc<HashMap<String, TitleDbRich>>>> = RwLock::new(None);
-static CACHED_TITLEDB: OnceLock<HashMap<String, (String, String, String, String, u32, String)>> = OnceLock::new();
-static CACHED_TITLEDB_RICH: OnceLock<HashMap<String, TitleDbRich>> = OnceLock::new();
 static ONLINE_TITLEDB_CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn register_online_titledb_dir(cache_dir: &Path) {
@@ -88,7 +86,7 @@ fn get_library_arc() -> Arc<Vec<LibraryGame>> {
     loaded
 }
 
-fn get_titledb_names_arc() -> Arc<HashMap<String, (String, String, String, String, u32, String)>> {
+pub fn get_titledb_names_arc() -> Arc<HashMap<String, (String, String, String, String, u32, String)>> {
     if let Ok(g) = CACHED_TITLEDB_NAMES_RW.read() {
         if let Some(ref arc) = *g {
             return Arc::clone(arc);
@@ -101,7 +99,7 @@ fn get_titledb_names_arc() -> Arc<HashMap<String, (String, String, String, Strin
     loaded
 }
 
-fn get_titledb_rich_arc() -> Arc<HashMap<String, TitleDbRich>> {
+pub fn get_titledb_rich_arc() -> Arc<HashMap<String, TitleDbRich>> {
     if let Ok(g) = CACHED_TITLEDB_RICH_RW.read() {
         if let Some(ref arc) = *g {
             return Arc::clone(arc);
@@ -128,12 +126,12 @@ pub fn invalidate_library_cache() {
 }
 
 /// `(name, publisher, release_date, icon_url, dlc_total, regions)` keyed by uppercase TitleID.
-pub fn cached_titledb_names() -> &'static HashMap<String, (String, String, String, String, u32, String)> {
-    CACHED_TITLEDB.get_or_init(load_local_titledb_names)
+pub fn cached_titledb_names() -> Arc<HashMap<String, (String, String, String, String, u32, String)>> {
+    get_titledb_names_arc()
 }
 
-pub fn cached_titledb_rich() -> &'static HashMap<String, TitleDbRich> {
-    CACHED_TITLEDB_RICH.get_or_init(load_local_titledb_rich)
+pub fn cached_titledb_rich() -> Arc<HashMap<String, TitleDbRich>> {
+    get_titledb_rich_arc()
 }
 
 fn switch_base_title_id(tid: &str) -> Option<String> {
@@ -373,6 +371,85 @@ pub fn check_catalog_against_titledb_with_overrides(
 pub fn check_catalog_against_titledb(items: &mut [CatalogItem]) -> usize {
     let empty = HashMap::new();
     check_catalog_against_titledb_with_overrides(items, &empty)
+}
+
+pub fn check_catalog_updates(items: &mut [CatalogItem], version_overrides: &HashMap<String, u32>) -> usize {
+    let str_overrides: HashMap<String, String> = version_overrides
+        .iter()
+        .map(|(k, v)| (k.clone(), v.to_string()))
+        .collect();
+    check_catalog_against_titledb_with_overrides(items, &str_overrides)
+}
+
+fn is_forbidden_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_forbidden_ip(std::net::IpAddr::V4(mapped));
+            }
+            let segs = v6.segments();
+            let is_ula = (segs[0] & 0xFE00) == 0xFC00;
+            let is_link_local = (segs[0] & 0xFFC0) == 0xFE80;
+            v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || is_ula || is_link_local
+        }
+    }
+}
+
+/// Validates that `raw` is an external HTTPS URL and does not target localhost, `.local`,
+/// loopback, RFC1918 private networks, link-local, unspecified, or IPv6 ULA/link-local ranges.
+pub fn validate_safe_https_url(raw: &str) -> Result<()> {
+    use std::net::ToSocketAddrs;
+    let u = url::Url::parse(raw.trim()).map_err(|e| anyhow::anyhow!("Invalid URL: {e}"))?;
+    if !u.scheme().eq_ignore_ascii_case("https") {
+        return Err(anyhow::anyhow!("Only HTTPS URLs are permitted"));
+    }
+    let host = u.host_str().ok_or_else(|| anyhow::anyhow!("URL missing host"))?;
+    let hl = host.trim_end_matches('.').to_ascii_lowercase();
+    if hl.is_empty() || hl == "localhost" || hl.ends_with(".localhost") || hl.ends_with(".local") || hl == "ip6-localhost" {
+        return Err(anyhow::anyhow!("Blocked local host: {host}"));
+    }
+    if hl == "stormgamesworld.ru" || hl.ends_with(".stormgamesworld.ru") {
+        return Ok(());
+    }
+    match u.host() {
+        Some(url::Host::Ipv4(v4)) => {
+            if is_forbidden_ip(std::net::IpAddr::V4(v4)) {
+                return Err(anyhow::anyhow!("Blocked private/loopback IPv4 address: {v4}"));
+            }
+        }
+        Some(url::Host::Ipv6(v6)) => {
+            if is_forbidden_ip(std::net::IpAddr::V6(v6)) {
+                return Err(anyhow::anyhow!("Blocked private/loopback IPv6 address: {v6}"));
+            }
+        }
+        Some(url::Host::Domain(dom)) => {
+            if let Ok(ip) = dom.parse::<std::net::IpAddr>() {
+                if is_forbidden_ip(ip) {
+                    return Err(anyhow::anyhow!("Blocked private/loopback IP address: {ip}"));
+                }
+            } else {
+                let port = u.port_or_known_default().unwrap_or(443);
+                if let Ok(addrs) = (dom, port).to_socket_addrs() {
+                    for sa in addrs {
+                        if is_forbidden_ip(sa.ip()) {
+                            return Err(anyhow::anyhow!("Blocked DNS resolution to private/loopback IP: {}", sa.ip()));
+                        }
+                    }
+                }
+            }
+        }
+        None => return Err(anyhow::anyhow!("URL missing host")),
+    }
+    Ok(())
 }
 
 fn overlay_online_titledb(map: &mut HashMap<String, (String, String, String, String, u32, String)>, cache_dir: &Path) {
@@ -891,6 +968,9 @@ pub async fn fetch_and_cache_library_cover(
         urls.push(format!("https://raw.githubusercontent.com/libretro-thumbnails/{repo}/master/Named_Boxarts/{enc}.png"));
     }
     for u in urls {
+        if validate_safe_https_url(&u).is_err() {
+            continue;
+        }
         if let Ok(resp) = client.get(&u).send().await {
             if resp.status().is_success() {
                 if let Ok(bytes) = resp.bytes().await {
@@ -906,14 +986,16 @@ pub async fn fetch_and_cache_library_cover(
     }
     if (sys.contains("Switch") || tid_up.starts_with("0100") || tid_up.starts_with("0400")) && !name.is_empty() {
         if let Ok(Some(eu_url)) = fetch_eshop_cover(name).await {
-            if let Ok(resp) = client.get(&eu_url).send().await {
-                if resp.status().is_success() {
-                    if let Ok(bytes) = resp.bytes().await {
-                        if bytes.len() > 256 {
-                            let is_png = bytes.starts_with(b"\x89PNG");
-                            let (ext, mime) = if is_png { ("png", "image/png") } else { ("jpg", "image/jpeg") };
-                            let _ = fs::write(covers_dir.join(format!("{stem}.{ext}")), &bytes);
-                            return Some((bytes.to_vec(), mime));
+            if validate_safe_https_url(&eu_url).is_ok() {
+                if let Ok(resp) = client.get(&eu_url).send().await {
+                    if resp.status().is_success() {
+                        if let Ok(bytes) = resp.bytes().await {
+                            if bytes.len() > 256 {
+                                let is_png = bytes.starts_with(b"\x89PNG");
+                                let (ext, mime) = if is_png { ("png", "image/png") } else { ("jpg", "image/jpeg") };
+                                let _ = fs::write(covers_dir.join(format!("{stem}.{ext}")), &bytes);
+                                return Some((bytes.to_vec(), mime));
+                            }
                         }
                     }
                 }
@@ -948,6 +1030,65 @@ pub fn load_nintendo_library(system_filter: Option<&str>, query: Option<&str>, l
         }
     }
     games
+}
+
+fn normalize_release_date_sort_key(raw: &str) -> u32 {
+    let s = raw.trim();
+    if s.is_empty() {
+        return 0;
+    }
+    let date_part = s.split(['T', ' ']).next().unwrap_or(s);
+    if date_part.len() == 8 && date_part.bytes().all(|b| b.is_ascii_digit()) {
+        if let Ok(v) = date_part.parse::<u32>() {
+            return v;
+        }
+    }
+    if date_part.contains('.') {
+        let p: Vec<&str> = date_part.split('.').collect();
+        if p.len() == 3 {
+            if let (Ok(d), Ok(m), Ok(y)) = (p[0].parse::<u32>(), p[1].parse::<u32>(), p[2].parse::<u32>()) {
+                if (1900..=2100).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d) {
+                    return y * 10000 + m * 100 + d;
+                }
+                if (1900..=2100).contains(&d) && (1..=12).contains(&m) && (1..=31).contains(&y) {
+                    return d * 10000 + m * 100 + y;
+                }
+            }
+        }
+    }
+    if date_part.contains('-') || date_part.contains('/') {
+        let sep = if date_part.contains('-') { '-' } else { '/' };
+        let p: Vec<&str> = date_part.split(sep).collect();
+        if p.len() == 3 {
+            if let (Ok(y), Ok(m), Ok(d)) = (p[0].parse::<u32>(), p[1].parse::<u32>(), p[2].parse::<u32>()) {
+                if (1900..=2100).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d) {
+                    return y * 10000 + m * 100 + d;
+                }
+            }
+        } else if p.len() == 2 {
+            if let (Ok(y), Ok(m)) = (p[0].parse::<u32>(), p[1].parse::<u32>()) {
+                if (1900..=2100).contains(&y) && (1..=12).contains(&m) {
+                    return y * 10000 + m * 100;
+                }
+            }
+        }
+    }
+    if date_part.len() == 4 && date_part.bytes().all(|b| b.is_ascii_digit()) {
+        if let Ok(y) = date_part.parse::<u32>() {
+            return y * 10000;
+        }
+    }
+    // Extract first 4-digit year as fallback
+    for w in s.as_bytes().windows(4) {
+        if w.iter().all(|b| b.is_ascii_digit()) {
+            if let Ok(y) = std::str::from_utf8(w).unwrap_or("").parse::<u32>() {
+                if (1970..=2100).contains(&y) {
+                    return y * 10000;
+                }
+            }
+        }
+    }
+    0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1015,8 +1156,19 @@ pub fn load_nintendo_library_paged_multi(
         matched.push(g);
     }
     match sort {
-        "date_desc" => matched.sort_by(|a, b| b.release_date.cmp(&a.release_date).then_with(|| a.name.cmp(&b.name))),
-        "date_asc" => matched.sort_by(|a, b| a.release_date.cmp(&b.release_date).then_with(|| a.name.cmp(&b.name))),
+        "date_desc" => matched.sort_by(|a, b| {
+            normalize_release_date_sort_key(&b.release_date)
+                .cmp(&normalize_release_date_sort_key(&a.release_date))
+                .then_with(|| a.name.cmp(&b.name))
+        }),
+        "date_asc" => matched.sort_by(|a, b| {
+            let ka = normalize_release_date_sort_key(&a.release_date);
+            let kb = normalize_release_date_sort_key(&b.release_date);
+            (ka == 0)
+                .cmp(&(kb == 0))
+                .then_with(|| ka.cmp(&kb))
+                .then_with(|| a.name.cmp(&b.name))
+        }),
         "system" => matched.sort_by(|a, b| a.system.cmp(&b.system).then_with(|| a.name.cmp(&b.name))),
         "title_desc" => matched.sort_by(|a, b| b.name.to_lowercase().cmp(&a.name.to_lowercase())),
         _ => matched.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
@@ -1945,5 +2097,34 @@ mod tests {
         assert_eq!(gw_vs.players, "1-2");
         let sw_with_players = games.iter().filter(|g| g.system == "Nintendo Switch" && !g.players.is_empty()).count();
         assert!(sw_with_players > 5000, "expected >5000 Switch titles with players, got {sw_with_players}");
+    }
+
+    #[test]
+    fn release_date_sort_key_normalizes_formats() {
+        assert_eq!(normalize_release_date_sort_key("15.03.2024"), 20240315);
+        assert_eq!(normalize_release_date_sort_key("2024-03-15"), 20240315);
+        assert_eq!(normalize_release_date_sort_key("20240315"), 20240315);
+        assert_eq!(normalize_release_date_sort_key("2024"), 20240000);
+        assert!(normalize_release_date_sort_key("01.12.2024") > normalize_release_date_sort_key("25.06.2024"));
+        assert!(normalize_release_date_sort_key("2024-01-05") > normalize_release_date_sort_key("31.12.2023"));
+    }
+
+    #[test]
+    fn validate_safe_https_url_blocks_ssrf_and_non_https() {
+        assert!(validate_safe_https_url("http://stormgamesworld.ru/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://localhost/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://mybox.local/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://127.0.0.1/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://10.0.0.5/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://172.16.5.1/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://192.168.1.10/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://169.254.169.254/latest").is_err());
+        assert!(validate_safe_https_url("https://0.0.0.0/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://[::1]/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://[fc00::1]/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://[fe80::1]/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://[::ffff:127.0.0.1]/file.nsp").is_err());
+        assert!(validate_safe_https_url("https://1.1.1.1/file.nsp").is_ok());
+        assert!(validate_safe_https_url("https://stormgamesworld.ru/file.nsp").is_ok());
     }
 }

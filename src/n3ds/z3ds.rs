@@ -10,6 +10,7 @@ use crate::hac::{align_up, read_u16_le, read_u32_le, read_u64_le};
 
 pub const Z3DS_MAGIC: &[u8; 4] = b"Z3DS";
 pub const Z3DS_HEADER_SIZE: usize = 0x20;
+pub const MAX_Z3DS_METADATA_SIZE: u32 = 16 * 1024 * 1024;
 pub const SEEK_TABLE_MAGIC: u32 = 0x184D_2A5E;
 pub const SEEK_TABLE_FOOTER_MAGIC: u32 = 0x8F92_EAB1;
 pub const DEFAULT_FRAME_SIZE: usize = 256 * 1024;
@@ -86,6 +87,13 @@ pub fn read_z3ds_header(path: &Path) -> Result<Z3dsHeader> {
     underlying_magic.copy_from_slice(&hdr[4..8]);
     let version = hdr[8];
     let metadata_size = read_u32_le(&hdr, 0x0C);
+    if metadata_size > MAX_Z3DS_METADATA_SIZE {
+        return Err(anyhow!(
+            "Z3DS metadata size {} exceeds safety limit {}",
+            metadata_size,
+            MAX_Z3DS_METADATA_SIZE
+        ));
+    }
     let compressed_size = read_u64_le(&hdr, 0x10);
     let uncompressed_size = read_u64_le(&hdr, 0x18);
     let mut meta_bytes = vec![0u8; metadata_size as usize];
@@ -194,6 +202,42 @@ pub fn extract_container_metadata(
     meta
 }
 
+fn detect_underlying_magic(input_path: &Path, ext: &str) -> [u8; 4] {
+    if let Ok(mut f) = File::open(input_path) {
+        let mut head = [0u8; 0x200];
+        let mut got = 0usize;
+        while got < head.len() {
+            match f.read(&mut head[got..]) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => got += n,
+            }
+        }
+        if got >= 4 && &head[0..4] == b"3DSX" {
+            return *b"3DSX";
+        }
+        if got >= 0x104 && &head[0x100..0x104] == b"NCSD" {
+            return *b"NCSD";
+        }
+        if got >= 0x104 && &head[0x100..0x104] == b"NCCH" {
+            return *b"NCCH";
+        }
+        if got >= 0x20 {
+            let hdr_sz = read_u32_le(&head, 0x00);
+            let tik_sz = read_u32_le(&head, 0x0C);
+            let tmd_sz = read_u32_le(&head, 0x10);
+            if (0x20..=0x4000).contains(&hdr_sz) && tik_sz > 0x100 && tmd_sz > 0x100 {
+                return *b"CIA\0";
+            }
+        }
+    }
+    match ext {
+        "cxi" | "ncch" => *b"NCCH",
+        "cia" => *b"CIA\0",
+        "3dsx" => *b"3DSX",
+        _ => *b"NCSD",
+    }
+}
+
 /// Compresses a raw 3DS file into Z3DS v1 Seekable Zstandard format.
 pub fn compress_to_z3ds(
     input_path: &Path,
@@ -202,13 +246,9 @@ pub fn compress_to_z3ds(
     extra_meta: Option<BTreeMap<String, Vec<u8>>>,
 ) -> Result<()> {
     let ext = input_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let underlying = match ext.as_str() {
-        "cxi" => *b"NCCH",
-        "cia" => *b"CIA\0",
-        "3dsx" => *b"3DSX",
-        _ => *b"NCSD",
-    };
-    let frame_size = if ext == "cia" { DEFAULT_CIA_FRAME_SIZE } else { DEFAULT_FRAME_SIZE };
+    let underlying = detect_underlying_magic(input_path, &ext);
+    let is_cia = &underlying == b"CIA\0";
+    let frame_size = if is_cia { DEFAULT_CIA_FRAME_SIZE } else { DEFAULT_FRAME_SIZE };
 
     let mut meta = extract_container_metadata(input_path, &underlying, frame_size);
     if let Some(extra) = extra_meta {
@@ -230,7 +270,7 @@ pub fn compress_to_z3ds(
     use rayon::prelude::*;
     let mut seek_entries: Vec<(u32, u32)> = Vec::new();
     let mut comp_total = 0u64;
-    let batch_frames = if ext == "cia" { 2usize } else { 32usize };
+    let batch_frames = if is_cia { 2usize } else { 32usize };
     let lvl = level.clamp(1, 22);
     loop {
         let mut chunks: Vec<Vec<u8>> = Vec::with_capacity(batch_frames);

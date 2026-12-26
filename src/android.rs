@@ -5,7 +5,11 @@ use anyhow::Result;
 #[cfg(target_os = "android")]
 use anyhow::anyhow;
 #[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(target_os = "android")]
 use std::sync::{Arc, OnceLock};
+#[cfg(target_os = "android")]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(target_os = "android")]
 use jni::objects::{GlobalRef, JClass, JObject, JString};
@@ -39,10 +43,15 @@ static SERVER: OnceLock<AndroidHandle> = OnceLock::new();
 static JAVA_VM: OnceLock<JavaVM> = OnceLock::new();
 #[cfg(target_os = "android")]
 static MAIN_ACTIVITY_CLASS: OnceLock<GlobalRef> = OnceLock::new();
+#[cfg(target_os = "android")]
+static SECRET_STORE_CLASS: OnceLock<GlobalRef> = OnceLock::new();
+#[cfg(target_os = "android")]
+static SECRETS_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 #[cfg(target_os = "android")]
 struct AndroidHostBridge {
     events_tx: broadcast::Sender<String>,
+    last_bg_signal_ms: AtomicU64,
 }
 
 #[cfg(target_os = "android")]
@@ -50,6 +59,18 @@ impl AndroidHostBridge {
     fn emit(&self, kind: &str, payload: serde_json::Value) {
         let msg = json!({ "event": kind, "payload": payload }).to_string();
         let _ = self.events_tx.send(msg);
+    }
+
+    fn maybe_emit_bg_service(&self) {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let prev = self.last_bg_signal_ms.load(Ordering::Relaxed);
+        if now_ms.saturating_sub(prev) >= 2000 {
+            self.last_bg_signal_ms.store(now_ms, Ordering::Relaxed);
+            self.emit("action", json!({ "action": "ensureBackgroundService" }));
+        }
     }
 }
 
@@ -59,10 +80,29 @@ impl HostBridge for AndroidHostBridge {
 
     fn emit_event(&self, event: UserEvent) {
         match event {
-            UserEvent::PushState(v) => self.emit("state", *v),
+            UserEvent::PushState(v) => {
+                let has_active_tasks = v.get("activeCount").and_then(|x| x.as_u64()).unwrap_or(0) > 0
+                    || v.get("sender").and_then(|s| s.get("running")).and_then(|x| x.as_bool()).unwrap_or(false)
+                    || v.get("tasks")
+                        .and_then(|t| t.as_array())
+                        .map(|arr| {
+                            arr.iter().any(|x| {
+                                matches!(x.get("status").and_then(|s| s.as_str()), Some("running" | "pending"))
+                            })
+                        })
+                        .unwrap_or(false);
+                self.emit("state", *v);
+                if has_active_tasks {
+                    self.maybe_emit_bg_service();
+                }
+            }
             UserEvent::Toast { kind, text } => self.emit("toast", json!({ "kind": kind, "text": text })),
             UserEvent::TaskProgress { id, progress, status, log_tail } => {
-                self.emit("task_progress", json!({ "id": id, "progress": progress, "status": status, "logTail": log_tail }))
+                let is_active = status == "running" || status == "pending";
+                self.emit("task_progress", json!({ "id": id, "progress": progress, "status": status, "logTail": log_tail }));
+                if is_active {
+                    self.maybe_emit_bg_service();
+                }
             }
             UserEvent::UpdateCheckDone(info) => self.emit("update_checked", json!(info)),
             UserEvent::UpdateDownloadProgress { downloaded, total, percent, status } => {
@@ -108,6 +148,35 @@ fn jstr(env: &mut JNIEnv, s: JString) -> String {
 }
 
 #[cfg(target_os = "android")]
+fn cache_secret_store_class(env: &mut JNIEnv) {
+    if SECRET_STORE_CLASS.get().is_some() {
+        return;
+    }
+    if let Ok(cls) = env.find_class("com/storm/switchbox/AndroidSecretStore") {
+        if let Ok(gref) = env.new_global_ref(&cls) {
+            let _ = SECRET_STORE_CLASS.set(gref);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_storm_switchbox_RustCore_setSecretsDir(
+    mut env: JNIEnv,
+    _class: JClass,
+    secrets_dir: JString,
+) {
+    if let Ok(vm) = env.get_java_vm() {
+        let _ = JAVA_VM.set(vm);
+    }
+    cache_secret_store_class(&mut env);
+    let dir = jstr(&mut env, secrets_dir);
+    if !dir.is_empty() {
+        let _ = SECRETS_DIR.set(PathBuf::from(dir));
+    }
+}
+
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_storm_switchbox_RustCore_startServer(
     mut env: JNIEnv,
@@ -118,6 +187,7 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_startServer(
     if let Ok(vm) = env.get_java_vm() {
         let _ = JAVA_VM.set(vm);
     }
+    cache_secret_store_class(&mut env);
     let ddir = jstr(&mut env, data_dir);
     let lang = jstr(&mut env, os_lang);
 
@@ -126,7 +196,10 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_startServer(
         let (events_tx, _) = broadcast::channel::<String>(256);
         let (port, token, web_state) = web::start_server(rt.clone(), events_tx.clone());
         let paths = StoragePaths::resolve(Some(&PathBuf::from(&ddir)));
-        let host: Arc<dyn HostBridge> = Arc::new(AndroidHostBridge { events_tx });
+        let host: Arc<dyn HostBridge> = Arc::new(AndroidHostBridge {
+            events_tx,
+            last_bg_signal_ms: AtomicU64::new(0),
+        });
         let ctrl = AppController::new(paths, Some(&lang), host, rt);
         *web_state.ctrl.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctrl.clone());
         AndroidHandle {
@@ -138,6 +211,141 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_startServer(
     env.new_string(&handle.endpoint)
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())
+}
+
+/// Returns the app-private Android secrets directory inside `context.filesDir` when available.
+#[cfg(target_os = "android")]
+pub fn android_secrets_dir() -> Option<PathBuf> {
+    SECRETS_DIR.get().cloned()
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn android_secrets_dir() -> Option<PathBuf> {
+    None
+}
+
+#[cfg(target_os = "android")]
+fn call_secret_store_method(method: &str, input: &str) -> Option<String> {
+    let vm = JAVA_VM.get()?;
+    let cls_ref = SECRET_STORE_CLASS.get()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let res = env.with_local_frame(16, |env| -> jni::errors::Result<String> {
+        let j_in = env.new_string(input)?;
+        let cls = JClass::from(env.new_local_ref(cls_ref.as_obj())?);
+        let call_res = env.call_static_method(
+            cls,
+            method,
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            &[(&j_in).into()],
+        );
+        let val = match call_res {
+            Ok(v) => v,
+            Err(e) => {
+                if env.exception_check().unwrap_or(false) {
+                    let _ = env.exception_clear();
+                }
+                return Err(e);
+            }
+        };
+        let obj = val.l()?;
+        if obj.is_null() {
+            return Ok(String::new());
+        }
+        let j_out = JString::from(obj);
+        let s: String = env.get_string(&j_out)?.into();
+        Ok(s)
+    });
+    match res {
+        Ok(s) => Some(s),
+        Err(_) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            None
+        }
+    }
+}
+
+/// Encrypts a secret via AndroidKeyStore AES-GCM (or API 21-22 private fallback) over JNI.
+#[cfg(target_os = "android")]
+pub fn android_protect_secret(plain: &str) -> Option<String> {
+    if plain.is_empty() {
+        return Some(String::new());
+    }
+    call_secret_store_method("protectSecret", plain)
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn android_protect_secret(_plain: &str) -> Option<String> {
+    None
+}
+
+/// Decrypts an AndroidKeyStore ("aks:") / legacy ("lks:"/"lkc:") secret or passes through plaintext.
+#[cfg(target_os = "android")]
+pub fn android_unprotect_secret(stored: &str) -> Option<String> {
+    if stored.is_empty() {
+        return Some(String::new());
+    }
+    call_secret_store_method("unprotectSecret", stored)
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn android_unprotect_secret(_stored: &str) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_storm_switchbox_RustCore_updateDataDir(
+    mut env: JNIEnv,
+    _class: JClass,
+    new_dir: JString,
+) {
+    let dir_s = jstr(&mut env, new_dir);
+    if dir_s.is_empty() {
+        return;
+    }
+    let Some(h) = SERVER.get() else { return; };
+    let new_paths = StoragePaths::resolve(Some(&PathBuf::from(&dir_s)));
+    {
+        let mut g = h.ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.paths.local_dir == new_paths.local_dir {
+            return;
+        }
+        let old_paths = g.paths.clone();
+        crate::storage::migrate_legacy_local_dir(&old_paths.local_dir, &new_paths.local_dir);
+        let old_tasks = old_paths.tasks_file.clone();
+        let new_tasks = new_paths.tasks_file.clone();
+        if old_tasks.is_file() && !new_tasks.exists() {
+            let _ = std::fs::copy(&old_tasks, &new_tasks);
+        }
+        let old_dl = old_paths.downloads_dir.to_string_lossy().to_string();
+        if new_paths.settings_file.exists() {
+            let loaded = crate::storage::load_settings(&new_paths, None);
+            g.settings = loaded;
+        } else {
+            let _ = crate::storage::save_settings(&new_paths, &g.settings);
+        }
+        if g.history.is_empty() && new_paths.history_file.is_file() {
+            g.history = crate::storage::load_history(&new_paths);
+        } else if !g.history.is_empty() && !new_paths.history_file.exists() {
+            let _ = crate::storage::save_history(&new_paths, &g.history);
+        }
+        if g.tasks.is_empty() && new_paths.tasks_file.is_file() {
+            g.tasks = crate::storage::load_tasks(&new_paths);
+        } else if !g.tasks.is_empty() && !new_paths.tasks_file.exists() {
+            let _ = crate::storage::save_tasks(&new_paths, &g.tasks);
+        }
+        if g.settings.ru_tracker_download_folder.is_empty()
+            || g.settings.ru_tracker_download_folder == old_dl
+        {
+            g.settings.ru_tracker_download_folder = new_paths.downloads_dir.to_string_lossy().to_string();
+            let _ = crate::storage::save_settings(&new_paths, &g.settings);
+        }
+        g.paths = new_paths.clone();
+    }
+    crate::services::catalog::register_online_titledb_dir(&new_paths.cache_dir);
+    h.ctrl.push_state();
 }
 
 #[cfg(target_os = "android")]
@@ -340,7 +548,31 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_getActiveTaskCount(
     _class: JClass,
 ) -> jint {
     let Some(h) = SERVER.get() else { return 0; };
-    h.ctrl.active_summary().0 as jint
+    let task_count = h.ctrl.active_summary().0;
+    let sender_count = h
+        .ctrl
+        .sender_state
+        .lock()
+        .map(|s| if s.running { 1usize } else { 0usize })
+        .unwrap_or(0);
+    let transfer_count = h
+        .ctrl
+        .inner
+        .lock()
+        .map(|g| {
+            g.transfers
+                .iter()
+                .filter(|t| {
+                    !t.paused
+                        && matches!(
+                            t.stage.as_str(),
+                            "downloading" | "metadata" | "queued" | "seeding"
+                        )
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    (task_count + sender_count + transfer_count) as jint
 }
 
 #[cfg(target_os = "android")]
@@ -349,7 +581,39 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_getActiveTaskLabel(
     env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    let label = SERVER.get().map(|h| h.ctrl.active_summary().1).unwrap_or_default();
+    let label = SERVER
+        .get()
+        .map(|h| {
+            let (t_count, t_label) = h.ctrl.active_summary();
+            if t_count > 0 && !t_label.is_empty() {
+                return t_label;
+            }
+            if let Ok(g) = h.ctrl.inner.lock() {
+                if let Some(tr) = g.transfers.iter().find(|t| {
+                    !t.paused
+                        && matches!(
+                            t.stage.as_str(),
+                            "downloading" | "metadata" | "queued" | "seeding"
+                        )
+                }) {
+                    return if tr.title.is_empty() {
+                        tr.stage.clone()
+                    } else {
+                        tr.title.clone()
+                    };
+                }
+            }
+            if h.ctrl
+                .sender_state
+                .lock()
+                .map(|s| s.running)
+                .unwrap_or(false)
+            {
+                return "DBI HTTP Server".to_string();
+            }
+            String::new()
+        })
+        .unwrap_or_default();
     env.new_string(&label).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
@@ -428,4 +692,91 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onAndroidTorrentUpdate(
             ctrl_c.spawn_auto_build_job(dir, fmt, del_src, cloud_paths, local_paths, slots_json, file_slot_map).await;
         });
     }
+}
+
+/// Syncs restored Android seeding entries into `AppInner::transfers` and emits `__TRANSFERS__`.
+#[cfg(target_os = "android")]
+pub fn android_sync_restored_seeds(seeds_json: &str) {
+    let Some(h) = SERVER.get() else { return; };
+    let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(seeds_json) else { return; };
+    let mut any_active = false;
+    {
+        let mut g = h.ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for item in list {
+            let ih = item.get("infoHash").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+            let raw_id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let id = if !raw_id.is_empty() {
+                raw_id.to_string()
+            } else if !ih.is_empty() {
+                format!("seed_{}", &ih[..ih.len().min(12)])
+            } else {
+                continue;
+            };
+            let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let save_dir = item.get("saveDir").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let total = item.get("total").and_then(|v| v.as_u64()).unwrap_or(0);
+            let downloaded = item.get("downloaded").and_then(|v| v.as_u64()).unwrap_or(total);
+            let uploaded = item.get("uploaded").and_then(|v| v.as_u64()).unwrap_or(0);
+            let progress = item.get("progress").and_then(|v| v.as_f64()).unwrap_or(100.0) as f32;
+            let paused = item.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+            let seeding = item.get("seeding").and_then(|v| v.as_bool()).unwrap_or(!paused);
+            let stage = item
+                .get("stage")
+                .and_then(|v| v.as_str())
+                .unwrap_or(if paused { "paused" } else { "seeding" })
+                .to_string();
+            if !paused && seeding {
+                any_active = true;
+            }
+            if let Some(existing) = g.transfers.iter_mut().find(|t| {
+                t.id == id || (!ih.is_empty() && t.info_hash.eq_ignore_ascii_case(&ih))
+            }) {
+                existing.id = id;
+                if !title.is_empty() { existing.title = title; }
+                if !save_dir.is_empty() { existing.save_dir = save_dir; }
+                existing.stage = stage;
+                existing.paused = paused;
+                existing.seeding = seeding;
+                if total > 0 { existing.total = total; }
+                if downloaded > 0 { existing.downloaded = downloaded; }
+                if uploaded > existing.uploaded { existing.uploaded = uploaded; }
+                existing.progress = progress;
+            } else {
+                g.transfers.push(crate::models::RuTrackerTransfer {
+                    id,
+                    info_hash: ih,
+                    title,
+                    stage,
+                    progress,
+                    downloaded,
+                    total,
+                    uploaded,
+                    paused,
+                    seeding,
+                    save_dir,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    h.ctrl.emit_transfers();
+    if any_active {
+        h.ctrl.host.emit_event(UserEvent::EvalJs(
+            json!({ "action": "ensureBackgroundService" }).to_string(),
+        ));
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn android_sync_restored_seeds(_seeds_json: &str) {}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_storm_switchbox_RustCore_syncRestoredSeeds(
+    mut env: JNIEnv,
+    _class: JClass,
+    seeds_json: JString,
+) {
+    let raw = jstr(&mut env, seeds_json);
+    android_sync_restored_seeds(&raw);
 }

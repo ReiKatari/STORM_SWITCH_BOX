@@ -66,9 +66,13 @@ fn finalize_nca(
         .ok_or_else(|| anyhow!("Missing header_key in prod.keys"))?;
     let kg = key_generation.max(1);
     let content_key: [u8; 16] = rand::random();
-    let kaek = keys
-        .key_area_key(0, kg)
-        .unwrap_or([0x04u8; 16]); // fallback only for mock/test without master keys
+    let kaek = keys.key_area_key(0, kg).ok_or_else(|| {
+        anyhow!(
+            "Missing key_area_key_application_{:02x} in prod.keys for key_generation {}",
+            kg.saturating_sub(1),
+            kg
+        )
+    })?;
     let mut enc_key = content_key;
     aes_ecb_encrypt_block(&kaek, &mut enc_key);
 
@@ -92,20 +96,17 @@ fn finalize_nca(
 
     let mut body = Vec::new();
     let mut cur_sector = (NCA_HEADER_SIZE / 0x200) as u32;
-    let encrypt_sections = keys.key_area_key(0, kg).is_some();
 
-    for (idx, (mut fs_hdr, mut sec_data)) in sections.into_iter().enumerate().take(4) {
+    for (idx, (fs_hdr, mut sec_data)) in sections.into_iter().enumerate().take(4) {
         let padded_len = align_up(sec_data.len() as u64, 0x200) as usize;
         sec_data.resize(padded_len, 0);
         let abs_start = (cur_sector as u64) * 0x200;
 
-        if encrypt_sections && fs_hdr[0x04] == 3 {
+        if fs_hdr[0x04] == 3 {
             let mut upper = [0u8; 8];
             upper.copy_from_slice(&fs_hdr[0x140..0x148]);
             let iv = build_section_ctr_iv(&upper, 0);
             apply_aes_ctr_at(&content_key, &iv, abs_start, &mut sec_data);
-        } else if !encrypt_sections {
-            fs_hdr[0x04] = 1; // NoCrypto when packing without full keyset
         }
 
         let end_sector = cur_sector + (padded_len / 0x200) as u32;
@@ -844,7 +845,13 @@ pub fn pack_program_nca_streaming(
     let hk = keys.header_key.as_ref().ok_or_else(|| anyhow!("Missing header_key in prod.keys"))?;
     let kg = key_generation.max(1);
     let content_key: [u8; 16] = rand::random();
-    let kaek = keys.key_area_key(0, kg).unwrap_or([0x04u8; 16]);
+    let kaek = keys.key_area_key(0, kg).ok_or_else(|| {
+        anyhow!(
+            "Missing key_area_key_application_{:02x} in prod.keys for key_generation {}",
+            kg.saturating_sub(1),
+            kg
+        )
+    })?;
     let mut enc_key = content_key;
     aes_ecb_encrypt_block(&kaek, &mut enc_key);
 
@@ -861,7 +868,6 @@ pub fn pack_program_nca_streaming(
         let mut out_f = File::create(out_nca_path)?;
         out_f.write_all(&[0u8; NCA_HEADER_SIZE])?;
         let mut cur_sector = (NCA_HEADER_SIZE / 0x200) as u32;
-        let encrypt_sections = keys.key_area_key(0, kg).is_some();
         let mut sec_idx = 0usize;
 
         if !exefs_files.is_empty() {
@@ -872,15 +878,13 @@ pub fn pack_program_nca_streaming(
             let pfs0 = build_pfs0_bytes(&items);
             let mut fs_hdr = [0u8; 0x200];
             fs_hdr[0..2].copy_from_slice(&2u16.to_le_bytes());
-            fs_hdr[2] = 1; fs_hdr[3] = 2; fs_hdr[4] = if encrypt_sections { 3 } else { 1 };
+            fs_hdr[2] = 1; fs_hdr[3] = 2; fs_hdr[4] = 3;
             let mut sec = build_hierarchical_sha256_pfs0(&pfs0, 0x10000, &mut fs_hdr);
             let padded_len = align_up(sec.len() as u64, 0x200) as usize;
             sec.resize(padded_len, 0);
             let abs_start = (cur_sector as u64) * 0x200;
-            if encrypt_sections {
-                let mut upper = [0u8; 8]; upper.copy_from_slice(&fs_hdr[0x140..0x148]);
-                apply_aes_ctr_at(&content_key, &build_section_ctr_iv(&upper, 0), abs_start, &mut sec);
-            }
+            let mut upper = [0u8; 8]; upper.copy_from_slice(&fs_hdr[0x140..0x148]);
+            apply_aes_ctr_at(&content_key, &build_section_ctr_iv(&upper, 0), abs_start, &mut sec);
             out_f.write_all(&sec)?;
             let end_sector = cur_sector + (padded_len / 0x200) as u32;
             hdr[0x240 + sec_idx * 16..0x244 + sec_idx * 16].copy_from_slice(&cur_sector.to_le_bytes());
@@ -912,7 +916,7 @@ pub fn pack_program_nca_streaming(
 
         let mut fs_hdr = [0u8; 0x200];
         fs_hdr[0..2].copy_from_slice(&2u16.to_le_bytes());
-        fs_hdr[2] = 0; fs_hdr[3] = 3; fs_hdr[4] = if encrypt_sections { 3 } else { 1 };
+        fs_hdr[2] = 0; fs_hdr[3] = 3; fs_hdr[4] = 3;
         ivfc.write_into_fs_header(&mut fs_hdr);
         let mut upper = [0u8; 8]; upper.copy_from_slice(&fs_hdr[0x140..0x148]);
         let base_iv = build_section_ctr_iv(&upper, 0);
@@ -923,9 +927,7 @@ pub fn pack_program_nca_streaming(
         loop {
             let n = ivfc_r.read(&mut chunk)?;
             if n == 0 { break; }
-            if encrypt_sections {
-                apply_aes_ctr_at(&content_key, &base_iv, sec_start_abs + rel, &mut chunk[..n]);
-            }
+            apply_aes_ctr_at(&content_key, &base_iv, sec_start_abs + rel, &mut chunk[..n]);
             out_f.write_all(&chunk[..n])?;
             rel += n as u64;
         }
@@ -1132,44 +1134,113 @@ pub fn hard_patch_game_ext(
             }
         }
 
-        // Apply explicit mod directories (RomFS/ExeFS + IPS/BPS/.pchtxt)
+        // Apply explicit mod directories (RomFS/ExeFS + IPS/IPS32/BPS/.pchtxt),
+        // including nested atmosphere/contents/{TitleID}/{romfs,exefs} and atmosphere/exefs_patches/
+        let tid_upper = format!("{title_id:016X}");
+        let apply_exefs_dir = |edir: &Path, exefs_map: &mut BTreeMap<String, Vec<u8>>, check_bid: bool| -> Result<()> {
+            if !edir.is_dir() {
+                return Ok(());
+            }
+            let mut raw_files = Vec::new();
+            let mut patch_files = Vec::new();
+            for e in walkdir::WalkDir::new(edir).into_iter().filter_map(|x| x.ok()) {
+                if !e.file_type().is_file() {
+                    continue;
+                }
+                let fname = e.file_name().to_string_lossy().to_string();
+                let low = fname.to_ascii_lowercase();
+                if low.ends_with(".ips") || low.ends_with(".ips32") || low.ends_with(".bps") || low.ends_with(".pchtxt") {
+                    patch_files.push((fname, low, e.path().to_path_buf()));
+                } else {
+                    raw_files.push((fname, e.path().to_path_buf()));
+                }
+            }
+            for (fname, path) in raw_files {
+                let data = fs::read(&path)?;
+                exefs_map.insert(fname, data);
+            }
+            patch_files.sort_by(|a, b| a.0.cmp(&b.0));
+            let bid_short = exefs_map
+                .get("main")
+                .and_then(|m| crate::services::graphics_patch::extract_nso_build_id(m))
+                .map(|s| s.trim_end_matches('0').to_ascii_lowercase())
+                .unwrap_or_default();
+            for (fname, low, path) in patch_files {
+                if check_bid && !bid_short.is_empty() && fname.chars().take(8).all(|c| c.is_ascii_hexdigit()) {
+                    let prefix_len = bid_short.len().min(16);
+                    if !low.contains(&bid_short[..prefix_len]) {
+                        continue;
+                    }
+                }
+                if low.ends_with(".ips") || low.ends_with(".ips32") {
+                    let pbytes = fs::read(&path)?;
+                    if let Some(main_buf) = exefs_map.get_mut("main") {
+                        if main_buf.starts_with(b"NSO0") {
+                            *main_buf = crate::services::graphics_patch::decompress_nso0_segments(main_buf)?;
+                        }
+                        crate::services::graphics_patch::apply_ips_patch(main_buf, &pbytes)
+                            .map_err(|err| anyhow!("Failed to apply IPS/IPS32 patch {}: {err}", path.display()))?;
+                        if main_buf.starts_with(b"NSO0") {
+                            crate::services::graphics_patch::recalculate_nso0_segment_hashes(main_buf);
+                        }
+                    }
+                } else if low.ends_with(".bps") {
+                    let pbytes = fs::read(&path)?;
+                    if let Some(main_buf) = exefs_map.get("main") {
+                        let source_buf = if main_buf.starts_with(b"NSO0") {
+                            std::borrow::Cow::Owned(crate::services::graphics_patch::decompress_nso0_segments(main_buf)?)
+                        } else {
+                            std::borrow::Cow::Borrowed(main_buf.as_slice())
+                        };
+                        let mut patched = crate::services::graphics_patch::apply_bps_patch(&source_buf, &pbytes)
+                            .map_err(|err| anyhow!("Failed to apply BPS patch {}: {err}", path.display()))?;
+                        if patched.starts_with(b"NSO0") {
+                            crate::services::graphics_patch::recalculate_nso0_segment_hashes(&mut patched);
+                        }
+                        exefs_map.insert("main".into(), patched);
+                    }
+                } else if low.ends_with(".pchtxt") {
+                    let ptxt = fs::read_to_string(&path)?;
+                    if let Some(main_buf) = exefs_map.get_mut("main") {
+                        crate::services::graphics_patch::apply_pchtxt_to_nso0(main_buf, &ptxt)
+                            .map_err(|err| anyhow!("Failed to apply pchtxt patch {}: {err}", path.display()))?;
+                    }
+                }
+            }
+            Ok(())
+        };
+
         for md in mod_dirs {
             if opts.optimize_mods {
                 let _ = crate::services::graphics_patch::optimize_mod_directory(md, true);
             }
-            let rdir = md.join("romfs");
-            let edir = md.join("exefs");
-            if rdir.is_dir() {
-                for (k, v) in crate::hac::romfs::collect_dir_for_romfs(&rdir)? {
-                    if should_keep_romfs_path(&k, opts.keep_languages) {
-                        romfs_map.insert(k, v);
+            let mut content_roots = vec![md.to_path_buf()];
+            let atmo_contents = md.join("atmosphere").join("contents");
+            if atmo_contents.is_dir() {
+                if let Ok(rd) = fs::read_dir(&atmo_contents) {
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        if p.is_dir()
+                            && e.file_name().to_string_lossy().eq_ignore_ascii_case(&tid_upper)
+                        {
+                            content_roots.push(p);
+                        }
                     }
                 }
             }
-            if edir.is_dir() {
-                for e in walkdir::WalkDir::new(&edir).into_iter().filter_map(|x| x.ok()) {
-                    if !e.file_type().is_file() { continue; }
-                    let fname = e.file_name().to_string_lossy().to_string();
-                    let low = fname.to_ascii_lowercase();
-                    if low.ends_with(".ips") {
-                        if let (Some(main_buf), Ok(pbytes)) = (exefs_map.get_mut("main"), fs::read(e.path())) {
-                            let _ = crate::services::graphics_patch::apply_ips_patch(main_buf, &pbytes);
+            for root in content_roots {
+                let rdir = root.join("romfs");
+                if rdir.is_dir() {
+                    for (k, v) in crate::hac::romfs::collect_dir_for_romfs(&rdir)? {
+                        if should_keep_romfs_path(&k, opts.keep_languages) {
+                            romfs_map.insert(k, v);
                         }
-                    } else if low.ends_with(".bps") {
-                        if let (Some(main_buf), Ok(pbytes)) = (exefs_map.get("main"), fs::read(e.path())) {
-                            if let Ok(patched) = crate::services::graphics_patch::apply_bps_patch(main_buf, &pbytes) {
-                                exefs_map.insert("main".into(), patched);
-                            }
-                        }
-                    } else if low.ends_with(".pchtxt") {
-                        if let (Some(main_buf), Ok(ptxt)) = (exefs_map.get_mut("main"), fs::read_to_string(e.path())) {
-                            let _ = crate::services::graphics_patch::apply_pchtxt_patch(main_buf, &ptxt);
-                        }
-                    } else if let Ok(data) = fs::read(e.path()) {
-                        exefs_map.insert(fname, data);
                     }
                 }
+                apply_exefs_dir(&root.join("exefs"), &mut exefs_map, false)?;
             }
+            let atmo_exefs_patches = md.join("atmosphere").join("exefs_patches");
+            apply_exefs_dir(&atmo_exefs_patches, &mut exefs_map, true)?;
         }
 
         // Auto-inject 60 FPS / graphics patches matching BuildID from tools/patches/{TitleID}/

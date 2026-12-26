@@ -182,14 +182,20 @@ pub fn load_offline_index() -> Vec<RuTrackerTopic> {
 }
 
 pub fn search_topics(topics: &[RuTrackerTopic], query: &str, limit: usize) -> Vec<RuTrackerTopic> {
-    let q = query.trim().to_ascii_lowercase();
+    let q_low = query.trim().to_lowercase();
+    let tokens: Vec<&str> = q_low.split_whitespace().collect();
     let mut hits: Vec<RuTrackerTopic> = topics
         .iter()
         .filter(|t| {
-            q.is_empty()
-                || t.title.to_ascii_lowercase().contains(&q)
-                || t.game_name.to_ascii_lowercase().contains(&q)
-                || t.title_id.to_ascii_lowercase().contains(&q)
+            if tokens.is_empty() {
+                return true;
+            }
+            let title_l = t.title.to_lowercase();
+            let game_l = t.game_name.to_lowercase();
+            let tid_l = t.title_id.to_lowercase();
+            tokens.iter().all(|tok| {
+                title_l.contains(tok) || game_l.contains(tok) || tid_l.contains(tok)
+            })
         })
         .cloned()
         .collect();
@@ -608,8 +614,47 @@ pub fn check_catalog_updates(
     topics: &[RuTrackerTopic],
     skipped: &HashMap<String, String>,
 ) -> usize {
+    let empty_overrides = HashMap::new();
+    check_catalog_updates_with_overrides(catalog, topics, skipped, &empty_overrides)
+}
+
+pub fn check_catalog_updates_with_overrides(
+    catalog: &mut [CatalogItem],
+    topics: &[RuTrackerTopic],
+    skipped: &HashMap<String, String>,
+    version_overrides: &HashMap<String, String>,
+) -> usize {
     let mut found = 0usize;
     for item in catalog.iter_mut() {
+        let tid_up = item.title_id.to_ascii_uppercase();
+        let base_tid = if tid_up.len() == 16 { format!("{}000", &tid_up[..13]) } else { tid_up.clone() };
+        let override_str = version_overrides
+            .get(&tid_up)
+            .or_else(|| version_overrides.get(&base_tid))
+            .or_else(|| version_overrides.get(&item.path))
+            .or_else(|| {
+                version_overrides.iter().find_map(|(k, v)| {
+                    let ku = k.trim().to_ascii_uppercase();
+                    ((!tid_up.is_empty() && (ku == tid_up || ku == base_tid)) || k == &item.path).then_some(v)
+                })
+            })
+            .map(|s| s.trim().trim_start_matches(['v', 'V']).trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        if let Some(ref ov) = override_str {
+            if let Ok(code) = ov.parse::<u32>() {
+                item.version = code.to_string();
+                item.version_code = code;
+                if item.latest_version_code > 0 && code >= item.latest_version_code && item.update_source == "TitleDB" {
+                    item.is_outdated = false;
+                    item.available_update_version.clear();
+                    item.update_source.clear();
+                }
+            } else {
+                item.display_version = ov.clone();
+            }
+        }
+
         // Keep TitleDB outdated info if present; refresh RuTracker fields cleanly
         let keep_tdb_ver = item.update_source == "TitleDB" && item.is_outdated;
         if !keep_tdb_ver {
@@ -619,8 +664,6 @@ pub fn check_catalog_updates(
         item.update_topic_id.clear();
         item.update_skipped = false;
         if item.title_id.is_empty() && item.title_en.is_empty() { continue; }
-        let tid_up = item.title_id.to_ascii_uppercase();
-        let base_tid = if tid_up.len() == 16 { format!("{}000", &tid_up[..13]) } else { tid_up.clone() };
         let norm_en = normalize_game_key(&item.title_en);
         let norm_ru = normalize_game_key(&item.title_ru);
         let matched = topics
@@ -648,7 +691,13 @@ pub fn check_catalog_updates(
             } else {
                 extract_display_version(&topic.title)
             };
-            let newer_ver = !topic_ver.is_empty()
+            let overridden_same_or_newer = override_str
+                .as_deref()
+                .filter(|ov| ov.parse::<u32>().is_err() && !topic_ver.is_empty())
+                .map(|ov| topic_ver.eq_ignore_ascii_case(ov) || compare_dotted_versions(&topic_ver, ov) <= 0)
+                .unwrap_or(false);
+            let newer_ver = !overridden_same_or_newer
+                && !topic_ver.is_empty()
                 && topic_ver != item.display_version
                 && compare_dotted_versions(&topic_ver, &item.display_version) > 0;
             let newer_dlc = dlc_in_topic > item.dlc_count;
@@ -1301,6 +1350,15 @@ pub async fn search_live(query: &str, category: &str, settings: &AppSettings) ->
                     continue;
                 }
                 let html = decode_cp1251(&resp.bytes().await.unwrap_or_default());
+                let low_html = html.to_lowercase();
+                if low_html.contains("just a moment")
+                    || low_html.contains("cf-browser-verification")
+                    || low_html.contains("challenge-platform")
+                    || low_html.contains("ddos-guard")
+                {
+                    last_err = "Cloudflare/anti-bot challenge".into();
+                    continue;
+                }
                 if html.contains("name=\"login_username\"") || html.contains("login.php") && !html.contains("trs-tr-") {
                     return Err(anyhow!("RuTracker auth required (sign in or paste bb_session cookie)"));
                 }
@@ -1340,12 +1398,108 @@ pub async fn search_live(query: &str, category: &str, settings: &AppSettings) ->
                 if !out.is_empty() {
                     return Ok(out);
                 }
-                last_err = "empty_results".into();
+                // HTTP 200 returned a valid RuTracker search page with 0 matches ("nothing found")
+                if low_html.contains("tracker.php")
+                    || low_html.contains("не найдено")
+                    || low_html.contains("результатов поиска")
+                    || low_html.contains("rutracker")
+                {
+                    return Ok(Vec::new());
+                }
+                last_err = "unexpected_empty_response".into();
             }
             Err(e) => last_err = e.to_string(),
         }
     }
     Err(anyhow!("Live search unavailable: {last_err}"))
+}
+
+fn sanitize_cd_filename(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed).trim();
+    let clean: String = base
+        .chars()
+        .filter(|&c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        .collect();
+    let clean = clean.trim().to_string();
+    if clean.is_empty() || clean == "." || clean == ".." {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((hi << 4) | lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parses an RFC 6266 / RFC 5987 `Content-Disposition` header value, preferring
+/// `filename*=UTF-8''...` over `filename="..."`.
+pub fn filename_from_content_disposition(header_val: &str) -> Option<String> {
+    let mut ext_name: Option<String> = None;
+    let mut plain_name: Option<String> = None;
+    for part in header_val.split(';') {
+        let p = part.trim();
+        let low = p.to_ascii_lowercase();
+        if low.starts_with("filename*=") {
+            let val = p["filename*=".len()..].trim().trim_matches('"');
+            let encoded = if let Some((_, rest)) = val.split_once("''") {
+                rest
+            } else if let Some((_, rest)) = val.split_once('\'') {
+                rest.split_once('\'').map(|(_, r)| r).unwrap_or(rest)
+            } else {
+                val
+            };
+            let decoded = percent_decode_utf8(encoded);
+            if let Some(clean) = sanitize_cd_filename(&decoded) {
+                ext_name = Some(clean);
+            }
+        } else if low.starts_with("filename=") && plain_name.is_none() {
+            let val = p["filename=".len()..].trim();
+            let decoded = percent_decode_utf8(val);
+            if let Some(clean) = sanitize_cd_filename(&decoded) {
+                plain_name = Some(clean);
+            }
+        }
+    }
+    ext_name.or(plain_name)
+}
+
+/// Returns `true` when an HTTP response's `Content-Type` or leading bytes indicate
+/// an HTML error/challenge page instead of a binary container download.
+pub fn looks_like_html_error_page(content_type: &str, first_bytes: &[u8]) -> bool {
+    let ct = content_type.to_ascii_lowercase();
+    if ct.contains("text/html") || ct.contains("application/xhtml+xml") {
+        return true;
+    }
+    let trimmed = first_bytes
+        .strip_prefix(&[0xEF, 0xBB, 0xBF])
+        .unwrap_or(first_bytes);
+    let text = String::from_utf8_lossy(&trimmed[..trimmed.len().min(512)]);
+    let low = text.trim_start().to_ascii_lowercase();
+    low.starts_with("<!doctype html")
+        || low.starts_with("<html")
+        || low.starts_with("<head")
+        || low.starts_with("<body")
+        || low.starts_with("<script")
+        || low.starts_with("<title")
 }
 
 /// Minimal bencode parser extracting info-hash, torrent name, and file list from local `.torrent` files.
@@ -1619,5 +1773,46 @@ mod tests {
         assert_eq!(g["DLC"].as_array().unwrap().len(), 2);
         assert_eq!(g["Mod"].as_array().unwrap().len(), 1);
         assert_eq!(g["Other"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn search_topics_matches_cyrillic_unicode_and_multi_tokens() {
+        let topics = vec![
+            RuTrackerTopic {
+                topic_id: "1".into(),
+                title: "Зельда: Дыхание Дикой Природы [01007EF00011E000] [RUS / Рус]".into(),
+                game_name: "Зельда: Дыхание Дикой Природы".into(),
+                title_id: "01007EF00011E000".into(),
+                seeds: 15,
+                ..Default::default()
+            },
+            RuTrackerTopic {
+                topic_id: "2".into(),
+                title: "Mario Kart 8 Deluxe [ENG]".into(),
+                game_name: "Mario Kart 8 Deluxe".into(),
+                title_id: "0100152000022000".into(),
+                seeds: 20,
+                ..Default::default()
+            },
+        ];
+        let hits = search_topics(&topics, "зельда рус", 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].topic_id, "1");
+        assert!(search_topics(&topics, "ЗЕЛЬДА 01007EF00011E000", 10).len() == 1);
+    }
+
+    #[test]
+    fn content_disposition_and_html_error_helpers_work() {
+        assert_eq!(
+            filename_from_content_disposition("attachment; filename=\"fallback.nsp\"; filename*=UTF-8''%D0%98%D0%B3%D1%80%D0%B0%201.nsz").as_deref(),
+            Some("Игра 1.nsz")
+        );
+        assert_eq!(
+            filename_from_content_disposition("attachment; filename=\"game.xci\"").as_deref(),
+            Some("game.xci")
+        );
+        assert!(looks_like_html_error_page("text/html; charset=utf-8", b"PFS0"));
+        assert!(looks_like_html_error_page("application/octet-stream", b"\n <!DOCTYPE html><html></html>"));
+        assert!(!looks_like_html_error_page("application/octet-stream", b"PFS0\x01\x00\x00\x00"));
     }
 }

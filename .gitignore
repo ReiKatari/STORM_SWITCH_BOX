@@ -49,12 +49,14 @@ Desktop.ini
 *.wal
 node_modules/
 .repowise/
+WORK/
 
 # Security & Secrets Shield
 .env
 .env.*
 *credential*.json
 *secret*
+!android/app/src/main/java/com/storm/switchbox/AndroidSecretStore.kt
 *.key
 deepseek_key.txt
 google-credentials.json

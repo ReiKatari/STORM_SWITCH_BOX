@@ -1,3 +1,17 @@
+## 10.7.0 (2026-12-26)
+
+### Русский
+- **Установщик StormInstaller и деинсталляция (`STORM SWITCH BOX`)**: исправлен поиск каталога установки при `--uninstall` на канонические ключи `UninstallSubKey` (`STORM SWITCH BOX`) и `LegacyUninstallSubKey` (`STORM_SWITCH_BOX`), удалены остатки `STORM CONNECT`, а также заблокированы обе кнопки (`btnInstall` и `btnCancel`) при 100% завершении установки с автоматическим закрытием мастера.
+- **Усиленный релизный конвейер (`Build_Release.ps1`)**: чтение единой версии из `Cargo.toml` с проверкой синхронизации (`android/app/build.gradle.kts`, `ui/app.js`, `StormInstaller.csproj`, `Program.cs`, `app.manifest`), обязательный предсборочный запуск `cargo test --lib` и `cargo test --bin StormSwitchBox` (флаг `-SkipTests` только при явном указании), авто-определение Android NDK и JDK 21, включение `THIRD_PARTY_NOTICES.md` в `Payload.zip` и `Portable.zip`, fail-closed проверка подписей `signtool verify /pa` и `apksigner verify --print-certs`, а также генерация `Files/SHA256SUMS.txt`.
+- **Постоянный CI, Playwright E2E-тесты и документация**: добавлен workflow `.github/workflows/ci.yml` (`cargo test`, `node --check`, контроль запрещенных тире и синхронизации версий), постоянный фоновый E2E-тест `tests/e2e_smoke.py` (десктоп `1280x800`, мобильный `390x844`, 14 кодов ошибок 3DS, слоты RuTracker, drag-and-drop `#selTargetFmt`/`#selPlatform`, RTL `ar`, `aria-label` на иконках-кнопках), добавлены `THIRD_PARTY_NOTICES.md` и `SECURITY.md`, а `WORK/` добавлен в `.gitignore`.
+
+### English
+- **StormInstaller uninstall & completion lock fixes**: replaced legacy `STORM CONNECT` registry lookup in `--uninstall` with `UninstallSubKey` (`STORM SWITCH BOX`) and `LegacyUninstallSubKey` (`STORM_SWITCH_BOX`), removed all `STORM CONNECT` remnants, and locked both `btnInstall` and `btnCancel` at 100% progress with clean auto-close.
+- **Hardened `Build_Release.ps1` pipeline**: enforces single-source version from `Cargo.toml` with cross-file sync checks (`build.gradle.kts`, `ui/app.js`, `StormInstaller.csproj`, `Program.cs`, `app.manifest`), mandatory pre-build `cargo test --lib` and `cargo test --bin StormSwitchBox` gate (unless `-SkipTests` is passed), smart Android NDK and JDK 21 auto-detection, bundles `THIRD_PARTY_NOTICES.md` into `Payload.zip` and `Portable.zip`, fail-closed `signtool verify /pa` and `apksigner verify --print-certs` verification, and emits `Files/SHA256SUMS.txt`.
+- **Permanent CI, Playwright E2E smoke suite, and legal/security docs**: added `.github/workflows/ci.yml` (`cargo test`, `node --check`, forbidden-dash and version-sync checks), silent-background `tests/e2e_smoke.py` (desktop `1280x800`, mobile `390x844`, 14 3DS error codes, RuTracker slot add/delete, `#selTargetFmt`/`#selPlatform` drop wiring, `ar` RTL, icon button `aria-label`), `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, and `WORK/` in `.gitignore`.
+
+---
+
 ## 10.6.1 (2026-12-26)
 
 ### Русский

@@ -92,6 +92,7 @@ pub struct AppController {
     pub host: Arc<dyn HostBridge>,
     pub rt: Arc<tokio::runtime::Runtime>,
     pub sender_state: Arc<Mutex<ConsoleSenderState>>,
+    pub task_semaphore: Arc<tokio::sync::Mutex<(usize, Arc<tokio::sync::Semaphore>)>>,
 }
 
 impl AppController {
@@ -104,6 +105,7 @@ impl AppController {
         let _ = temp_cleanup::purge_stale_temp_directories();
         catalog::register_online_titledb_dir(&paths.cache_dir);
         let settings = storage::load_settings(&paths, os_lang);
+        let init_conc = settings.concurrent_tasks.clamp(1, 8) as usize;
         let tasks = storage::load_tasks(&paths);
         let history = storage::load_history(&paths);
         let inner = Arc::new(Mutex::new(AppInner {
@@ -132,6 +134,10 @@ impl AppController {
             host,
             rt,
             sender_state: Arc::new(Mutex::new(ConsoleSenderState::default())),
+            task_semaphore: Arc::new(tokio::sync::Mutex::new((
+                init_conc,
+                Arc::new(tokio::sync::Semaphore::new(init_conc)),
+            ))),
         };
         ctrl.rt.spawn_blocking(|| {
             let _ = rutracker::cached_offline_index();
@@ -545,7 +551,7 @@ impl AppController {
                 if let Some(plan) = sp {
                     if !plan.extra_links.is_empty() {
                         let extra_dir = slot_base_dir.join(format!("extra_slot_{sidx}"));
-                        let (dl_paths, errs) = download_extra_links(&plan.extra_links, &extra_dir).await;
+                        let (dl_paths, errs) = download_extra_links(&plan.extra_links, &extra_dir, &settings_snap).await;
                         for err in errs {
                             self.toast("warn", &format!("Extra link failed: {err}"));
                         }
@@ -575,7 +581,7 @@ impl AppController {
             if let Some(plan) = sp {
                 if !plan.extra_links.is_empty() {
                     let extra_dir = slot_base_dir.join("extra_slot_0");
-                    let (dl_paths, errs) = download_extra_links(&plan.extra_links, &extra_dir).await;
+                    let (dl_paths, errs) = download_extra_links(&plan.extra_links, &extra_dir, &settings_snap).await;
                     for err in errs {
                         self.toast("warn", &format!("Extra link failed: {err}"));
                     }
@@ -1020,12 +1026,24 @@ impl AppController {
             return;
         }
 
-        let sem = Arc::new(tokio::sync::Semaphore::new(max_conc));
+        let sem_holder = self.task_semaphore.clone();
         for (id, task_ctl) in pre_controls {
             let ctrl = self.clone();
-            let sem_c = sem.clone();
+            let sem_holder_c = sem_holder.clone();
             self.rt.spawn(async move {
-                let Ok(_permit) = sem_c.acquire().await else {
+                let sem_c = {
+                    let mut sg = sem_holder_c.lock().await;
+                    if sg.0 != max_conc {
+                        if max_conc > sg.0 {
+                            sg.1.add_permits(max_conc - sg.0);
+                        } else {
+                            sg.1 = Arc::new(tokio::sync::Semaphore::new(max_conc));
+                        }
+                        sg.0 = max_conc;
+                    }
+                    sg.1.clone()
+                };
+                let Ok(_permit) = sem_c.acquire_owned().await else {
                     ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).task_controls.remove(&id);
                     return;
                 };
@@ -1202,6 +1220,54 @@ impl AppController {
         if let Some(tx) = s.stop_tx.take() { let _ = tx.send(()); }
         s.running = false;
         s.files.clear();
+    }
+
+    pub fn shutdown(&self) {
+        self.stop_console_sender();
+        let (seed_path, seed_updates) = {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.cancel_flag.store(true, Ordering::Relaxed);
+            g.catalog_cancel.store(true, Ordering::Relaxed);
+            for tc in g.task_controls.values() {
+                tc.cancelled.store(true, Ordering::Relaxed);
+            }
+            for t in &mut g.tasks {
+                if t.status == "running" {
+                    t.status = "cancelled".into();
+                    t.speed_bps = 0;
+                    t.eta_secs = 0;
+                }
+            }
+            g.active_count = 0;
+            let _ = storage::save_tasks(&g.paths, &g.tasks);
+            let sp = g.paths.local_dir.join("rutracker_seeding_state.json");
+            let updates: Vec<(String, u64, bool)> = g
+                .transfers
+                .iter()
+                .filter(|t| !t.info_hash.is_empty() && !t.is_cloud)
+                .map(|t| (t.info_hash.clone(), t.uploaded, t.paused))
+                .collect();
+            (sp, updates)
+        };
+        if seed_path.is_file() && !seed_updates.is_empty() {
+            let mut recs = rutracker::load_seeding_state(&seed_path);
+            let mut dirty = false;
+            for (ih, up, paused) in seed_updates {
+                if let Some(rec) = recs.iter_mut().find(|r| r.info_hash.eq_ignore_ascii_case(&ih)) {
+                    if up > rec.total_uploaded_bytes {
+                        rec.total_uploaded_bytes = up;
+                        dirty = true;
+                    }
+                    if rec.is_paused != paused {
+                        rec.is_paused = paused;
+                        dirty = true;
+                    }
+                }
+            }
+            if dirty {
+                let _ = rutracker::save_seeding_state(&seed_path, &recs);
+            }
+        }
     }
 }
 
@@ -1538,13 +1604,46 @@ fn try_build_slot_dlc_unlocker(
         .map(|()| out_p)
 }
 
-async fn download_extra_links(urls: &[String], dest_dir: &Path) -> (Vec<String>, Vec<String>) {
+fn atomic_rename_temp_file(part: &Path, dest: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let src_w: Vec<u16> = part.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let dst_w: Vec<u16> = dest.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let ok = unsafe {
+            MoveFileExW(
+                src_w.as_ptr(),
+                dst_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::fs::rename(part, dest)
+    }
+}
+
+async fn download_extra_links(
+    urls: &[String],
+    dest_dir: &Path,
+    settings: &AppSettings,
+) -> (Vec<String>, Vec<String>) {
     let mut saved = Vec::new();
     let mut errors = Vec::new();
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(180))
-        .build()
-        .unwrap_or_default();
+    let client = match rutracker::build_rt_client(settings) {
+        Ok(c) => c,
+        Err(e) => {
+            return (saved, vec![format!("Failed to build HTTP client: {e}")]);
+        }
+    };
     for raw in urls {
         let u = raw.trim();
         if u.is_empty() { continue; }
@@ -1564,29 +1663,72 @@ async fn download_extra_links(urls: &[String], dest_dir: &Path) -> (Vec<String>,
                 let (mid, mkey) = rutracker::parse_mega_file_url(u)
                     .ok_or_else(|| anyhow::anyhow!("Invalid Mega URL"))?;
                 let mi = rutracker::resolve_mega_download(&client, &mid, &mkey).await?;
-                let dest = dest_dir.join(sanitize_download_filename(&mi.filename));
-                let _ = rutracker::download_mega_stream_to_file(&client, &mi, &dest).await?;
+                let fname = sanitize_download_filename(&mi.filename);
+                let dest = dest_dir.join(&fname);
+                let part = dest_dir.join(format!("{fname}.part"));
+                if let Err(e) = rutracker::download_mega_stream_to_file(&client, &mi, &part).await {
+                    let _ = std::fs::remove_file(&part);
+                    return Err(e);
+                }
+                atomic_rename_temp_file(&part, &dest)?;
                 return Ok(dest);
             }
-            let direct = rutracker::resolve_cloud_direct_url(&client, u)
-                .await
-                .unwrap_or_else(|_| u.to_string());
-            let raw_fname = direct
+            let direct = rutracker::resolve_cloud_direct_url(&client, u).await?;
+            let resp = client.get(&direct).send().await?.error_for_status()?;
+            let content_type = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            let cd_name = resp
+                .headers()
+                .get(reqwest::header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(rutracker::filename_from_content_disposition);
+            if rutracker::looks_like_html_error_page(&content_type, &[]) {
+                return Err(anyhow::anyhow!("Cloud host returned HTML page instead of binary file"));
+            }
+            let url_fname = direct
                 .split('/')
                 .last()
                 .unwrap_or("extra.bin")
                 .split('?')
                 .next()
                 .unwrap_or("extra.bin");
-            let dest = dest_dir.join(sanitize_download_filename(raw_fname));
-            let resp = client.get(&direct).send().await?.error_for_status()?;
-            let mut file = std::fs::File::create(&dest)?;
+            let fname = sanitize_download_filename(cd_name.as_deref().unwrap_or(url_fname));
+            let dest = dest_dir.join(&fname);
+            let part = dest_dir.join(format!("{fname}.part"));
+            let mut file = std::fs::File::create(&part)?;
             use futures_util::StreamExt;
             let mut stream = resp.bytes_stream();
+            let mut checked_first = false;
             while let Some(chunk) = stream.next().await {
-                let bytes = chunk?;
-                file.write_all(&bytes)?;
+                let bytes = match chunk {
+                    Ok(b) => b,
+                    Err(e) => {
+                        drop(file);
+                        let _ = std::fs::remove_file(&part);
+                        return Err(e.into());
+                    }
+                };
+                if !checked_first && !bytes.is_empty() {
+                    checked_first = true;
+                    if rutracker::looks_like_html_error_page(&content_type, &bytes) {
+                        drop(file);
+                        let _ = std::fs::remove_file(&part);
+                        return Err(anyhow::anyhow!("Cloud host returned HTML error/challenge page"));
+                    }
+                }
+                if let Err(e) = file.write_all(&bytes) {
+                    drop(file);
+                    let _ = std::fs::remove_file(&part);
+                    return Err(e.into());
+                }
             }
+            file.flush()?;
+            drop(file);
+            atomic_rename_temp_file(&part, &dest)?;
             Ok(dest)
         }.await;
         match res {
@@ -1700,9 +1842,17 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
 
         "save_settings" => {
             if let Ok(mut new_s) = serde_json::from_value::<AppSettings>(a.clone()) {
+                let explicit_geom = a.get("explicitWindowGeometry").and_then(|v| v.as_bool()).unwrap_or(false);
                 let (lang, theme, accent);
                 {
                     let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    if !explicit_geom {
+                        new_s.window_width = g.settings.window_width;
+                        new_s.window_height = g.settings.window_height;
+                        new_s.window_x = g.settings.window_x;
+                        new_s.window_y = g.settings.window_y;
+                        new_s.window_maximized = g.settings.window_maximized;
+                    }
                     // Preserve masked DPAPI secrets when UI sends placeholder "***"
                     if new_s.ru_tracker_cookie == "***" {
                         new_s.ru_tracker_cookie = g.settings.ru_tracker_cookie.clone();
@@ -1717,7 +1867,9 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                     lang = new_s.language.clone();
                     theme = new_s.app_theme.clone();
                     accent = new_s.accent_color_theme.clone();
-                    let _ = storage::save_settings(&g.paths, &new_s);
+                    if let Err(e) = storage::save_settings(&g.paths, &new_s) {
+                        return IpcResponse { ok: false, data: None, error: Some(e.to_string()) };
+                    }
                     g.settings = new_s;
                     #[cfg(target_os = "windows")]
                     if let Some(ref sess) = g.rqbit_session {
@@ -2353,7 +2505,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let _ = catalog::check_catalog_against_titledb_with_overrides(&mut cat_snap, &overrides);
             for item in &mut cat_snap {
                 let slice = std::slice::from_mut(item);
-                let _ = rutracker::check_catalog_updates(slice, topics, &skipped);
+                let _ = rutracker::check_catalog_updates_with_overrides(slice, topics, &skipped, &overrides);
                 if let Some(ov) = overrides.get(&item.title_id.to_ascii_uppercase()).or_else(|| overrides.get(&item.path)) {
                     let clean_ov = ov.trim().trim_start_matches(['v', 'V']);
                     if !clean_ov.is_empty() && item.available_update_version.trim_start_matches(['v', 'V']).eq_ignore_ascii_case(clean_ov) {
@@ -2392,13 +2544,17 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             flag.store(false, Ordering::Relaxed);
             let bg = ctrl.clone();
             tokio::spawn(async move {
-                let (mut cat_snap, skipped) = {
+                let (mut cat_snap, skipped, overrides) = {
                     let g = bg.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    (g.catalog.clone(), g.settings.skipped_ru_tracker_updates.clone())
+                    (
+                        g.catalog.clone(),
+                        g.settings.skipped_ru_tracker_updates.clone(),
+                        g.settings.version_overrides.clone(),
+                    )
                 };
                 let topics = rutracker::cached_offline_index();
                 let total = cat_snap.len();
-                let mut found = catalog::check_catalog_against_titledb(&mut cat_snap);
+                let mut found = catalog::check_catalog_against_titledb_with_overrides(&mut cat_snap, &overrides);
                 for (i, item) in cat_snap.iter_mut().enumerate() {
                     if flag.load(Ordering::Relaxed) {
                         bg.host.emit_event(UserEvent::Toast {
@@ -2408,7 +2564,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                         return;
                     }
                     let slice = std::slice::from_mut(item);
-                    found += rutracker::check_catalog_updates(slice, topics, &skipped);
+                    found += rutracker::check_catalog_updates_with_overrides(slice, topics, &skipped, &overrides);
                     if i % 8 == 0 || i + 1 == total {
                         bg.host.emit_event(UserEvent::Toast {
                             kind: "__CATALOG_PROGRESS__".into(),
@@ -2451,6 +2607,9 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let img_bytes: Result<Vec<u8>, anyhow::Error> = if !local_img.is_empty() && Path::new(&local_img).is_file() {
                 std::fs::read(&local_img).map_err(|e| anyhow::anyhow!(e.to_string()))
             } else if !remote_url.is_empty() {
+                if let Err(e) = catalog::validate_safe_https_url(&remote_url) {
+                    return IpcResponse { ok: false, data: None, error: Some(e.to_string()) };
+                }
                 let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(12)).build().unwrap_or_default();
                 match c.get(&remote_url).send().await {
                     Ok(r) => r.bytes().await.map(|b| b.to_vec()).map_err(|e| anyhow::anyhow!(e.to_string())),
@@ -2675,6 +2834,9 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
         }
         "save_cover_image" => {
             let url = s("url");
+            if let Err(e) = catalog::validate_safe_https_url(&url) {
+                return IpcResponse { ok: false, data: None, error: Some(e.to_string()) };
+            }
             let fname = sanitize_download_filename(&s("fileName"));
             let out_dir = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).paths.downloads_dir.clone();
             let _ = std::fs::create_dir_all(&out_dir);
@@ -2702,9 +2864,12 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             }
             let bg = ctrl.clone();
             match tokio::task::spawn_blocking(move || {
+                let last_pct = std::sync::atomic::AtomicI32::new(-1);
                 console_sender::copy_to_sd_usb(&paths, &dest_dir, &|idx, tot, done, all| {
-                    let pct = if all > 0 { ((done as f64 / all as f64) * 100.0) as u32 } else { 0 };
-                    if pct % 10 == 0 || done == all {
+                    let pct = if all > 0 { ((done as f64 / all as f64) * 100.0).round() as i32 } else { 0 }.clamp(0, 100);
+                    let prev = last_pct.load(Ordering::Relaxed);
+                    if pct > prev || (pct == 100 && prev < 100) || (done == all && idx == tot && prev < 100) {
+                        last_pct.store(pct, Ordering::Relaxed);
                         bg.host.emit_event(UserEvent::Toast {
                             kind: "__COPY_PROGRESS__".into(),
                             text: json!({ "fileIndex": idx, "fileTotal": tot, "copied": done, "total": all, "percent": pct }).to_string(),
@@ -2821,8 +2986,9 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
 
         "rutracker_search" => {
             let q = s("query");
+            let cat = s("category");
             let idx = rutracker::cached_offline_index();
-            let hits = rutracker::search_topics(idx, &q, 150);
+            let hits = filter_offline_topics_by_category(idx, &q, &cat, 150);
             IpcResponse { ok: true, data: Some(json!({ "total": idx.len(), "hits": hits })), error: None }
         }
         "rutracker_live_search" => {
@@ -2833,7 +2999,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 Ok(hits) => IpcResponse { ok: true, data: Some(json!({ "hits": hits, "live": true })), error: None },
                 Err(e) => {
                     let idx = rutracker::cached_offline_index();
-                    let hits = rutracker::search_topics(idx, &q, 150);
+                    let hits = filter_offline_topics_by_category(idx, &q, &cat, 150);
                     IpcResponse { ok: true, data: Some(json!({ "hits": hits, "live": false, "fallbackReason": e.to_string() })), error: None }
                 }
             }
@@ -2958,7 +3124,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let only_files: Option<Vec<usize>> = a.get("onlyFiles").and_then(|v| v.as_array()).map(|arr| {
                 arr.iter().filter_map(|x| x.as_u64().map(|n| n as usize)).collect()
             });
-            let (dl_dir, max_conc_dl, auto_seed, default_del_src, seed_state_path) = {
+            let (dl_dir, max_conc_dl, auto_seed, default_del_src, seed_state_path, settings_snap) = {
                 let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
                 (
                     PathBuf::from(&g.settings.ru_tracker_download_folder),
@@ -2966,6 +3132,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                     g.settings.ru_tracker_auto_seed,
                     g.settings.ru_tracker_delete_source_on_success,
                     g.paths.local_dir.join("rutracker_seeding_state.json"),
+                    g.settings.clone(),
                 )
             };
             let del_src = del_src_override.unwrap_or(default_del_src);
@@ -2983,17 +3150,27 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
 
             if !cloud_url.is_empty() {
                 let tr_id = format!("cl_{}_{}", Utc::now().timestamp_millis(), rand::random::<u16>());
-                let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(300)).build().unwrap_or_default();
+                let client = match rutracker::build_rt_client(&settings_snap) {
+                    Ok(c) => c,
+                    Err(e) => return IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+                };
                 let is_mega = cloud_url.to_ascii_lowercase().contains("mega.nz/") || cloud_url.to_ascii_lowercase().contains("mega.co.nz/");
                 let mega_info = if is_mega {
-                    if let Some((mid, mkey)) = rutracker::parse_mega_file_url(&cloud_url) {
-                        rutracker::resolve_mega_download(&client, &mid, &mkey).await.ok()
-                    } else { None }
+                    match rutracker::parse_mega_file_url(&cloud_url) {
+                        Some((mid, mkey)) => match rutracker::resolve_mega_download(&client, &mid, &mkey).await {
+                            Ok(mi) => Some(mi),
+                            Err(e) => return IpcResponse { ok: false, data: None, error: Some(format!("Mega resolve failed: {e}")) },
+                        },
+                        None => return IpcResponse { ok: false, data: None, error: Some("Invalid Mega URL".into()) },
+                    }
                 } else { None };
                 let direct = if mega_info.is_some() {
                     String::new()
                 } else {
-                    rutracker::resolve_cloud_direct_url(&client, &cloud_url).await.unwrap_or_else(|_| cloud_url.clone())
+                    match rutracker::resolve_cloud_direct_url(&client, &cloud_url).await {
+                        Ok(d) => d,
+                        Err(e) => return IpcResponse { ok: false, data: None, error: Some(format!("Cloud link resolve failed: {e}")) },
+                    }
                 };
                 let raw_fname = if let Some(ref mi) = mega_info {
                     mi.filename.clone()
@@ -3001,7 +3178,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                     direct.split('/').last().unwrap_or("download.bin").split('?').next().unwrap_or("download.bin").to_string()
                 };
                 let fname = sanitize_download_filename(&raw_fname);
-                let dest = dl_dir.join(&fname);
+                let dl_dir_c = dl_dir.clone();
                 {
                     let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
                     g.transfers.push(RuTrackerTransfer {
@@ -3027,19 +3204,62 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 tokio::spawn(async move {
                     let res = async {
                         if let Some(mi) = mega_info {
-                            let _ = rutracker::download_mega_stream_to_file(&client, &mi, &dest).await?;
+                            let dest = dl_dir_c.join(&fname);
+                            let part = dl_dir_c.join(format!("{fname}.part"));
+                            if let Err(e) = rutracker::download_mega_stream_to_file(&client, &mi, &part).await {
+                                let _ = std::fs::remove_file(&part);
+                                return Err(e);
+                            }
+                            atomic_rename_temp_file(&part, &dest)?;
                             return Ok::<PathBuf, anyhow::Error>(dest);
                         }
                         let resp = client.get(&direct).send().await?.error_for_status()?;
+                        let content_type = resp
+                            .headers()
+                            .get(reqwest::header::CONTENT_TYPE)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_string();
+                        let cd_name = resp
+                            .headers()
+                            .get(reqwest::header::CONTENT_DISPOSITION)
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(rutracker::filename_from_content_disposition);
+                        if rutracker::looks_like_html_error_page(&content_type, &[]) {
+                            return Err(anyhow::anyhow!("Cloud host returned HTML page instead of binary file"));
+                        }
+                        let eff_fname = sanitize_download_filename(cd_name.as_deref().unwrap_or(&fname));
+                        let dest = dl_dir_c.join(&eff_fname);
+                        let part = dl_dir_c.join(format!("{eff_fname}.part"));
                         let total = resp.content_length().unwrap_or(0);
-                        let mut file = std::fs::File::create(&dest)?;
+                        let mut file = std::fs::File::create(&part)?;
                         let mut got = 0u64;
                         let t0 = std::time::Instant::now();
                         use futures_util::StreamExt;
                         let mut stream = resp.bytes_stream();
+                        let mut checked_first = false;
                         while let Some(chunk) = stream.next().await {
-                            let bytes = chunk?;
-                            file.write_all(&bytes)?;
+                            let bytes = match chunk {
+                                Ok(b) => b,
+                                Err(e) => {
+                                    drop(file);
+                                    let _ = std::fs::remove_file(&part);
+                                    return Err(e.into());
+                                }
+                            };
+                            if !checked_first && !bytes.is_empty() {
+                                checked_first = true;
+                                if rutracker::looks_like_html_error_page(&content_type, &bytes) {
+                                    drop(file);
+                                    let _ = std::fs::remove_file(&part);
+                                    return Err(anyhow::anyhow!("Cloud host returned HTML error/challenge page"));
+                                }
+                            }
+                            if let Err(e) = file.write_all(&bytes) {
+                                drop(file);
+                                let _ = std::fs::remove_file(&part);
+                                return Err(e.into());
+                            }
                             got += bytes.len() as u64;
                             let elapsed = t0.elapsed().as_secs_f64().max(0.2);
                             let spd = (got as f64 / elapsed) as u64;
@@ -3052,6 +3272,9 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                                 }
                             }
                         }
+                        file.flush()?;
+                        drop(file);
+                        atomic_rename_temp_file(&part, &dest)?;
                         Ok::<PathBuf, anyhow::Error>(dest)
                     }.await;
                     match res {
@@ -3417,7 +3640,10 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let pub_s = s("publisher");
             let icon_p = s("iconPath");
             let badge_txt = s("badgeText");
-            let badge_pos = s("badgePos");
+            let badge_pos = {
+                let p = s("badgePos");
+                if p.trim().is_empty() { "bottom_right".to_string() } else { p.trim().to_string() }
+            };
             let badges_csv = if let Some(arr) = a.get("badges").and_then(|v| v.as_array()) {
                 arr.iter().filter_map(|v| v.as_str()).map(|x| x.trim()).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(",")
             } else {
@@ -3434,8 +3660,10 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             };
             let effective_badge_preset = if !badges_csv.trim().is_empty() {
                 badges_csv.trim().to_string()
-            } else {
+            } else if !badge_txt.trim().is_empty() {
                 badge_pos.clone()
+            } else {
+                String::new()
             };
             let audio_p = s("bannerAudioPath");
             let settings_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
@@ -3466,6 +3694,9 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                             tokens_3ds.push(ex_tok.to_string());
                         }
                     }
+                    if !badge_txt.trim().is_empty() && tokens_3ds.is_empty() {
+                        tokens_3ds.push(badge_pos.clone());
+                    }
                     let combined_3ds = (!tokens_3ds.is_empty()).then(|| tokens_3ds.join(","));
                     patch_ncch_smdh_in_place_ext(
                         &out_p,
@@ -3474,7 +3705,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                         (!pub_s.is_empty()).then_some(&pub_s),
                         icon_bytes.as_deref(),
                         combined_3ds.as_deref(),
-                        (!badge_txt.trim().is_empty()).then_some(badge_txt.as_str()),
+                        (!badge_txt.trim().is_empty()).then_some(badge_txt.trim()),
                     )?;
                     if !audio_p.is_empty() && Path::new(&audio_p).is_file() {
                         let wav = std::fs::read(&audio_p)?;
@@ -3596,10 +3827,21 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let paths: Vec<String> = a.get("paths").and_then(|v| v.as_array()).map(|arr| {
                 arr.iter().filter_map(|x| x.as_str().map(String::from)).collect()
             }).unwrap_or_default();
-            let folders = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.catalog_folders.clone();
-            match tokio::task::spawn_blocking(move || auditor::delete_superseded_patches(&paths, &folders)).await {
-                Ok(Ok((deleted, freed, errors))) => {
-                    let findings = auditor::audit_folders(&ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.catalog_folders.clone());
+            let (folders, settings_snap) = {
+                let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                (g.settings.catalog_folders.clone(), g.settings.clone())
+            };
+            let folders_re = folders.clone();
+            match tokio::task::spawn_blocking(move || {
+                let res = auditor::delete_superseded_patches(&paths, &folders)?;
+                let keys_sw = task_svc::resolve_switch_keys(&settings_snap, false);
+                let keys_3ds = task_svc::resolve_3ds_keys(&settings_snap);
+                let sw_opt = keys_sw.is_valid().then_some(&keys_sw);
+                let ds_opt = keys_3ds.is_valid().then_some(&keys_3ds);
+                let findings = auditor::audit_folders_with_keys(&folders_re, sw_opt, ds_opt);
+                Ok::<_, anyhow::Error>((res, findings))
+            }).await {
+                Ok(Ok(((deleted, freed, errors), findings))) => {
                     ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).audit_findings = findings.clone();
                     ctrl.push_state();
                     IpcResponse { ok: true, data: Some(json!({ "deleted": deleted, "freedBytes": freed, "errors": errors, "findings": findings })), error: None }
@@ -3709,15 +3951,66 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             IpcResponse { ok: true, data: None, error: None }
         }
         "download_update" => {
-            let url = s("url");
-            let name = s("assetName");
-            let notes = s("notes");
-            let dest = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).paths.updates_dir.join(if name.is_empty() { "STORM_SWITCH_BOX_Setup.exe" } else { &name });
+            let req_url = s("url");
+            let req_name = s("assetName");
+            let (last_upd, updates_dir) = {
+                let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                (g.last_update.clone(), g.paths.updates_dir.clone())
+            };
+            let Some(upd) = last_upd else {
+                return IpcResponse {
+                    ok: false,
+                    data: None,
+                    error: Some("No update metadata available; run check_updates first".into()),
+                };
+            };
+            let candidates = [
+                (upd.download_url.as_str(), upd.asset_name.as_str()),
+                (upd.sgw_download_url.as_str(), upd.sgw_asset_name.as_str()),
+                (upd.github_download_url.as_str(), upd.github_asset_name.as_str()),
+            ];
+            let matched = if req_url.trim().is_empty() {
+                candidates.into_iter().find(|(u, _)| !u.trim().is_empty())
+            } else {
+                candidates.into_iter().find(|(u, _)| !u.trim().is_empty() && *u == req_url.trim())
+            };
+            let Some((trusted_url, trusted_name)) = matched else {
+                return IpcResponse {
+                    ok: false,
+                    data: None,
+                    error: Some("Untrusted or unverified update URL".into()),
+                };
+            };
+            if !updater::is_allowed_https(trusted_url) {
+                return IpcResponse {
+                    ok: false,
+                    data: None,
+                    error: Some("Blocked untrusted update download host".into()),
+                };
+            }
+            let raw_name = if !trusted_name.trim().is_empty() {
+                trusted_name.to_string()
+            } else if !req_name.trim().is_empty() {
+                req_name
+            } else {
+                "STORM_SWITCH_BOX_Setup.exe".to_string()
+            };
+            let safe_name = sanitize_download_filename(&raw_name);
+            let dest = updates_dir.join(&safe_name);
+            let trusted_url_s = trusted_url.to_string();
+            let trusted_notes = upd.notes;
+            let expected_sha = updater::extract_sha256_for_asset(&trusted_notes, &safe_name);
             let bg = ctrl.clone();
             tokio::spawn(async move {
-                let res = updater::download_and_verify_asset(&url, &dest, &notes, |d, t, p| {
-                    bg.host.emit_event(UserEvent::UpdateDownloadProgress { downloaded: d, total: t, percent: p, status: "downloading".into() });
-                }).await;
+                let res = updater::download_and_verify_asset_strict(
+                    &trusted_url_s,
+                    &dest,
+                    &trusted_notes,
+                    expected_sha.as_deref(),
+                    |d, t, p| {
+                        bg.host.emit_event(UserEvent::UpdateDownloadProgress { downloaded: d, total: t, percent: p, status: "downloading".into() });
+                    },
+                ).await;
                 match res {
                     Ok(path) => {
                         bg.host.emit_event(UserEvent::UpdateDownloadProgress { downloaded: 1, total: 1, percent: 100.0, status: "ready".into() });
@@ -4302,6 +4595,39 @@ fn extract_filtered_virtual_entries(
         "destDir": dest_dir.to_string_lossy(),
         "errors": errors,
     }))
+}
+
+pub(crate) fn filter_offline_topics_by_category(
+    topics: &[crate::models::RuTrackerTopic],
+    query: &str,
+    category: &str,
+    limit: usize,
+) -> Vec<crate::models::RuTrackerTopic> {
+    let cat = category.trim().to_ascii_lowercase();
+    if cat.is_empty() || cat == "all" {
+        return rutracker::search_topics(topics, query, limit);
+    }
+    let broad = rutracker::search_topics(topics, query, limit.saturating_mul(6).max(500));
+    broad
+        .into_iter()
+        .filter(|t| {
+            let low = t.title.to_lowercase();
+            let is_mod = t.files.iter().any(|f| f.kind == "MOD")
+                || low.contains("мод")
+                || low.contains("русифик")
+                || low.contains("romfs")
+                || low.contains("exefs")
+                || low.contains("[mod")
+                || low.contains("60fps");
+            match cat.as_str() {
+                "mods" => is_mod,
+                "games" => !low.contains("моды для "),
+                "rus" => t.has_rus,
+                _ => true,
+            }
+        })
+        .take(limit)
+        .collect()
 }
 
 pub(crate) fn is_3ds_ext(path: &str) -> bool {

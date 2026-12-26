@@ -139,17 +139,52 @@ async fn serve_range_file(
     let total = f.metadata().await.map(|m| m.len()).unwrap_or(0);
     let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).unwrap_or("");
 
-    let (start, end, is_partial) = if let Some(spec) = range_hdr.strip_prefix("bytes=") {
-        let mut parts = spec.split('-');
-        let s = parts.next().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
-        let e = parts.next().and_then(|x| if x.is_empty() { None } else { x.parse::<u64>().ok() }).unwrap_or(total.saturating_sub(1)).min(total.saturating_sub(1));
-        if s >= total || s > e {
+    let (start, end, is_partial) = if let Some(spec) = range_hdr.trim().strip_prefix("bytes=") {
+        if total == 0 {
+            return axum::response::Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, "bytes */0")
+                .body(axum::body::Body::empty())
+                .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
+        }
+        let Some((s_part, e_part)) = spec.split_once('-') else {
             return axum::response::Response::builder()
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .header(header::CONTENT_RANGE, format!("bytes */{total}"))
                 .body(axum::body::Body::empty())
                 .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
-        }
+        };
+        let s_str = s_part.trim();
+        let e_str = e_part.trim();
+        let parsed = if s_str.is_empty() {
+            // RFC 9110 suffix-byte-range-spec: bytes=-N
+            match e_str.parse::<u64>() {
+                Ok(n) if n > 0 => {
+                    let start = total.saturating_sub(n);
+                    Some((start, total - 1))
+                }
+                _ => None,
+            }
+        } else if e_str.is_empty() {
+            // Open-ended byte-range-spec: bytes=M-
+            match s_str.parse::<u64>() {
+                Ok(s) if s < total => Some((s, total - 1)),
+                _ => None,
+            }
+        } else {
+            // Closed byte-range-spec: bytes=M-N
+            match (s_str.parse::<u64>(), e_str.parse::<u64>()) {
+                (Ok(s), Ok(e)) if s < total && s <= e => Some((s, e.min(total - 1))),
+                _ => None,
+            }
+        };
+        let Some((s, e)) = parsed else {
+            return axum::response::Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+                .body(axum::body::Body::empty())
+                .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
+        };
         (s, e, true)
     } else {
         (0, total.saturating_sub(1), false)
@@ -217,6 +252,26 @@ pub fn copy_to_sd_usb(paths: &[PathBuf], dest_dir: &Path, on_progress: &dyn Fn(u
     Ok(outputs)
 }
 
+fn connect_tcp_with_timeouts(host: &str, port: u16) -> Result<TcpStream> {
+    use std::net::ToSocketAddrs;
+    use std::time::Duration;
+    let connect_timeout = Duration::from_secs(15);
+    let io_timeout = Duration::from_secs(60);
+    let addrs: Vec<_> = (host, port).to_socket_addrs()?.collect();
+    let mut last_err = None;
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, connect_timeout) {
+            Ok(stream) => {
+                let _ = stream.set_read_timeout(Some(io_timeout));
+                let _ = stream.set_write_timeout(Some(io_timeout));
+                return Ok(stream);
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.map(anyhow::Error::from).unwrap_or_else(|| anyhow!("Failed to resolve FTP host {host}:{port}")))
+}
+
 pub fn ftp_upload_file(host: &str, port: u16, remote_path: &str, local_path: &Path) -> Result<()> {
     if remote_path.contains(['\r', '\n']) {
         return Err(anyhow!("Invalid FTP remote path (CRLF rejected)"));
@@ -249,8 +304,7 @@ pub fn ftp_upload_file(host: &str, port: u16, remote_path: &str, local_path: &Pa
         s.write_all(format!("{cmd}\r\n").as_bytes())?;
         read_reply(s)
     };
-    let mut ctrl = TcpStream::connect((host, port))?;
-    let _ = ctrl.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+    let mut ctrl = connect_tcp_with_timeouts(host, port)?;
     let (bc, bmsg) = read_reply(&mut ctrl)?;
     if bc >= 400 || bc == 0 {
         return Err(anyhow!("FTP greeting rejected ({bc}): {}", bmsg.trim()));
@@ -277,7 +331,7 @@ pub fn ftp_upload_file(host: &str, port: u16, remote_path: &str, local_path: &Pa
     let nums: Vec<u16> = nums_str.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     if nums.len() != 6 { return Err(anyhow!("Invalid PASV tuple")); }
     let data_port = nums[4] * 256 + nums[5];
-    let mut data_conn = TcpStream::connect((host, data_port))?;
+    let mut data_conn = connect_tcp_with_timeouts(host, data_port)?;
     let (sc, smsg) = send_cmd(&mut ctrl, &format!("STOR {remote_path}"))?;
     if sc != 150 && sc != 125 && !(200..300).contains(&sc) {
         return Err(anyhow!("FTP STOR rejected ({sc}): {}", smsg.trim()));
@@ -338,14 +392,24 @@ pub fn dbi_usb_install_batch(local_paths: &[PathBuf], target: &str) -> Result<St
         let label = if is_nand { "6: NAND install" } else { "5: MicroSD install" };
         let count = valid.len();
         let ps = format!(
-            "$shell = New-Object -ComObject Shell.Application; \
+            "$ErrorActionPreference = 'Stop'; \
+             $shell = New-Object -ComObject Shell.Application; \
              $pc = $shell.Namespace(17); \
+             if (-not $pc) {{ throw 'Windows Shell Computer namespace unavailable.' }}; \
              $sw = $pc.Items() | Where-Object {{ $_.Name -match 'Switch|DBI' }} | Select-Object -First 1; \
              if (-not $sw) {{ throw 'Switch DBI MTP device not found. Enable DBI -> Run MTP responder on console.' }}; \
              $folder = $sw.GetFolder.Items() | Where-Object {{ $_.Name -match '{match_expr}' }} | Select-Object -First 1; \
              if (-not $folder) {{ throw 'DBI {label} folder not found.' }}; \
              $dest = $folder.GetFolder; \
-             foreach ($f in @({files_ps})) {{ $dest.CopyHere($f, 16) }}; \
+             if (-not $dest) {{ throw 'DBI {label} target folder is not accessible.' }}; \
+             foreach ($f in @({files_ps})) {{ \
+                 if (-not (Test-Path -LiteralPath $f)) {{ throw ('Source file missing: ' + $f) }}; \
+                 $Error.Clear(); \
+                 $dest.CopyHere($f, 20); \
+                 if ($Error.Count -gt 0) {{ throw ('CopyHere failed: ' + $Error[0].Exception.Message) }}; \
+             }}; \
+             $verifyItems = $dest.Items(); \
+             if ($null -eq $verifyItems) {{ throw 'DBI target folder became unreachable during transfer.' }}; \
              Write-Output ('OK:' + $sw.Name + ' -> {label} ({count} file(s))')"
         );
         use std::os::windows::process::CommandExt;
@@ -416,6 +480,23 @@ mod tests {
         h_bad.insert(axum::http::header::RANGE, format!("bytes={}-{}", big.len() + 10, big.len() + 20).parse().unwrap());
         let r_bad = serve_range_file(&tmp, "big.bin", &h_bad).await;
         assert_eq!(r_bad.status(), axum::http::StatusCode::RANGE_NOT_SATISFIABLE);
+
+        // RFC 9110 suffix-byte-range-spec: bytes=-500 serves last 500 bytes
+        let mut h_suf = axum::http::HeaderMap::new();
+        h_suf.insert(axum::http::header::RANGE, "bytes=-500".parse().unwrap());
+        let r_suf = serve_range_file(&tmp, "big.bin", &h_suf).await;
+        assert_eq!(r_suf.status(), axum::http::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            r_suf.headers().get(axum::http::header::CONTENT_RANGE).unwrap(),
+            &format!("bytes {}-{}/{}", big.len() - 500, big.len() - 1, big.len())
+        );
+        assert_eq!(r_suf.headers().get(axum::http::header::CONTENT_LENGTH).unwrap(), "500");
+
+        let mut h_zero = axum::http::HeaderMap::new();
+        h_zero.insert(axum::http::header::RANGE, "bytes=-0".parse().unwrap());
+        let r_zero = serve_range_file(&tmp, "big.bin", &h_zero).await;
+        assert_eq!(r_zero.status(), axum::http::StatusCode::RANGE_NOT_SATISFIABLE);
+
         let _ = std::fs::remove_file(&tmp);
     }
 }

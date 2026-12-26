@@ -229,11 +229,36 @@ pub fn atomic_write_bytes(path: &Path, data: &[u8]) -> Result<()> {
     }
     let tmp = path.with_extension(format!("tmp.{}", rand::random::<u32>()));
     fs::write(&tmp, data)?;
-    if path.exists() {
-        let _ = fs::remove_file(path);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let src_w: Vec<u16> = tmp.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let dst_w: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let ok = unsafe {
+            MoveFileExW(
+                src_w.as_ptr(),
+                dst_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok == 0 {
+            let err = std::io::Error::last_os_error();
+            let _ = fs::remove_file(&tmp);
+            return Err(err.into());
+        }
+        return Ok(());
     }
-    fs::rename(&tmp, path)?;
-    Ok(())
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Err(e) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        Ok(())
+    }
 }
 
 pub fn normalize_os_lang(raw: &str) -> String {
@@ -476,14 +501,32 @@ pub fn load_settings(paths: &StoragePaths, fallback_lang: Option<&str>) -> AppSe
     def
 }
 
+fn settings_bytes_parse_valid(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else { return false; };
+    let clean = text.trim_start_matches('\u{feff}');
+    let Ok(raw_val) = serde_json::from_str::<serde_json::Value>(clean) else { return false; };
+    let norm = normalize_legacy_901_json(raw_val);
+    serde_json::from_value::<AppSettings>(norm).is_ok()
+}
+
 pub fn save_settings(paths: &StoragePaths, settings: &AppSettings) -> Result<()> {
     let mut cloned = settings.clone();
     cloned.version = crate::models::APP_VERSION.to_string();
     let json = serde_json::to_vec_pretty(&cloned)?;
+    if !settings_bytes_parse_valid(&json) {
+        anyhow::bail!("Serialized settings failed JSON validation");
+    }
     if paths.settings_file.exists() {
-        let _ = fs::copy(&paths.settings_file, &paths.settings_bak);
+        if let Ok(existing_bytes) = fs::read(&paths.settings_file) {
+            if settings_bytes_parse_valid(&existing_bytes) {
+                let _ = atomic_write_bytes(&paths.settings_bak, &existing_bytes);
+            }
+        }
     }
     atomic_write_bytes(&paths.settings_file, &json)?;
+    if !paths.settings_bak.exists() {
+        let _ = atomic_write_bytes(&paths.settings_bak, &json);
+    }
     Ok(())
 }
 
@@ -501,10 +544,20 @@ pub fn save_history(paths: &StoragePaths, entries: &[HistoryEntry]) -> Result<()
 }
 
 pub fn load_tasks(paths: &StoragePaths) -> Vec<ProcessingTask> {
-    fs::read_to_string(&paths.tasks_file)
+    let mut tasks = fs::read_to_string(&paths.tasks_file)
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<ProcessingTask>>(t.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    for t in &mut tasks {
+        if t.status == "running" {
+            t.status = "pending".to_string();
+            t.progress = 0.0;
+            t.speed_bps = 0;
+            t.eta_secs = 0;
+            t.logs.clear();
+        }
+    }
+    tasks
 }
 
 pub fn save_tasks(paths: &StoragePaths, tasks: &[ProcessingTask]) -> Result<()> {
@@ -512,7 +565,7 @@ pub fn save_tasks(paths: &StoragePaths, tasks: &[ProcessingTask]) -> Result<()> 
     atomic_write_bytes(&paths.tasks_file, &data)
 }
 
-/// DPAPI secret encryption (Windows) with base64 encoding; passthrough on non-Windows.
+/// DPAPI secret encryption (Windows) or AndroidKeyStore AES-GCM (Android); passthrough fallback.
 pub fn protect_secret(plain: &str) -> String {
     if plain.is_empty() { return String::new(); }
     #[cfg(target_os = "windows")]
@@ -530,10 +583,19 @@ pub fn protect_secret(plain: &str) -> String {
             return encoded;
         }
     }
+    #[cfg(target_os = "android")]
+    {
+        if let Some(enc) = crate::android::android_protect_secret(plain) {
+            if !enc.is_empty() {
+                return enc;
+            }
+        }
+    }
     plain.to_string()
 }
 
 pub fn unprotect_secret(stored: &str) -> String {
+    if stored.is_empty() { return String::new(); }
     if let Some(_b64) = stored.strip_prefix("dpapi:") {
         #[cfg(target_os = "windows")]
         {
@@ -552,6 +614,15 @@ pub fn unprotect_secret(stored: &str) -> String {
             }
         }
         return String::new();
+    }
+    #[cfg(target_os = "android")]
+    {
+        if let Some(dec) = crate::android::android_unprotect_secret(stored) {
+            return dec;
+        }
+        if stored.starts_with("aks:") || stored.starts_with("lks:") || stored.starts_with("lkc:") {
+            return String::new();
+        }
     }
     stored.to_string()
 }
@@ -630,6 +701,53 @@ mod tests {
         let f = dir.join("Game.nsp");
         fs::write(&f, b"data").unwrap();
         assert!(same_disk_path(&f, &f));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_settings_preserves_good_bak_when_existing_corrupt_and_load_tasks_resets_running() {
+        let dir = std::env::temp_dir().join(format!("storm_bak_tasks_{}", rand::random::<u32>()));
+        let paths = StoragePaths::resolve(Some(&dir));
+        let mut s = AppSettings::default();
+        s.language = "ru".into();
+        save_settings(&paths, &s).unwrap();
+        let good_bak_before = fs::read_to_string(&paths.settings_bak).unwrap();
+        assert!(good_bak_before.contains("\"ru\""));
+
+        fs::write(&paths.settings_file, b"{broken json").unwrap();
+        s.language = "en".into();
+        save_settings(&paths, &s).unwrap();
+        let good_bak_after = fs::read_to_string(&paths.settings_bak).unwrap();
+        assert!(settings_bytes_parse_valid(good_bak_after.as_bytes()));
+        assert!(good_bak_after.contains("\"ru\""));
+
+        let tasks = vec![
+            ProcessingTask {
+                id: "t1".into(),
+                status: "running".into(),
+                progress: 42.5,
+                speed_bps: 1000,
+                eta_secs: 9,
+                logs: "mid-run".into(),
+                ..Default::default()
+            },
+            ProcessingTask {
+                id: "t2".into(),
+                status: "completed".into(),
+                progress: 100.0,
+                ..Default::default()
+            },
+        ];
+        save_tasks(&paths, &tasks).unwrap();
+        let loaded = load_tasks(&paths);
+        assert_eq!(loaded[0].status, "pending");
+        assert_eq!(loaded[0].progress, 0.0);
+        assert_eq!(loaded[0].speed_bps, 0);
+        assert_eq!(loaded[0].eta_secs, 0);
+        assert!(loaded[0].logs.is_empty());
+        assert_eq!(loaded[1].status, "completed");
+        assert_eq!(loaded[1].progress, 100.0);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -8,7 +8,7 @@ const OLD_TIMER_HZ: u32 = 19_200_000;
 const NEW_TIMER_HZ: u32 = 31_250_000;
 
 const PRIORITY_SWITCH2_KEY_NAMES: &[&str] = &["prod_s2.keys", "switch2.keys", "ounce.keys"];
-const TITLE_KEY_NAMES: &[&str] = &["title.keys", "title_s2.keys", "title.keys.txt"];
+const TITLE_KEY_NAMES: &[&str] = &["title_s2.keys", "title.keys", "title.keys.txt"];
 
 /// Patches an emulator executable by replacing little-endian 19.2 MHz timer constant
 /// with 31.25 MHz for Switch 2 Direct Boot, creating `<exe>.bak` if missing.

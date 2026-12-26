@@ -20,10 +20,18 @@ pub fn extract_nso_build_id(nso: &[u8]) -> Option<String> {
     Some(crate::hac::hex_encode_upper(&nso[0x40..0x60]))
 }
 
-/// Applies an IPS patch (`PATCH` ... `EOF`) onto a binary buffer.
+/// Applies an IPS (`PATCH` ... `EOF`) or IPS32 (`IPS32` ... `EEOF`) patch onto a binary buffer.
+/// When `target` is an NSO0 binary, decompresses LZ4 segments first and recalculates SHA-256 hashes after.
 pub fn apply_ips_patch(target: &mut Vec<u8>, patch: &[u8]) -> Result<()> {
+    if patch.len() >= 9 && &patch[0..5] == b"IPS32" {
+        return apply_ips32_patch(target, patch);
+    }
     if patch.len() < 8 || &patch[0..5] != b"PATCH" {
         return Err(anyhow!("Invalid IPS magic"));
+    }
+    let is_nso0 = target.len() >= 0x100 && &target[0..4] == b"NSO0";
+    if is_nso0 && (read_u32_le(target, 0x0C) & 0x07) != 0 {
+        *target = decompress_nso0_segments(target)?;
     }
     let mut pos = 5usize;
     while pos + 3 <= patch.len() {
@@ -42,14 +50,67 @@ pub fn apply_ips_patch(target: &mut Vec<u8>, patch: &[u8]) -> Result<()> {
             let rle_len = u16::from_be_bytes([patch[pos], patch[pos + 1]]) as usize;
             let val = patch[pos + 2];
             pos += 3;
-            if off + rle_len > target.len() { target.resize(off + rle_len, 0); }
-            target[off..off + rle_len].fill(val);
+            let end = off.checked_add(rle_len).ok_or_else(|| anyhow!("IPS RLE offset overflow"))?;
+            if end > target.len() { target.resize(end, 0); }
+            target[off..end].fill(val);
         } else {
             if pos + len > patch.len() { break; }
-            if off + len > target.len() { target.resize(off + len, 0); }
-            target[off..off + len].copy_from_slice(&patch[pos..pos + len]);
+            let end = off.checked_add(len).ok_or_else(|| anyhow!("IPS offset overflow"))?;
+            if end > target.len() { target.resize(end, 0); }
+            target[off..end].copy_from_slice(&patch[pos..pos + len]);
             pos += len;
         }
+    }
+    if is_nso0 {
+        recalculate_nso0_segment_hashes(target);
+    }
+    Ok(())
+}
+
+/// Applies an IPS32 patch (`IPS32` header, 4-byte BE offset, 2-byte BE size, RLE on size==0, `EEOF` terminator).
+/// When `target` is an NSO0 binary, decompresses LZ4 segments first and recalculates SHA-256 hashes after.
+pub fn apply_ips32_patch(target: &mut Vec<u8>, patch: &[u8]) -> Result<()> {
+    if patch.len() < 9 || &patch[0..5] != b"IPS32" {
+        return Err(anyhow!("Invalid IPS32 magic"));
+    }
+    let is_nso0 = target.len() >= 0x100 && &target[0..4] == b"NSO0";
+    if is_nso0 && (read_u32_le(target, 0x0C) & 0x07) != 0 {
+        *target = decompress_nso0_segments(target)?;
+    }
+    let mut pos = 5usize;
+    while pos + 4 <= patch.len() {
+        if &patch[pos..pos + 4] == b"EEOF" {
+            break;
+        }
+        let off = u32::from_be_bytes([patch[pos], patch[pos + 1], patch[pos + 2], patch[pos + 3]]) as usize;
+        pos += 4;
+        if pos + 2 > patch.len() {
+            return Err(anyhow!("Truncated IPS32 record size"));
+        }
+        let len = u16::from_be_bytes([patch[pos], patch[pos + 1]]) as usize;
+        pos += 2;
+        if len == 0 {
+            if pos + 3 > patch.len() {
+                return Err(anyhow!("Truncated IPS32 RLE record"));
+            }
+            let rle_len = u16::from_be_bytes([patch[pos], patch[pos + 1]]) as usize;
+            let val = patch[pos + 2];
+            pos += 3;
+            let end = off.checked_add(rle_len).ok_or_else(|| anyhow!("IPS32 RLE offset overflow"))?;
+            if end > target.len() { target.resize(end, 0); }
+            target[off..end].fill(val);
+        } else {
+            if pos + len > patch.len() {
+                return Err(anyhow!("Truncated IPS32 data record"));
+            }
+            let end = off.checked_add(len).ok_or_else(|| anyhow!("IPS32 offset overflow"))?;
+            if end > target.len() { target.resize(end, 0); }
+            target[off..end].copy_from_slice(&patch[pos..pos + len]);
+            pos += len;
+        }
+    }
+    if is_nso0 {
+        recalculate_nso0_segment_hashes(target);
     }
     Ok(())
 }
@@ -308,10 +369,18 @@ fn read_bps_vlq(data: &[u8], pos: &mut usize) -> Result<u64> {
 }
 
 /// Applies a BPS (`BPS1`) patch onto `source`, returning the patched byte buffer.
+/// When `source` is an NSO0 binary, decompresses LZ4 segments first and recalculates SHA-256 hashes after.
 pub fn apply_bps_patch(source: &[u8], patch: &[u8]) -> Result<Vec<u8>> {
     if patch.len() < 16 || &patch[0..4] != b"BPS1" {
         return Err(anyhow!("Invalid BPS1 magic"));
     }
+    let is_nso0 = source.len() >= 0x100 && &source[0..4] == b"NSO0";
+    let decomp_holder = if is_nso0 && (read_u32_le(source, 0x0C) & 0x07) != 0 {
+        Some(decompress_nso0_segments(source)?)
+    } else {
+        None
+    };
+    let source = decomp_holder.as_deref().unwrap_or(source);
     let body_end = patch.len() - 12; // 3 trailing CRC32s (source, target, patch)
     let mut pos = 4usize;
     let _src_size = read_bps_vlq(patch, &mut pos)? as usize;
@@ -381,6 +450,9 @@ pub fn apply_bps_patch(source: &[u8], patch: &[u8]) -> Result<Vec<u8>> {
     }
     if target.len() != dst_size {
         target.resize(dst_size, 0);
+    }
+    if target.len() >= 0x100 && &target[0..4] == b"NSO0" {
+        recalculate_nso0_segment_hashes(&mut target);
     }
     Ok(target)
 }
@@ -512,7 +584,7 @@ pub fn try_inject_graphics_patches(
             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
             let matches_bid = bid_short.is_empty() || name.contains(&bid_short[..bid_short.len().min(16)]) || !name.chars().take(8).all(|c| c.is_ascii_hexdigit());
             if !matches_bid { continue; }
-            if name.ends_with(".ips") {
+            if name.ends_with(".ips") || name.ends_with(".ips32") {
                 if let Ok(p) = std::fs::read(e.path()) {
                     if apply_ips_patch(main_nso, &p).is_ok() { applied += 1; }
                 }
@@ -534,15 +606,22 @@ pub fn try_inject_graphics_patches(
     applied
 }
 
-fn is_badge_corner(tok: &str) -> bool {
-    matches!(tok, "tl" | "tr" | "bl" | "br" | "bottom")
+fn normalize_badge_corner(tok: &str) -> Option<&'static str> {
+    match tok {
+        "tl" | "top_left" | "topleft" => Some("tl"),
+        "tr" | "top_right" | "topright" => Some("tr"),
+        "bl" | "bottom_left" | "bottomleft" => Some("bl"),
+        "br" | "bottom_right" | "bottomright" => Some("br"),
+        "bottom" => Some("bottom"),
+        _ => None,
+    }
 }
 
 /// Parses comma-separated multi-badge tokens and optional corner token.
 fn parse_badges_and_corner(badges_csv: &str, custom_text: &str, default_corner: &str) -> (String, Vec<String>) {
     let mut corner = {
         let dc = default_corner.trim().to_ascii_lowercase();
-        if is_badge_corner(&dc) { dc } else { "br".to_string() }
+        normalize_badge_corner(&dc).unwrap_or("br").to_string()
     };
     let mut corner_set = false;
     let mut badges: Vec<String> = Vec::new();
@@ -558,9 +637,9 @@ fn parse_badges_and_corner(badges_csv: &str, custom_text: &str, default_corner: 
             if low == "none" {
                 continue;
             }
-            if is_badge_corner(&low) {
+            if let Some(norm) = normalize_badge_corner(&low) {
                 if !corner_set {
-                    corner = low;
+                    corner = norm.to_string();
                     corner_set = true;
                 }
                 continue;
@@ -901,5 +980,62 @@ mod tests {
         assert_eq!(&nso[0xC0..0xE0], &expected_ro_sha);
         let expected_data_sha: [u8; 32] = Sha256::digest(&nso[0x1C0..0x200]).into();
         assert_eq!(&nso[0xE0..0x100], &expected_data_sha);
+    }
+
+    #[test]
+    fn ips32_patch_roundtrip() {
+        let mut buf = b"HELLO WORLD!".to_vec();
+        let mut patch = b"IPS32".to_vec();
+        // Record 1: offset 6 (4-byte BE), len 4, "RUST"
+        patch.extend_from_slice(&6u32.to_be_bytes());
+        patch.extend_from_slice(&4u16.to_be_bytes());
+        patch.extend_from_slice(b"RUST");
+        // Record 2 (RLE): offset 0x10, len 0, rle_len 3, 'Z'
+        patch.extend_from_slice(&0x10u32.to_be_bytes());
+        patch.extend_from_slice(&0u16.to_be_bytes());
+        patch.extend_from_slice(&3u16.to_be_bytes());
+        patch.push(b'Z');
+        patch.extend_from_slice(b"EEOF");
+        apply_ips_patch(&mut buf, &patch).unwrap();
+        assert_eq!(&buf[0..12], b"HELLO RUSTD!");
+        assert_eq!(&buf[0x10..0x13], b"ZZZ");
+    }
+
+    #[test]
+    fn nso0_ips_and_ips32_roundtrip() {
+        let text_raw = vec![0x11u8; 0x80];
+        let text_lz4 = lz4_flex::compress(&text_raw);
+        let text_off = 0x100usize;
+        let mut nso = vec![0u8; text_off + text_lz4.len()];
+        nso[0..4].copy_from_slice(b"NSO0");
+        write_u32_le(&mut nso, 0x0C, 0x09); // text LZ4 compressed + hash check
+        write_u32_le(&mut nso, 0x10, text_off as u32);
+        write_u32_le(&mut nso, 0x14, 0x0000);
+        write_u32_le(&mut nso, 0x18, text_raw.len() as u32);
+        write_u32_le(&mut nso, 0x60, text_lz4.len() as u32);
+        nso[text_off..].copy_from_slice(&text_lz4);
+
+        let mut ips = b"PATCH".to_vec();
+        ips.extend_from_slice(&[0x00, 0x01, 0x04, 0x00, 0x04]); // offset 0x104, len 4
+        ips.extend_from_slice(&[0x1F, 0x20, 0x03, 0xD5]);
+        ips.extend_from_slice(b"EOF");
+
+        let mut nso_ips = nso.clone();
+        apply_ips_patch(&mut nso_ips, &ips).unwrap();
+        assert_eq!(read_u32_le(&nso_ips, 0x0C) & 0x07, 0);
+        assert_eq!(&nso_ips[0x104..0x108], &[0x1F, 0x20, 0x03, 0xD5]);
+        let expected_sha: [u8; 32] = Sha256::digest(&nso_ips[0x100..0x180]).into();
+        assert_eq!(&nso_ips[0xA0..0xC0], &expected_sha);
+
+        let mut ips32 = b"IPS32".to_vec();
+        ips32.extend_from_slice(&0x108u32.to_be_bytes());
+        ips32.extend_from_slice(&4u16.to_be_bytes());
+        ips32.extend_from_slice(&[0xC0, 0x03, 0x5F, 0xD6]);
+        ips32.extend_from_slice(b"EEOF");
+
+        apply_ips_patch(&mut nso_ips, &ips32).unwrap();
+        assert_eq!(&nso_ips[0x108..0x10C], &[0xC0, 0x03, 0x5F, 0xD6]);
+        let expected_sha2: [u8; 32] = Sha256::digest(&nso_ips[0x100..0x180]).into();
+        assert_eq!(&nso_ips[0xA0..0xC0], &expected_sha2);
     }
 }

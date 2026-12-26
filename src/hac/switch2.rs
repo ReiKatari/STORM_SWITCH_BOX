@@ -68,20 +68,49 @@ impl Default for Switch2CompileOptions {
     }
 }
 
+fn has_exefs_or_romfs(dir: &Path) -> bool {
+    dir.join("exefs").is_dir()
+        || dir.join("ExeFS").is_dir()
+        || dir.join("romfs").is_dir()
+        || dir.join("RomFS").is_dir()
+}
+
+fn resolve_dump_root(work_dir: &Path) -> std::path::PathBuf {
+    if has_exefs_or_romfs(work_dir) {
+        return work_dir.to_path_buf();
+    }
+    for name in ["base", "basedata", "Base", "BaseData"] {
+        let sub = work_dir.join(name);
+        if sub.is_dir() && has_exefs_or_romfs(&sub) {
+            return sub;
+        }
+    }
+    if let Ok(rd) = fs::read_dir(work_dir) {
+        let mut subs: Vec<std::path::PathBuf> = rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && has_exefs_or_romfs(p))
+            .collect();
+        subs.sort();
+        if let Some(first) = subs.into_iter().next() {
+            return first;
+        }
+    }
+    work_dir.to_path_buf()
+}
+
 /// Detects whether a directory looks like a Switch 2 / Switch loose dump (`exefs/`, `romfs/`).
 pub fn is_dump_directory(path: &Path) -> bool {
     if !path.is_dir() {
         return false;
     }
-    let has_exefs = path.join("exefs").is_dir() || path.join("ExeFS").is_dir();
-    let has_romfs = path.join("romfs").is_dir() || path.join("RomFS").is_dir();
-    if has_exefs || has_romfs {
+    if has_exefs_or_romfs(path) {
         return true;
     }
-    // Nested base/ subdir
+    // Nested base/ or basedata/ or immediate subdir
     for entry in fs::read_dir(path).into_iter().flatten().flatten() {
         let p = entry.path();
-        if p.is_dir() && (p.join("exefs").is_dir() || p.join("romfs").is_dir()) {
+        if p.is_dir() && has_exefs_or_romfs(&p) {
             return true;
         }
     }
@@ -117,18 +146,20 @@ pub fn compile_switch2_to_container(
             return Err(anyhow!("Unsupported Switch 2 input: {}", opts.input_path.display()));
         };
 
-        let exefs_dir = if work_dir.join("exefs").is_dir() {
-            work_dir.join("exefs")
-        } else if work_dir.join("ExeFS").is_dir() {
-            work_dir.join("ExeFS")
+        let dump_root = resolve_dump_root(&work_dir);
+
+        let exefs_dir = if dump_root.join("exefs").is_dir() {
+            dump_root.join("exefs")
+        } else if dump_root.join("ExeFS").is_dir() {
+            dump_root.join("ExeFS")
         } else {
-            work_dir.clone()
+            dump_root.clone()
         };
 
-        let romfs_dir = if work_dir.join("romfs").is_dir() {
-            Some(work_dir.join("romfs"))
-        } else if work_dir.join("RomFS").is_dir() {
-            Some(work_dir.join("RomFS"))
+        let romfs_dir = if dump_root.join("romfs").is_dir() {
+            Some(dump_root.join("romfs"))
+        } else if dump_root.join("RomFS").is_dir() {
+            Some(dump_root.join("RomFS"))
         } else {
             None
         };
@@ -156,9 +187,9 @@ pub fn compile_switch2_to_container(
             BTreeMap::new()
         };
 
-        // Real Zstd RomFS handling: stream-decompress .zst frames and strip .zst suffix for emulator compatibility
+        // Real Zstd RomFS handling: stream-decompress .zst frames inside tmp_dir (never mutating input)
         if opts.zstd_romfs {
-            let zst_dir = work_dir.join("_unzst");
+            let zst_dir = tmp_dir.join("_unzst");
             let zst_entries: Vec<(String, std::path::PathBuf)> = romfs_files
                 .iter()
                 .filter(|(k, _)| k.to_ascii_lowercase().ends_with(".zst"))
@@ -236,11 +267,18 @@ pub fn compile_switch2_to_container(
             &opts.display_version,
             opts.title_id,
         );
-        let icon_bytes = ["icon_AmericanEnglish.dat", "icon.jpg", "icon.png"]
-            .iter()
-            .map(|n| work_dir.join(n))
-            .find(|p| p.is_file())
-            .and_then(|p| fs::read(p).ok());
+        let icon_bytes = [
+            dump_root.join("icon_AmericanEnglish.dat"),
+            dump_root.join("control").join("icon_AmericanEnglish.dat"),
+            dump_root.join("icon.jpg"),
+            dump_root.join("icon.png"),
+            work_dir.join("icon_AmericanEnglish.dat"),
+            work_dir.join("icon.jpg"),
+            work_dir.join("icon.png"),
+        ]
+        .into_iter()
+        .find(|p| p.is_file())
+        .and_then(|p| fs::read(p).ok());
 
         let pack_opts = PackGameOptions {
             title_id: opts.title_id,

@@ -43,7 +43,19 @@ object AndroidTorrentEngine {
     @Volatile private var activeReserveMbps = 0.0
     @Volatile private var lastAppliedDlBps = -1
     @Volatile private var lastAppliedUlBps = -1
+    @Volatile private var cachedActiveCount = 0
+    @Volatile private var onActiveWorkListener: (() -> Unit)? = null
     private val statsTickCount = AtomicLong(0L)
+
+    fun setOnActiveWorkListener(listener: (() -> Unit)?) {
+        onActiveWorkListener = listener
+    }
+
+    fun activeCount(): Int = cachedActiveCount
+
+    fun updateDataDir(newDataDir: File) {
+        seedingFile = File(newDataDir, "rutracker_seeding_state.json")
+    }
 
     fun ensureStarted(dataDir: File) {
         if (started) return
@@ -157,6 +169,10 @@ object AndroidTorrentEngine {
                         }
                     }
                 }
+                if (!startPaused) {
+                    if (cachedActiveCount == 0) cachedActiveCount = 1
+                    onActiveWorkListener?.invoke()
+                }
             }
         }
     }
@@ -166,12 +182,22 @@ object AndroidTorrentEngine {
             runCatching {
                 when (cmd) {
                     "pause_all" -> handles.values.forEach { if (it.isValid) it.pause() }
-                    "resume_all" -> handles.values.forEach { if (it.isValid) it.resume() }
+                    "resume_all" -> {
+                        handles.values.forEach { if (it.isValid) it.resume() }
+                        if (handles.isNotEmpty()) {
+                            if (cachedActiveCount == 0) cachedActiveCount = handles.size
+                            onActiveWorkListener?.invoke()
+                        }
+                    }
                     else -> {
                         val th = handles[id] ?: return@execute
                         when (cmd) {
                             "pause" -> th.pause()
-                            "resume" -> th.resume()
+                            "resume" -> {
+                                th.resume()
+                                if (cachedActiveCount == 0) cachedActiveCount = 1
+                                onActiveWorkListener?.invoke()
+                            }
                             "reannounce" -> {
                                 th.forceReannounce()
                                 th.forceDHTAnnounce()
@@ -289,6 +315,9 @@ object AndroidTorrentEngine {
             if (raw.isEmpty()) JSONArray() else JSONArray(raw)
         }.getOrNull() ?: return
 
+        val restoredArr = JSONArray()
+        var activeRestored = 0
+
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             runCatching {
@@ -296,6 +325,9 @@ object AndroidTorrentEngine {
                 val contentDir = obj.optString("ContentDir", obj.optString("contentDir", "")).trim()
                 val torrentPath = obj.optString("TorrentFilePath", obj.optString("torrentFilePath", "")).trim()
                 val magnetLink = obj.optString("MagnetLink", obj.optString("magnetLink", "")).trim()
+                val displayTitle = obj.optString("DisplayTitle", obj.optString("displayTitle", "")).trim()
+                val totalSize = obj.optLong("TotalSizeBytes", obj.optLong("totalSizeBytes", 0L)).coerceAtLeast(0L)
+                val totalUploaded = obj.optLong("TotalUploadedBytes", obj.optLong("totalUploadedBytes", 0L)).coerceAtLeast(0L)
                 val isPaused = obj.optBoolean("IsPaused", obj.optBoolean("isPaused", false))
 
                 if (infoHash.isEmpty() || contentDir.isEmpty()) return@runCatching
@@ -309,6 +341,8 @@ object AndroidTorrentEngine {
                     TorrentFlags.UPLOAD_MODE.or_(TorrentFlags.AUTO_MANAGED)
                 }
                 val tf = File(torrentPath)
+                var effectiveHash = infoHash
+                var effectiveId = "seed_${infoHash.take(12)}"
                 if (torrentPath.isNotBlank() && tf.isFile) {
                     val ti = TorrentInfo(tf)
                     val ih = ti.infoHash().toHex().lowercase()
@@ -320,24 +354,50 @@ object AndroidTorrentEngine {
                         handles[id] = th
                         if (isPaused) th.pause()
                     }
+                    effectiveHash = ih
+                    effectiveId = id
                 } else {
                     val mag = if (magnetLink.isNotBlank()) magnetLink else "magnet:?xt=urn:btih:$infoHash"
-                    val id = "seed_${infoHash.take(12)}"
                     session.download(mag, outDir, flags)
-                    infoHashToId[infoHash] = id
+                    infoHashToId[infoHash] = effectiveId
                     if (infoHash.length == 40) {
                         runCatching { session.find(Sha1Hash.parseHex(infoHash)) }.getOrNull()?.let { th ->
-                            handles[id] = th
+                            handles[effectiveId] = th
                             if (isPaused) th.pause()
                         }
                     }
                 }
+                if (!isPaused) activeRestored++
+                val title = displayTitle.ifBlank { outDir.name.ifBlank { effectiveHash.take(12) } }
+                restoredArr.put(JSONObject().apply {
+                    put("id", effectiveId)
+                    put("infoHash", effectiveHash)
+                    put("title", title)
+                    put("saveDir", contentDir)
+                    put("total", totalSize)
+                    put("downloaded", totalSize)
+                    put("uploaded", totalUploaded)
+                    put("progress", 100.0)
+                    put("paused", isPaused)
+                    put("seeding", !isPaused)
+                    put("stage", if (isPaused) "paused" else "seeding")
+                })
             }
+        }
+        cachedActiveCount = activeRestored
+        if (restoredArr.length() > 0) {
+            runCatching { RustCore.syncRestoredSeeds(restoredArr.toString()) }
+        }
+        if (activeRestored > 0) {
+            onActiveWorkListener?.invoke()
         }
     }
 
     private fun pushStats() {
-        if (handles.isEmpty() && infoHashToId.isEmpty()) return
+        if (handles.isEmpty() && infoHashToId.isEmpty()) {
+            cachedActiveCount = 0
+            return
+        }
         runCatching {
             infoHashToId.forEach { (hash, id) ->
                 if (!handles.containsKey(id) && hash.length == 40) {
@@ -346,6 +406,7 @@ object AndroidTorrentEngine {
             }
             val arr = JSONArray()
             var totalDownBps = 0L
+            var activeNow = 0
             handles.forEach { (id, th) ->
                 if (!th.isValid) return@forEach
                 if (pendingOnlyFiles.isNotEmpty()) {
@@ -361,6 +422,7 @@ object AndroidTorrentEngine {
                 val dlRate = st.downloadPayloadRate().toLong().coerceAtLeast(0)
                 totalDownBps += dlRate
                 val isPaused = st.flags().and_(TorrentFlags.PAUSED).non_zero()
+                if (!isPaused) activeNow++
                 val stage = when {
                     isPaused -> "paused"
                     st.isFinished || st.isSeeding -> "seeding"
@@ -379,6 +441,7 @@ object AndroidTorrentEngine {
                     put("stage", stage)
                 })
             }
+            cachedActiveCount = activeNow
             val peakIncreased = recordObservedPeak(totalDownBps)
             if (activeAutoHeadroom && peakIncreased) {
                 applyCurrentLimits()

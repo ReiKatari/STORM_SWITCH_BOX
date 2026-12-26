@@ -1,4 +1,4 @@
-/* STORM SWITCH BOX 10.6.1 - Interactive 5-Chapter Guide (31 pins + size estimator + task grouping simulator) */
+/* STORM SWITCH BOX 10.7.0 - Interactive 5-Chapter Guide (31 pins + size estimator + task grouping simulator) */
 (function () {
   "use strict";
 

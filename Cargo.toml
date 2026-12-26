@@ -1,7 +1,9 @@
 [package]
 name = "storm_switch_box"
-version = "10.6.1"
+version = "10.7.0"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/ReiKatari/STORM_SWITCH_BOX"
 description = "STORM SWITCH BOX - All-in-one suite for Nintendo Switch, Switch 2, and 3DS"
 
 [lib]

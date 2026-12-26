@@ -37,10 +37,13 @@ import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -69,6 +72,11 @@ class MainActivity : Activity() {
     private var pendingPickMode: String = "convert"
     private var pendingFolderTarget: String = "output"
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var currentDataDirPath: String = ""
+    @Volatile private var webPageLoaded: Boolean = false
+    private var lastImeInsetCss: String = ""
+    private var lastCutoutTopCss: String = ""
+    private var lastCutoutBottomCss: String = ""
 
     private val stormRoot: File
         get() = File(Environment.getExternalStorageDirectory(), "STORM SWITCH BOX")
@@ -84,12 +92,78 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun isDirWritable(dir: File): Boolean {
+        return runCatching {
+            if (!dir.exists() && !dir.mkdirs()) return@runCatching false
+            val probe = File(dir, ".storm_probe_${System.nanoTime()}")
+            probe.writeText("ok", Charsets.UTF_8)
+            probe.delete()
+            true
+        }.getOrDefault(false)
+    }
+
     private fun activeDataDir(): File {
-        return if (hasAllFilesAccess()) {
-            stormRoot.apply { mkdirs() }
-        } else {
-            File(filesDir, "storm_switch_box").apply { mkdirs() }
+        if (hasAllFilesAccess()) {
+            val ext = stormRoot
+            if (isDirWritable(ext)) return ext
         }
+        return File(filesDir, "storm_switch_box").apply { mkdirs() }
+    }
+
+    private fun copyDirMissing(src: File, dst: File) {
+        if (!src.isDirectory) return
+        dst.mkdirs()
+        src.listFiles()?.forEach { entry ->
+            val target = File(dst, entry.name)
+            if (entry.isDirectory) {
+                copyDirMissing(entry, target)
+            } else if (entry.isFile && !target.exists()) {
+                runCatching { entry.copyTo(target, overwrite = false) }
+            }
+        }
+    }
+
+    private fun migrateMissingDataDir(srcDir: File, dstDir: File) {
+        if (!srcDir.isDirectory || srcDir.absolutePath == dstDir.absolutePath) return
+        dstDir.mkdirs()
+        val filesToMigrate = listOf(
+            "ssb_native.settings.json",
+            "ssb_native.settings.json.good.bak",
+            "history.json",
+            "persisted_tasks.json",
+            "rutracker_seeding_state.json",
+        )
+        for (name in filesToMigrate) {
+            val src = File(srcDir, name)
+            val dst = File(dstDir, name)
+            if (src.isFile && !dst.exists()) {
+                runCatching { src.copyTo(dst, overwrite = false) }
+            }
+        }
+        for (sub in listOf("icons", "covers", "keys")) {
+            copyDirMissing(File(srcDir, sub), File(dstDir, sub))
+        }
+    }
+
+    private fun syncActiveDataDirIfChanged() {
+        val prevPath = currentDataDirPath
+        if (prevPath.isEmpty()) return
+        val latest = activeDataDir()
+        if (latest.absolutePath == prevPath) return
+        val prevDir = File(prevPath)
+        currentDataDirPath = latest.absolutePath
+        ioExecutor.execute {
+            runCatching {
+                migrateMissingDataDir(prevDir, latest)
+                extractForwarderAssets(latest)
+                AndroidTorrentEngine.updateDataDir(latest)
+                RustCore.updateDataDir(latest.absolutePath)
+            }
+        }
+    }
+
+    private fun ensureBackgroundServiceRunning() {
+        StormBackgroundService.startIfNeeded(applicationContext)
     }
 
     private fun detectOsLanguage(): String = StormAndroidL10n.detectOsLang()
@@ -122,7 +196,14 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
         }
 
+        AndroidSecretStore.init(applicationContext)
+        RustCore.setSecretsDir(AndroidSecretStore.getSecretsDir())
+
         val dataDir = activeDataDir()
+        if (hasAllFilesAccess()) {
+            migrateMissingDataDir(File(filesDir, "storm_switch_box"), dataDir)
+        }
+        currentDataDirPath = dataDir.absolutePath
         extractForwarderAssets(dataDir)
         val endpoint = RustCore.startServer(dataDir.absolutePath, detectOsLanguage())
         nativeRegisterExtractor()
@@ -130,28 +211,24 @@ class MainActivity : Activity() {
         serverPort = parts.getOrNull(0)?.toIntOrNull() ?: 0
         sessionToken = parts.getOrNull(1) ?: ""
 
+        AndroidTorrentEngine.setOnActiveWorkListener { ensureBackgroundServiceRunning() }
+
         // Resume persisted BitTorrent seeding automatically on app launch without blocking UI thread
         ioExecutor.execute {
             runCatching {
                 val seedFile = File(dataDir, "rutracker_seeding_state.json")
                 val hasSeedState = seedFile.isFile && seedFile.length() > 4L
                 val autoSeed = runCatching {
-                    val sf = File(dataDir, "settings.json")
-                    if (sf.isFile) JSONObject(sf.readText(Charsets.UTF_8)).optBoolean("RuTrackerAutoSeed", false)
+                    val sf = File(dataDir, "ssb_native.settings.json")
+                    val legacySf = File(dataDir, "settings.json")
+                    val targetSf = if (sf.isFile) sf else legacySf
+                    if (targetSf.isFile) JSONObject(targetSf.readText(Charsets.UTF_8)).optBoolean("RuTrackerAutoSeed", false)
                     else false
                 }.getOrDefault(false)
                 if (hasSeedState || autoSeed) {
                     AndroidTorrentEngine.ensureStarted(dataDir)
                 }
             }
-        }
-
-        // Start foreground service so background queue processing continues when switching apps
-        val fgsIntent = Intent(this, StormBackgroundService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(fgsIntent)
-        } else {
-            startService(fgsIntent)
         }
 
         webView = WebView(this)
@@ -190,8 +267,14 @@ class MainActivity : Activity() {
                 }
                 return true
             }
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                webPageLoaded = true
+                injectViewportInsetsJs(force = true)
+            }
         }
         webView.addJavascriptInterface(AndroidBridge(), "StormAndroid")
+        setupInsetsListener()
         setContentView(webView)
         applyImmersiveFullscreen()
         window.decorView.post { if (!isFinishing && !isDestroyed) applyImmersiveFullscreen() }
@@ -462,6 +545,7 @@ class MainActivity : Activity() {
                         val onlyInt = if (onlyArr != null && onlyArr.length() > 0) {
                             IntArray(onlyArr.length()) { i -> onlyArr.optInt(i) }
                         } else null
+                        val startPaused = obj.optBoolean("startPaused", false)
                         AndroidTorrentEngine.addMagnet(
                             obj.optString("id"),
                             obj.optString("magnet"),
@@ -470,13 +554,21 @@ class MainActivity : Activity() {
                             activeDataDir(),
                             onlyInt,
                             obj.optString("torrentPath", ""),
-                            obj.optBoolean("startPaused", false),
+                            startPaused,
                             obj.optString("title", ""),
                         )
+                        if (!startPaused) {
+                            ensureBackgroundServiceRunning()
+                        }
                     }
                     "torrentAction" -> {
-                        AndroidTorrentEngine.action(obj.optString("cmd"), obj.optString("id"))
+                        val cmd = obj.optString("cmd")
+                        AndroidTorrentEngine.action(cmd, obj.optString("id"))
+                        if (cmd == "resume" || cmd == "resume_all") {
+                            ensureBackgroundServiceRunning()
+                        }
                     }
+                    "ensureBackgroundService" -> ensureBackgroundServiceRunning()
                     "torrentLimits" -> {
                         val dlBps = obj.optInt("dlBps", 0)
                         val ulBps = obj.optInt("ulBps", 0)
@@ -663,7 +755,53 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        syncActiveDataDirIfChanged()
         window.decorView.post { if (!isFinishing && !isDestroyed) applyImmersiveFullscreen() }
+    }
+
+    private fun formatCssPx(px: Float): String {
+        val clamped = if (px.isFinite() && px > 0f) px else 0f
+        return String.format(Locale.US, "%.2f", clamped)
+    }
+
+    private fun setupInsetsListener() {
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+
+            val imeCss = formatCssPx(imeBottom / density)
+            val topCss = formatCssPx(maxOf(cutout.top, sysBars.top) / density)
+            val botCss = formatCssPx(maxOf(cutout.bottom, sysBars.bottom) / density)
+
+            if (imeCss != lastImeInsetCss || topCss != lastCutoutTopCss || botCss != lastCutoutBottomCss) {
+                lastImeInsetCss = imeCss
+                lastCutoutTopCss = topCss
+                lastCutoutBottomCss = botCss
+                injectViewportInsetsJs(force = false)
+            }
+            ViewCompat.onApplyWindowInsets(v, insets)
+        }
+    }
+
+    private fun injectViewportInsetsJs(force: Boolean) {
+        if (!::webView.isInitialized || !webPageLoaded) return
+        val imeVal = if (lastImeInsetCss.isEmpty()) "0.00" else lastImeInsetCss
+        val topVal = if (lastCutoutTopCss.isEmpty()) "0.00" else lastCutoutTopCss
+        val botVal = if (lastCutoutBottomCss.isEmpty()) "0.00" else lastCutoutBottomCss
+        if (!force && lastImeInsetCss.isEmpty() && lastCutoutTopCss.isEmpty() && lastCutoutBottomCss.isEmpty()) {
+            return
+        }
+        val js = "(function(){var r=document.documentElement;if(!r)return;" +
+            "r.style.setProperty('--ime-inset','${imeVal}px');" +
+            "r.style.setProperty('--cutout-top','${topVal}px');" +
+            "r.style.setProperty('--cutout-bottom','${botVal}px');})();"
+        webView.post {
+            if (!isFinishing && !isDestroyed) {
+                webView.evaluateJavascript(js, null)
+            }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -711,6 +849,9 @@ class MainActivity : Activity() {
                     View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                     View.SYSTEM_UI_FLAG_FULLSCREEN
             )
+        }
+        if (::webView.isInitialized) {
+            ViewCompat.requestApplyInsets(webView)
         }
     }
 

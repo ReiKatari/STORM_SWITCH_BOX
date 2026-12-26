@@ -1,3 +1,4 @@
+import org.gradle.api.GradleException
 import java.io.FileInputStream
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -29,21 +30,27 @@ android {
         applicationId = "com.storm.switchbox"
         targetSdk = 36
         minSdk = 21
-        versionCode = 10601
-        versionName = "10.6.1"
+        versionCode = 10700
+        versionName = "10.7.0"
     }
 
     signingConfigs {
         create("stormUnifiedRelease") {
             val certPath = stormSigningProps.getProperty("STORM_CERT_FILE") ?: System.getenv("STORM_CERT_FILE")
-            if (!certPath.isNullOrBlank() && file(certPath).exists()) {
-                storeFile = file(certPath)
+            val isReleaseRequested = gradle.startParameter.taskNames.any {
+                it.contains("Release", ignoreCase = true) || it.equals("build", ignoreCase = true)
+            }
+            val certFile = certPath?.takeIf { it.isNotBlank() }?.let { file(it) }
+            if (certFile != null && certFile.exists()) {
+                storeFile = certFile
                 storePassword = stormSigningProps.getProperty("STORM_CERT_PASSWORD") ?: System.getenv("STORM_CERT_PASSWORD")
                 keyAlias = stormSigningProps.getProperty("STORM_KEY_ALIAS") ?: System.getenv("STORM_KEY_ALIAS")
                 keyPassword = stormSigningProps.getProperty("STORM_KEY_PASSWORD") ?: System.getenv("STORM_KEY_PASSWORD")
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
+            } else if (isReleaseRequested) {
+                throw GradleException("Release keystore missing: ${certPath ?: "<unset>"}")
             }
         }
     }
@@ -96,6 +103,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.libtorrent4j:libtorrent4j:2.1.0-31")
     add("modernImplementation", "org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-31")
     add("modernImplementation", "org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-31")

@@ -2,25 +2,30 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::ptr;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use tao::event_loop::EventLoopProxy;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetCursorPos, GetMessageW, GetWindowLongPtrW, LoadImageW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenu, TranslateMessage,
-    GWLP_USERDATA, HICON, IMAGE_ICON, LR_DEFAULTSIZE, LR_LOADFROMFILE, MF_SEPARATOR, MF_STRING,
+    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+    DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, EndMenu, GetCursorPos,
+    GetMessageW, GetWindowLongPtrW, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassW,
+    SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenu, TranslateMessage, GWLP_USERDATA,
+    HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LR_DEFAULTSIZE, LR_LOADFROMFILE, MF_SEPARATOR, MF_STRING,
     MSG, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_DESTROY, WM_LBUTTONDBLCLK,
     WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
 };
 
 use crate::models::UserEvent;
+
+const ICON_PNG: &[u8] = include_bytes!("../Assets/icon.png");
 
 const WM_TRAY_ICON: u32 = WM_APP + 60;
 const WM_EXIT_TRAY: u32 = WM_APP + 61;
@@ -34,6 +39,59 @@ fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
 }
 
+unsafe fn load_tray_hicon(hinst: HINSTANCE) -> HICON {
+    let icon_path = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("Assets").join("AppIcon.ico")))
+        .unwrap_or_default();
+    if icon_path.is_file() {
+        let h = LoadImageW(
+            ptr::null_mut(),
+            wide(&icon_path.to_string_lossy()).as_ptr(),
+            IMAGE_ICON,
+            0,
+            0,
+            LR_LOADFROMFILE | LR_DEFAULTSIZE,
+        ) as HICON;
+        if !h.is_null() {
+            return h;
+        }
+    }
+    let res_h = LoadImageW(
+        hinst,
+        1usize as *const u16,
+        IMAGE_ICON,
+        0,
+        0,
+        LR_DEFAULTSIZE,
+    ) as HICON;
+    if !res_h.is_null() {
+        return res_h;
+    }
+    if let Ok(img) = image::load_from_memory(ICON_PNG) {
+        let resized = img.resize_exact(32, 32, image::imageops::FilterType::Lanczos3);
+        let mut png_buf = Vec::new();
+        if resized
+            .write_to(&mut std::io::Cursor::new(&mut png_buf), image::ImageFormat::Png)
+            .is_ok()
+        {
+            let h = CreateIconFromResourceEx(
+                png_buf.as_ptr(),
+                png_buf.len() as u32,
+                1,
+                0x0003_0000,
+                32,
+                32,
+                LR_DEFAULTCOLOR,
+            );
+            if !h.is_null() {
+                return h;
+            }
+        }
+    }
+    ptr::null_mut()
+}
+
 struct TrayCtx {
     proxy: EventLoopProxy<UserEvent>,
     lang: Arc<Mutex<String>>,
@@ -41,16 +99,20 @@ struct TrayCtx {
 }
 
 pub struct TrayHandle {
-    hwnd: isize,
+    hwnd: AtomicIsize,
     lang: Arc<Mutex<String>>,
+    done: Arc<(Mutex<bool>, Condvar)>,
+    join_handle: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl TrayHandle {
     pub fn spawn(proxy: EventLoopProxy<UserEvent>, initial_lang: String) -> Self {
         let lang = Arc::new(Mutex::new(initial_lang));
         let lang_bg = lang.clone();
+        let done = Arc::new((Mutex::new(false), Condvar::new()));
+        let done_bg = done.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || unsafe {
+        let jh = std::thread::spawn(move || unsafe {
             let class_name = wide("StormSwitchBoxTrayClass");
             let hinst = GetModuleHandleW(ptr::null());
             let wc = WNDCLASSW {
@@ -71,21 +133,16 @@ impl TrayHandle {
                 class_name.as_ptr(),
                 wide("STORM SWITCH BOX").as_ptr(),
                 0,
-                0, 0, 0, 0,
+                0,
+                0,
+                0,
+                0,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 hinst,
                 ptr::null(),
             );
-            let icon_path = std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(|d| d.join("Assets").join("AppIcon.ico")))
-                .unwrap_or_default();
-            let hicon = if icon_path.is_file() {
-                LoadImageW(ptr::null_mut(), wide(&icon_path.to_string_lossy()).as_ptr(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE) as HICON
-            } else {
-                ptr::null_mut()
-            };
+            let hicon = load_tray_hicon(hinst);
             let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
             nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
             nid.hWnd = hwnd;
@@ -109,9 +166,22 @@ impl TrayHandle {
             }
             let ctx_box = Box::from_raw(ctx);
             Shell_NotifyIconW(NIM_DELETE, &ctx_box.nid);
+            if !ctx_box.nid.hIcon.is_null() {
+                DestroyIcon(ctx_box.nid.hIcon);
+            }
+            let (lock, cv) = &*done_bg;
+            if let Ok(mut guard) = lock.lock() {
+                *guard = true;
+                cv.notify_all();
+            }
         });
         let hwnd = rx.recv().unwrap_or(0);
-        Self { hwnd, lang }
+        Self {
+            hwnd: AtomicIsize::new(hwnd),
+            lang,
+            done,
+            join_handle: Mutex::new(Some(jh)),
+        }
     }
 
     pub fn set_language(&self, new_lang: &str) {
@@ -121,9 +191,52 @@ impl TrayHandle {
     }
 
     pub fn shutdown(&self) {
-        if self.hwnd != 0 {
-            unsafe { PostMessageW(self.hwnd as HWND, WM_EXIT_TRAY, 0, 0); }
+        let hwnd_val = self.hwnd.swap(0, Ordering::SeqCst);
+        if hwnd_val == 0 {
+            return;
         }
+        unsafe {
+            let _ = EndMenu();
+            PostMessageW(hwnd_val as HWND, WM_EXIT_TRAY, 0, 0);
+        }
+        let (lock, cv) = &*self.done;
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        let mut finished = false;
+        if let Ok(mut guard) = lock.lock() {
+            while !*guard {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                let (ng, res) = cv.wait_timeout(guard, rem).unwrap_or_else(|e| e.into_inner());
+                guard = ng;
+                if res.timed_out() {
+                    break;
+                }
+            }
+            finished = *guard;
+        }
+        if finished {
+            if let Ok(mut jg) = self.join_handle.lock() {
+                if let Some(jh) = jg.take() {
+                    let _ = jh.join();
+                }
+            }
+        } else {
+            unsafe {
+                let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                nid.hWnd = hwnd_val as HWND;
+                nid.uID = 1;
+                Shell_NotifyIconW(NIM_DELETE, &nid);
+            }
+        }
+    }
+}
+
+impl Drop for TrayHandle {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
@@ -152,6 +265,8 @@ fn labels(lang: &str) -> (&'static str, &'static str, &'static str, &'static str
 unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_EXIT_TRAY => {
+            let _ = EndMenu();
+            DestroyWindow(hwnd);
             PostQuitMessage(0);
             0
         }

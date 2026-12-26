@@ -1,7 +1,7 @@
 //! 3DS 512-byte TAR bundle format (`.bcci`, `.bcxi`, `.bcia`) matching Azahar / STORM 3DS spec.
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{anyhow, Result};
 
@@ -227,10 +227,10 @@ pub fn create_3ds_bundle_smart(
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if cur_ext == desired_tgt && read_z3ds_header(src).is_ok() {
+        if (cur_ext == desired_tgt || cur_ext == "z3dsx") && read_z3ds_header(src).is_ok() {
             return Ok(src.to_path_buf());
         }
-        // For dependencies in bcci/bcxi, keep already-valid Z3DS zcia/zcci/zcxi as-is unless bcia requires zcia
+        // For dependencies in bcci/bcxi, keep already-valid Z3DS zcia/zcci/zcxi/z3dsx as-is unless bcia requires zcia
         if idx > 0 && is_z3ds_extension(&cur_ext) && (b_ext != "bcia" || cur_ext == "zcia") && read_z3ds_header(src).is_ok() {
             return Ok(src.to_path_buf());
         }
@@ -284,6 +284,44 @@ pub fn create_3ds_bundle_smart(
     Ok(refs.len())
 }
 
+fn validate_bundle_rel_path(raw: &str) -> Result<PathBuf> {
+    if raw.is_empty() || raw.contains('\0') {
+        return Err(anyhow!("Empty or NUL 3DS bundle entry path"));
+    }
+    if raw.starts_with('/') || raw.starts_with('\\') {
+        return Err(anyhow!("Absolute 3DS bundle entry path rejected: {raw}"));
+    }
+    if raw.as_bytes().get(1) == Some(&b':') {
+        return Err(anyhow!("Drive-prefixed 3DS bundle entry path rejected: {raw}"));
+    }
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        return Err(anyhow!("Absolute 3DS bundle entry path rejected: {raw}"));
+    }
+    for comp in p.components() {
+        match comp {
+            Component::Normal(_) => {}
+            Component::Prefix(_)
+            | Component::RootDir
+            | Component::ParentDir
+            | Component::CurDir => {
+                return Err(anyhow!("Unsafe 3DS bundle entry path component rejected: {raw}"));
+            }
+        }
+    }
+    let mut clean = PathBuf::new();
+    for seg in raw.split(['/', '\\']) {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains(':') {
+            return Err(anyhow!("Unsafe 3DS bundle entry path segment rejected: {raw}"));
+        }
+        clean.push(seg);
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(anyhow!("Empty 3DS bundle entry path after sanitization: {raw}"));
+    }
+    Ok(clean)
+}
+
 pub fn extract_3ds_bundle(bundle_path: &Path, dest_dir: &Path) -> Result<(BTreeMap<String, Vec<u8>>, Vec<String>)> {
     fs::create_dir_all(dest_dir)?;
     let file = File::open(bundle_path)?;
@@ -292,14 +330,17 @@ pub fn extract_3ds_bundle(bundle_path: &Path, dest_dir: &Path) -> Result<(BTreeM
     let mut extracted = Vec::new();
     for entry in archive.entries()? {
         let mut entry = entry?;
+        if entry.header().entry_type().is_symlink() || entry.header().entry_type().is_hard_link() {
+            return Err(anyhow!("Symlink/hardlink entries are forbidden in 3DS bundles"));
+        }
         let path = entry.path()?.to_string_lossy().to_string();
-        if path.contains("..") { continue; }
-        if path == "metadata" {
+        let clean_rel = validate_bundle_rel_path(&path)?;
+        if clean_rel == Path::new("metadata") {
             let mut buf = Vec::new();
             std::io::Read::read_to_end(&mut entry, &mut buf)?;
             meta = decode_z3ds_metadata(&buf);
         } else {
-            let dst = dest_dir.join(&path);
+            let dst = dest_dir.join(&clean_rel);
             if let Some(p) = dst.parent() { fs::create_dir_all(p)?; }
             entry.unpack(&dst)?;
             extracted.push(path);

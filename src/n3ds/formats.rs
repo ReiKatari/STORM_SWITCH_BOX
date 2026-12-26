@@ -168,21 +168,23 @@ pub fn patch_smdh(
     if data.len() < SMDH_SIZE || &data[0..4] != b"SMDH" {
         return Err(anyhow!("Invalid SMDH buffer"));
     }
-    if let Some(en) = title_en {
-        for slot in 0..16 {
-            if slot == 11 && title_ru.is_some() { continue; }
-            let base = 0x08 + slot * 0x200;
-            write_utf16_cstr(&mut data[base..base + 0x80], en);
-            write_utf16_cstr(&mut data[base + 0x80..base + 0x180], en);
-        }
+    let en_val = title_en.map(str::trim).filter(|s| !s.is_empty());
+    let ru_val = title_ru.map(str::trim).filter(|s| !s.is_empty());
+    let pub_val = publisher.map(str::trim).filter(|s| !s.is_empty());
+
+    // Update EN (slot 1) and RU (slot 11) without clobbering JP (0) or EU (2..5) slots
+    if let Some(en) = en_val {
+        let base = 0x08 + 1 * 0x200;
+        write_utf16_cstr(&mut data[base..base + 0x80], en);
+        write_utf16_cstr(&mut data[base + 0x80..base + 0x180], en);
     }
-    if let Some(ru) = title_ru {
+    if let Some(ru) = ru_val {
         let base = 0x08 + 11 * 0x200;
         write_utf16_cstr(&mut data[base..base + 0x80], ru);
         write_utf16_cstr(&mut data[base + 0x80..base + 0x180], ru);
     }
-    if let Some(p) = publisher {
-        for slot in 0..16 {
+    if let Some(p) = pub_val {
+        for slot in [1usize, 11usize] {
             let base = 0x08 + slot * 0x200;
             write_utf16_cstr(&mut data[base + 0x180..base + 0x200], p);
         }
@@ -504,8 +506,10 @@ pub fn inspect_3ds_file(path: &Path) -> Result<ThreeDsGameInfo> {
             let off_content = align_up(off_tmd + tmd_sz, 64);
             let off_meta = align_up(off_content + content_sz, 64);
             let mut tid = 0u64;
+            let mut ver = 0u16;
+            let mut tmd_chunk0_enc = false;
             if off_tmd + 0x200 <= file_size {
-                let mut tmd = vec![0u8; tmd_sz.min(0x400) as usize];
+                let mut tmd = vec![0u8; tmd_sz.min(0x2000) as usize];
                 f.seek(SeekFrom::Start(off_tmd))?;
                 if f.read_exact(&mut tmd).is_ok() {
                     let sig = u32::from_be_bytes([tmd[0], tmd[1], tmd[2], tmd[3]]);
@@ -515,19 +519,43 @@ pub fn inspect_3ds_file(path: &Path) -> Result<ThreeDsGameInfo> {
                         0x010002 | 0x010005 => 0x80,
                         _ => 0x140,
                     };
-                    if body + 0x54 <= tmd.len() {
+                    if body + 0x9E <= tmd.len() {
                         tid = u64::from_be_bytes([
                             tmd[body + 0x4C], tmd[body + 0x4D], tmd[body + 0x4E], tmd[body + 0x4F],
                             tmd[body + 0x50], tmd[body + 0x51], tmd[body + 0x52], tmd[body + 0x53],
                         ]);
+                        ver = u16::from_be_bytes([tmd[body + 0x9C], tmd[body + 0x9D]]);
+                    }
+                    let chunk0 = body + 0xC4 + 0x900;
+                    if chunk0 + 0x08 <= tmd.len() {
+                        tmd_chunk0_enc = (u16::from_be_bytes([tmd[chunk0 + 0x06], tmd[chunk0 + 0x07]]) & 0x0001) != 0;
                     }
                 }
             }
-            let smdh = if meta_sz >= 0x400 + SMDH_SIZE as u64 && off_meta + 0x400 + SMDH_SIZE as u64 <= file_size {
+            let mut smdh = if meta_sz >= 0x400 + SMDH_SIZE as u64 && off_meta + 0x400 + SMDH_SIZE as u64 <= file_size {
                 let mut sb = vec![0u8; SMDH_SIZE];
                 f.seek(SeekFrom::Start(off_meta + 0x400))?;
                 f.read_exact(&mut sb).ok().map(|_| sb)
             } else { None };
+            let mut is_enc = tmd_chunk0_enc;
+            if content_sz >= 0x200 && off_content + 0x200 <= file_size {
+                let mut ncch = [0u8; 0x200];
+                f.seek(SeekFrom::Start(off_content))?;
+                if f.read_exact(&mut ncch).is_ok() {
+                    if &ncch[0x100..0x104] == b"NCCH" {
+                        let ncch_enc = (ncch[0x18F] & 0x04) == 0;
+                        is_enc |= ncch_enc;
+                        if ver == 0 {
+                            ver = read_u16_le(&ncch, 0x112);
+                        }
+                        if smdh.is_none() && !ncch_enc {
+                            smdh = try_read_ncch_smdh(&mut f, off_content, &ncch);
+                        }
+                    } else {
+                        is_enc = true;
+                    }
+                }
+            }
             let (title_en, title_ru, publisher, icon_png) = smdh.as_deref()
                 .and_then(|s| parse_smdh(s).ok())
                 .map(|i| (i.title_en, i.title_ru, i.publisher, rgba48_to_png(&i.icon_48_rgba)))
@@ -538,8 +566,8 @@ pub fn inspect_3ds_file(path: &Path) -> Result<ThreeDsGameInfo> {
                 title_en,
                 title_ru,
                 publisher,
-                version: 0,
-                is_encrypted: false,
+                version: ver,
+                is_encrypted: is_enc,
                 is_untrimmed: false,
                 file_size,
                 smdh_bytes: smdh,
@@ -937,7 +965,9 @@ pub fn patch_ncch_smdh_in_place_ext(
             f.read_exact(&mut smdh)?;
             patch_smdh(&mut smdh, title_en, title_ru, publisher, true)?;
 
-            let want_icon = custom_icon_bytes.is_some() || badge_preset.map(|s| !s.is_empty()).unwrap_or(false);
+            let has_preset = badge_preset.map(|s| !s.trim().is_empty()).unwrap_or(false);
+            let has_text = badge_text.map(|s| !s.trim().is_empty()).unwrap_or(false);
+            let want_icon = custom_icon_bytes.is_some() || has_preset || has_text;
             if want_icon {
                 let base_png: Option<Vec<u8>> = if let Some(raw_ic) = custom_icon_bytes {
                     Some(raw_ic.to_vec())
@@ -946,9 +976,24 @@ pub fn patch_ncch_smdh_in_place_ext(
                     rgba48_to_png(&cur48)
                 };
                 if let Some(mut ic_bytes) = base_png {
-                    if let Some(bp) = badge_preset.filter(|s| !s.is_empty()) {
-                        if let Ok(badged) = crate::hacpack::overlay_badge_on_image(&ic_bytes, badge_text.unwrap_or(""), bp, false) {
-                            ic_bytes = badged;
+                    if has_preset || has_text {
+                        if let Ok(base_img) = image::load_from_memory(&ic_bytes) {
+                            let canvas256 = base_img.resize_exact(256, 256, image::imageops::FilterType::Lanczos3);
+                            let mut png256 = Vec::new();
+                            if canvas256.write_to(&mut std::io::Cursor::new(&mut png256), image::ImageFormat::Png).is_ok() {
+                                let bp = badge_preset
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or("bottom_right");
+                                if let Ok(badged) = crate::hacpack::overlay_badge_on_image(
+                                    &png256,
+                                    badge_text.unwrap_or("").trim(),
+                                    bp,
+                                    false,
+                                ) {
+                                    ic_bytes = badged;
+                                }
+                            }
                         }
                     }
                     if let Ok(img) = image::load_from_memory(&ic_bytes) {

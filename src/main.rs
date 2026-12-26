@@ -2,8 +2,9 @@
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
+use std::path::PathBuf;
 use std::ptr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::json;
 use storm_switch_core::ipc::{AppController, HostBridge};
@@ -113,6 +114,9 @@ fn load_window_icon() -> Option<Icon> {
 struct WindowsHostBridge {
     proxy: EventLoopProxy<UserEvent>,
     events_tx: broadcast::Sender<String>,
+    ctrl: Arc<OnceLock<AppController>>,
+    tray_handle: Arc<OnceLock<Arc<tray::TrayHandle>>>,
+    instance_file: PathBuf,
 }
 
 impl WindowsHostBridge {
@@ -272,7 +276,15 @@ impl HostBridge for WindowsHostBridge {
     }
 
     fn install_update_file(&self, path: String) {
+        if let Some(c) = self.ctrl.get() {
+            c.shutdown();
+        }
+        let _ = std::fs::remove_file(&self.instance_file);
+        if let Some(th) = self.tray_handle.get() {
+            th.shutdown();
+        }
         let _ = open::that(&path);
+        let _ = self.proxy.send_event(UserEvent::TrayExit);
         std::thread::spawn(|| {
             std::thread::sleep(std::time::Duration::from_millis(600));
             std::process::exit(0);
@@ -280,19 +292,37 @@ impl HostBridge for WindowsHostBridge {
     }
 
     fn set_clipboard(&self, text: String) {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "clip"])
-            .creation_flags(0x0800_0000)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut c| {
-                use std::io::Write;
-                if let Some(mut sin) = c.stdin.take() {
-                    let _ = sin.write_all(text.as_bytes());
+        use windows_sys::Win32::Foundation::GlobalFree;
+        use windows_sys::Win32::System::DataExchange::{
+            CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        };
+        use windows_sys::Win32::System::Memory::{
+            GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+        };
+        let utf16: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes = utf16.len() * std::mem::size_of::<u16>();
+        unsafe {
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if hmem.is_null() {
+                return;
+            }
+            let locked = GlobalLock(hmem) as *mut u16;
+            if locked.is_null() {
+                let _ = GlobalFree(hmem);
+                return;
+            }
+            ptr::copy_nonoverlapping(utf16.as_ptr(), locked, utf16.len());
+            let _ = GlobalUnlock(hmem);
+            if OpenClipboard(ptr::null_mut()) != 0 {
+                let _ = EmptyClipboard();
+                if SetClipboardData(13, hmem).is_null() {
+                    let _ = GlobalFree(hmem);
                 }
-                Ok(())
-            });
+                let _ = CloseClipboard();
+            } else {
+                let _ = GlobalFree(hmem);
+            }
+        }
     }
 
     fn show_in_folder(&self, path: String) {
@@ -454,14 +484,24 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let paths = StoragePaths::resolve(None);
-    let _ = std::fs::write(
-        paths.local_dir.join("instance.json"),
-        json!({"port": port, "token": token, "pid": std::process::id()}).to_string(),
-    );
+    let instance_file = paths.local_dir.join("instance.json");
+    let bridge_ctrl: Arc<OnceLock<AppController>> = Arc::new(OnceLock::new());
+    let bridge_tray: Arc<OnceLock<Arc<tray::TrayHandle>>> = Arc::new(OnceLock::new());
     let events_tx_win = events_tx.clone();
-    let host: Arc<dyn HostBridge> = Arc::new(WindowsHostBridge { proxy: proxy.clone(), events_tx });
+    let host: Arc<dyn HostBridge> = Arc::new(WindowsHostBridge {
+        proxy: proxy.clone(),
+        events_tx,
+        ctrl: bridge_ctrl.clone(),
+        tray_handle: bridge_tray.clone(),
+        instance_file: instance_file.clone(),
+    });
     let ctrl = AppController::new(paths.clone(), None, host, rt.clone());
     *web_state.ctrl.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctrl.clone());
+    let _ = bridge_ctrl.set(ctrl.clone());
+    let _ = std::fs::write(
+        &instance_file,
+        json!({"port": port, "token": token, "pid": std::process::id()}).to_string(),
+    );
 
     let init_settings = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
     let win_w = init_settings.window_width.clamp(960, 3840) as f64;
@@ -500,7 +540,8 @@ fn main() {
     }
 
     let tb = taskbar::TaskbarController::new();
-    let tray_handle = tray::TrayHandle::spawn(proxy.clone(), init_settings.language.clone());
+    let tray_handle = Arc::new(tray::TrayHandle::spawn(proxy.clone(), init_settings.language.clone()));
+    let _ = bridge_tray.set(tray_handle.clone());
 
     let wv2_dir = paths.webview_dir.clone();
     let _ = std::fs::create_dir_all(&wv2_dir);
@@ -539,35 +580,69 @@ fn main() {
         ctrl.add_paths_as_tasks(cli_files, &cli_action, &cli_format, None);
     }
 
+    #[derive(Clone, Copy)]
+    struct GeomSnap {
+        is_max: bool,
+        width: i32,
+        height: i32,
+        x: Option<i32>,
+        y: Option<i32>,
+    }
+
+    let (geom_tx, geom_rx) = std::sync::mpsc::channel::<GeomSnap>();
+    let geom_ctrl = ctrl.clone();
+    std::thread::spawn(move || {
+        let debounce = std::time::Duration::from_millis(600);
+        while let Ok(mut latest) = geom_rx.recv() {
+            loop {
+                match geom_rx.recv_timeout(debounce) {
+                    Ok(next) => latest = next,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            let mut g = geom_ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.settings.window_maximized = latest.is_max;
+            if !latest.is_max {
+                if latest.width >= 640 && latest.height >= 480 {
+                    g.settings.window_width = latest.width;
+                    g.settings.window_height = latest.height;
+                }
+                if let Some(x) = latest.x {
+                    g.settings.window_x = Some(x);
+                }
+                if let Some(y) = latest.y {
+                    g.settings.window_y = Some(y);
+                }
+            }
+            let _ = storage::save_settings(&g.paths, &g.settings);
+        }
+    });
+
     let win_arc = Arc::new(Mutex::new(window));
     let mut auth_win: Option<(tao::window::WindowId, tao::window::Window, wry::WebView, String)> = None;
     let wv2_auth_dir = paths.webview_dir.clone();
-    let mut last_geom_save = std::time::Instant::now();
     event_loop.run(move |event, el_target, flow| {
         *flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent { event: WindowEvent::Resized(_) | WindowEvent::Moved(_), .. } => {
-                if last_geom_save.elapsed() >= std::time::Duration::from_millis(600) {
-                    last_geom_save = std::time::Instant::now();
-                    if let Ok(w) = win_arc.lock() {
-                        if !w.is_minimized() {
-                            let is_max = w.is_maximized();
-                            let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
-                            g.settings.window_maximized = is_max;
-                            if !is_max {
-                                let sf = w.scale_factor();
-                                let sz = w.inner_size().to_logical::<f64>(sf);
-                                if sz.width >= 640.0 && sz.height >= 480.0 {
-                                    g.settings.window_width = sz.width.round() as i32;
-                                    g.settings.window_height = sz.height.round() as i32;
-                                }
-                                if let Ok(pos) = w.outer_position() {
-                                    g.settings.window_x = Some(pos.x);
-                                    g.settings.window_y = Some(pos.y);
-                                }
-                            }
-                            let _ = storage::save_settings(&g.paths, &g.settings);
-                        }
+                if let Ok(w) = win_arc.try_lock() {
+                    if !w.is_minimized() {
+                        let is_max = w.is_maximized();
+                        let (width, height, x, y) = if !is_max {
+                            let sf = w.scale_factor();
+                            let sz = w.inner_size().to_logical::<f64>(sf);
+                            let pos = w.outer_position().ok();
+                            (
+                                sz.width.round() as i32,
+                                sz.height.round() as i32,
+                                pos.map(|p| p.x),
+                                pos.map(|p| p.y),
+                            )
+                        } else {
+                            (0, 0, None, None)
+                        };
+                        let _ = geom_tx.send(GeomSnap { is_max, width, height, x, y });
                     }
                 }
             }
@@ -645,8 +720,14 @@ fn main() {
             }
             Event::UserEvent(UserEvent::TrayExit) => {
                 tray_handle.shutdown();
-                ctrl.stop_console_sender();
+                ctrl.shutdown();
+                let _ = std::fs::remove_file(&instance_file);
                 *flow = ControlFlow::Exit;
+            }
+            Event::LoopDestroyed => {
+                tray_handle.shutdown();
+                ctrl.shutdown();
+                let _ = std::fs::remove_file(&instance_file);
             }
             Event::UserEvent(UserEvent::TaskProgress { progress, .. }) => {
                 tb.set_progress(hwnd, progress as u64, 100);

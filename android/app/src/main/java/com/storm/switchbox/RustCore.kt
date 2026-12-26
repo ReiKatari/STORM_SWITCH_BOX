@@ -6,6 +6,8 @@ object RustCore {
     }
 
     external fun startServer(dataDir: String, osLang: String): String
+    external fun setSecretsDir(secretsDir: String)
+    external fun updateDataDir(newDir: String)
     external fun onFilesPicked(pathsJson: String, mode: String)
     external fun onFolderPicked(path: String, target: String)
     external fun onTurnstileCookies(cfCookie: String, userAgent: String)
@@ -16,4 +18,5 @@ object RustCore {
     external fun cancelAllTasks()
     external fun stopServers()
     external fun onAndroidTorrentUpdate(updatesJson: String)
+    external fun syncRestoredSeeds(seedsJson: String)
 }

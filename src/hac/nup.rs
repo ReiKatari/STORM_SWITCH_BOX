@@ -1,8 +1,8 @@
 //! Native Rust Nintendo Switch 2 NUP v1.0 container engine (NUP\x01, TOC\x01, SHA-256 dedup, Zstd, TLV metadata).
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
@@ -84,10 +84,14 @@ pub fn inspect_nup_storage(st: &dyn VirtualStorage) -> Result<NupContainerInfo> 
     let blob_off = read_u64_le(&hdr, 56);
     let file_sz = read_u64_le(&hdr, 64);
 
-    if toc_off + toc_sz > st.size() {
+    let toc_end = toc_off
+        .checked_add(toc_sz)
+        .ok_or_else(|| anyhow!("NUP TOC offset overflow"))?;
+    if toc_end > st.size() {
         return Err(anyhow!("NUP TOC exceeds file bounds"));
     }
-    let toc = st.read_vec(toc_off, toc_sz as usize)?;
+    let toc_sz_usize = usize::try_from(toc_sz).map_err(|_| anyhow!("NUP TOC exceeds addressable size"))?;
+    let toc = st.read_vec(toc_off, toc_sz_usize)?;
     let got_sha: [u8; 32] = Sha256::digest(&toc).into();
     let toc_hash_valid = got_sha == expected_toc_sha;
 
@@ -95,34 +99,40 @@ pub fn inspect_nup_storage(st: &dyn VirtualStorage) -> Result<NupContainerInfo> 
         return Err(anyhow!("Invalid NUP TOC magic"));
     }
     let pkg_cnt = read_u32_le(&toc, 4) as usize;
-    let dir_cnt = read_u64_le(&toc, 8) as usize;
-    let file_cnt = read_u64_le(&toc, 16) as usize;
-    let str_pool_off = read_u64_le(&toc, 24) as usize;
-    let str_pool_sz = read_u64_le(&toc, 32) as usize;
+    let dir_cnt = usize::try_from(read_u64_le(&toc, 8)).unwrap_or(usize::MAX);
+    let file_cnt = usize::try_from(read_u64_le(&toc, 16)).unwrap_or(usize::MAX);
+    let str_pool_off = usize::try_from(read_u64_le(&toc, 24))
+        .map_err(|_| anyhow!("NUP string pool offset overflow"))?;
+    let str_pool_sz = usize::try_from(read_u64_le(&toc, 32))
+        .map_err(|_| anyhow!("NUP string pool size overflow"))?;
+    let str_pool_end = str_pool_off.saturating_add(str_pool_sz).min(toc.len());
 
     let read_str = |off: u32, len: u32| -> String {
-        let s = str_pool_off + off as usize;
-        let e = (s + len as usize).min(str_pool_off + str_pool_sz).min(toc.len());
-        if s >= e {
+        let Some(s) = str_pool_off.checked_add(off as usize) else {
+            return String::new();
+        };
+        if s >= str_pool_end {
             return String::new();
         }
+        let e = s.saturating_add(len as usize).min(str_pool_end);
         String::from_utf8_lossy(&toc[s..e]).trim_end_matches('\0').to_string()
     };
 
     let mut pos = 0x30usize;
-    let mut packages = Vec::with_capacity(pkg_cnt);
+    let mut packages = Vec::with_capacity(pkg_cnt.min(toc.len() / 0x40));
     for _ in 0..pkg_cnt {
-        if pos + 0x40 > toc.len() {
+        let Some(next_pos) = pos.checked_add(0x40) else { break; };
+        if next_pos > toc.len() {
             break;
         }
-        let p = &toc[pos..pos + 0x40];
+        let p = &toc[pos..next_pos];
         let title_id = read_u64_le(p, 0x00);
         let version = read_u32_le(p, 0x08);
         let pkg_type = read_u32_le(p, 0x0C);
         let root_dir_idx = read_u32_le(p, 0x10);
         let tlv_off = read_u32_le(p, 0x14) as usize;
         let tlv_sz = read_u32_le(p, 0x18) as usize;
-        pos += 0x40;
+        pos = next_pos;
 
         let mut pkg = NupPackageInfo {
             title_id,
@@ -139,38 +149,45 @@ pub fn inspect_nup_storage(st: &dyn VirtualStorage) -> Result<NupContainerInfo> 
         };
 
         // Parse package TLVs inside string/metadata pool if present
-        if tlv_sz > 0 && tlv_off + tlv_sz <= toc.len() {
-            let mut tp = tlv_off;
-            let tend = tlv_off + tlv_sz;
-            while tp + 8 <= tend {
-                let tag = read_u32_le(&toc, tp);
-                let len = read_u32_le(&toc, tp + 4) as usize;
-                tp += 8;
-                if tp + len > tend {
-                    break;
-                }
-                let val = &toc[tp..tp + len];
-                tp += len;
-                match tag {
-                    TLV_NPDM => pkg.npdm = Some(val.to_vec()),
-                    TLV_NACP => {
-                        pkg.nacp = Some(val.to_vec());
-                        if let Ok(n) = NacpInfo::parse(val) {
-                            if pkg.title.is_empty() { pkg.title = n.primary_title().to_string(); }
-                            if pkg.publisher.is_empty() { pkg.publisher = n.primary_publisher().to_string(); }
-                            if pkg.display_version.is_empty() { pkg.display_version = n.display_version; }
+        if tlv_sz > 0 {
+            if let Some(tend) = tlv_off.checked_add(tlv_sz) {
+                if tend <= toc.len() {
+                    let mut tp = tlv_off;
+                    while let Some(hdr_end) = tp.checked_add(8) {
+                        if hdr_end > tend {
+                            break;
+                        }
+                        let tag = read_u32_le(&toc, tp);
+                        let len = read_u32_le(&toc, tp + 4) as usize;
+                        tp = hdr_end;
+                        let Some(val_end) = tp.checked_add(len) else { break; };
+                        if val_end > tend {
+                            break;
+                        }
+                        let val = &toc[tp..val_end];
+                        tp = val_end;
+                        match tag {
+                            TLV_NPDM => pkg.npdm = Some(val.to_vec()),
+                            TLV_NACP => {
+                                pkg.nacp = Some(val.to_vec());
+                                if let Ok(n) = NacpInfo::parse(val) {
+                                    if pkg.title.is_empty() { pkg.title = n.primary_title().to_string(); }
+                                    if pkg.publisher.is_empty() { pkg.publisher = n.primary_publisher().to_string(); }
+                                    if pkg.display_version.is_empty() { pkg.display_version = n.display_version; }
+                                }
+                            }
+                            TLV_ICON => pkg.icon = Some(val.to_vec()),
+                            TLV_DISPLAY_VERSION => pkg.display_version = String::from_utf8_lossy(val).trim_end_matches('\0').to_string(),
+                            TLV_TITLE | TLV_TITLE_ALT => {
+                                if pkg.title.is_empty() {
+                                    pkg.title = String::from_utf8_lossy(val).trim_end_matches('\0').to_string();
+                                }
+                            }
+                            TLV_PUBLISHER => pkg.publisher = String::from_utf8_lossy(val).trim_end_matches('\0').to_string(),
+                            TLV_BUILD_ID => pkg.build_id = String::from_utf8_lossy(val).trim_end_matches('\0').to_string(),
+                            _ => {}
                         }
                     }
-                    TLV_ICON => pkg.icon = Some(val.to_vec()),
-                    TLV_DISPLAY_VERSION => pkg.display_version = String::from_utf8_lossy(val).trim_end_matches('\0').to_string(),
-                    TLV_TITLE | TLV_TITLE_ALT => {
-                        if pkg.title.is_empty() {
-                            pkg.title = String::from_utf8_lossy(val).trim_end_matches('\0').to_string();
-                        }
-                    }
-                    TLV_PUBLISHER => pkg.publisher = String::from_utf8_lossy(val).trim_end_matches('\0').to_string(),
-                    TLV_BUILD_ID => pkg.build_id = String::from_utf8_lossy(val).trim_end_matches('\0').to_string(),
-                    _ => {}
                 }
             }
         }
@@ -178,26 +195,28 @@ pub fn inspect_nup_storage(st: &dyn VirtualStorage) -> Result<NupContainerInfo> 
     }
 
     // Parse dirs (0x18 each)
-    let mut dirs = Vec::with_capacity(dir_cnt);
+    let mut dirs = Vec::with_capacity(dir_cnt.min(toc.len() / 0x18));
     for _ in 0..dir_cnt {
-        if pos + 0x18 > toc.len() {
+        let Some(next_pos) = pos.checked_add(0x18) else { break; };
+        if next_pos > toc.len() {
             break;
         }
-        let d = &toc[pos..pos + 0x18];
+        let d = &toc[pos..next_pos];
         let name = read_str(read_u32_le(d, 0), read_u32_le(d, 4));
         let _child_off = read_u32_le(d, 8);
         let _child_cnt = read_u32_le(d, 12);
         dirs.push(name);
-        pos += 0x18;
+        pos = next_pos;
     }
 
     // Parse files (0x50 each)
-    let mut files = Vec::with_capacity(file_cnt);
+    let mut files = Vec::with_capacity(file_cnt.min(toc.len() / 0x50));
     for _ in 0..file_cnt {
-        if pos + 0x50 > toc.len() {
+        let Some(next_pos) = pos.checked_add(0x50) else { break; };
+        if next_pos > toc.len() {
             break;
         }
-        let f = &toc[pos..pos + 0x50];
+        let f = &toc[pos..next_pos];
         let name_off = read_u32_le(f, 0);
         let name_len = read_u32_le(f, 4);
         let data_offset = read_u64_le(f, 8);
@@ -216,7 +235,7 @@ pub fn inspect_nup_storage(st: &dyn VirtualStorage) -> Result<NupContainerInfo> 
             codec,
             sha256,
         });
-        pos += 0x50;
+        pos = next_pos;
     }
 
     Ok(NupContainerInfo {
@@ -334,7 +353,7 @@ pub fn pack_multi_packages_to_nup(
     if let Some(p) = output_path.parent() {
         fs::create_dir_all(p)?;
     }
-    let mut blob_f = File::create(&tmp_blob)?;
+    let mut blob_f = BufWriter::new(File::create(&tmp_blob)?);
     let mut dedup: HashMap<[u8; 32], (u64, u64, u8)> = HashMap::new();
     let mut str_pool: Vec<u8> = Vec::new();
     let mut file_recs: Vec<(u32, u32, u64, u64, u64, u8, [u8; 32])> = Vec::with_capacity(file_list.len());
@@ -425,14 +444,14 @@ pub fn pack_multi_packages_to_nup(
     hdr[64..72].copy_from_slice(&total_sz.to_le_bytes());
     hdr[72..76].copy_from_slice(&(packages.len() as u32).to_le_bytes());
 
-    let mut out = File::create(output_path)?;
+    let mut out = BufWriter::new(File::create(output_path)?);
     out.write_all(&hdr)?;
     out.write_all(&toc)?;
     let pad = blob_off - (NUP_HEADER_SIZE + toc.len() as u64);
     if pad > 0 {
         out.write_all(&vec![0u8; pad as usize])?;
     }
-    let mut bf = File::open(&tmp_blob)?;
+    let mut bf = BufReader::new(File::open(&tmp_blob)?);
     std::io::copy(&mut bf, &mut out)?;
     out.flush()?;
     drop(bf);
@@ -552,28 +571,92 @@ pub fn pack_directory_to_nup(
     pack_multi_packages_to_nup(&detected, output_path, zstd_level)
 }
 
+fn validate_nup_rel_path(rel: &str) -> Result<PathBuf> {
+    if rel.is_empty() || rel.contains('\0') {
+        return Err(anyhow!("Empty or NUL NUP entry path"));
+    }
+    if rel.starts_with('/') || rel.starts_with('\\') {
+        return Err(anyhow!("Absolute NUP entry path rejected: {rel}"));
+    }
+    if rel.as_bytes().get(1) == Some(&b':') {
+        return Err(anyhow!("Drive-prefixed NUP entry path rejected: {rel}"));
+    }
+    let p = Path::new(rel);
+    if p.is_absolute() {
+        return Err(anyhow!("Absolute NUP entry path rejected: {rel}"));
+    }
+    for comp in p.components() {
+        match comp {
+            Component::Normal(_) => {}
+            Component::Prefix(_)
+            | Component::RootDir
+            | Component::ParentDir
+            | Component::CurDir => {
+                return Err(anyhow!("Unsafe NUP entry path component rejected: {rel}"));
+            }
+        }
+    }
+    let mut clean = PathBuf::new();
+    for seg in rel.split(['/', '\\']) {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains(':') {
+            return Err(anyhow!("Unsafe NUP entry path segment rejected: {rel}"));
+        }
+        clean.push(seg);
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(anyhow!("Empty NUP entry path after sanitization: {rel}"));
+    }
+    Ok(clean)
+}
+
 /// Extracts all files from a NUP v1.0 container to `dest_dir`.
 pub fn extract_nup(nup_path: &Path, dest_dir: &Path) -> Result<usize> {
     let info = inspect_nup(nup_path)?;
     let mut f = File::open(nup_path)?;
     let mut count = 0usize;
     for rec in &info.files {
-        if rec.rel_path.contains("..") {
-            continue;
-        }
-        let target = dest_dir.join(rec.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let clean_rel = validate_nup_rel_path(&rec.rel_path)?;
+        let target = dest_dir.join(&clean_rel);
         if let Some(p) = target.parent() {
             fs::create_dir_all(p)?;
         }
-        f.seek(SeekFrom::Start(info.blob_offset + rec.data_offset))?;
-        let mut raw = vec![0u8; rec.stored_size as usize];
-        f.read_exact(&mut raw)?;
-        let out_bytes = if rec.codec == 1 {
-            zstd::bulk::decompress(&raw, rec.raw_size as usize)?
+        let abs_off = info
+            .blob_offset
+            .checked_add(rec.data_offset)
+            .ok_or_else(|| anyhow!("NUP entry offset overflow: {}", rec.rel_path))?;
+        let data_end = abs_off
+            .checked_add(rec.stored_size)
+            .ok_or_else(|| anyhow!("NUP entry size overflow: {}", rec.rel_path))?;
+        if data_end > info.file_size {
+            return Err(anyhow!("NUP entry exceeds container bounds: {}", rec.rel_path));
+        }
+
+        f.seek(SeekFrom::Start(abs_off))?;
+        let mut limited = BufReader::new((&mut f).take(rec.stored_size));
+        let mut out_w = BufWriter::new(File::create(&target)?);
+        if rec.codec == 1 {
+            let dec = zstd::stream::read::Decoder::new(limited)?;
+            let written = std::io::copy(&mut dec.take(rec.raw_size), &mut out_w)?;
+            if written != rec.raw_size {
+                return Err(anyhow!(
+                    "NUP Zstd entry size mismatch for {} (expected {}, got {})",
+                    rec.rel_path,
+                    rec.raw_size,
+                    written
+                ));
+            }
         } else {
-            raw
-        };
-        fs::write(&target, &out_bytes)?;
+            let written = std::io::copy(&mut limited, &mut out_w)?;
+            if written != rec.stored_size {
+                return Err(anyhow!(
+                    "NUP raw entry size mismatch for {} (expected {}, got {})",
+                    rec.rel_path,
+                    rec.stored_size,
+                    written
+                ));
+            }
+        }
+        out_w.flush()?;
         count += 1;
     }
     Ok(count)
@@ -654,5 +737,17 @@ mod tests {
         let upd_f = info.files.iter().find(|f| f.rel_path.starts_with("updates/")).unwrap();
         assert_eq!(base_f.data_offset, upd_f.data_offset);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn nup_path_validation_rejects_traversal_and_absolute_paths() {
+        assert!(validate_nup_rel_path("romfs/data.bin").is_ok());
+        assert!(validate_nup_rel_path("../escape.bin").is_err());
+        assert!(validate_nup_rel_path("romfs/../../escape.bin").is_err());
+        assert!(validate_nup_rel_path("romfs\\..\\escape.bin").is_err());
+        assert!(validate_nup_rel_path("/etc/passwd").is_err());
+        assert!(validate_nup_rel_path("\\Windows\\System32").is_err());
+        assert!(validate_nup_rel_path("C:\\evil.bin").is_err());
+        assert!(validate_nup_rel_path("C:evil.bin").is_err());
     }
 }

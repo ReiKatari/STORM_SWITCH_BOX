@@ -25,12 +25,24 @@ const ALLOWED_HOSTS: &[&str] = &[
     "release-assets.githubusercontent.com",
 ];
 
-fn is_allowed_https(url_str: &str) -> bool {
+const GITHUB_ALLOWED_PREFIX: &str = "/reikatari/storm_switch_box/";
+
+pub fn is_allowed_https(url_str: &str) -> bool {
     let Ok(u) = url::Url::parse(url_str) else { return false; };
     if u.scheme() != "https" { return false; }
     let Some(host) = u.host_str() else { return false; };
     let hl = host.to_ascii_lowercase();
-    ALLOWED_HOSTS.iter().any(|a| hl == *a || hl.ends_with(&format!(".{a}")))
+    if hl == "github.com" || hl.ends_with(".github.com") {
+        return u.path().to_ascii_lowercase().starts_with(GITHUB_ALLOWED_PREFIX);
+    }
+    ALLOWED_HOSTS.iter().any(|a| *a != "github.com" && (hl == *a || hl.ends_with(&format!(".{a}"))))
+}
+
+/// Validates that an external download URL uses HTTPS and does not resolve to
+/// loopback, private RFC1918, link-local, unspecified, or ULA addresses.
+pub fn is_safe_external_https_url(url_str: &str) -> Result<reqwest::Url> {
+    crate::services::catalog::validate_safe_https_url(url_str)?;
+    Ok(reqwest::Url::parse(url_str.trim())?)
 }
 
 pub fn normalize_semver(raw: &str) -> Option<(u32, u32, u32)> {
@@ -58,7 +70,20 @@ fn find_asset(assets: &[Value]) -> (String, String, u64) {
         if name.is_empty() || !is_allowed_https(&url) { continue; }
         let low = name.to_ascii_lowercase();
         #[cfg(target_os = "android")]
-        if low.ends_with(".apk") { return (name, url, size); }
+        if low.ends_with(".apk") {
+            let is_legacy_apk = low.contains("_legacy");
+            if cfg!(any(target_arch = "arm", target_arch = "x86")) {
+                if is_legacy_apk {
+                    return (name, url, size);
+                }
+                if fallback.0.is_empty() {
+                    fallback = (name, url, size);
+                }
+            } else if !is_legacy_apk {
+                return (name, url, size);
+            }
+            continue;
+        }
         #[cfg(not(target_os = "android"))]
         {
             if low.ends_with("_setup.exe") || low.ends_with("setup.exe") {
@@ -178,15 +203,71 @@ fn empty_err(msg: impl Into<String>) -> UpdateInfo {
     }
 }
 
-pub async fn download_and_verify_asset(
+pub fn extract_sha256_for_asset(notes: &str, file_name: &str) -> Option<String> {
+    let hex_re = Regex::new(r"\b([0-9A-Fa-f]{64})\b").ok()?;
+    let trimmed_name = file_name.trim();
+    if !trimmed_name.is_empty() {
+        let name_low = trimmed_name.to_ascii_lowercase();
+        for line in notes.lines() {
+            if line.to_ascii_lowercase().contains(&name_low) {
+                if let Some(cap) = hex_re.captures(line).and_then(|c| c.get(1)) {
+                    return Some(cap.as_str().to_ascii_uppercase());
+                }
+            }
+        }
+        let pat = format!(r"(?is){}.*?([0-9A-F]{{64}})", regex::escape(trimmed_name));
+        if let Ok(re) = Regex::new(&pat) {
+            if let Some(cap) = re.captures(notes).and_then(|c| c.get(1)) {
+                return Some(cap.as_str().to_ascii_uppercase());
+            }
+        }
+    }
+    None
+}
+
+pub fn verify_sha256_strict(dest: &std::path::Path, expected: &str) -> Result<String> {
+    use std::io::Read;
+    let exp = expected.trim().to_ascii_uppercase();
+    if exp.len() != 64 || !exp.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(anyhow!("Invalid expected SHA-256 digest format"));
+    }
+    let mut f = std::fs::File::open(dest)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let actual = crate::hac::hex_encode_upper(&hasher.finalize());
+    if actual != exp {
+        return Err(anyhow!("SHA-256 mismatch: expected {exp}, got {actual}"));
+    }
+    Ok(actual)
+}
+
+pub async fn download_and_verify_asset_strict(
     url: &str,
     dest: &PathBuf,
     release_notes: &str,
+    expected_sha256: Option<&str>,
     on_progress: impl Fn(u64, u64, f32),
 ) -> Result<PathBuf> {
     if !is_allowed_https(url) {
         return Err(anyhow!("Blocked untrusted update download host: {url}"));
     }
+    let file_name = dest.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let expected = match expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => s.to_ascii_uppercase(),
+        None => extract_sha256_for_asset(release_notes, &file_name)
+            .ok_or_else(|| anyhow!("Missing SHA-256 checksum for update asset '{file_name}' in release notes"))?,
+    };
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(anyhow!("Invalid SHA-256 checksum for update asset '{file_name}'"));
+    }
+
     let client = reqwest::Client::builder()
         .user_agent(format!("STORM_SWITCH_BOX/{APP_VERSION}"))
         .timeout(Duration::from_secs(300))
@@ -222,18 +303,81 @@ pub async fn download_and_verify_asset(
         return Err(anyhow!("Downloaded update file failed MZ/PK signature check"));
     }
 
-    // Verify SHA-256 if present in release notes
     let actual_sha = crate::hac::hex_encode_upper(&hasher.finalize());
-    let file_name = dest.file_name().unwrap_or_default().to_string_lossy();
-    let pat = format!(r"(?i){}.*?([0-9A-F]{{64}})", regex::escape(&file_name));
-    if let Ok(re) = Regex::new(&pat) {
-        if let Some(cap) = re.captures(release_notes).and_then(|c| c.get(1)) {
-            let expected = cap.as_str().to_ascii_uppercase();
-            if expected != actual_sha {
-                let _ = std::fs::remove_file(dest);
-                return Err(anyhow!("SHA-256 mismatch: expected {expected}, got {actual_sha}"));
-            }
-        }
+    if expected != actual_sha {
+        let _ = std::fs::remove_file(dest);
+        return Err(anyhow!("SHA-256 mismatch: expected {expected}, got {actual_sha}"));
     }
     Ok(dest.clone())
+}
+
+pub async fn download_and_verify_asset(
+    url: &str,
+    dest: &PathBuf,
+    release_notes: &str,
+    on_progress: impl Fn(u64, u64, f32),
+) -> Result<PathBuf> {
+    download_and_verify_asset_strict(url, dest, release_notes, None, on_progress).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowlist_restricts_github_path_to_official_repo() {
+        assert!(is_allowed_https("https://github.com/ReiKatari/STORM_SWITCH_BOX/releases/download/10.7.0/STORM_SWITCH_BOX_10.7.0_Setup.exe"));
+        assert!(is_allowed_https("https://github.com/reikatari/storm_switch_box/releases/latest"));
+        assert!(!is_allowed_https("https://github.com/attacker/evil/releases/download/1.0/Setup.exe"));
+        assert!(!is_allowed_https("http://github.com/ReiKatari/STORM_SWITCH_BOX/releases/download/1.0/Setup.exe"));
+        assert!(is_allowed_https("https://stormgamesworld.ru/files/STORM_SWITCH_BOX.exe"));
+        assert!(is_allowed_https("https://objects.githubusercontent.com/github-production-release-asset-123/file.exe"));
+    }
+
+    #[test]
+    fn extract_and_verify_sha256_strict_works() {
+        let tmp = std::env::temp_dir().join(format!("storm_upd_sha_{}.bin", rand::random::<u32>()));
+        let payload = b"PK\x03\x04test-update-payload";
+        std::fs::write(&tmp, payload).unwrap();
+        let digest = crate::hac::hex_encode_upper(&Sha256::digest(payload));
+        let fname = tmp.file_name().unwrap().to_string_lossy().to_string();
+        let notes = format!("{digest}  {fname}\nother_file.zip: {}", "0".repeat(64));
+        assert_eq!(extract_sha256_for_asset(&notes, &fname).as_deref(), Some(digest.as_str()));
+        assert!(verify_sha256_strict(&tmp, &digest).is_ok());
+        assert!(verify_sha256_strict(&tmp, &"F".repeat(64)).is_err());
+        assert!(extract_sha256_for_asset("no hashes here", &fname).is_none());
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn find_asset_selects_expected_platform_artifact() {
+        let assets = vec![
+            serde_json::json!({
+                "name": "STORM_SWITCH_BOX_10.7.0_LEGACY.apk",
+                "browser_download_url": "https://github.com/ReiKatari/STORM_SWITCH_BOX/releases/download/10.7.0/STORM_SWITCH_BOX_10.7.0_LEGACY.apk",
+                "size": 100
+            }),
+            serde_json::json!({
+                "name": "STORM_SWITCH_BOX_10.7.0.apk",
+                "browser_download_url": "https://github.com/ReiKatari/STORM_SWITCH_BOX/releases/download/10.7.0/STORM_SWITCH_BOX_10.7.0.apk",
+                "size": 200
+            }),
+            serde_json::json!({
+                "name": "STORM_SWITCH_BOX_10.7.0_Setup.exe",
+                "browser_download_url": "https://github.com/ReiKatari/STORM_SWITCH_BOX/releases/download/10.7.0/STORM_SWITCH_BOX_10.7.0_Setup.exe",
+                "size": 300
+            }),
+        ];
+        let (name, _url, _sz) = find_asset(&assets);
+        #[cfg(target_os = "android")]
+        {
+            if cfg!(any(target_arch = "arm", target_arch = "x86")) {
+                assert!(name.to_ascii_lowercase().contains("_legacy.apk"));
+            } else {
+                assert_eq!(name, "STORM_SWITCH_BOX_10.7.0.apk");
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        assert_eq!(name, "STORM_SWITCH_BOX_10.7.0_Setup.exe");
+    }
 }

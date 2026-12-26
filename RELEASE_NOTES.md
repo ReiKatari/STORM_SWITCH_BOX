@@ -1,107 +1,98 @@
-> 💡 **Релиз 10.6.1** - *Завершение 100% паритета с 9.0.1: автозапуск сидирования на Android, коды ошибок 3DS на 16 языках, умные 3DS-бандлы BCCI/BCXI/BCIA с titleinfo и корректный Z3DS <-> CIA, полноценный NSO0 .pchtxt с @nsobid-/LZ4/SHA-256, локальные скриншоты из Manual/Control NCA, поле Игроки, удаление слотов RuTracker, таргетированный Drag-and-Drop, пакетный DBI USB и LastOutPaths*
+> 💡 **Релиз 10.7.0** - *Большое обновление безопасности, надежности и оптимизации по результатам аудита Консилиума 36 специалистов STORM SWITCH BOX (9 подразделений): fail-closed криптография Switch/3DS и формат IPS32, защищенное автообновление (SHA-256 + Modern/Legacy APK), Android Keystore AES-GCM и оптимизация батареи/IME, исправление StormInstaller, встроенные шрифты `.woff2`, Win32-буфер обмена и трей, CI и Playwright E2E*
 
 ---
 
 ### 🚀 Ключевые изменения и улучшения
 
-- 🌟 **3DS Z3DS <-> CIA и умные бандлы BCCI/BCXI/BCIA**: переработан конвейер `execute_3ds_task` для корректной кросс-конвертации `.zcci`/`.zcxi`/`.zcia` <-> `.cia`/`.3ds`/`.cci`/`.cxi` с патчингом SMDH/иконки/аудио до сжатия; `compress_to_z3ds` автоматически записывает 24-байтовый `titleinfo` и `smdh`; `create_3ds_bundle_smart` субконвертирует игру и обновления/DLC в `.zcci`/`.zcxi`/`.zcia` и формирует метаданные Azahar / STORM 3DS (`titleinfo`, `maxframesize`, `mainfile`, `bundler`, `date`).
-- 🌟 **Полноценный патчер `.pchtxt` для NSO0, распаковка BkTR и мульти-пакетный NUP**: `apply_pchtxt_to_nso0` проверяет `@nsobid-` по `ModuleId` (`0x40..0x60`), распаковывает LZ4-сегменты (`.text`/`.rodata`/`.data`), корректно применяет `@flag offset_shift` (`+0x100`), `@stop` и пересчитывает SHA-256 сегментов (`0xA0`/`0xC0`/`0xE0`); распаковка Switch автоматически находит базовый контейнер в соседней папке для Update BkTR и сохраняет `basedata/control/`; Switch 2 `NUP` поддерживает многопакетную упаковку (`base/`, `updates/`, `dlc/`/`dlcdata/`) с общей SHA-256 дедупликацией; в 3DS Control Studio учитываются `ModNameRomFs`/`ModNameExeFs`.
-- 🌟 **Скриншоты из NCA, Игроки в Библиотеке и 14 кодов ошибок 3DS**: сканер каталога извлекает до 5 локальных скриншотов из `Manual`/`Control` NCA RomFS; в `LibraryGame` и UI добавлено поле `Игроки` (`numberOfPlayers` для 11 124 игр Switch + TVG + Game & Watch); добавлены 14 кодов ошибок Nintendo 3DS / Luma3DS / FBI (`001-0502`..`ARM11-ErrDisp`) с полной локализацией на всех 16 языках (`618` ключей).
-- 🌟 **Авто-старт сидирования Android, RuTracker, пакетный DBI USB и Drag-and-Drop**: `MainActivity.onCreate()` в фоне запускает `AndroidTorrentEngine.ensureStarted()` для автоматического восстановления раздач при старте, добавлено периодическое сохранение `TotalUploadedBytes` (Android + Windows), `seeding_dht.state` и DHT `get_peers` при `reannounce`; добавлена кнопка удаления слота RuTracker, таргетированный Drag-and-Drop на поля папки вывода (`#tpOutDir`), имени файла (`#tpOutFile`, слоты RuTracker) и локальных файлов, пакетная отправка всех файлов в DBI USB MTP и FTP, а также применение `LastOutPaths` в `add_paths_as_tasks`.
+- 🌟 **Ядро Switch 1/2 и 3DS (fail-closed криптография и патчинг)**: убраны тихие откаты ключей в `hacpack`, `ncz` и 3DS `decrypt_ncch_in_place` (раздельное дешифрование ExeFS `key0`/`key1` и пересчет TMD SHA-256); добавлен формат **IPS32** с автоматической LZ4-распаковкой и пересчетом SHA-256 NSO0; потоковый `StorageReader` для solid NCZ, защита от traversal и `checked_add` в NUP/Z3DS/BCCI, прямое встраивание `.zcci`/`.zcxi`/`.zcia` в смарт-бандлы, а также Lanczos3 256->48px бейджи и сохранение слотов JP/EU в 3DS SMDH.
+- 🌟 **Безопасность, автообновление и очередь задач**: fail-closed проверка SHA-256 и привязка `download_update` к серверному `last_update` (закрыт path traversal); выбор `Modern` vs `Legacy` APK по ABI на Android; SSRF-валидация внешних HTTPS-ссылок; глобальный `Semaphore` конкурентности задач, RAII-очистка `.tmp`, безопасный `.bak`-свап в аудиторе и определение `cnmt.version` для `SupersededUpdate`; атомарная запись `MoveFileExW` на Windows и сброс зависших `running`-задач при старте.
+- 🌟 **Сеть, RuTracker и отправка на консоль**: регистронезависимый Unicode-поиск и токен-матчинг по кириллице в RuTracker; разделение пустого HTTP 200 и сетевых ошибок; определение имен облачных файлов по `Content-Disposition` и отсечение HTML-страниц; RFC 9110 suffix-range (`bytes=-N`), таймауты FTP, надежная проверка `dbi_usb_install_batch` и единый прогресс-бар копирования вместо JSON-тостов.
+- 🌟 **UI/UX, Windows Desktop и Android**: подключены все 11 встроенных `.woff2` шрифтов и динамический цвет частиц `--accent-rgb`; исправлены ID `#selTargetFmt`/`#selPlatform` при Desktop Drag-and-Drop; добавлены `aria-label`, `:focus-visible`, `prefers-reduced-motion`, `PointerEvent`-ресайзеры, touch-меню строк и очистка `?token=`; на Windows заменен `cmd /C clip` на нативный Win32 `CF_UNICODETEXT`, вынесено сохранение геометрии окна из GUI-потока и гарантировано удаление иконки трея; на Android добавлено шифрование секретов через Android Keystore AES-GCM, устранен split-brain `activeDataDir()`, внедрен событийный `StormBackgroundService` без холостого WakeLock, проброшены insets клавиатуры/вырезов и синхронизация восстановленных раздач.
+- 🌟 **StormInstaller, Build/CI/E2E и лицензии**: исправлен ключ деинсталляции (`STORM SWITCH BOX` / `STORM_SWITCH_BOX` вместо `STORM CONNECT`) и блокировка обеих кнопок на 100%; усилен `Build_Release.ps1` (сверка версий, обязательный `cargo test`, `signtool verify /pa`, `apksigner verify`, `SHA256SUMS.txt`); добавлены `.github/workflows/ci.yml`, `tests/e2e_smoke.py`, `THIRD_PARTY_NOTICES.md` и `SECURITY.md`.
 
 <details>
 
 <summary><b>📋 Полный список изменений (16 языков)</b></summary>
 
 ### Deutsch
-- Natives 3DS Z3DS <-> CIA Routing mit SMDH-Patch vor Z3DS-Komprimierung, 24B `titleinfo`/`smdh` und smarte `BCCI`/`BCXI`/`BCIA`-Bundles mit `titleinfo`/`maxframesize`.
-- Vollstaendiger NSO0-`.pchtxt`-Patcher (`@nsobid-`, LZ4-Dekomprimierung, `+0x100`, SHA-256), BkTR-Basis-Suche im Ordner und Multi-Paket-NUP.
-- Lokale Switch-Screenshots aus `Manual`/`Control` NCA RomFS, Feld `Spieler` in der Bibliothek und 14 3DS-/Luma3DS-/FBI-Fehlercodes in 16 Sprachen (`618` Schluessel).
-- Android-Autostart fuer Seeding, RuTracker-Slot-Loeschen, gezieltes Drag-and-Drop auf Zielordner/Dateiname, Batch-DBI-USB/FTP und `LastOutPaths` in `add_paths_as_tasks`.
+- StormInstaller auf `10.7.0` aktualisiert: Deinstallationsschluessel auf `STORM SWITCH BOX` korrigiert und beide Schaltflaechen bei 100% gesperrt.
+- `Build_Release.ps1` mit Versionsabgleich, Rust-Test-Gate vor dem Build, NDK/JDK-Erkennung, `THIRD_PARTY_NOTICES.md`, `signtool`/`apksigner`-Pruefung und `SHA256SUMS.txt` gehaertet.
+- Permanente CI (`.github/workflows/ci.yml`), Playwright-E2E (`tests/e2e_smoke.py`) sowie `THIRD_PARTY_NOTICES.md` und `SECURITY.md` hinzugefuegt.
 
 ### English
-- Native 3DS Z3DS <-> CIA conversion with pre-compression SMDH/icon/audio patching, 24-byte `titleinfo`/`smdh`, and smart `BCCI`/`BCXI`/`BCIA` bundles with `titleinfo`/`maxframesize`.
-- Complete NSO0 `.pchtxt` patcher (`@nsobid-`, LZ4 segment decompression, `+0x100` offset shift, segment SHA-256 recomputation), sibling-folder Base search for Switch BkTR unpack, multi-package Switch 2 NUP packing, and 3DS `ModNameRomFs`/`ModNameExeFs` folding.
-- Local Switch screenshots extracted from `Manual`/`Control` NCA RomFS, `Players` field in Game Library (11,124 Switch titles + TVG + Game and Watch), and 14 Nintendo 3DS / Luma3DS / FBI error codes across all 16 languages (`618` keys).
-- Android startup seeding auto-resume from `MainActivity.onCreate()`, periodic `TotalUploadedBytes` flush, Windows `seeding_dht.state` + DHT `reannounce`, RuTracker per-slot delete button, targeted Drag-and-Drop onto output folder/filename inputs, batch DBI USB and FTP sending, and `LastOutPaths` in `add_paths_as_tasks`.
+- Fixed StormInstaller (`10.7.0`) uninstall registry lookup (`STORM SWITCH BOX` / `STORM_SWITCH_BOX`) and 100% completion button locking (`btnInstall` + `btnCancel`).
+- Hardened `Build_Release.ps1` with single-source `Cargo.toml` version-sync checks, mandatory pre-build `cargo test` gate, NDK/JDK auto-detection, `THIRD_PARTY_NOTICES.md` packaging, fail-closed `signtool`/`apksigner` verification, and `Files/SHA256SUMS.txt` generation.
+- Added GitHub Actions CI (`.github/workflows/ci.yml`), permanent headless Playwright E2E smoke suite (`tests/e2e_smoke.py`), `THIRD_PARTY_NOTICES.md`, and `SECURITY.md`.
 
 ### Español
-- Conversion nativa 3DS Z3DS <-> CIA con parcheo SMDH previo, `titleinfo`/`smdh` y paquetes `BCCI`/`BCXI`/`BCIA` con `titleinfo`/`maxframesize`.
-- Parcheador NSO0 `.pchtxt` completo (`@nsobid-`, LZ4, `+0x100`, SHA-256), busqueda de Base en carpeta para BkTR y NUP multipaquete.
-- Capturas locales desde `Manual`/`Control` NCA RomFS, campo `Jugadores` y 14 codigos de error 3DS/Luma3DS/FBI en 16 idiomas (`618` claves).
-- Inicio automatico de seed en Android, boton eliminar ranura RuTracker, Drag-and-Drop directo en campos de salida, envio por lotes DBI USB/FTP y `LastOutPaths`.
+- Corregido StormInstaller (`10.7.0`): claves de desinstalacion `STORM SWITCH BOX` y bloqueo de ambos botones al 100%.
+- Reforzado `Build_Release.ps1` con verificacion de version desde `Cargo.toml`, pruebas Rust previas a la compilacion, autodeteccion de NDK/JDK, `THIRD_PARTY_NOTICES.md`, verificacion de firmas y `SHA256SUMS.txt`.
+- Anadidos CI permanente (`.github/workflows/ci.yml`), pruebas E2E con Playwright (`tests/e2e_smoke.py`), `THIRD_PARTY_NOTICES.md` y `SECURITY.md`.
 
 ### Français
-- Conversion native 3DS Z3DS <-> CIA avec patch SMDH pre-compression, `titleinfo`/`smdh` et bundles `BCCI`/`BCXI`/`BCIA` avec `titleinfo`/`maxframesize`.
-- Patcheur NSO0 `.pchtxt` complet (`@nsobid-`, LZ4, `+0x100`, SHA-256), recherche de Base voisine pour BkTR et NUP multi-paquets.
-- Captures locales depuis `Manual`/`Control` NCA RomFS, champ `Joueurs` et 14 codes d'erreur 3DS/Luma3DS/FBI en 16 langues (`618` cles).
-- Reprise automatique du seed sur Android, suppression de slot RuTracker, glisser-deposer cible sur dossier/nom de sortie, envoi par lots DBI USB/FTP et `LastOutPaths`.
+- Correction de StormInstaller (`10.7.0`) : cles de desinstallation `STORM SWITCH BOX` et verrouillage des deux boutons a 100%.
+- Durcissement de `Build_Release.ps1` : synchronisation de version depuis `Cargo.toml`, tests Rust obligatoires avant build, detection NDK/JDK, inclusion de `THIRD_PARTY_NOTICES.md`, verification `signtool`/`apksigner` et `SHA256SUMS.txt`.
+- Ajout du workflow CI (`.github/workflows/ci.yml`), des tests E2E Playwright (`tests/e2e_smoke.py`), de `THIRD_PARTY_NOTICES.md` et de `SECURITY.md`.
 
 ### Italiano
-- Conversione nativa 3DS Z3DS <-> CIA con patch SMDH prima della compressione, `titleinfo`/`smdh` e bundle `BCCI`/`BCXI`/`BCIA` con `titleinfo`/`maxframesize`.
-- Patcher NSO0 `.pchtxt` completo (`@nsobid-`, LZ4, `+0x100`, SHA-256), ricerca Base nella cartella per BkTR e NUP multi-pacchetto.
-- Screenshot locali da `Manual`/`Control` NCA RomFS, campo `Giocatori` e 14 codici errore 3DS/Luma3DS/FBI in 16 lingue (`618` chiavi).
-- Ripresa automatica seed su Android, rimozione slot RuTracker, Drag-and-Drop su cartella/nome output, invio batch DBI USB/FTP e `LastOutPaths`.
+- Aggiornato StormInstaller (`10.7.0`): chiavi di disinstallazione `STORM SWITCH BOX` e blocco di entrambi i pulsanti al 100%.
+- Rafforzato `Build_Release.ps1` con controllo versione da `Cargo.toml`, test Rust pre-build, rilevamento NDK/JDK, `THIRD_PARTY_NOTICES.md`, verifica firme e `SHA256SUMS.txt`.
+- Aggiunti CI (`.github/workflows/ci.yml`), suite E2E Playwright (`tests/e2e_smoke.py`), `THIRD_PARTY_NOTICES.md` e `SECURITY.md`.
 
 ### Português (Brasil)
-- Conversao nativa 3DS Z3DS <-> CIA com patch SMDH antes da compressao, `titleinfo`/`smdh` e bundles `BCCI`/`BCXI`/`BCIA` com `titleinfo`/`maxframesize`.
-- Patcher NSO0 `.pchtxt` completo (`@nsobid-`, LZ4, `+0x100`, SHA-256), busca de Base na pasta para BkTR e NUP multipacote.
-- Capturas locais de `Manual`/`Control` NCA RomFS, campo `Jogadores` e 14 codigos de erro 3DS/Luma3DS/FBI em 16 idiomas (`618` chaves).
-- Retomada automatica de seed no Android, remocao de slot RuTracker, Drag-and-Drop em campos de saida, envio em lote DBI USB/FTP e `LastOutPaths`.
+- Corrigido StormInstaller (`10.7.0`): chaves de desinstalacao `STORM SWITCH BOX` e bloqueio de ambos os botoes em 100%.
+- Endurecido `Build_Release.ps1` com sincronizacao de versao via `Cargo.toml`, gate de testes Rust, deteccao automatica de NDK/JDK, `THIRD_PARTY_NOTICES.md`, verificacao `signtool`/`apksigner` e `SHA256SUMS.txt`.
+- Adicionados CI permanente (`.github/workflows/ci.yml`), testes E2E Playwright (`tests/e2e_smoke.py`), `THIRD_PARTY_NOTICES.md` e `SECURITY.md`.
 
 ### Tiếng Việt
-- Chuyen doi 3DS Z3DS <-> CIA chuan voi patch SMDH truoc khi nen, `titleinfo`/`smdh` va goi `BCCI`/`BCXI`/`BCIA` kem `titleinfo`/`maxframesize`.
-- Trinh va NSO0 `.pchtxt` day du (`@nsobid-`, LZ4, `+0x100`, SHA-256), tim Base cung thu muc cho BkTR va NUP da goi.
-- Anh chup cuc bo tu `Manual`/`Control` NCA RomFS, truong `Nguoi choi` va 14 ma loi 3DS/Luma3DS/FBI tren 16 ngon ngu (`618` khoa).
-- Tu dong tiep tuc seed tren Android, nut xoa khe RuTracker, keo tha vao thu muc/ten tep dau ra, gui hang loat DBI USB/FTP va `LastOutPaths`.
+- Sua loi StormInstaller (`10.7.0`): khoa go cai dat `STORM SWITCH BOX` va khoa ca hai nut khi dat 100%.
+- Cung co `Build_Release.ps1` voi kiem tra dong bo phien ban tu `Cargo.toml`, cong kiem thu Rust truoc khi build, tu dong nhan dien NDK/JDK, dong goi `THIRD_PARTY_NOTICES.md`, xac minh chu ky va `SHA256SUMS.txt`.
+- Them CI (`.github/workflows/ci.yml`), bo kiem thu E2E Playwright (`tests/e2e_smoke.py`), `THIRD_PARTY_NOTICES.md` va `SECURITY.md`.
 
 ### Беларуская
-- Натыўная канвертацыя 3DS Z3DS <-> CIA з патчам SMDH да сціску, `titleinfo`/`smdh` і разумныя бандлы `BCCI`/`BCXI`/`BCIA` з `titleinfo`/`maxframesize`.
-- Поўны патчар NSO0 `.pchtxt` (`@nsobid-`, LZ4, `+0x100`, SHA-256), пошук Base у суседняй папцы для BkTR і шматпакетны NUP.
-- Лакальныя скрыншоты з `Manual`/`Control` NCA RomFS, поле `Гульцы` і 14 кодаў памылак 3DS/Luma3DS/FBI на 16 мовах (`618` ключоў).
-- Аўтазапуск раздач на Android, выдаленне слота RuTracker, таргетаваны Drag-and-Drop, пакетны DBI USB/FTP і `LastOutPaths`.
+- Выпраўлены StormInstaller (`10.7.0`): ключы выдалення `STORM SWITCH BOX` і блакіроўка абедзвюх кнопак пры 100% завяршэнні.
+- Узмоцнены `Build_Release.ps1`: праверка сінхранізацыі версіі з `Cargo.toml`, абавязковыя тэсты Rust перад зборкай, аўтапошук NDK/JDK, уключэнне `THIRD_PARTY_NOTICES.md`, праверка подпісаў і `SHA256SUMS.txt`.
+- Дададзены пастаянны CI (`.github/workflows/ci.yml`), Playwright E2E-набор (`tests/e2e_smoke.py`), `THIRD_PARTY_NOTICES.md` і `SECURITY.md`.
+
+### Русский
+- Исправлены ключи деинсталляции (`STORM SWITCH BOX` / `STORM_SWITCH_BOX`) и блокировка кнопок при 100% в StormInstaller (`10.7.0`).
+- Усилен `Build_Release.ps1`: сверка версии из `Cargo.toml`, предсборочный `cargo test`, автоопределение NDK/JDK, упаковка `THIRD_PARTY_NOTICES.md`, верификация подписей и `Files/SHA256SUMS.txt`.
+- Добавлены CI (`.github/workflows/ci.yml`), E2E-тест Playwright (`tests/e2e_smoke.py`), `THIRD_PARTY_NOTICES.md` и `SECURITY.md`.
 
 ### Українська
-- Нативна конвертація 3DS Z3DS <-> CIA з патчем SMDH до стискання, `titleinfo`/`smdh` та розумні бандли `BCCI`/`BCXI`/`BCIA` з `titleinfo`/`maxframesize`.
-- Повноцінний патчер NSO0 `.pchtxt` (`@nsobid-`, LZ4, `+0x100`, SHA-256), пошук Base у папці для BkTR і багатопакетний NUP.
-- Локальні скріншоти з `Manual`/`Control` NCA RomFS, поле `Гравці` та 14 кодів помилок 3DS/Luma3DS/FBI 16 мовами (`618` ключів).
-- Автостарт сидування на Android, видалення слота RuTracker, цільовий Drag-and-Drop, пакетна відправка DBI USB/FTP та `LastOutPaths`.
+- Виправлено StormInstaller (`10.7.0`): ключі видалення `STORM SWITCH BOX` і блокування обох кнопок на 100%.
+- Посилено `Build_Release.ps1`: синхронізація версії з `Cargo.toml`, обов'язкові тести Rust перед збіркою, автовизначення NDK/JDK, додавання `THIRD_PARTY_NOTICES.md`, перевірка підписів і `SHA256SUMS.txt`.
+- Додано CI (`.github/workflows/ci.yml`), Playwright E2E-тест (`tests/e2e_smoke.py`), `THIRD_PARTY_NOTICES.md` і `SECURITY.md`.
 
 ### اردو
-- مکمل 3DS Z3DS <-> CIA کنورژن (SMDH پیچ سمیت)، `titleinfo`/`smdh` اور `BCCI`/`BCXI`/`BCIA` بنڈلز۔
-- مکمل NSO0 `.pchtxt` پیچر (`@nsobid-`، LZ4، `+0x100`، SHA-256)، BkTR بیس تلاش اور ملٹی پیکج NUP۔
-- `Manual`/`Control` NCA RomFS سے مقامی اسکرین شاٹس، لائبریری میں `کھلاڑی` اور 16 زبانوں میں 14 3DS ایرر کوڈز (`618` کلیدیں)۔
-- Android پر آٹو سیڈنگ، RuTracker سلاٹ حذف کرنا، ہدف شدہ Drag-and-Drop، بیچ DBI USB/FTP اور `LastOutPaths`۔
+- StormInstaller (`10.7.0`) میں `STORM SWITCH BOX` ان انسٹال کیز اور 100% تکمیل پر دونوں بٹنوں کی لاکنگ درست کی گئی۔
+- `Build_Release.ps1` کو ورژن سنک، پری بلڈ Rust ٹیسٹس، NDK/JDK آٹو ڈیٹیکشن، `THIRD_PARTY_NOTICES.md`، دستخط تصدیق اور `SHA256SUMS.txt` کے ساتھ مضبوط بنایا گیا۔
+- مستقل CI (`.github/workflows/ci.yml`)، Playwright E2E (`tests/e2e_smoke.py`)، `THIRD_PARTY_NOTICES.md` اور `SECURITY.md` شامل کیے گئے۔
 
 ### العربية
-- تحويل 3DS Z3DS <-> CIA مع تعديل SMDH قبل الضغط وبيانات `titleinfo`/`smdh` وحزم `BCCI`/`BCXI`/`BCIA`.
-- باتش NSO0 `.pchtxt` كامل (`@nsobid-` وLZ4 و`+0x100` وSHA-256) والبحث التلقائي عن اللعبة الاساسية لـ BkTR وحزم NUP متعددة.
-- استخراج لقطات شاشة محلية من `Manual`/`Control` NCA وحقل `اللاعبون` و14 رمز خطا لـ 3DS في 16 لغة (`618` مفتاحا).
-- استئناف تلقائي للبذر على Android وحذف خانات RuTracker والسحب والافلات المباشر وارسال جماعي DBI USB/FTP و`LastOutPaths`.
+- اصلاح StormInstaller (`10.7.0`): مفاتيح ازالة التثبيت `STORM SWITCH BOX` وقفل كلا الزرين عند اكتمال 100%.
+- تعزيز `Build_Release.ps1` بفحص تزامن الاصدار من `Cargo.toml`، واختبارات Rust قبل البناء، واكتشاف NDK/JDK تلقائيا، وتضمين `THIRD_PARTY_NOTICES.md`، والتحقق من التوقيعات، وانشاء `SHA256SUMS.txt`.
+- اضافة CI (`.github/workflows/ci.yml`) واختبارات Playwright E2E (`tests/e2e_smoke.py`) و`THIRD_PARTY_NOTICES.md` و`SECURITY.md`.
 
 ### हिन्दी
-- 3DS Z3DS <-> CIA रूपांतरण (संपीड़न से पहले SMDH पैच), `titleinfo`/`smdh` और स्मार्ट `BCCI`/`BCXI`/`BCIA` बंडल।
-- पूर्ण NSO0 `.pchtxt` पैचर (`@nsobid-`, LZ4, `+0x100`, SHA-256), BkTR बेस खोज और मल्टी-पैकेज NUP।
-- `Manual`/`Control` NCA RomFS से स्थानीय स्क्रीनशॉट, लाइब्रेरी में `खिलाड़ी` और 16 भाषाओं में 14 3DS त्रुटि कोड (`618` कुंजियां)।
-- Android ऑटो-सीडिंग, RuTracker स्लॉट हटाना, टारगेटेड Drag-and-Drop, बैच DBI USB/FTP और `LastOutPaths`।
+- StormInstaller (`10.7.0`) में अनइंस्टॉल कुंजी `STORM SWITCH BOX` और 100% पर दोनों बटन लॉक करने की त्रुटि ठीक की गई।
+- `Build_Release.ps1` को `Cargo.toml` वर्जन सिंक, प्री-बिल्ड Rust टेस्ट गेट, NDK/JDK ऑटो-डिटेक्शन, `THIRD_PARTY_NOTICES.md`, सिग्नेचर वेरिफिकेशन और `SHA256SUMS.txt` के साथ सुदृढ़ किया गया।
+- स्थायी CI (`.github/workflows/ci.yml`), Playwright E2E (`tests/e2e_smoke.py`), `THIRD_PARTY_NOTICES.md` और `SECURITY.md` जोड़े गए।
 
 ### বাংলা
-- 3DS Z3DS <-> CIA রূপান্তর (সংকোচনের আগে SMDH প্যাচ), `titleinfo`/`smdh` এবং স্মার্ট `BCCI`/`BCXI`/`BCIA` বান্ডেল।
-- সম্পূর্ণ NSO0 `.pchtxt` প্যাচার (`@nsobid-`, LZ4, `+0x100`, SHA-256), BkTR বেস অনুসন্ধান ও মাল্টি-প্যাকেজ NUP।
-- `Manual`/`Control` NCA RomFS থেকে স্থানীয় স্ক্রিনশট, লাইব্রেরিতে `খেলোয়াড়` এবং 16 ভাষায় 14টি 3DS ত্রুটি কোড (`618`টি কী)।
-- Android অটো-সিডিং, RuTracker স্লট মোছা, টার্গেটেড Drag-and-Drop, ব্যাচ DBI USB/FTP এবং `LastOutPaths`।
+- StormInstaller (`10.7.0`)-এ `STORM SWITCH BOX` আনইনস্টল কী এবং ১০০% সম্পূর্ণতায় উভয় বোতাম লক করা ঠিক করা হয়েছে।
+- `Build_Release.ps1`-এ `Cargo.toml` সংস্করণ যাচাই, প্রি-বিল্ড Rust টেস্ট গেট, NDK/JDK স্বয়ংক্রিয় শনাক্তকরণ, `THIRD_PARTY_NOTICES.md`, স্বাক্ষর যাচাই ও `SHA256SUMS.txt` যুক্ত করা হয়েছে।
+- স্থায়ী CI (`.github/workflows/ci.yml`), Playwright E2E (`tests/e2e_smoke.py`), `THIRD_PARTY_NOTICES.md` ও `SECURITY.md` যোগ করা হয়েছে।
 
 ### 日本語
-- 3DS Z3DS <-> CIA 変換の修正（圧縮前SMDHパッチ、`titleinfo`/`smdh`、`BCCI`/`BCXI`/`BCIA` スマートバンドル対応）。
-- NSO0 `.pchtxt` パッチャー完全実装（`@nsobid-` 検証、LZ4 展開、`+0x100`、SHA-256 再計算）、BkTR 同一フォルダ Base 検索、マルチパッケージ NUP 対応。
-- `Manual`/`Control` NCA RomFS からのローカルスクリーンショット抽出、ライブラリの `プレイ人数` 項目、16言語対応の3DSエラーコード14件（各 `618` キー）。
-- Android 起動時シード自動再開、RuTracker スロット削除ボタン、出力先/ファイル名への直接ドラッグ＆ドロップ、DBI USB/FTP 一括送信、`LastOutPaths` 適用。
+- StormInstaller (`10.7.0`) のアンインストールキー (`STORM SWITCH BOX`) と完了時 100% の両ボタン無効化を修正。
+- `Build_Release.ps1` を強化: `Cargo.toml` とのバージョン同期検証、ビルド前 `cargo test` ゲート、NDK/JDK 自動検出、`THIRD_PARTY_NOTICES.md` 同梱、署名検証、`SHA256SUMS.txt` 生成。
+- GitHub Actions CI (`.github/workflows/ci.yml`)、Playwright E2E テスト (`tests/e2e_smoke.py`)、`THIRD_PARTY_NOTICES.md`、`SECURITY.md` を追加。
 
 ### 简体中文
-- 修复 3DS Z3DS <-> CIA 交叉转换（压缩前应用 SMDH/图标/音频补丁），自动写入 `titleinfo`/`smdh`，升级 `BCCI`/`BCXI`/`BCIA` 智能打包（子格式转换与 `titleinfo`/`maxframesize`）。
-- 完整实现 NSO0 `.pchtxt` 补丁器（`@nsobid-` 校验、LZ4 解压、`+0x100` 偏移与段 SHA-256 重算）、Switch BkTR 同目录自动查找基础包、多包 Switch 2 NUP 打包。
-- 从 `Manual`/`Control` NCA RomFS 提取本地截图，游戏库新增 `玩家人数` 字段，新增 14 条 3DS/Luma3DS/FBI 错误码并同步 16 种语言（各 `618` 键）。
-- Android 启动自动恢复做种、Windows/Android 定时持久化上传量与 DHT 状态、RuTracker 槽位删除按钮、输出路径/文件名定向拖放、DBI USB/FTP 批量发送及 `LastOutPaths` 生效。
+- 修复 StormInstaller (`10.7.0`) 卸载注册表键 (`STORM SWITCH BOX`) 及安装进度 100% 时双按钮锁定行为。
+- 强化 `Build_Release.ps1`: 校验 `Cargo.toml` 版本同步、构建前强制执行 `cargo test` 门禁、自动检测 NDK/JDK、打包 `THIRD_PARTY_NOTICES.md`、签名强校验以及生成 `SHA256SUMS.txt`。
+- 新增 GitHub Actions CI (`.github/workflows/ci.yml`)、Playwright E2E 测试套件 (`tests/e2e_smoke.py`)、`THIRD_PARTY_NOTICES.md` 与 `SECURITY.md`。
 
 </details>
 
@@ -109,10 +100,9 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-- 🔸 Fixed 3DS `.zcci`/`.zcxi`/`.zcia` <-> `.cia`/`.3ds`/`.cci`/`.cxi` conversion routing (with pre-compression SMDH/icon/audio patching), added 24-byte `titleinfo` + `smdh` extraction in `compress_to_z3ds`, and upgraded `BCCI`/`BCXI`/`BCIA` bundles (`create_3ds_bundle_smart`) to sub-convert payloads and embed Azahar/STORM 3DS `titleinfo`/`maxframesize`/`mainfile` metadata.
-- 🔸 Upgraded NSO0 `.pchtxt` patcher (`apply_pchtxt_to_nso0`) to validate `@nsobid-`, decompress LZ4 segments, apply `@flag offset_shift` (`+0x100` default) and `@stop`, and recompute NSO0 segment SHA-256 hashes; added sibling-folder Base lookup and `basedata/control/` for Switch BkTR unpack; added multi-package Switch 2 `NUP` packing (`base/`, `updates/`, `dlc/`/`dlcdata/`); wired `ModNameRomFs`/`ModNameExeFs` on 3DS.
-- 🔸 Added local Switch screenshot extraction (up to 5 images) from `Manual`/`Control` NCA RomFS, added `Players` (`numberOfPlayers`) to Game Library (11,124 Switch titles + TVG + Game and Watch), and added 14 Nintendo 3DS / Luma3DS / FBI error codes across all 16 languages (`618` keys each).
-- 🔸 Auto-starts Android persisted seeding from `MainActivity.onCreate()`, flushes `TotalUploadedBytes` periodically on Android and Windows, enables `seeding_dht.state` persistence and DHT `reannounce`, adds RuTracker per-slot delete button, targeted desktop Drag-and-Drop onto output folder/filename inputs and RuTracker local files, batch DBI USB MTP and FTP sending, and `LastOutPaths` in `add_paths_as_tasks`.
+- 🔸 Fixed StormInstaller (`10.7.0`) `--uninstall` registry lookup to use `UninstallSubKey` (`STORM SWITCH BOX`) and `LegacyUninstallSubKey` (`STORM_SWITCH_BOX`), removed remaining `STORM CONNECT` strings, and locked both `btnInstall` and `btnCancel` at 100% completion with clean auto-close.
+- 🔸 Hardened `Build_Release.ps1`: enforces single-source version from `Cargo.toml` across `android/app/build.gradle.kts`, `ui/app.js`, `StormInstaller.csproj`, `Program.cs`, and `app.manifest`, runs mandatory `cargo test --lib` and `cargo test --bin StormSwitchBox` pre-build gate (with `-SkipTests` override), auto-detects Android NDK and JDK 21, bundles `THIRD_PARTY_NOTICES.md` inside `Payload.zip` and `Portable.zip`, enforces `signtool verify /pa` and `apksigner verify --print-certs`, and generates `Files/SHA256SUMS.txt`.
+- 🔸 Added `.github/workflows/ci.yml`, permanent silent-background Playwright E2E suite `tests/e2e_smoke.py`, `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, and `WORK/` in `.gitignore`.
 
 </details>
 
@@ -120,8 +110,16 @@
 
 <summary><b>📦 Файлы и вложения к релизу (нажмите, чтобы развернуть)</b></summary>
 
-- 📁 **Прикреплённые файлы**: Исполняемые файлы, инсталляторы и архивы доступны в секции **Assets** ниже.
-- 🛡️ **Контроль целостности**: Все бинарные файлы собраны из официального исходного кода и проверены перед публикацией.
-- 💻 **Установка**: Скачайте соответствующий архив/инсталлятор из списка Assets и следуйте стандартным инструкциям.
+- 📁 **Прикреплённые файлы**: Исполняемые файлы, инсталляторы и архивы (`STORM_SWITCH_BOX_10.7.0_Setup.exe`, `STORM_SWITCH_BOX_10.7.0_Portable.zip`, `STORM_SWITCH_BOX_10.7.0.apk`, `STORM_SWITCH_BOX_10.7.0_LEGACY.apk`, `SHA256SUMS.txt`) доступны в секции **Assets** ниже.
+- 🛡️ **Контроль целостности (SHA-256)**: Все бинарные файлы собраны из официального исходного кода и проверены перед публикацией.
+
+| Файл | SHA-256 |
+| ---- | ------- |
+| `STORM_SWITCH_BOX_10.7.0_Setup.exe` | `B52E8BB84813D7F6C9A41FCF6907781945947F7ED7A26F6405405045BD96AAB8` |
+| `STORM_SWITCH_BOX_10.7.0_Portable.zip` | `0E87D54FA5E703E2313A3CAC71722F4FAE8D3261619955FA57A9528DA94D580C` |
+| `STORM_SWITCH_BOX_10.7.0.apk` | `5716415A32537DBF33127F917BD7105BF186F057C38969863C7A41F1B3286CA6` |
+| `STORM_SWITCH_BOX_10.7.0_LEGACY.apk` | `A3A5C2E4BA21D9307B928B26BDC8491482EC17C2898597E7539B1ECBC7DE8604` |
+
+- 💻 **Установка**: Скачайте соответствующий архив/инсталлятор из списка Assets, сверьте контрольную сумму по `SHA256SUMS.txt` и следуйте стандартным инструкциям.
 
 </details>

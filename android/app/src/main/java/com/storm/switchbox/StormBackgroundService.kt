@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 
 class StormBackgroundService : Service() {
 
@@ -23,57 +24,155 @@ class StormBackgroundService : Service() {
         private const val ACT_RESUME = "com.storm.switchbox.RESUME"
         private const val ACT_CANCEL = "com.storm.switchbox.CANCEL"
         private const val ACT_STOP = "com.storm.switchbox.STOP"
+        private const val ACTIVE_POLL_MS = 2_000L
+        private const val IDLE_POLL_MS = 10_000L
+        private const val IDLE_STOP_MS = 15_000L
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        fun startIfNeeded(context: Context) {
+            if (isRunning) return
+            val appCtx = context.applicationContext ?: context
+            val intent = Intent(appCtx, StormBackgroundService::class.java)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    appCtx.startForegroundService(intent)
+                } else {
+                    appCtx.startService(intent)
+                }
+            }
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var idleSinceMs: Long = 0L
+    private var lastNotifText: String = ""
 
     private val poller = object : Runnable {
         override fun run() {
-            val count = runCatching { RustCore.getActiveTaskCount() }.getOrDefault(0)
-            val label = runCatching { RustCore.getActiveTaskLabel() }.getOrDefault("")
-            val text = if (count > 0) StormAndroidL10n.bgActive(count = count, label = label) else StormAndroidL10n.bgReady()
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIF_ID, buildNotification(text))
-            handler.postDelayed(this, 1500)
+            val rustCount = runCatching { RustCore.getActiveTaskCount() }.getOrDefault(0)
+            val torrentCount = AndroidTorrentEngine.activeCount()
+            val activeCount = maxOf(rustCount, torrentCount)
+            if (activeCount > 0) {
+                idleSinceMs = 0L
+                ensureLocksHeld()
+                val label = runCatching { RustCore.getActiveTaskLabel() }.getOrDefault("")
+                    .ifBlank { if (torrentCount > 0) "BitTorrent" else "" }
+                updateNotificationIfChanged(StormAndroidL10n.bgActive(count = activeCount, label = label))
+                handler.postDelayed(this, ACTIVE_POLL_MS)
+                return
+            }
+
+            releaseLocks()
+            val now = SystemClock.elapsedRealtime()
+            if (idleSinceMs == 0L) {
+                idleSinceMs = now
+            }
+            val idleElapsed = now - idleSinceMs
+            if (idleElapsed >= IDLE_STOP_MS) {
+                stopForegroundCompat()
+                stopSelf()
+                return
+            }
+            updateNotificationIfChanged(StormAndroidL10n.bgReady())
+            val nextDelay = minOf(IDLE_POLL_MS, IDLE_STOP_MS - idleElapsed).coerceAtLeast(1_000L)
+            handler.postDelayed(this, nextDelay)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         createChannel()
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "STORM:SwitchBoxBg").apply {
             setReferenceCounted(false)
-            acquire(6 * 60 * 60 * 1000L)
         }
         val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "STORM:SwitchBoxWifi").apply {
             setReferenceCounted(false)
-            acquire()
         }
-        startForeground(NOTIF_ID, buildNotification(StormAndroidL10n.bgRunning()))
+        val initText = StormAndroidL10n.bgRunning()
+        lastNotifText = initText
+        startForeground(NOTIF_ID, buildNotification(initText))
         handler.post(poller)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACT_PAUSE -> runCatching { RustCore.pauseAllTasks() }
-            ACT_RESUME -> runCatching { RustCore.startAllTasks() }
-            ACT_CANCEL -> runCatching { RustCore.cancelAllTasks() }
+            ACT_PAUSE -> {
+                runCatching { RustCore.pauseAllTasks() }
+                AndroidTorrentEngine.action("pause_all", "")
+            }
+            ACT_RESUME -> {
+                idleSinceMs = 0L
+                runCatching { RustCore.startAllTasks() }
+                AndroidTorrentEngine.action("resume_all", "")
+                handler.removeCallbacks(poller)
+                handler.post(poller)
+            }
+            ACT_CANCEL -> {
+                runCatching { RustCore.cancelAllTasks() }
+                AndroidTorrentEngine.action("pause_all", "")
+            }
             ACT_STOP -> {
                 runCatching { RustCore.stopServers() }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                } else {
-                    @Suppress("DEPRECATION")
-                    stopForeground(true)
-                }
+                releaseLocks()
+                stopForegroundCompat()
                 stopSelf()
             }
         }
         return START_STICKY
+    }
+
+    private fun ensureLocksHeld() {
+        runCatching {
+            val wl = wakeLock
+            if (wl != null && !wl.isHeld) {
+                wl.acquire(6 * 60 * 60 * 1000L)
+            }
+        }
+        runCatching {
+            val wfl = wifiLock
+            if (wfl != null && !wfl.isHeld) {
+                wfl.acquire()
+            }
+        }
+    }
+
+    private fun releaseLocks() {
+        runCatching {
+            val wl = wakeLock
+            if (wl != null && wl.isHeld) {
+                wl.release()
+            }
+        }
+        runCatching {
+            val wfl = wifiLock
+            if (wfl != null && wfl.isHeld) {
+                wfl.release()
+            }
+        }
+    }
+
+    private fun updateNotificationIfChanged(text: String) {
+        if (text == lastNotifText) return
+        lastNotifText = text
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIF_ID, buildNotification(text))
+    }
+
+    private fun stopForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
     }
 
     private fun createChannel() {
@@ -115,9 +214,9 @@ class StormBackgroundService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         handler.removeCallbacks(poller)
-        runCatching { wakeLock?.release() }
-        runCatching { wifiLock?.release() }
+        releaseLocks()
         super.onDestroy()
     }
 

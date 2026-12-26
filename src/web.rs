@@ -66,6 +66,8 @@ struct CoverQuery {
     name: String,
     #[serde(default)]
     tid: String,
+    #[serde(default)]
+    url: String,
 }
 
 pub fn generate_session_token() -> String {
@@ -174,22 +176,27 @@ async fn api_ipc(State(st): State<Arc<WebState>>, Json(msg): Json<IpcMessage>) -
 }
 
 async fn api_open_arg(State(st): State<Arc<WebState>>, Json(body): Json<OpenArgBody>) -> Response {
-    if let Some(ctrl) = st.ctrl.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        ctrl.host.window_cmd("focus".into());
-        ctrl.toast("info", "already_running");
-        let mut paths: Vec<String> = body.paths.into_iter().filter(|p| !p.trim().is_empty()).collect();
-        if paths.is_empty() && !body.path.trim().is_empty() {
-            paths.push(body.path);
-        }
-        let action = if body.action.trim().is_empty() {
-            "convert".to_string()
-        } else {
-            body.action.trim().to_ascii_lowercase()
-        };
-        let format = body.format.trim().to_ascii_lowercase();
-        if !paths.is_empty() {
-            ctrl.add_paths_as_tasks(paths, &action, &format, None);
-        }
+    let Some(ctrl) = st.ctrl.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "initializing" })),
+        )
+            .into_response();
+    };
+    ctrl.host.window_cmd("focus".into());
+    ctrl.toast("info", "already_running");
+    let mut paths: Vec<String> = body.paths.into_iter().filter(|p| !p.trim().is_empty()).collect();
+    if paths.is_empty() && !body.path.trim().is_empty() {
+        paths.push(body.path);
+    }
+    let action = if body.action.trim().is_empty() {
+        "convert".to_string()
+    } else {
+        body.action.trim().to_ascii_lowercase()
+    };
+    let format = body.format.trim().to_ascii_lowercase();
+    if !paths.is_empty() {
+        ctrl.add_paths_as_tasks(paths, &action, &format, None);
     }
     Json(json!({ "ok": true })).into_response()
 }
@@ -225,6 +232,9 @@ async fn serve_cached_icon(State(st): State<Arc<WebState>>, AxumPath(name): Axum
 }
 
 async fn serve_library_cover(State(st): State<Arc<WebState>>, Query(q): Query<CoverQuery>) -> Response {
+    if !q.url.trim().is_empty() && crate::services::catalog::validate_safe_https_url(&q.url).is_err() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     let info = {
         let g = st.ctrl.lock().unwrap_or_else(|e| e.into_inner());
         g.as_ref().map(|c| {
@@ -393,8 +403,33 @@ mod tests {
         Router::new()
             .route("/", get(serve_index))
             .route("/api/cover", get(|| async { StatusCode::OK }))
+            .route("/api/open-arg", post(api_open_arg))
             .layer(middleware::from_fn_with_state(st.clone(), security_middleware))
             .with_state(st)
+    }
+
+    #[tokio::test]
+    async fn api_open_arg_returns_503_when_ctrl_uninitialized() {
+        let app = test_router("secret123", "127.0.0.1:4444");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move { let _ = axum::serve(listener, app).await; });
+        let client = reqwest::Client::new();
+
+        let r = client
+            .post(format!("http://{addr}/api/open-arg"))
+            .header(HOST, "127.0.0.1:4444")
+            .header(COOKIE, "storm_sid=secret123")
+            .json(&json!({ "path": "test.nsp" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        let body: serde_json::Value = r.json().await.unwrap();
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["error"], "initializing");
+
+        srv.abort();
     }
 
     #[tokio::test]

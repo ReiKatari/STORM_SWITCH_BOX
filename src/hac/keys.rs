@@ -487,22 +487,31 @@ pub fn discover_key_files_ext(
     }
 
     let names: &[&str] = if is_switch2 {
-        &["ounce.keys", "prod.keys", "keys.txt"]
+        &["prod_s2.keys", "switch2.keys", "ounce.keys", "prod.keys", "keys.txt"]
     } else {
         &["prod.keys", "keys.txt"]
+    };
+    let tk_names: &[&str] = if is_switch2 {
+        &["title_s2.keys", "title.keys", "title.keys.txt"]
+    } else {
+        &["title.keys", "title.keys.txt"]
     };
 
     let push_dir = |cands: &mut Vec<PathBuf>, tk_cands: &mut Vec<PathBuf>, dir: &Path| {
         for n in names {
             cands.push(dir.join(n));
         }
-        tk_cands.push(dir.join("title.keys"));
+        for tn in tk_names {
+            tk_cands.push(dir.join(tn));
+        }
     };
 
     if let Some(p) = custom_prod {
         if !p.as_os_str().is_empty() && p.is_file() {
             if let Some(d) = p.parent() {
-                tk_candidates.push(d.join("title.keys"));
+                for tn in tk_names {
+                    tk_candidates.push(d.join(tn));
+                }
             }
             let tk = find_first_existing(&tk_candidates);
             return (Some(p.to_path_buf()), tk);
@@ -565,9 +574,11 @@ pub fn discover_key_files_ext(
     let prod = find_first_existing(&candidates);
     if let Some(ref p) = prod {
         if let Some(d) = p.parent() {
-            let beside = d.join("title.keys");
-            if beside.is_file() {
-                return (prod, Some(beside));
+            for tn in tk_names {
+                let beside = d.join(tn);
+                if beside.is_file() {
+                    return (prod, Some(beside));
+                }
             }
         }
     }

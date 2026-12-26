@@ -322,6 +322,19 @@ pub fn convert_3ds_format(
     let in_ext = in_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let tgt = target_fmt.trim().trim_start_matches('.').to_ascii_lowercase();
 
+    // B3DS bundle targets: embed valid matching Z3DS/Z3DSX inputs directly without decompress+recompress roundtrip
+    if is_3ds_bundle_extension(&tgt) {
+        let cnt = crate::n3ds::bundle::create_3ds_bundle_smart(
+            out_path,
+            in_path,
+            &[],
+            &tgt,
+            compression_level,
+            keys,
+        )?;
+        return Ok(format!("Packed smart 3DS bundle {tgt} ({cnt} Z3DS entry)."));
+    }
+
     // Unwrap Z3DS source transparently if needed
     let tmp_dir = std::env::temp_dir().join(format!("STORM_3DS_CONV_{}", rand::random::<u32>()));
     fs::create_dir_all(&tmp_dir)?;
@@ -360,19 +373,6 @@ pub fn convert_3ds_format(
             };
             compress_to_z3ds(&stage, out_path, compression_level.clamp(1, 22), None)?;
             return Ok(format!("Converted {in_ext} -> {tgt} (Z3DS v1)."));
-        }
-
-        // B3DS bundle targets (sub-convert into .zcci/.zcxi/.zcia + embed titleinfo/maxframesize)
-        if is_3ds_bundle_extension(&tgt) {
-            let cnt = crate::n3ds::bundle::create_3ds_bundle_smart(
-                out_path,
-                &base_in,
-                &[],
-                &tgt,
-                compression_level,
-                keys,
-            )?;
-            return Ok(format!("Packed smart 3DS bundle {tgt} ({cnt} Z3DS entry)."));
         }
 
         // 3DSX guard: only real 3DSX can convert to 3DSX

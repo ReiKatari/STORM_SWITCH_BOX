@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Rust Tests, UI Lint and Version Sync
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check JS syntax (node --check)
+        shell: pwsh
+        run: |
+          Get-ChildItem ui -Filter *.js | ForEach-Object {
+            Write-Host "Checking $($_.FullName)..."
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Check forbidden dashes and version sync
+        shell: python
+        run: |
+          import pathlib
+          import re
+          import sys
+
+          root = pathlib.Path(".")
+          forbidden = ("\u2012", "\u2013", "\u2014", "\u2015")
+          scan_targets = [
+              *root.glob("src/**/*.rs"),
+              *root.glob("ui/*.js"),
+              *root.glob("ui/*.html"),
+              *root.glob("ui/*.css"),
+              *root.glob("android/app/src/**/*.*"),
+              root / "installer/StormInstaller/Program.cs",
+              root / "README.md",
+              root / "CHANGELOG.md",
+              root / "RELEASE_NOTES.md",
+              root / "THIRD_PARTY_NOTICES.md",
+              root / "SECURITY.md",
+              root / "tests/e2e_smoke.py",
+          ]
+          errors = []
+          for p in scan_targets:
+              if not p.is_file():
+                  continue
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              for ch in forbidden:
+                  if ch in txt:
+                      errors.append(f"Forbidden dash U+{ord(ch):04X} in {p}")
+
+          cargo_ver = re.search(r'(?m)^version\s*=\s*"([^"]+)"', (root / "Cargo.toml").read_text("utf-8")).group(1)
+          checks = [
+              (root / "android/app/build.gradle.kts", r'versionName\s*=\s*"([^"]+)"', cargo_ver),
+              (root / "ui/app.js", r'APP_VERSION\s*=\s*"([^"]+)"', cargo_ver),
+              (root / "installer/StormInstaller/StormInstaller.csproj", r"<Version>([^<]+)</Version>", cargo_ver),
+              (root / "installer/StormInstaller/Program.cs", r'AppVersion\s*=\s*"([^"]+)"', cargo_ver),
+              (root / "installer/StormInstaller/app.manifest", r'assemblyIdentity\s+version="([^"]+)"', f"{cargo_ver}.0"),
+          ]
+          for path, pat, expected in checks:
+              m = re.search(pat, path.read_text("utf-8"))
+              actual = m.group(1) if m else "<missing>"
+              if actual != expected:
+                  errors.append(f"Version mismatch in {path}: got {actual!r}, expected {expected!r}")
+
+          if errors:
+              for e in errors:
+                  print("ERROR:", e)
+              sys.exit(1)
+          print(f"OK: zero forbidden dashes and all targets synced at {cargo_ver}")
+
+      - name: Check Python E2E script syntax
+        run: python -m py_compile tests/e2e_smoke.py
+
+      - name: Run Rust library tests
+        run: cargo test --lib --jobs 3
+
+      - name: Run Rust binary tests
+        run: cargo test --bin StormSwitchBox --jobs 3

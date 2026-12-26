@@ -1738,6 +1738,10 @@
             <button class="btn-3d btn-sm btn-amber" id="sndUsb" type="button">${ico("chip")}<span>DBI USB</span></button>
             <button class="btn-3d btn-sm btn-emerald" id="sndSdCopy" type="button">${ico("folder")}<span>SD / USB</span></button>
           </div>
+          <div class="cat-progress-bar hidden" id="sndCopyProgWrap">
+            <span id="sndCopyProgText" class="tabular" style="font-size:11.5px;font-weight:700"></span>
+            <div class="prog-track grow"><div class="prog-fill info" id="sndCopyProgFill" style="width:0%"></div></div>
+          </div>
           <div class="setting-section">
             <div style="display:flex;align-items:center;justify-content:space-between">
               <h4>${ico("sender")}<span>${app.esc(app.t("snd_ftp"))}</span></h4>

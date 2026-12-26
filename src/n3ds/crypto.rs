@@ -3,13 +3,13 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use aes::cipher::{KeyIvInit, StreamCipher};
+use aes::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
 use aes::Aes128;
 use anyhow::{anyhow, Result};
 use ctr::Ctr128BE;
 use sha2::{Digest, Sha256};
 
-use crate::hac::{hex_decode, read_u32_le, read_u64_le};
+use crate::hac::{align_up, hex_decode, read_u32_le, read_u64_le};
 
 const SCRAMBLER_CONST: u128 = 0x1FF9_E9AA_C5FE_0408_0245_91DC_5D52_768A;
 
@@ -153,7 +153,25 @@ pub fn apply_ncch_ctr(key: &[u8; 16], partition_id: u64, section_type: u8, data:
     cipher.apply_keystream(data);
 }
 
-/// Decrypts an NCCH header's ExHeader, ExeFS, and RomFS in-place if key is available.
+pub fn apply_ncch_ctr_at(
+    key: &[u8; 16],
+    partition_id: u64,
+    section_type: u8,
+    byte_offset: usize,
+    data: &mut [u8],
+) {
+    if data.is_empty() {
+        return;
+    }
+    let iv = build_ncch_ctr(partition_id, section_type);
+    let mut cipher = Ctr128BE::<Aes128>::new(key.into(), (&iv).into());
+    if byte_offset > 0 {
+        cipher.seek(byte_offset);
+    }
+    cipher.apply_keystream(data);
+}
+
+/// Decrypts an NCCH header's ExHeader, ExeFS, and RomFS in-place if key is available (fail-closed).
 pub fn decrypt_ncch_in_place(ncch: &mut [u8], keys: &ThreeDsKeySet) -> Result<bool> {
     if ncch.len() < 0x200 || &ncch[0x100..0x104] != b"NCCH" {
         return Ok(false);
@@ -163,6 +181,7 @@ pub fn decrypt_ncch_in_place(ncch: &mut [u8], keys: &ThreeDsKeySet) -> Result<bo
         return Ok(false); // Already decrypted (NoCrypto)
     }
     let is_fixed = (flags7 & 0x01) != 0;
+    let uses_seed = (flags7 & 0x20) != 0;
     let part_id = read_u64_le(ncch, 0x108);
     let prog_id = read_u64_le(ncch, 0x118);
     let exhdr_sz = read_u32_le(ncch, 0x180) as usize;
@@ -177,31 +196,79 @@ pub fn decrypt_ncch_in_place(ncch: &mut [u8], keys: &ThreeDsKeySet) -> Result<bo
     let key0 = if is_fixed {
         [0u8; 16]
     } else {
-        let Some(&kx) = keys.slot_keys_x.get(&0x2C) else { return Ok(false); };
+        let &kx = keys.slot_keys_x.get(&0x2C).ok_or_else(|| {
+            anyhow!("Missing 3DS primary KeyX slot 0x2C in aes_keys.txt / boot9.bin")
+        })?;
         derive_normal_key(kx, u128::from_be_bytes(key_y))
     };
 
-    let key_y_sec = if (flags7 & 0x20) != 0 {
-        keys.compute_seed_key_y(prog_id, &key_y).unwrap_or(key_y)
-    } else {
-        key_y
-    };
     let slot_sec = ThreeDsKeySet::secondary_key_slot(ncch[0x18B]);
     let key1 = if is_fixed {
         [0u8; 16]
-    } else if let Some(&kx) = keys.slot_keys_x.get(&slot_sec) {
-        derive_normal_key(kx, u128::from_be_bytes(key_y_sec))
     } else {
-        key0
+        let key_y_sec = if uses_seed {
+            keys.compute_seed_key_y(prog_id, &key_y).ok_or_else(|| {
+                anyhow!("Missing 3DS seed in seeddb.bin for ProgramID {prog_id:016X}")
+            })?
+        } else {
+            key_y
+        };
+        if ncch[0x18B] != 0 {
+            let &kx = keys.slot_keys_x.get(&slot_sec).ok_or_else(|| {
+                anyhow!("Missing 3DS secondary KeyX slot 0x{slot_sec:02X} in aes_keys.txt / boot9.bin")
+            })?;
+            derive_normal_key(kx, u128::from_be_bytes(key_y_sec))
+        } else if uses_seed {
+            let &kx0 = keys.slot_keys_x.get(&0x2C).ok_or_else(|| {
+                anyhow!("Missing 3DS primary KeyX slot 0x2C in aes_keys.txt / boot9.bin")
+            })?;
+            derive_normal_key(kx0, u128::from_be_bytes(key_y_sec))
+        } else {
+            key0
+        }
     };
 
     if exhdr_sz > 0 && 0x200 + 0x800 <= ncch.len() {
         apply_ncch_ctr(&key0, part_id, 1, &mut ncch[0x200..0x200 + 0x800]);
     }
-    if exefs_sz > 0 && exefs_off + exefs_sz <= ncch.len() {
-        apply_ncch_ctr(&key1, part_id, 2, &mut ncch[exefs_off..exefs_off + exefs_sz]);
+    if exefs_sz >= 0x200 && exefs_off.saturating_add(exefs_sz) <= ncch.len() {
+        if key1 == key0 {
+            apply_ncch_ctr(&key0, part_id, 2, &mut ncch[exefs_off..exefs_off + exefs_sz]);
+        } else {
+            // Per 3DS NCCH spec: ExeFS header + non-.code files use key0; .code uses key1
+            apply_ncch_ctr(&key0, part_id, 2, &mut ncch[exefs_off..exefs_off + 0x200]);
+            let mut hdr_copy = [0u8; 0x200];
+            hdr_copy.copy_from_slice(&ncch[exefs_off..exefs_off + 0x200]);
+            for i in 0..10 {
+                let eo = i * 16;
+                let name = std::str::from_utf8(&hdr_copy[eo..eo + 8])
+                    .unwrap_or("")
+                    .trim_end_matches('\0');
+                if name.is_empty() {
+                    continue;
+                }
+                let file_off = read_u32_le(&hdr_copy, eo + 8) as usize;
+                let file_sz = read_u32_le(&hdr_copy, eo + 12) as usize;
+                if file_sz == 0 {
+                    continue;
+                }
+                let rel = 0x200usize.saturating_add(file_off);
+                let aligned_sz = align_up(file_sz as u64, 0x200) as usize;
+                let end_rel = rel.saturating_add(aligned_sz).min(exefs_sz);
+                if rel < exefs_sz && end_rel > rel {
+                    let k = if name == ".code" { &key1 } else { &key0 };
+                    apply_ncch_ctr_at(
+                        k,
+                        part_id,
+                        2,
+                        rel,
+                        &mut ncch[exefs_off + rel..exefs_off + end_rel],
+                    );
+                }
+            }
+        }
     }
-    if romfs_sz > 0 && romfs_off + romfs_sz <= ncch.len() {
+    if romfs_sz > 0 && romfs_off.saturating_add(romfs_sz) <= ncch.len() {
         apply_ncch_ctr(&key1, part_id, 3, &mut ncch[romfs_off..romfs_off + romfs_sz]);
     }
     // Mark NoCrypto flag, clear FixedCryptoKey (0x01) & SeedCrypto (0x20), and zero secondary key slot
@@ -244,7 +311,7 @@ pub fn decrypt_3ds_container(src: &Path, dst: &Path, keys: &ThreeDsKeySet) -> Re
         }
     } else if raw.len() >= 0x2020 && read_u32_le(&raw, 0x00) == 0x2020 {
         summary.format = "CIA".into();
-        let hdr_sz = 0x2020usize;
+        let hdr_sz = read_u32_le(&raw, 0x00) as usize;
         let cert_sz = read_u32_le(&raw, 0x08) as usize;
         let tik_sz = read_u32_le(&raw, 0x0C) as usize;
         let tmd_sz = read_u32_le(&raw, 0x10) as usize;
@@ -254,27 +321,52 @@ pub fn decrypt_3ds_container(src: &Path, dst: &Path, keys: &ThreeDsKeySet) -> Re
         off = align64(off + tik_sz);
         let tmd_off = off;
         off = align64(off + tmd_sz);
-        // Clear encrypted flag (bit 0) on TMD chunk records when NCCH decrypts cleanly
-        if tmd_sz >= 0x140 + 0xC4 + 0x900 + 0x30 {
-            let cnt_off = tmd_off + 0x140 + 0x9E;
-            let count = u16::from_be_bytes([raw[cnt_off], raw[cnt_off + 1]]) as usize;
-            let mut cursor = off;
-            for i in 0..count {
-                let rec = tmd_off + 0x140 + 0xC4 + 0x900 + i * 0x30;
-                if rec + 0x30 > raw.len() { break; }
-                let mut sz_b = [0u8; 8];
-                sz_b.copy_from_slice(&raw[rec + 0x08..rec + 0x10]);
-                let c_sz = u64::from_be_bytes(sz_b) as usize;
-                if cursor + c_sz <= raw.len() && c_sz >= 0x200 && &raw[cursor + 0x100..cursor + 0x104] == b"NCCH" {
-                    summary.partitions_total += 1;
-                    if decrypt_ncch_in_place(&mut raw[cursor..cursor + c_sz], keys)? {
-                        summary.decrypted_sections += 1;
+        if tmd_off + 4 <= raw.len() && tmd_off + tmd_sz <= raw.len() {
+            let sig = u32::from_be_bytes([raw[tmd_off], raw[tmd_off + 1], raw[tmd_off + 2], raw[tmd_off + 3]]);
+            let tmd_hdr_offset = match sig {
+                0x0001_0000 | 0x0001_0003 => 0x240usize,
+                0x0001_0001 | 0x0001_0004 => 0x140usize,
+                0x0001_0002 | 0x0001_0005 => 0x80usize,
+                _ => 0x140usize,
+            };
+            let tmd_hdr = tmd_off + tmd_hdr_offset;
+            let chunks_start = tmd_hdr + 0xC4 + 0x900;
+            if tmd_hdr + 0xA0 <= tmd_off + tmd_sz {
+                let count = u16::from_be_bytes([raw[tmd_hdr + 0x9E], raw[tmd_hdr + 0x9F]]) as usize;
+                let mut cursor = off;
+                let mut any_chunk_updated = false;
+                for i in 0..count {
+                    let rec = chunks_start + i * 0x30;
+                    if rec + 0x30 > tmd_off + tmd_sz || rec + 0x30 > raw.len() {
+                        break;
                     }
-                    // Clear TMD encrypted flag bit (0x0001)
-                    let t = u16::from_be_bytes([raw[rec + 0x06], raw[rec + 0x07]]) & !0x0001;
-                    raw[rec + 0x06..rec + 0x08].copy_from_slice(&t.to_be_bytes());
+                    let mut sz_b = [0u8; 8];
+                    sz_b.copy_from_slice(&raw[rec + 0x08..rec + 0x10]);
+                    let c_sz = u64::from_be_bytes(sz_b) as usize;
+                    if cursor.saturating_add(c_sz) <= raw.len()
+                        && c_sz >= 0x200
+                        && &raw[cursor + 0x100..cursor + 0x104] == b"NCCH"
+                    {
+                        summary.partitions_total += 1;
+                        if decrypt_ncch_in_place(&mut raw[cursor..cursor + c_sz], keys)? {
+                            summary.decrypted_sections += 1;
+                            any_chunk_updated = true;
+                        }
+                        // Clear TMD encrypted flag bit (0x0001) and recalculate chunk SHA-256
+                        let t = u16::from_be_bytes([raw[rec + 0x06], raw[rec + 0x07]]) & !0x0001;
+                        raw[rec + 0x06..rec + 0x08].copy_from_slice(&t.to_be_bytes());
+                        let chunk_sha: [u8; 32] = Sha256::digest(&raw[cursor..cursor + c_sz]).into();
+                        raw[rec + 0x10..rec + 0x30].copy_from_slice(&chunk_sha);
+                    }
+                    cursor = cursor.saturating_add(align64(c_sz));
                 }
-                cursor += c_sz;
+                if any_chunk_updated && chunks_start + count * 0x30 <= tmd_off + tmd_sz {
+                    let info_off = tmd_hdr + 0xC4;
+                    let chunks_hash: [u8; 32] = Sha256::digest(&raw[chunks_start..chunks_start + count * 0x30]).into();
+                    raw[info_off + 0x04..info_off + 0x24].copy_from_slice(&chunks_hash);
+                    let info_hash: [u8; 32] = Sha256::digest(&raw[info_off..info_off + 0x900]).into();
+                    raw[tmd_hdr + 0xA4..tmd_hdr + 0xC4].copy_from_slice(&info_hash);
+                }
             }
         }
     } else {
@@ -381,5 +473,74 @@ mod tests {
         assert_eq!(ncch[0x18F] & 0x04, 0x04);
         assert_eq!(ncch[0x18F] & (0x01 | 0x20), 0);
         assert_eq!(ncch[0x18B], 0);
+    }
+
+    #[test]
+    fn decrypt_ncch_fail_closed_missing_seed_and_secondary_slot() {
+        let mut ks = ThreeDsKeySet::default();
+        ks.slot_keys_x.insert(0x2C, 0x1111_2222_3333_4444_5555_6666_7777_8888);
+
+        let mut ncch_seed = vec![0u8; 0x400];
+        ncch_seed[0x100..0x104].copy_from_slice(b"NCCH");
+        ncch_seed[0x118..0x120].copy_from_slice(&0x0004_0000_0099_9900u64.to_le_bytes());
+        ncch_seed[0x18F] = 0x20; // SeedCrypto without FixedCryptoKey
+        ncch_seed[0x200..0x210].fill(0xAA);
+        let orig_seed = ncch_seed.clone();
+        assert!(decrypt_ncch_in_place(&mut ncch_seed, &ks).is_err());
+        assert_eq!(ncch_seed, orig_seed);
+
+        let mut ncch_sec = vec![0u8; 0x400];
+        ncch_sec[0x100..0x104].copy_from_slice(b"NCCH");
+        ncch_sec[0x18B] = 0x0A; // requires slot 0x18
+        ncch_sec[0x18F] = 0x00;
+        let orig_sec = ncch_sec.clone();
+        assert!(decrypt_ncch_in_place(&mut ncch_sec, &ks).is_err());
+        assert_eq!(ncch_sec, orig_sec);
+    }
+
+    #[test]
+    fn decrypt_ncch_exefs_splits_key0_and_key1_for_code() {
+        let mut ks = ThreeDsKeySet::default();
+        let kx0 = 0x0102_0304_0506_0708_090A_0B0C_0D0E_0F10u128;
+        let kx1 = 0x100F_0E0D_0C0B_0A09_0807_0605_0403_0201u128;
+        ks.slot_keys_x.insert(0x2C, kx0);
+        ks.slot_keys_x.insert(0x18, kx1);
+
+        let key_y = [0x55u8; 16];
+        let key0 = derive_normal_key(kx0, u128::from_be_bytes(key_y));
+        let key1 = derive_normal_key(kx1, u128::from_be_bytes(key_y));
+
+        let part_id = 0x0004_0000_0012_3400u64;
+        let mut ncch = vec![0u8; 0xA00];
+        ncch[0x00..0x10].copy_from_slice(&key_y);
+        ncch[0x100..0x104].copy_from_slice(b"NCCH");
+        ncch[0x108..0x110].copy_from_slice(&part_id.to_le_bytes());
+        ncch[0x118..0x120].copy_from_slice(&part_id.to_le_bytes());
+        ncch[0x18B] = 0x0A; // slot 0x18
+        ncch[0x18F] = 0x00; // encrypted
+        ncch[0x1A0..0x1A4].copy_from_slice(&2u32.to_le_bytes()); // exefs_off = 0x400
+        ncch[0x1A4..0x1A8].copy_from_slice(&3u32.to_le_bytes()); // exefs_sz = 0x600
+
+        // ExeFS header at 0x400: entry 0 = ".code" (off 0, len 0x200), entry 1 = "icon" (off 0x200, len 0x200)
+        ncch[0x400..0x405].copy_from_slice(b".code");
+        ncch[0x408..0x40C].copy_from_slice(&0u32.to_le_bytes());
+        ncch[0x40C..0x410].copy_from_slice(&0x200u32.to_le_bytes());
+        ncch[0x410..0x414].copy_from_slice(b"icon");
+        ncch[0x418..0x41C].copy_from_slice(&0x200u32.to_le_bytes());
+        ncch[0x41C..0x420].copy_from_slice(&0x200u32.to_le_bytes());
+
+        let code_plain = vec![0xCAu8; 0x200];
+        let icon_plain = vec![0x77u8; 0x200];
+        ncch[0x600..0x800].copy_from_slice(&code_plain);
+        ncch[0x800..0xA00].copy_from_slice(&icon_plain);
+
+        // Encrypt per NCCH spec: header with key0, .code with key1 at rel=0x200, icon with key0 at rel=0x400
+        apply_ncch_ctr(&key0, part_id, 2, &mut ncch[0x400..0x600]);
+        apply_ncch_ctr_at(&key1, part_id, 2, 0x200, &mut ncch[0x600..0x800]);
+        apply_ncch_ctr_at(&key0, part_id, 2, 0x400, &mut ncch[0x800..0xA00]);
+
+        assert!(decrypt_ncch_in_place(&mut ncch, &ks).unwrap());
+        assert_eq!(&ncch[0x600..0x800], code_plain.as_slice());
+        assert_eq!(&ncch[0x800..0xA00], icon_plain.as_slice());
     }
 }

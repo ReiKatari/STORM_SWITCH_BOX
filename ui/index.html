@@ -21,10 +21,10 @@
   <div class="app-shell">
     <header class="titlebar" id="titlebar">
       <div class="titlebar-left">
-        <button class="storm-sq-btn storm-sq-sm" id="btnToggleSidebar" type="button" data-i18n-title="tip_toggle_sidebar" data-icon="burger"></button>
+        <button class="storm-sq-btn storm-sq-sm" id="btnToggleSidebar" type="button" data-i18n-title="tip_toggle_sidebar" aria-label="Toggle sidebar" data-icon="burger"></button>
         <img src="/assets/icon.png" alt="STORM" class="title-icon"/>
         <span class="title-text">STORM SWITCH BOX</span>
-        <span class="title-ver tabular" id="titleVer">10.6.1</span>
+        <span class="title-ver tabular" id="titleVer">10.7.0</span>
         <span class="live-pill"><span class="pulse-dot" id="liveDot"></span><span id="liveText" data-i18n="live_ready">READY</span></span>
       </div>
       <div class="tb-drag" data-drag="1"></div>
@@ -33,11 +33,11 @@
         <button class="tb-chip" id="btnQuickRuTracker" type="button" data-i18n-title="tip_rutracker"><span data-icon="rutracker"></span><span class="tb-chip-lbl">RuTracker</span></button>
         <button class="tb-chip" id="btnQuickSender" type="button" data-i18n-title="tip_sender"><span data-icon="sender"></span><span class="tb-chip-lbl">DBI / QR</span></button>
         <button class="tb-chip" id="btnQuickAuditor" type="button" data-i18n-title="tip_auditor"><span data-icon="auditor"></span><span class="tb-chip-lbl" data-i18n="btn_audit_short">Audit</span></button>
-        <button class="storm-sq-btn storm-sq-sm" id="btnQuickSettings" type="button" data-i18n-title="tip_settings" data-icon="settings"></button>
+        <button class="storm-sq-btn storm-sq-sm" id="btnQuickSettings" type="button" data-i18n-title="tip_settings" aria-label="Settings" data-testid="btn-quick-settings" data-icon="settings"></button>
         <div class="win-controls">
-          <button class="win-btn" id="btnWinMin" type="button" data-i18n-title="tip_minimize" data-icon="win_min"></button>
-          <button class="win-btn" id="btnWinMax" type="button" data-i18n-title="tip_maximize" data-icon="win_max"></button>
-          <button class="win-btn win-close" id="btnWinClose" type="button" data-i18n-title="tip_close_tray" data-icon="win_close"></button>
+          <button class="win-btn" id="btnWinMin" type="button" data-i18n-title="tip_minimize" aria-label="Minimize" data-icon="win_min"></button>
+          <button class="win-btn" id="btnWinMax" type="button" data-i18n-title="tip_maximize" aria-label="Maximize" data-icon="win_max"></button>
+          <button class="win-btn win-close" id="btnWinClose" type="button" data-i18n-title="tip_close_tray" aria-label="Close" data-icon="win_close"></button>
         </div>
       </div>
     </header>
@@ -56,22 +56,22 @@
         <div class="sidebar-scroll">
           <div class="sidebar-section-head" data-i18n="sec_operations">OPERATIONS</div>
           <div class="nav-group">
-            <button class="nav-pill active" type="button" data-page="tasks" data-mode="update"><span data-icon="update"></span><span class="nav-lbl" data-i18n="nav_update">Update</span><span class="nav-badge" data-op-badge="update">0</span></button>
-            <button class="nav-pill" type="button" data-page="tasks" data-mode="unpack"><span data-icon="unpack"></span><span class="nav-lbl" data-i18n="nav_unpack">Unpack</span><span class="nav-badge" data-op-badge="unpack">0</span></button>
-            <button class="nav-pill" type="button" data-page="tasks" data-mode="pack"><span data-icon="pack"></span><span class="nav-lbl" data-i18n="nav_pack">Pack</span><span class="nav-badge" data-op-badge="pack">0</span></button>
-            <button class="nav-pill" type="button" data-page="tasks" data-mode="convert"><span data-icon="convert"></span><span class="nav-lbl" data-i18n="nav_convert">Convert</span><span class="nav-badge" data-op-badge="convert">0</span></button>
-            <button class="nav-pill" type="button" data-page="tasks" data-mode="multi"><span data-icon="multi"></span><span class="nav-lbl" data-i18n="nav_multi">Multi-Content</span><span class="nav-badge" data-op-badge="multi">0</span></button>
-            <button class="nav-pill" type="button" data-page="tasks" data-mode="homebrew"><span data-icon="homebrew"></span><span class="nav-lbl" data-i18n="nav_homebrew">Homebrew</span><span class="nav-badge" data-op-badge="homebrew">0</span></button>
-            <button class="nav-pill" type="button" data-page="tasks" data-mode="verify"><span data-icon="verify"></span><span class="nav-lbl" data-i18n="nav_verify">Verify</span><span class="nav-badge" data-op-badge="verify">0</span></button>
+            <button class="nav-pill active" type="button" data-page="tasks" data-mode="update" data-testid="nav-update"><span data-icon="update"></span><span class="nav-lbl" data-i18n="nav_update">Update</span><span class="nav-badge" data-op-badge="update">0</span></button>
+            <button class="nav-pill" type="button" data-page="tasks" data-mode="unpack" data-testid="nav-unpack"><span data-icon="unpack"></span><span class="nav-lbl" data-i18n="nav_unpack">Unpack</span><span class="nav-badge" data-op-badge="unpack">0</span></button>
+            <button class="nav-pill" type="button" data-page="tasks" data-mode="pack" data-testid="nav-pack"><span data-icon="pack"></span><span class="nav-lbl" data-i18n="nav_pack">Pack</span><span class="nav-badge" data-op-badge="pack">0</span></button>
+            <button class="nav-pill" type="button" data-page="tasks" data-mode="convert" data-testid="nav-convert"><span data-icon="convert"></span><span class="nav-lbl" data-i18n="nav_convert">Convert</span><span class="nav-badge" data-op-badge="convert">0</span></button>
+            <button class="nav-pill" type="button" data-page="tasks" data-mode="multi" data-testid="nav-multi"><span data-icon="multi"></span><span class="nav-lbl" data-i18n="nav_multi">Multi-Content</span><span class="nav-badge" data-op-badge="multi">0</span></button>
+            <button class="nav-pill" type="button" data-page="tasks" data-mode="homebrew" data-testid="nav-homebrew"><span data-icon="homebrew"></span><span class="nav-lbl" data-i18n="nav_homebrew">Homebrew</span><span class="nav-badge" data-op-badge="homebrew">0</span></button>
+            <button class="nav-pill" type="button" data-page="tasks" data-mode="verify" data-testid="nav-verify"><span data-icon="verify"></span><span class="nav-lbl" data-i18n="nav_verify">Verify</span><span class="nav-badge" data-op-badge="verify">0</span></button>
           </div>
 
           <div class="sidebar-section-head" data-i18n="sec_workspace">WORKSPACE</div>
           <div class="nav-group">
-            <button class="nav-pill" type="button" data-page="guide"><span data-icon="guide"></span><span class="nav-lbl" data-i18n="nav_guide">Guide</span></button>
-            <button class="nav-pill" type="button" data-page="library"><span data-icon="library"></span><span class="nav-lbl" data-i18n="nav_library">Game library</span></button>
-            <button class="nav-pill" type="button" data-page="catalog"><span data-icon="catalog"></span><span class="nav-lbl" data-i18n="nav_catalog">Information</span><span class="nav-badge" id="catBadge">0</span></button>
-            <button class="nav-pill" type="button" data-page="history"><span data-icon="history"></span><span class="nav-lbl" data-i18n="nav_history">History</span><span class="nav-badge" id="histBadge">0</span></button>
-            <button class="nav-pill" type="button" id="navOpenSettings"><span data-icon="settings"></span><span class="nav-lbl" data-i18n="nav_settings">Settings</span></button>
+            <button class="nav-pill" type="button" data-page="guide" data-testid="nav-guide"><span data-icon="guide"></span><span class="nav-lbl" data-i18n="nav_guide">Guide</span></button>
+            <button class="nav-pill" type="button" data-page="library" data-testid="nav-library"><span data-icon="library"></span><span class="nav-lbl" data-i18n="nav_library">Game library</span></button>
+            <button class="nav-pill" type="button" data-page="catalog" data-testid="nav-catalog"><span data-icon="catalog"></span><span class="nav-lbl" data-i18n="nav_catalog">Information</span><span class="nav-badge" id="catBadge">0</span></button>
+            <button class="nav-pill" type="button" data-page="history" data-testid="nav-history"><span data-icon="history"></span><span class="nav-lbl" data-i18n="nav_history">History</span><span class="nav-badge" id="histBadge">0</span></button>
+            <button class="nav-pill" type="button" id="navOpenSettings" data-testid="nav-settings"><span data-icon="settings"></span><span class="nav-lbl" data-i18n="nav_settings">Settings</span></button>
           </div>
         </div>
 
@@ -93,24 +93,24 @@
         <!-- TASKS PAGE -->
         <section class="page active" id="page-tasks">
           <div class="toolbar">
-            <button class="btn-3d btn-emerald" id="btnAddFiles" type="button" data-i18n-title="tip_add_files"><span data-icon="add_file"></span><span data-i18n="btn_add_files">Add files</span></button>
-            <button class="btn-3d btn-ghost" id="btnAddFolder" type="button" data-i18n-title="tip_add_folder"><span data-icon="add_folder"></span><span data-i18n="btn_add_folder">Add folder</span></button>
-            <select id="selPlatform" class="storm-select tb-sel-plat" data-i18n-title="tip_platform">
+            <button class="btn-3d btn-emerald" id="btnAddFiles" type="button" data-i18n-title="tip_add_files" data-testid="btn-add-files"><span data-icon="add_file"></span><span data-i18n="btn_add_files">Add files</span></button>
+            <button class="btn-3d btn-ghost" id="btnAddFolder" type="button" data-i18n-title="tip_add_folder" data-testid="btn-add-folder"><span data-icon="add_folder"></span><span data-i18n="btn_add_folder">Add folder</span></button>
+            <select id="selPlatform" class="storm-select tb-sel-plat" data-i18n-title="tip_platform" aria-label="Platform" data-testid="sel-platform">
               <option value="switch">Nintendo Switch</option>
               <option value="switch2">Nintendo Switch 2</option>
               <option value="3ds">Nintendo 3DS</option>
             </select>
-            <select id="selTargetFmt" class="storm-select tb-sel-fmt" data-i18n-title="tip_target_fmt"></select>
-            <button class="storm-sq-btn" id="btn3dsFormatGuide" type="button" data-i18n-title="tip_3ds_guide" data-icon="guide"></button>
+            <select id="selTargetFmt" class="storm-select tb-sel-fmt" data-i18n-title="tip_target_fmt" aria-label="Target format" data-testid="sel-target-fmt"></select>
+            <button class="storm-sq-btn" id="btn3dsFormatGuide" type="button" data-i18n-title="tip_3ds_guide" aria-label="3DS format guide" data-icon="guide"></button>
             <span class="tool-sep"></span>
-            <button class="btn-3d btn-primary" id="btnStartAll" type="button" data-i18n-title="tip_start_all"><span data-icon="play"></span><span data-i18n="btn_start_all">Start all</span></button>
-            <button class="btn-3d btn-amber" id="btnPauseAll" type="button" data-i18n-title="tip_pause_all"><span data-icon="pause"></span><span data-i18n="btn_pause_all">Pause</span></button>
-            <button class="btn-3d btn-danger" id="btnCancelAll" type="button" data-i18n-title="tip_stop_all"><span data-icon="stop"></span><span data-i18n="btn_stop_all">Stop all</span></button>
+            <button class="btn-3d btn-primary" id="btnStartAll" type="button" data-i18n-title="tip_start_all" data-testid="btn-start-all"><span data-icon="play"></span><span data-i18n="btn_start_all">Start all</span></button>
+            <button class="btn-3d btn-amber" id="btnPauseAll" type="button" data-i18n-title="tip_pause_all" data-testid="btn-pause-all"><span data-icon="pause"></span><span data-i18n="btn_pause_all">Pause</span></button>
+            <button class="btn-3d btn-danger" id="btnCancelAll" type="button" data-i18n-title="tip_stop_all" data-testid="btn-stop-all"><span data-icon="stop"></span><span data-i18n="btn_stop_all">Stop all</span></button>
             <div class="grow"></div>
-            <button class="storm-sq-btn" id="btnColumns" type="button" data-i18n-title="btn_columns" data-icon="columns"></button>
-            <button class="storm-sq-btn" id="btnTogglePane" type="button" data-i18n-title="tip_toggle_pane" data-icon="collapse"></button>
-            <button class="storm-sq-btn" id="btnToTray" type="button" data-i18n-title="btn_to_tray" data-icon="tray"></button>
-            <button class="storm-sq-btn danger" id="btnClearTasks" type="button" data-i18n-title="btn_clear" data-icon="trash"></button>
+            <button class="storm-sq-btn" id="btnColumns" type="button" data-i18n-title="btn_columns" aria-label="Columns" data-icon="columns"></button>
+            <button class="storm-sq-btn" id="btnTogglePane" type="button" data-i18n-title="tip_toggle_pane" aria-label="Toggle bottom pane" data-icon="collapse"></button>
+            <button class="storm-sq-btn" id="btnToTray" type="button" data-i18n-title="btn_to_tray" aria-label="Minimize to tray" data-icon="tray"></button>
+            <button class="storm-sq-btn danger" id="btnClearTasks" type="button" data-i18n-title="btn_clear" aria-label="Clear tasks" data-icon="trash"></button>
             <button class="btn-3d btn-ghost" id="btnStudioMenu" type="button" data-i18n-title="tip_studio_net"><span data-icon="wrench"></span><span data-i18n="btn_studio_net">Studio and network</span></button>
             <input type="text" class="storm-input search tb-search-input" id="taskSearch" data-i18n-title="tip_search_input" data-i18n-placeholder="search_ph" placeholder="Search..."/>
           </div>
@@ -252,7 +252,7 @@
       <div class="sb-left">
         <span class="pulse-dot" id="sbDot"></span>
         <span>STORM SWITCH BOX</span>
-        <span class="tabular" id="sbVer">10.6.1</span>
+        <span class="tabular" id="sbVer">10.7.0</span>
         <span id="sbStateText" data-i18n="live_ready">READY</span>
       </div>
       <div class="sb-center tabular" id="sbCenter"></div>
@@ -265,7 +265,7 @@
     <div class="modal-card" id="modalCard">
       <div class="modal-head">
         <h3 id="modalTitle"></h3>
-        <button class="storm-sq-btn storm-sq-sm storm-sq-close" id="btnModalClose" type="button" data-icon="close"></button>
+        <button class="storm-sq-btn storm-sq-sm storm-sq-close" id="btnModalClose" type="button" aria-label="Close" data-icon="close"></button>
       </div>
       <div class="modal-body" id="modalBody"></div>
       <div class="modal-foot hidden" id="modalFoot"></div>
@@ -324,7 +324,7 @@
       <img class="about-icon" src="/assets/icon.png" alt="STORM SWITCH BOX"/>
       <div class="about-header-body">
         <div class="about-title"><span class="brand-storm">STORM</span> SWITCH BOX</div>
-        <div id="aboutVersion" class="about-ver">10.6.1</div>
+        <div id="aboutVersion" class="about-ver">10.7.0</div>
         <div id="aboutDesc" class="about-desc" data-i18n="about_desc">Universal native Rust suite for Nintendo Switch, Switch 2, and 3DS.</div>
         <div class="about-actions">
           <button class="btn-3d btn-primary" id="btnCheckUpdatesAbout" type="button" data-i18n="upd_check">Check updates</button>
@@ -358,7 +358,7 @@
       <div data-i18n="drop_title">Drop files or folders to add tasks</div>
     </div>
   </div>
-  <div class="toast-stack" id="toastStack"></div>
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
   <div id="stormTooltip" class="storm-tooltip hidden" role="tooltip"></div>
 
   <script src="/icons.js"></script>

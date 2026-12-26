@@ -1,4 +1,8 @@
-# STORM SWITCH BOX 10.6.1 - Rust + WebView2 + Android JNI Production Release Pipeline
+# STORM SWITCH BOX - Rust + WebView2 + Android JNI Production Release Pipeline
+param(
+    [switch]$SkipTests
+)
+
 $ErrorActionPreference = "Stop"
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
 
@@ -13,10 +17,55 @@ if (-not (Test-Path $outputDir)) { New-Item -ItemType Directory -Path $outputDir
 if (-not (Test-Path $filesDir)) { New-Item -ItemType Directory -Path $filesDir | Out-Null }
 New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
-# Read version from Cargo.toml
+# Single-source version from Cargo.toml + strict cross-file version sync check
 $cargoTxt = Get-Content (Join-Path $baseDir "Cargo.toml") -Raw
-$appVersion = "10.6.1"
-if ($cargoTxt -match '(?m)^version\s*=\s*"([^"]+)"') { $appVersion = $Matches[1] }
+if ($cargoTxt -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+    throw "CRITICAL: Could not parse package version from Cargo.toml"
+}
+$appVersion = $Matches[1].Trim()
+if ($appVersion -notmatch '^\d+\.\d+\.\d+$') {
+    throw "CRITICAL: Unexpected Cargo.toml version format '$appVersion'"
+}
+
+$gradlePath = Join-Path $baseDir "android\app\build.gradle.kts"
+$gradleTxt = Get-Content $gradlePath -Raw
+if ($gradleTxt -notmatch 'versionName\s*=\s*"([^"]+)"' -or $Matches[1] -ne $appVersion) {
+    $found = if ($Matches) { $Matches[1] } else { "<missing>" }
+    throw "VERSION SYNC ERROR: android/app/build.gradle.kts has '$found', expected '$appVersion'"
+}
+
+$appJsPath = Join-Path $baseDir "ui\app.js"
+$appJsTxt = Get-Content $appJsPath -Raw
+if ($appJsTxt -notmatch 'APP_VERSION\s*=\s*"([^"]+)"' -or $Matches[1] -ne $appVersion) {
+    $found = if ($Matches) { $Matches[1] } else { "<missing>" }
+    throw "VERSION SYNC ERROR: ui/app.js has '$found', expected '$appVersion'"
+}
+
+$csprojPath = Join-Path $installerProjDir "StormInstaller.csproj"
+$csprojTxt = Get-Content $csprojPath -Raw
+if ($csprojTxt -notmatch '<Version>([^<]+)</Version>' -or $Matches[1] -ne $appVersion) {
+    $found = if ($Matches) { $Matches[1] } else { "<missing>" }
+    throw "VERSION SYNC ERROR: StormInstaller.csproj has '$found', expected '$appVersion'"
+}
+
+$instCsPath = Join-Path $installerProjDir "Program.cs"
+$instCsTxt = Get-Content $instCsPath -Raw
+if ($instCsTxt -notmatch 'private const string AppVersion\s*=\s*"([^"]+)"' -or $Matches[1] -ne $appVersion) {
+    $found = if ($Matches) { $Matches[1] } else { "<missing>" }
+    throw "VERSION SYNC ERROR: installer/StormInstaller/Program.cs has '$found', expected '$appVersion'"
+}
+
+$manifestPath = Join-Path $installerProjDir "app.manifest"
+$manifestTxt = Get-Content $manifestPath -Raw
+if ($manifestTxt -notmatch 'assemblyIdentity\s+version="([^"]+)"' -or $Matches[1] -ne "$appVersion.0") {
+    $found = if ($Matches) { $Matches[1] } else { "<missing>" }
+    throw "VERSION SYNC ERROR: installer/StormInstaller/app.manifest has '$found', expected '$appVersion.0'"
+}
+
+$noticesPath = Join-Path $baseDir "THIRD_PARTY_NOTICES.md"
+if (-not (Test-Path $noticesPath)) {
+    throw "CRITICAL: THIRD_PARTY_NOTICES.md missing at $noticesPath"
+}
 
 $portableZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Portable.zip"
 $outputSetupExePath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Setup.exe"
@@ -27,8 +76,11 @@ Write-Host "============================================================" -Foreg
 Write-Host "   STORM SWITCH BOX $appVersion - RUST NATIVE PIPELINE" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
-# Step 0: Locate signing certificate (CN=STORM TEAM)
+# Step 0: Locate signing certificate (CN=STORM TEAM) and signtool
 $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName)
+if (-not $signtool -or -not (Test-Path $signtool)) {
+    throw "CRITICAL: signtool.exe (Windows Kits 10 x64) not found!"
+}
 $cert = $null
 foreach ($loc in @('CurrentUser', 'LocalMachine')) {
     try {
@@ -49,30 +101,106 @@ $cerInstaller = Join-Path $baseDir "installer\STORM_Certificate.cer"
 [System.IO.File]::WriteAllBytes($cerInstaller, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
 
 function Invoke-StormSign([string]$FilePath) {
+    if (-not (Test-Path $FilePath)) { throw "Sign target missing: $FilePath" }
+    if (-not $signtool -or -not (Test-Path $signtool)) { throw "CRITICAL: signtool.exe unavailable for $FilePath" }
     $tsUrls = @("http://timestamp.digicert.com", "http://timestamp.sectigo.com", "http://tsa.starfieldtech.com")
     $signed = $false
     foreach ($ts in $tsUrls) {
-        if ($signtool -and (Test-Path $signtool)) {
-            & $signtool sign /fd SHA256 /tr $ts /td SHA256 /d "STORM SWITCH BOX" /du "https://github.com/ReiKatari/STORM_SWITCH_BOX" /sha1 $certThumb $FilePath
-            if ($LASTEXITCODE -eq 0) { $signed = $true; break }
-        }
+        & $signtool sign /fd SHA256 /tr $ts /td SHA256 /d "STORM SWITCH BOX" /du "https://github.com/ReiKatari/STORM_SWITCH_BOX" /sha1 $certThumb $FilePath
+        if ($LASTEXITCODE -eq 0) { $signed = $true; break }
     }
     if (-not $signed) {
-        if ($signtool -and (Test-Path $signtool)) {
-            & $signtool sign /fd SHA256 /d "STORM SWITCH BOX" /du "https://github.com/ReiKatari/STORM_SWITCH_BOX" /sha1 $certThumb $FilePath
-        } else {
-            Set-AuthenticodeSignature -FilePath $FilePath -Certificate $cert -HashAlgorithm SHA256 | Out-Null
+        & $signtool sign /fd SHA256 /d "STORM SWITCH BOX" /du "https://github.com/ReiKatari/STORM_SWITCH_BOX" /sha1 $certThumb $FilePath
+        if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for $FilePath (exit $LASTEXITCODE)" }
+    }
+    & $signtool verify /pa $FilePath
+    if ($LASTEXITCODE -ne 0) { throw "signtool verify /pa failed for $FilePath (exit $LASTEXITCODE)" }
+}
+
+function Resolve-AndroidNdk {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($env:ANDROID_NDK_HOME -and (Test-Path $env:ANDROID_NDK_HOME)) { $candidates.Add($env:ANDROID_NDK_HOME) }
+    if ($env:ANDROID_NDK_ROOT -and (Test-Path $env:ANDROID_NDK_ROOT)) { $candidates.Add($env:ANDROID_NDK_ROOT) }
+    foreach ($sdkRoot in @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA "Android\Sdk"))) {
+        if ($sdkRoot -and (Test-Path (Join-Path $sdkRoot "ndk"))) {
+            Get-ChildItem (Join-Path $sdkRoot "ndk") -Directory -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                ForEach-Object { $candidates.Add($_.FullName) }
         }
     }
+    foreach ($cand in $candidates) {
+        if ($cand -and (Test-Path (Join-Path $cand "toolchains\llvm\prebuilt\windows-x86_64\bin"))) {
+            return $cand
+        }
+    }
+    throw "CRITICAL: Valid Android NDK not found! Set ANDROID_NDK_HOME or ANDROID_HOME."
+}
+
+function Resolve-Jdk21 {
+    if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME "bin\java.exe"))) {
+        return $env:JAVA_HOME
+    }
+    $candidates = New-Object System.Collections.Generic.List[string]
+    foreach ($root in @(
+        "C:\Program Files\Android\openjdk",
+        "C:\Program Files\Java",
+        "C:\Program Files\Eclipse Adoptium",
+        "C:\Program Files\Microsoft"
+    )) {
+        if (Test-Path $root) {
+            Get-ChildItem $root -Directory -Filter "jdk-21*" -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                ForEach-Object { $candidates.Add($_.FullName) }
+        }
+    }
+    $candidates.Add("C:\Program Files\Android\openjdk\jdk-21.0.8")
+    $candidates.Add("C:\Program Files\Java\jdk-21")
+    foreach ($cand in $candidates) {
+        if ($cand -and (Test-Path (Join-Path $cand "bin\java.exe"))) {
+            return $cand
+        }
+    }
+    throw "CRITICAL: JDK 21 not found! Set JAVA_HOME to a valid JDK 21 directory."
+}
+
+function Resolve-ApkSigner {
+    foreach ($sdkRoot in @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA "Android\Sdk"))) {
+        if ($sdkRoot -and (Test-Path (Join-Path $sdkRoot "build-tools"))) {
+            $found = Get-ChildItem (Join-Path $sdkRoot "build-tools\*\apksigner.bat") -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending |
+                Select-Object -First 1 -ExpandProperty FullName
+            if ($found -and (Test-Path $found)) { return $found }
+        }
+    }
+    throw "CRITICAL: apksigner.bat not found in Android SDK build-tools!"
 }
 
 try {
+    # Pre-build mandatory Rust test gate
+    if (-not $SkipTests) {
+        Write-Host "[0/5] Running mandatory Rust test gate (lib + bin)..." -ForegroundColor Yellow
+        Push-Location $baseDir
+        try {
+            cargo test --lib --jobs 3
+            if ($LASTEXITCODE -ne 0) { throw "cargo test --lib failed (exit $LASTEXITCODE)" }
+            cargo test --bin StormSwitchBox --jobs 3
+            if ($LASTEXITCODE -ne 0) { throw "cargo test --bin StormSwitchBox failed (exit $LASTEXITCODE)" }
+        } finally {
+            Pop-Location
+        }
+    } else {
+        Write-Host "[0/5] Skipping Rust test gate (-SkipTests specified)." -ForegroundColor DarkYellow
+    }
+
     # Step 1: Build Windows Rust release binary
     Write-Host "[1/5] Building Windows STORM SWITCH BOX.exe (Rust Release)..." -ForegroundColor Yellow
     Push-Location $baseDir
-    cargo rustc --release --bin StormSwitchBox --jobs 3 -- -C opt-level=2 -C codegen-units=16
-    if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
-    Pop-Location
+    try {
+        cargo rustc --release --bin StormSwitchBox --jobs 3 -- -C opt-level=2 -C codegen-units=16
+        if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
+    } finally {
+        Pop-Location
+    }
 
     $winExe = Join-Path $baseDir "target\release\StormSwitchBox.exe"
     if (-not (Test-Path $winExe)) { throw "StormSwitchBox.exe not found!" }
@@ -82,6 +210,7 @@ try {
     $stagedExe = Join-Path $stageDir "STORM SWITCH BOX.exe"
     Copy-Item $winExe $stagedExe -Force
     Copy-Item (Join-Path $baseDir "Assets") (Join-Path $stageDir "Assets") -Recurse -Force
+    Copy-Item $noticesPath (Join-Path $stageDir "THIRD_PARTY_NOTICES.md") -Force
 
     $stageTools = Join-Path $stageDir "tools"
     New-Item -ItemType Directory -Path $stageTools -Force | Out-Null
@@ -118,10 +247,11 @@ try {
     Copy-Item $instExe $outputSetupExePath -Force
     Invoke-StormSign $outputSetupExePath
 
-    # Step 4: Cross-compile Android Rust core (.so) via NDK 28 (modern API 26 + legacy API 21)
+    # Step 4: Cross-compile Android Rust core (.so) via NDK (modern API 26 + legacy API 21)
     Write-Host "[4/5] Cross-compiling libstorm_switch_core.so for Android (arm64-v8a, x86_64, armeabi-v7a, x86)..." -ForegroundColor Yellow
-    $ndkRoot = "C:\Users\ReiKa\AppData\Local\Android\Sdk\ndk\28.0.13004108"
-    $ndkBin = "$ndkRoot\toolchains\llvm\prebuilt\windows-x86_64\bin"
+    $ndkRoot = Resolve-AndroidNdk
+    Write-Host "  Using Android NDK: $ndkRoot" -ForegroundColor DarkCyan
+    $ndkBin = Join-Path $ndkRoot "toolchains\llvm\prebuilt\windows-x86_64\bin"
     $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = "$ndkBin\aarch64-linux-android26-clang.cmd"
     $env:CC_aarch64_linux_android = "$ndkBin\aarch64-linux-android26-clang.cmd"
     $env:AR_aarch64_linux_android = "$ndkBin\llvm-ar.exe"
@@ -136,15 +266,18 @@ try {
     $env:AR_i686_linux_android = "$ndkBin\llvm-ar.exe"
 
     Push-Location $baseDir
-    cargo rustc --release --lib --target aarch64-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
-    if ($LASTEXITCODE -ne 0) { throw "Android arm64 Rust build failed" }
-    cargo rustc --release --lib --target x86_64-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
-    if ($LASTEXITCODE -ne 0) { throw "Android x86_64 Rust build failed" }
-    cargo rustc --release --lib --target armv7-linux-androideabi --jobs 3 -- -C opt-level=2 -C codegen-units=16
-    if ($LASTEXITCODE -ne 0) { throw "Android armeabi-v7a Rust build failed" }
-    cargo rustc --release --lib --target i686-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
-    if ($LASTEXITCODE -ne 0) { throw "Android x86 Rust build failed" }
-    Pop-Location
+    try {
+        cargo rustc --release --lib --target aarch64-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
+        if ($LASTEXITCODE -ne 0) { throw "Android arm64 Rust build failed" }
+        cargo rustc --release --lib --target x86_64-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
+        if ($LASTEXITCODE -ne 0) { throw "Android x86_64 Rust build failed" }
+        cargo rustc --release --lib --target armv7-linux-androideabi --jobs 3 -- -C opt-level=2 -C codegen-units=16
+        if ($LASTEXITCODE -ne 0) { throw "Android armeabi-v7a Rust build failed" }
+        cargo rustc --release --lib --target i686-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
+        if ($LASTEXITCODE -ne 0) { throw "Android x86 Rust build failed" }
+    } finally {
+        Pop-Location
+    }
 
     foreach ($pair in @(
         @("aarch64-linux-android", "arm64-v8a"),
@@ -157,40 +290,63 @@ try {
         Copy-Item (Join-Path $baseDir ("target\" + $pair[0] + "\release\libstorm_switch_core.so")) $dst -Force
     }
 
-    # Step 5: Build signed Android APKs (modern + legacy)
-    Write-Host "[5/5] Building signed Android APKs (modernRelease + legacyRelease)..." -ForegroundColor Yellow
-    foreach ($jdkCandidate in @("C:\Program Files\Android\openjdk\jdk-21.0.8", "C:\Program Files\Java\jdk-21")) {
-        if (Test-Path $jdkCandidate) {
-            $env:JAVA_HOME = $jdkCandidate
-            $env:Path = "$env:JAVA_HOME\bin;$env:Path"
-            break
-        }
-    }
+    # Step 5: Build & verify signed Android APKs (modern + legacy)
+    Write-Host "[5/5] Building and verifying signed Android APKs (modernRelease + legacyRelease)..." -ForegroundColor Yellow
+    $jdkPath = Resolve-Jdk21
+    Write-Host "  Using JDK 21: $jdkPath" -ForegroundColor DarkCyan
+    $env:JAVA_HOME = $jdkPath
+    $env:Path = "$env:JAVA_HOME\bin;$env:Path"
+
     Push-Location (Join-Path $baseDir "android")
-    .\gradlew.bat assembleModernRelease assembleLegacyRelease --no-build-cache --max-workers=3 "-Dorg.gradle.priority=low"
-    if ($LASTEXITCODE -ne 0) { throw "Android Gradle build failed" }
-    Pop-Location
+    try {
+        .\gradlew.bat assembleModernRelease assembleLegacyRelease --no-build-cache --max-workers=3 "-Dorg.gradle.priority=low"
+        if ($LASTEXITCODE -ne 0) { throw "Android Gradle build failed" }
+    } finally {
+        Pop-Location
+    }
 
     $apkSrc = Join-Path $baseDir "android\app\build\outputs\apk\modern\release\app-modern-release.apk"
     $legacyApkSrc = Join-Path $baseDir "android\app\build\outputs\apk\legacy\release\app-legacy-release.apk"
     Copy-Item $apkSrc $outputApkPath -Force
     Copy-Item $legacyApkSrc $outputLegacyApkPath -Force
 
+    $apksigner = Resolve-ApkSigner
+    & $apksigner verify --print-certs $outputApkPath
+    if ($LASTEXITCODE -ne 0) { throw "apksigner verify failed for $outputApkPath (exit $LASTEXITCODE)" }
+    & $apksigner verify --print-certs $outputLegacyApkPath
+    if ($LASTEXITCODE -ne 0) { throw "apksigner verify failed for $outputLegacyApkPath (exit $LASTEXITCODE)" }
+
     # Copy canonical 4 artifacts to Files\ and purge older release versions there
     Get-ChildItem $filesDir -File -ErrorAction SilentlyContinue | Where-Object {
         $_.Name -like "STORM_SWITCH_BOX_*" -and $_.Name -notlike "*_${appVersion}_*" -and $_.Name -ne "STORM_SWITCH_BOX_${appVersion}.apk"
     } | Remove-Item -Force -ErrorAction SilentlyContinue
-    Copy-Item $outputSetupExePath (Join-Path $filesDir (Split-Path $outputSetupExePath -Leaf)) -Force
-    Copy-Item $portableZipPath (Join-Path $filesDir (Split-Path $portableZipPath -Leaf)) -Force
-    Copy-Item $outputApkPath (Join-Path $filesDir (Split-Path $outputApkPath -Leaf)) -Force
-    Copy-Item $outputLegacyApkPath (Join-Path $filesDir (Split-Path $outputLegacyApkPath -Leaf)) -Force
+
+    $finalArtifacts = @(
+        (Join-Path $filesDir (Split-Path $outputSetupExePath -Leaf)),
+        (Join-Path $filesDir (Split-Path $portableZipPath -Leaf)),
+        (Join-Path $filesDir (Split-Path $outputApkPath -Leaf)),
+        (Join-Path $filesDir (Split-Path $outputLegacyApkPath -Leaf))
+    )
+    Copy-Item $outputSetupExePath $finalArtifacts[0] -Force
+    Copy-Item $portableZipPath $finalArtifacts[1] -Force
+    Copy-Item $outputApkPath $finalArtifacts[2] -Force
+    Copy-Item $outputLegacyApkPath $finalArtifacts[3] -Force
+
+    # Generate Files\SHA256SUMS.txt
+    $shaLines = foreach ($art in $finalArtifacts) {
+        $hash = (Get-FileHash -LiteralPath $art -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $(Split-Path $art -Leaf)"
+    }
+    $shaPath = Join-Path $filesDir "SHA256SUMS.txt"
+    [System.IO.File]::WriteAllLines($shaPath, $shaLines, (New-Object System.Text.UTF8Encoding($false)))
 
     Write-Host "============================================================" -ForegroundColor Green
     Write-Host "RELEASE $appVersion COMPLETE!" -ForegroundColor Green
-    Write-Host "  Setup:    $outputSetupExePath" -ForegroundColor Green
-    Write-Host "  Portable: $portableZipPath" -ForegroundColor Green
-    Write-Host "  APK:      $outputApkPath" -ForegroundColor Green
-    Write-Host "  Files/:   $filesDir" -ForegroundColor Green
+    Write-Host "  Setup:      $outputSetupExePath" -ForegroundColor Green
+    Write-Host "  Portable:   $portableZipPath" -ForegroundColor Green
+    Write-Host "  APK:        $outputApkPath" -ForegroundColor Green
+    Write-Host "  Legacy APK: $outputLegacyApkPath" -ForegroundColor Green
+    Write-Host "  SHA256SUMS: $shaPath" -ForegroundColor Green
     Write-Host "============================================================" -ForegroundColor Green
 } finally {
     if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue }

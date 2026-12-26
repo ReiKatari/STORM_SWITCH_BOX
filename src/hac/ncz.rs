@@ -55,7 +55,16 @@ impl NczSection {
 pub fn build_ncz_sections_for_nca(nca_st: &dyn VirtualStorage, keys: &SwitchKeySet) -> Result<Vec<NczSection>> {
     let total = nca_st.size();
     let hdr = NcaHeader::parse_from_storage(nca_st, keys)?;
-    let plain_key = hdr.resolve_content_key(keys).unwrap_or([0u8; 16]);
+    let has_encrypted = hdr.fs_headers.iter().any(|fh| {
+        let s = hdr.fs_entries[fh.index].start_offset().max(NCZ_UNCOMPRESSED_PREFIX as u64);
+        let e = hdr.fs_entries[fh.index].end_offset().min(total);
+        e > s && matches!(fh.encryption_type, 3 | 4 | 5 | 6)
+    });
+    let plain_key = if has_encrypted {
+        hdr.resolve_content_key(keys)?
+    } else {
+        [0u8; 16]
+    };
     let mut sections: Vec<NczSection> = Vec::new();
     let mut cursor = NCZ_UNCOMPRESSED_PREFIX as u64;
 
@@ -329,6 +338,32 @@ pub fn compress_nca_to_ncz_writer_ext<W: Write>(
     }
 }
 
+struct StorageReader<'a> {
+    storage: &'a dyn VirtualStorage,
+    pos: u64,
+    end: u64,
+    progress: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+}
+
+impl<'a> std::io::Read for StorageReader<'a> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.end || buf.is_empty() {
+            return Ok(0);
+        }
+        let avail = (self.end - self.pos) as usize;
+        let to_read = buf.len().min(avail);
+        let got = self
+            .storage
+            .read_at(self.pos, &mut buf[..to_read])
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        self.pos += got as u64;
+        if let Some(ref counter) = self.progress {
+            counter.fetch_add(got as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(got)
+    }
+}
+
 /// Decompresses an NCZ stream back into an exact byte-identical encrypted NCA stream.
 pub fn decompress_ncz_to_writer<W: Write>(
     ncz_st: &dyn VirtualStorage,
@@ -387,10 +422,18 @@ pub fn decompress_ncz_to_writer<W: Write>(
             }
         }
     } else {
-        // Solid Zstd stream
-        let stream_len = (ncz_st.size() - pos) as usize;
-        let zdata = ncz_st.read_vec(pos, stream_len)?;
-        let mut decoder = zstd::stream::read::Decoder::new(std::io::Cursor::new(zdata))?;
+        // Solid Zstd stream (streaming via StorageReader without loading full stream into RAM)
+        let stream_start = pos;
+        let stream_end = ncz_st.size();
+        let stream_len = stream_end.saturating_sub(stream_start);
+        let progress_counter = on_progress.map(|_| std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)));
+        let reader = StorageReader {
+            storage: ncz_st,
+            pos: stream_start,
+            end: stream_end,
+            progress: progress_counter.clone(),
+        };
+        let mut decoder = zstd::stream::read::Decoder::new(reader)?;
         let mut buf = vec![0u8; 4 * 1024 * 1024];
         loop {
             let n = decoder.read(&mut buf)?;
@@ -401,6 +444,12 @@ pub fn decompress_ncz_to_writer<W: Write>(
             out.write_all(&buf[..n])?;
             abs_off += n as u64;
             written += n as u64;
+            if let (Some(cb), Some(ref counter)) = (on_progress, &progress_counter) {
+                cb(
+                    counter.load(std::sync::atomic::Ordering::Relaxed).min(stream_len),
+                    stream_len,
+                );
+            }
         }
     }
     Ok(written)
@@ -603,5 +652,58 @@ mod tests {
             decompress_ncz_to_writer(&MemoryStorage::new(ncz_buf), &mut restored, None).unwrap();
             assert_eq!(restored, full, "block_mode={block_mode} roundtrip mismatch");
         }
+    }
+
+    #[test]
+    fn build_ncz_sections_fails_closed_when_encrypted_key_missing() {
+        let mut ks_full = SwitchKeySet::default();
+        let hk = [0x12u8; 32];
+        ks_full.header_key = Some(hk);
+        ks_full.has_kaek_app[0] = true;
+        ks_full.key_area_key_application[0] = [0x34u8; 16];
+
+        let payload = vec![0x5Au8; 0x5000];
+        let mut fh = [0u8; 0x200];
+        fh[0..5].copy_from_slice(&[2, 0, 1, 1, 3]); // encryption_type = 3 (AesCtr)
+        let (hdr, raw_st) = OpenedNca::build_mock_decrypted(
+            NcaContentType::Program,
+            0x0100_0000_0000_1000,
+            vec![(NcaFsHeader::parse(0, &fh), payload)],
+        );
+        let mut full = raw_st.read_vec(0, raw_st.size() as usize).unwrap();
+        let enc_hdr = NcaHeader::encrypt_raw(&hdr.raw_decrypted, &hk).unwrap();
+        full[..NCA_HEADER_SIZE].copy_from_slice(&enc_hdr);
+        let nca_st = MemoryStorage::new(full);
+
+        // Header key present, but KAEK missing -> must return Err (fail-closed)
+        let mut ks_missing_kaek = SwitchKeySet::default();
+        ks_missing_kaek.header_key = Some(hk);
+        assert!(build_ncz_sections_for_nca(&nca_st, &ks_missing_kaek).is_err());
+        assert!(build_ncz_sections_for_nca(&nca_st, &ks_full).is_ok());
+    }
+
+    #[test]
+    fn storage_reader_streams_chunked_and_clamps_end() {
+        use std::io::Read;
+        let data: Vec<u8> = (0..100u8).collect();
+        let st = MemoryStorage::new(data.clone());
+        let counter = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut reader = StorageReader {
+            storage: &st,
+            pos: 10,
+            end: 35,
+            progress: Some(counter.clone()),
+        };
+        let mut out = Vec::new();
+        let mut buf = [0u8; 7];
+        loop {
+            let n = reader.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+        }
+        assert_eq!(out, &data[10..35]);
+        assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), 25);
     }
 }

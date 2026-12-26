@@ -1,4 +1,4 @@
-/* STORM SWITCH BOX 10.6.1 - 16-Language I18N (618 keys x 16 languages) */
+/* STORM SWITCH BOX 10.7.0 - 16-Language I18N (618 keys x 16 languages) */
 window.STORM_I18N = {
   "de": {
     "tip_3ds_guide": "3DS-Formatuebersicht (16 + 3)",

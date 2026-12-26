@@ -523,7 +523,7 @@ pub struct AuditFinding {
     pub est_savings: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RuTrackerTopic {
     pub topic_id: String,
     pub info_hash: String,

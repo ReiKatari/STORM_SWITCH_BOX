@@ -16,7 +16,7 @@ use crate::models::AuditFinding;
 use crate::n3ds::crypto::{decrypt_3ds_container, ThreeDsKeySet};
 use crate::n3ds::formats::{inspect_3ds_file, trim_3ds_rom};
 
-fn parse_switch_tid_from_name(name: &str) -> Option<(String, bool, u32)> {
+fn parse_switch_tid_from_name(name: &str) -> Option<(String, bool, Option<u32>)> {
     // Match 16-hex TitleID like [0100ABCD12340000] and optional version [v131072]
     let bytes = name.as_bytes();
     let mut tid = None;
@@ -33,13 +33,51 @@ fn parse_switch_tid_from_name(name: &str) -> Option<(String, bool, u32)> {
     let tid = tid?;
     let is_patch = tid.ends_with("800");
     let low = name.to_ascii_lowercase();
-    let mut ver = 0u32;
+    let mut ver = None;
     if let Some(pos) = low.find("[v") {
         let rest = &low[pos + 2..];
         let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-        ver = digits.parse().unwrap_or(0);
+        if !digits.is_empty() {
+            ver = digits.parse().ok();
+        }
     }
     Some((tid, is_patch, ver))
+}
+
+fn read_switch_cnmt_info(path: &Path, keys: &SwitchKeySet) -> Option<(u64, bool, Option<u32>)> {
+    let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(path).ok()?);
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let entries: Vec<(String, Arc<dyn VirtualStorage>)> = if ext == "xci" || ext == "xcz" {
+        let xci = OpenedXci::open(st).ok()?;
+        let sec = xci.secure_hfs0.as_ref()?;
+        sec.entries.iter().map(|e| (e.name.clone(), sec.open_entry(xci.storage.clone(), e))).collect()
+    } else {
+        let pfs0 = Pfs0Header::parse(st.as_ref()).ok()?;
+        pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
+    };
+    let eff_keys = crate::hac::ticket::harvest_tickets_into_keys(&entries, keys);
+    for (name, est) in &entries {
+        let low = name.to_ascii_lowercase();
+        let nca_st: Option<Arc<dyn VirtualStorage>> = if low.ends_with(".cnmt.nca") {
+            Some(est.clone())
+        } else if low.ends_with(".cnmt.ncz") && est.size() <= 16 * 1024 * 1024 {
+            let mut dec = Vec::new();
+            crate::hac::ncz::decompress_ncz_to_writer(est.as_ref(), &mut dec, None)
+                .ok()
+                .map(|_| Arc::new(crate::hac::storage::MemoryStorage::new(dec)) as Arc<dyn VirtualStorage>)
+        } else {
+            None
+        };
+        let Some(ns) = nca_st else { continue; };
+        if let Ok(nca) = crate::hac::nca::OpenedNca::open(ns, &eff_keys) {
+            if let Ok(cnmt) = nca.read_cnmt() {
+                let tid_hex = format!("{:016X}", cnmt.title_id);
+                let is_patch = cnmt.meta_type == 0x81 || tid_hex.ends_with("800");
+                return Some((cnmt.title_id, is_patch, Some(cnmt.version)));
+            }
+        }
+    }
+    None
 }
 
 fn switch_base_group(tid: &str) -> String {
@@ -65,7 +103,7 @@ struct ScannedFile {
     ext: String,
     group_key: Option<String>,
     is_patch: bool,
-    version: u32,
+    version: Option<u32>,
     is_3ds: bool,
 }
 
@@ -111,7 +149,7 @@ pub fn audit_folders_with_keys(
             let fname = p.file_name().and_then(|e| e.to_str()).unwrap_or("");
             let mut group_key = None;
             let mut is_patch = false;
-            let mut version = 0u32;
+            let mut version: Option<u32> = None;
             let mut is_3ds = false;
 
             if matches!(ext.as_str(), "nsp" | "nsz" | "xci" | "xcz") {
@@ -119,12 +157,26 @@ pub fn audit_folders_with_keys(
                     group_key = Some(switch_base_group(&tid));
                     is_patch = patch;
                     version = ver;
-                } else if let Some(ks) = sw_valid {
-                    if let Ok((tid_num, _, _)) = crate::hacpack::read_control_metadata_from_container(&p, ks) {
-                        if tid_num != 0 {
-                            let tid_hex = format!("{tid_num:016X}");
-                            group_key = Some(switch_base_group(&tid_hex));
-                            is_patch = tid_hex.ends_with("800");
+                }
+                if (group_key.is_none() || version.is_none()) && sw_valid.is_some() {
+                    if let Some(ks) = sw_valid {
+                        if let Some((cnmt_tid, cnmt_patch, cnmt_ver)) = read_switch_cnmt_info(&p, ks) {
+                            if group_key.is_none() && cnmt_tid != 0 {
+                                let tid_hex = format!("{cnmt_tid:016X}");
+                                group_key = Some(switch_base_group(&tid_hex));
+                                is_patch = cnmt_patch;
+                            }
+                            if version.is_none() {
+                                version = cnmt_ver;
+                            }
+                        } else if group_key.is_none() {
+                            if let Ok((tid_num, _, _)) = crate::hacpack::read_control_metadata_from_container(&p, ks) {
+                                if tid_num != 0 {
+                                    let tid_hex = format!("{tid_num:016X}");
+                                    group_key = Some(switch_base_group(&tid_hex));
+                                    is_patch = tid_hex.ends_with("800");
+                                }
+                            }
                         }
                     }
                 }
@@ -205,18 +257,29 @@ pub fn audit_folders_with_keys(
 
     // Group-level checks: SupersededUpdate & UnmergedSet (port of 9.0.1 LibraryAuditorService)
     for (gk, items) in groups {
-        let mut patches: Vec<&ScannedFile> = items.iter().filter(|i| i.is_patch).collect();
+        let mut patches: Vec<&ScannedFile> = items
+            .iter()
+            .filter(|i| i.is_patch && i.version.is_some())
+            .collect();
         if patches.len() > 1 {
-            patches.sort_by(|a, b| b.version.cmp(&a.version).then_with(|| b.size.cmp(&a.size)));
-            let newest_ver = patches[0].version;
+            patches.sort_by(|a, b| {
+                b.version
+                    .unwrap_or(0)
+                    .cmp(&a.version.unwrap_or(0))
+                    .then_with(|| b.size.cmp(&a.size))
+            });
+            let newest_ver = patches[0].version.unwrap_or(0);
             for old in patches.into_iter().skip(1) {
-                findings.push(AuditFinding {
-                    path: old.path.to_string_lossy().to_string(),
-                    category: "SupersededUpdate".into(),
-                    detail: format!("{gk} (old v{} < v{})", old.version, newest_ver),
-                    size: old.size,
-                    est_savings: old.size,
-                });
+                let old_ver = old.version.unwrap_or(0);
+                if old_ver < newest_ver {
+                    findings.push(AuditFinding {
+                        path: old.path.to_string_lossy().to_string(),
+                        category: "SupersededUpdate".into(),
+                        detail: format!("{gk} (old v{old_ver} < v{newest_ver})"),
+                        size: old.size,
+                        est_savings: old.size,
+                    });
+                }
             }
         }
         if items.len() > 1 && items.iter().any(|i| matches!(i.ext.as_str(), "nsp" | "nsz" | "xci" | "xcz" | "3ds" | "cci" | "cia" | "cxi")) {
@@ -250,10 +313,16 @@ pub fn audit_folders_with_keys(
 
 /// Deletes superseded update patch files that belong to the given allowlisted paths.
 pub fn delete_superseded_patches(paths: &[String], allowed_folders: &[String]) -> Result<(usize, u64, Vec<String>)> {
+    if allowed_folders.is_empty() {
+        return Err(anyhow!("Allowed folders list cannot be empty when deleting superseded patches"));
+    }
     let allowed_roots: Vec<PathBuf> = allowed_folders
         .iter()
         .filter_map(|f| std::fs::canonicalize(f).ok())
         .collect();
+    if allowed_roots.is_empty() {
+        return Err(anyhow!("No valid directories found in allowed_folders"));
+    }
     let mut deleted = 0usize;
     let mut freed = 0u64;
     let mut errors = Vec::new();
@@ -265,7 +334,7 @@ pub fn delete_superseded_patches(paths: &[String], allowed_folders: &[String]) -
             errors.push(format!("Missing: {raw}"));
             continue;
         };
-        if !allowed_roots.is_empty() && !allowed_roots.iter().any(|r| canon.starts_with(r)) {
+        if !allowed_roots.iter().any(|r| canon.starts_with(r)) {
             errors.push(format!("Outside catalog folders: {raw}"));
             continue;
         }
@@ -283,11 +352,23 @@ pub fn delete_superseded_patches(paths: &[String], allowed_folders: &[String]) -
 }
 
 fn replace_file_atomically(tmp_path: &Path, target_path: &Path) -> Result<()> {
-    if target_path.exists() {
-        std::fs::remove_file(target_path)?;
+    if !target_path.exists() {
+        std::fs::rename(tmp_path, target_path)?;
+        return Ok(());
     }
-    std::fs::rename(tmp_path, target_path)?;
-    Ok(())
+    let ext = target_path.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+    let bak_path = target_path.with_extension(format!("{ext}.storm_bak.{}", rand::random::<u32>()));
+    std::fs::rename(target_path, &bak_path)?;
+    match std::fs::rename(tmp_path, target_path) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&bak_path);
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::rename(&bak_path, target_path);
+            Err(e.into())
+        }
+    }
 }
 
 /// One-click trims untrimmed 3DS cartridges (and XCI dumps when present) and decrypts encrypted
@@ -510,6 +591,14 @@ mod tests {
         assert_eq!(del, 1);
         assert_eq!(freed, 2048);
         assert!(errs.is_empty());
+        assert!(delete_superseded_patches(&[u2.to_string_lossy().to_string()], &[]).is_err());
+
+        // Patch without [v...] and without keys must NOT be falsely marked SupersededUpdate
+        let u_unknown = dir.join("Game [0100ABCD12340800].nsz");
+        std::fs::write(&u_unknown, vec![0u8; 512]).unwrap();
+        let findings_unknown = audit_folders(&[dir.to_string_lossy().to_string()]);
+        assert!(!findings_unknown.iter().any(|f| f.category == "SupersededUpdate" && f.path.contains(".nsz")));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
