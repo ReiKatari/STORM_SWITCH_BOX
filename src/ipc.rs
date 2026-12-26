@@ -18,7 +18,7 @@ use crate::hac::storage::{FileStorage, VirtualStorage};
 use crate::hac::xci::OpenedXci;
 use crate::hacpack::{
     patch_container_control_in_place, patch_container_control_in_place_ext,
-    read_control_metadata_from_container,
+    patch_container_control_with_mods, read_control_metadata_from_container,
 };
 use crate::models::{
     AppSettings, AuditFinding, CatalogItem, CustomTitleOverride, HistoryEntry, ProcessingTask,
@@ -480,8 +480,7 @@ impl AppController {
                     });
                 let dlc_count = task.input_paths.iter().filter(|p| is_dlc_title_id_in_path(p)).count();
                 let ver = if !plan.display_version.trim().is_empty() { plan.display_version.trim() } else { task.display_version.trim() };
-                // TODO_WIRE_W2: rutracker::format_auto_tags
-                format_auto_tags_inline(&base_stem, has_rus, has_mod, dlc_count, ver)
+                rutracker::format_auto_tags(&base_stem, has_rus, has_mod, dlc_count, ver)
             } else {
                 base_stem
             };
@@ -1437,25 +1436,6 @@ fn extract_archive_if_possible(archive_path: &Path) -> Vec<String> {
     vec![archive_path.to_string_lossy().to_string()]
 }
 
-fn format_auto_tags_inline(base_name: &str, has_rus: bool, has_mod: bool, dlc_count: usize, version: &str) -> String {
-    let mut out = base_name.trim().to_string();
-    let low = out.to_ascii_lowercase();
-    let clean_ver = version.trim().trim_start_matches(['v', 'V']);
-    if !clean_ver.is_empty() && !low.contains(&format!("[{}]", clean_ver.to_ascii_lowercase())) && !low.contains(&format!("[v{}]", clean_ver.to_ascii_lowercase())) {
-        out.push_str(&format!(" [{clean_ver}]"));
-    }
-    if has_rus && !low.contains("[rus]") {
-        out.push_str(" [RUS]");
-    }
-    if has_mod && !low.contains("[mod]") {
-        out.push_str(" [MOD]");
-    }
-    if dlc_count > 0 && !low.contains("dlc]") {
-        out.push_str(&format!(" [+{dlc_count} DLC]"));
-    }
-    out
-}
-
 fn is_dlc_title_id_in_path(path: &str) -> bool {
     let bytes = path.as_bytes();
     for i in 0..bytes.len().saturating_sub(15) {
@@ -2287,15 +2267,9 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 let _ = storage::save_settings(&g.paths, &g.settings);
                 (g.catalog.clone(), g.settings.skipped_ru_tracker_updates.clone(), g.settings.version_overrides.clone())
             };
-            // TODO_WIRE_W2: catalog::check_catalog_against_titledb honors version_overrides directly
             let topics = rutracker::cached_offline_index();
-            let _ = catalog::check_catalog_against_titledb(&mut cat_snap);
+            let _ = catalog::check_catalog_against_titledb_with_overrides(&mut cat_snap, &overrides);
             for item in &mut cat_snap {
-                if let Some(ov) = overrides.get(&item.title_id.to_ascii_uppercase()).or_else(|| overrides.get(&item.path)) {
-                    if !ov.trim().is_empty() {
-                        item.display_version = ov.trim().to_string();
-                    }
-                }
                 let slice = std::slice::from_mut(item);
                 let _ = rutracker::check_catalog_updates(slice, topics, &skipped);
                 if let Some(ov) = overrides.get(&item.title_id.to_ascii_uppercase()).or_else(|| overrides.get(&item.path)) {
@@ -2729,7 +2703,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             IpcResponse { ok: true, data: Some(res), error: None }
         }
         "refresh_library_db" => {
-            // TODO_WIRE_W2: catalog::invalidate_library_cache();
+            catalog::invalidate_library_cache();
             let res = tokio::task::spawn_blocking(|| {
                 let page = catalog::load_nintendo_library_paged_multi(&[], &[], &[], &[], &[], None, None, "", 1, 1);
                 let total_games = page.get("total").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -3272,8 +3246,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let files: Vec<crate::models::RuTrackerFile> = a.get("files")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
-            // TODO_WIRE_W2: rutracker::auto_split_game_slots
-            let slots = rutracker::build_game_slots(&topic_title, &files);
+            let slots = rutracker::auto_split_game_slots(&topic_title, &files);
             IpcResponse { ok: true, data: Some(json!({ "slots": slots })), error: None }
         }
         "resolve_cloud" => {
@@ -3391,19 +3364,33 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                     Ok::<(), anyhow::Error>(())
                 } else {
                     let keys = task_svc::resolve_switch_keys(&settings_snap, false);
-                    // TODO_WIRE_W2: hacpack::patch_container_control_with_mods (mod_name_romfs, mod_name_exefs)
-                    let _ = (&mod_name_romfs, &mod_name_exefs);
-                    patch_container_control_in_place_ext(
-                        &in_p,
-                        &out_p,
-                        (!en.is_empty()).then_some(&en),
-                        (!ru.is_empty()).then_some(&ru),
-                        (!pub_s.is_empty()).then_some(&pub_s),
-                        icon_bytes.as_deref(),
-                        (!effective_badge_preset.is_empty()).then_some(effective_badge_preset.as_str()),
-                        (!badge_txt.trim().is_empty()).then_some(badge_txt.as_str()),
-                        &keys,
-                    )
+                    if !mod_name_romfs.trim().is_empty() || !mod_name_exefs.trim().is_empty() {
+                        patch_container_control_with_mods(
+                            &in_p,
+                            &out_p,
+                            (!en.is_empty()).then_some(&en),
+                            (!ru.is_empty()).then_some(&ru),
+                            (!pub_s.is_empty()).then_some(&pub_s),
+                            icon_bytes.as_deref(),
+                            (!effective_badge_preset.is_empty()).then_some(effective_badge_preset.as_str()),
+                            (!badge_txt.trim().is_empty()).then_some(badge_txt.as_str()),
+                            &mod_name_romfs,
+                            &mod_name_exefs,
+                            &keys,
+                        )
+                    } else {
+                        patch_container_control_in_place_ext(
+                            &in_p,
+                            &out_p,
+                            (!en.is_empty()).then_some(&en),
+                            (!ru.is_empty()).then_some(&ru),
+                            (!pub_s.is_empty()).then_some(&pub_s),
+                            icon_bytes.as_deref(),
+                            (!effective_badge_preset.is_empty()).then_some(effective_badge_preset.as_str()),
+                            (!badge_txt.trim().is_empty()).then_some(badge_txt.as_str()),
+                            &keys,
+                        )
+                    }
                 }
             }).await;
             match res {
@@ -3422,14 +3409,22 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
         }
 
         "audit_library" => {
-            let custom_folder = s("folder");
-            let folders = if !custom_folder.trim().is_empty() {
-                vec![custom_folder.trim().to_string()]
-            } else {
-                ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.catalog_folders.clone()
+            let custom_folder = s("folder").trim().to_string();
+            let (folders, settings_snap) = {
+                let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                (g.settings.catalog_folders.clone(), g.settings.clone())
             };
-            // TODO_WIRE_W2: auditor::audit_library_folder when custom_folder set
-            let findings = tokio::task::spawn_blocking(move || auditor::audit_folders(&folders)).await.unwrap_or_default();
+            let findings = tokio::task::spawn_blocking(move || {
+                let keys_sw = task_svc::resolve_switch_keys(&settings_snap, false);
+                let keys_3ds = task_svc::resolve_3ds_keys(&settings_snap);
+                let sw_opt = keys_sw.is_valid().then_some(&keys_sw);
+                let ds_opt = keys_3ds.is_valid().then_some(&keys_3ds);
+                if !custom_folder.is_empty() {
+                    auditor::audit_library_folder(Path::new(&custom_folder), sw_opt, ds_opt)
+                } else {
+                    auditor::audit_folders_with_keys(&folders, sw_opt, ds_opt)
+                }
+            }).await.unwrap_or_default();
             ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).audit_findings = findings.clone();
             ctrl.push_state();
             IpcResponse { ok: true, data: Some(json!(findings)), error: None }
@@ -3442,13 +3437,24 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
                 (g.audit_findings.clone(), g.settings.clone())
             };
-            // TODO_WIRE_W2: auditor::quick_trim_and_decrypt
             let res = tokio::task::spawn_blocking(move || {
                 let ks = task_svc::resolve_3ds_keys(&settings_snap);
-                run_quick_trim_and_decrypt(&findings_snap, &requested_paths, &ks)
+                let ks_opt = ks.is_valid().then_some(&ks);
+                let filter: std::collections::HashSet<String> =
+                    requested_paths.iter().map(|p| p.to_ascii_lowercase()).collect();
+                let selected: Vec<AuditFinding> = if filter.is_empty() {
+                    findings_snap
+                } else {
+                    findings_snap
+                        .into_iter()
+                        .filter(|f| filter.contains(&f.path.to_ascii_lowercase()))
+                        .collect()
+                };
+                auditor::quick_trim_and_decrypt(&selected, ks_opt)
             }).await;
             match res {
-                Ok(v) => IpcResponse { ok: true, data: Some(v), error: None },
+                Ok(Ok(v)) => IpcResponse { ok: true, data: Some(v), error: None },
+                Ok(Err(e)) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
                 Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
             }
         }
@@ -3504,36 +3510,29 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let wants_xcz = req_fmt == "xcz"
                 || (req_fmt.is_empty() && out_p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("xcz")).unwrap_or(false));
             let settings_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
-            // TODO_WIRE_W2: auditor::build_multi_game_container
             match tokio::task::spawn_blocking(move || {
-                if wants_xcz {
-                    let final_out = if out_p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("xcz")).unwrap_or(false) {
+                let final_out = if wants_xcz {
+                    if out_p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("xcz")).unwrap_or(false) {
                         out_p.clone()
                     } else {
                         out_p.with_extension("xcz")
-                    };
-                    let tmp_xci = std::env::temp_dir().join(format!("STORM_TMP_MULTICART_{}.xci", rand::random::<u32>()));
-                    let cnt = auditor::build_multi_game_xci(&inputs, &tmp_xci)?;
-                    let keys = task_svc::resolve_switch_keys(&settings_snap, false);
-                    let comp_res = crate::hac::ncz::compress_container_to_nsz_or_xcz(
-                        &tmp_xci,
-                        &final_out,
-                        &keys,
-                        true,
-                        settings_snap.compression_level,
-                        true,
-                        false,
-                        None,
-                    );
-                    let _ = std::fs::remove_file(&tmp_xci);
-                    comp_res?;
-                    Ok::<(usize, &'static str, String), anyhow::Error>((cnt, "xcz", final_out.to_string_lossy().to_string()))
+                    }
                 } else {
-                    let cnt = auditor::build_multi_game_xci(&inputs, &out_p)?;
-                    Ok((cnt, "xci", out_p.to_string_lossy().to_string()))
-                }
+                    out_p.clone()
+                };
+                let keys = task_svc::resolve_switch_keys(&settings_snap, false);
+                let entry_count = inputs.len();
+                let bytes = auditor::build_multi_game_container(
+                    &inputs,
+                    &final_out,
+                    wants_xcz,
+                    &keys,
+                    settings_snap.compression_level,
+                )?;
+                let fmt = if wants_xcz { "xcz" } else { "xci" };
+                Ok::<(usize, u64, &'static str, String), anyhow::Error>((entry_count, bytes, fmt, final_out.to_string_lossy().to_string()))
             }).await {
-                Ok(Ok((cnt, fmt, saved))) => IpcResponse { ok: true, data: Some(json!({ "entries": cnt, "format": fmt, "outputPath": saved })), error: None },
+                Ok(Ok((cnt, bytes, fmt, saved))) => IpcResponse { ok: true, data: Some(json!({ "entries": cnt, "bytes": bytes, "format": fmt, "outputPath": saved })), error: None },
                 Ok(Err(e)) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
                 Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
             }
@@ -4186,78 +4185,6 @@ fn extract_filtered_virtual_entries(
     }))
 }
 
-fn run_quick_trim_and_decrypt(
-    findings: &[AuditFinding],
-    requested_paths: &[String],
-    keys_3ds: &crate::n3ds::crypto::ThreeDsKeySet,
-) -> Value {
-    let mut trimmed = 0usize;
-    let mut decrypted = 0usize;
-    let mut failed = 0usize;
-    let mut errors: Vec<String> = Vec::new();
-    let filter: std::collections::HashSet<String> = requested_paths.iter().map(|p| p.to_ascii_lowercase()).collect();
-
-    for f in findings {
-        if !filter.is_empty() && !filter.contains(&f.path.to_ascii_lowercase()) {
-            continue;
-        }
-        if !is_3ds_ext(&f.path) {
-            continue;
-        }
-        let p = PathBuf::from(&f.path);
-        if !p.is_file() {
-            failed += 1;
-            errors.push(format!("Missing file: {}", f.path));
-            continue;
-        }
-        match f.category.as_str() {
-            "UntrimmedCartridge" => {
-                match crate::n3ds::formats::trim_3ds_rom(&p, &p) {
-                    Ok(saved) if saved > 0 => trimmed += 1,
-                    Ok(_) => {}
-                    Err(e) => {
-                        failed += 1;
-                        errors.push(format!("{}: {e}", f.path));
-                    }
-                }
-            }
-            "Encrypted3ds" => {
-                if !keys_3ds.is_valid() {
-                    failed += 1;
-                    errors.push(format!("{}: missing 3DS keys (boot9.bin or aes_keys.txt)", f.path));
-                    continue;
-                }
-                let tmp = p.with_extension(format!("dec_tmp.{}", rand::random::<u32>()));
-                match crate::n3ds::crypto::decrypt_3ds_container(&p, &tmp, keys_3ds) {
-                    Ok(_) => {
-                        let _ = std::fs::remove_file(&p);
-                        if let Err(e) = std::fs::rename(&tmp, &p) {
-                            let _ = std::fs::remove_file(&tmp);
-                            failed += 1;
-                            errors.push(format!("{}: {e}", f.path));
-                        } else {
-                            decrypted += 1;
-                        }
-                    }
-                    Err(e) => {
-                        let _ = std::fs::remove_file(&tmp);
-                        failed += 1;
-                        errors.push(format!("{}: {e}", f.path));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    json!({
-        "trimmed": trimmed,
-        "decrypted": decrypted,
-        "failed": failed,
-        "errors": errors,
-    })
-}
-
 pub(crate) fn is_3ds_ext(path: &str) -> bool {
     let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     matches!(ext.as_str(), "3ds" | "cci" | "cxi" | "cia" | "3dsx" | "zcci" | "zcxi" | "zcia" | "z3dsx" | "bcci" | "bcxi" | "bcia")
@@ -4472,9 +4399,9 @@ mod tests {
         s.ru_tracker_speed_limit_mode = "Unlimited".into();
         assert_eq!(compute_effective_dl_bps(&s, 50 * 125_000), None);
 
-        let tagged = format_auto_tags_inline("Zelda", true, true, 2, "v1.2.3");
-        assert_eq!(tagged, "Zelda [1.2.3] [RUS] [MOD] [+2 DLC]");
-        assert_eq!(format_auto_tags_inline(&tagged, true, true, 2, "1.2.3"), tagged);
+        let tagged = rutracker::format_auto_tags("Zelda", true, true, 2, "v1.2.3");
+        assert_eq!(tagged, "Zelda [1.2.3] [+2 DLC] [RUS] [MOD]");
+        assert_eq!(rutracker::format_auto_tags(&tagged, true, true, 2, "1.2.3"), tagged);
 
         let rt = Arc::new(tokio::runtime::Runtime::new().unwrap());
         let tmp = std::env::temp_dir().join(format!("storm_ipc_rt_{}", rand::random::<u32>()));
@@ -4529,8 +4456,7 @@ mod tests {
             size: buf.len() as u64,
             est_savings: 0x10000,
         }];
-        let ks = crate::n3ds::crypto::ThreeDsKeySet::default();
-        let res = run_quick_trim_and_decrypt(&findings, &[], &ks);
+        let res = auditor::quick_trim_and_decrypt(&findings, None).unwrap();
         assert_eq!(res["trimmed"], 1);
         assert_eq!(res["failed"], 0);
         assert!(std::fs::metadata(&rom).unwrap().len() < buf.len() as u64);
