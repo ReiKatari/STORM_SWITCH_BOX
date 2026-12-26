@@ -42,8 +42,26 @@ pub const NINTENDO_SYSTEMS: [&str; 17] = [
     "Nintendo Switch 2",
 ];
 
+#[derive(Debug, Clone, Default)]
+pub struct TitleDbRich {
+    pub name: String,
+    pub publisher: String,
+    pub developer: String,
+    pub release_date: String,
+    pub icon_url: String,
+    pub dlc_total: u32,
+    pub regions: String,
+    pub category: String,
+    pub languages: Vec<String>,
+    pub description: String,
+    pub screenshots: Vec<String>,
+    pub latest_version_code: u32,
+    pub latest_display_version: String,
+}
+
 static CACHED_LIBRARY: OnceLock<Vec<LibraryGame>> = OnceLock::new();
 static CACHED_TITLEDB: OnceLock<HashMap<String, (String, String, String, String, u32, String)>> = OnceLock::new();
+static CACHED_TITLEDB_RICH: OnceLock<HashMap<String, TitleDbRich>> = OnceLock::new();
 static ONLINE_TITLEDB_CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn register_online_titledb_dir(cache_dir: &Path) {
@@ -53,6 +71,147 @@ pub fn register_online_titledb_dir(cache_dir: &Path) {
 /// `(name, publisher, release_date, icon_url, dlc_total, regions)` keyed by uppercase TitleID.
 pub fn cached_titledb_names() -> &'static HashMap<String, (String, String, String, String, u32, String)> {
     CACHED_TITLEDB.get_or_init(load_local_titledb_names)
+}
+
+pub fn cached_titledb_rich() -> &'static HashMap<String, TitleDbRich> {
+    CACHED_TITLEDB_RICH.get_or_init(load_local_titledb_rich)
+}
+
+pub fn overlay_versions_json(map: &mut HashMap<String, TitleDbRich>, cache_dir: &Path) {
+    let p = cache_dir.join("versions.json");
+    let Ok(bytes) = fs::read(p) else { return; };
+    let Ok(val) = serde_json::from_slice::<Value>(&bytes) else { return; };
+    if let Some(obj) = val.as_object() {
+        for (k, v) in obj {
+            let tid_up = k.to_ascii_uppercase();
+            let base = if tid_up.len() == 16 { format!("{}000", &tid_up[..13]) } else { tid_up.clone() };
+            let max_ver = v.as_object()
+                .map(|vo| vo.keys().filter_map(|vk| vk.parse::<u32>().ok()).max().unwrap_or(0))
+                .unwrap_or(0);
+            if max_ver > 0 {
+                let entry = map.entry(base).or_default();
+                if max_ver > entry.latest_version_code {
+                    entry.latest_version_code = max_ver;
+                }
+            }
+        }
+    }
+}
+
+pub fn load_local_titledb_rich() -> HashMap<String, TitleDbRich> {
+    let mut map: HashMap<String, TitleDbRich> = HashMap::new();
+    let mut dlc_counts: HashMap<u64, u32> = HashMap::new();
+    let parse_obj = |val: &Value, dst: &mut HashMap<String, TitleDbRich>, dlcs: &mut HashMap<u64, u32>| {
+        if let Some(obj) = val.as_object() {
+            for (k, v) in obj {
+                let tid = v.get("id").and_then(|x| x.as_str()).unwrap_or(k).to_ascii_uppercase();
+                if let Ok(num) = u64::from_str_radix(&tid, 16) {
+                    if (num & 0x1FFF) >= 0x1000 {
+                        *dlcs.entry(num & 0xFFFF_FFFF_FFFF_E000).or_insert(0) += 1;
+                    }
+                }
+                if tid.is_empty() { continue; }
+                let name = v.get("name").and_then(|x| x.as_str()).map(sanitize_dashes).unwrap_or_default();
+                let publisher = v.get("publisher").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let developer = v.get("developer").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let icon_url = v.get("iconUrl").or_else(|| v.get("bannerUrl")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let regions = v.get("region").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let rel = v.get("releaseDate").and_then(|x| x.as_i64()).map(|d| {
+                    let s = d.to_string();
+                    if s.len() == 8 { format!("{}.{}.{}", &s[6..8], &s[4..6], &s[0..4]) } else { s }
+                }).unwrap_or_default();
+                let category = v.get("category").and_then(|x| x.as_array())
+                    .map(|arr| arr.iter().filter_map(|c| c.as_str()).collect::<Vec<_>>().join(", "))
+                    .unwrap_or_default();
+                let languages = v.get("languages").and_then(|x| x.as_array())
+                    .map(|arr| arr.iter().filter_map(|l| l.as_str().map(|s| s.to_ascii_uppercase())).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                let description = v.get("description").and_then(|x| x.as_str()).map(sanitize_dashes).unwrap_or_default();
+                let screenshots = v.get("screenshots").and_then(|x| x.as_array())
+                    .map(|arr| arr.iter().filter_map(|s| s.as_str().map(String::from)).take(12).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                let ver_code = v.get("version").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+                let entry = dst.entry(tid).or_default();
+                if !name.is_empty() { entry.name = name; }
+                if !publisher.is_empty() { entry.publisher = publisher; }
+                if !developer.is_empty() { entry.developer = developer; }
+                if !rel.is_empty() { entry.release_date = rel; }
+                if !icon_url.is_empty() { entry.icon_url = icon_url; }
+                if !regions.is_empty() { entry.regions = regions; }
+                if !category.is_empty() { entry.category = category; }
+                if !languages.is_empty() { entry.languages = languages; }
+                if !description.is_empty() { entry.description = description; }
+                if !screenshots.is_empty() { entry.screenshots = screenshots; }
+                if ver_code > entry.latest_version_code { entry.latest_version_code = ver_code; }
+            }
+        }
+    };
+    if let Some(path) = find_db_file("nutdb.json.zst") {
+        if let Ok(raw) = fs::read(path) {
+            if let Ok(dec) = zstd::stream::decode_all(std::io::Cursor::new(raw)) {
+                if let Ok(val) = serde_json::from_slice::<Value>(&dec) {
+                    parse_obj(&val, &mut map, &mut dlc_counts);
+                }
+            }
+        }
+    }
+    if let Some(cd) = ONLINE_TITLEDB_CACHE_DIR.get() {
+        if let Ok(bytes) = fs::read(cd.join("titledb.json")) {
+            if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
+                parse_obj(&val, &mut map, &mut dlc_counts);
+            }
+        }
+        overlay_versions_json(&mut map, cd);
+    }
+    for (tid, entry) in map.iter_mut() {
+        if let Ok(num) = u64::from_str_radix(tid, 16) {
+            let base = num & 0xFFFF_FFFF_FFFF_E000;
+            if let Some(&cnt) = dlc_counts.get(&base) {
+                entry.dlc_total = entry.dlc_total.max(cnt);
+            }
+        }
+    }
+    map
+}
+
+pub fn check_catalog_against_titledb(items: &mut [CatalogItem]) -> usize {
+    let rich_owned = ONLINE_TITLEDB_CACHE_DIR.get()
+        .filter(|cd| cd.join("versions.json").is_file())
+        .map(|cd| {
+            let mut m = cached_titledb_rich().clone();
+            overlay_versions_json(&mut m, cd);
+            m
+        });
+    let rich = rich_owned.as_ref().unwrap_or_else(|| cached_titledb_rich());
+    let mut outdated = 0usize;
+    for item in items.iter_mut() {
+        if item.title_id.is_empty() { continue; }
+        let tid_up = item.title_id.to_ascii_uppercase();
+        let base_tid = if tid_up.len() == 16 { format!("{}000", &tid_up[..13]) } else { tid_up.clone() };
+        if let Some(info) = rich.get(&tid_up).or_else(|| rich.get(&base_tid)) {
+            if info.latest_version_code > 0 {
+                item.latest_version_code = info.latest_version_code;
+            }
+            if !info.latest_display_version.is_empty() {
+                item.latest_version = info.latest_display_version.clone();
+            }
+            if item.version_code > 0 && item.latest_version_code > item.version_code {
+                item.is_outdated = true;
+                if item.available_update_version.is_empty() {
+                    item.available_update_version = if !item.latest_version.is_empty() {
+                        item.latest_version.clone()
+                    } else {
+                        format!("v{}", item.latest_version_code)
+                    };
+                }
+                if item.update_source.is_empty() {
+                    item.update_source = "TitleDB".into();
+                }
+                if !item.update_skipped { outdated += 1; }
+            }
+        }
+    }
+    outdated
 }
 
 fn overlay_online_titledb(map: &mut HashMap<String, (String, String, String, String, u32, String)>, cache_dir: &Path) {
@@ -221,53 +380,72 @@ fn parse_scat_binary(data: &[u8]) -> Option<Vec<LibraryGame>> {
 }
 
 fn load_all_library_games() -> Vec<LibraryGame> {
-    let Some(path) = find_db_file("catalogs.zst") else {
-        return Vec::new();
-    };
-    let Ok(raw) = fs::read(path) else {
-        return Vec::new();
-    };
-    let Some(dec) = decompress_catalog_blob(&raw) else {
-        return Vec::new();
-    };
-    if let Some(games) = parse_scat_binary(&dec) {
-        return games;
-    }
-    // Fallback for JSON format if a custom catalog is supplied
-    let mut games = Vec::new();
-    if let Ok(val) = serde_json::from_slice::<Value>(&dec) {
-        if let Some(obj) = val.as_object() {
-            for (sys, arr_val) in obj {
-                if let Some(arr) = arr_val.as_array() {
-                    for g in arr {
-                        let name = g
-                            .get("name")
-                            .or_else(|| g.get("title"))
-                            .and_then(|x| x.as_str())
-                            .map(sanitize_dashes)
-                            .unwrap_or_default();
-                        if name.is_empty() {
-                            continue;
+    let mut games: Vec<LibraryGame> = Vec::new();
+    if let Some(path) = find_db_file("catalogs.zst") {
+        if let Ok(raw) = fs::read(path) {
+            if let Some(dec) = decompress_catalog_blob(&raw) {
+                if let Some(scat) = parse_scat_binary(&dec) {
+                    games = scat;
+                } else if let Ok(val) = serde_json::from_slice::<Value>(&dec) {
+                    if let Some(obj) = val.as_object() {
+                        for (sys, arr_val) in obj {
+                            if let Some(arr) = arr_val.as_array() {
+                                for g in arr {
+                                    let name = g.get("name").or_else(|| g.get("title")).and_then(|x| x.as_str()).map(sanitize_dashes).unwrap_or_default();
+                                    if name.is_empty() { continue; }
+                                    games.push(LibraryGame {
+                                        title_id: g.get("id").or_else(|| g.get("titleId")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        name,
+                                        publisher: g.get("publisher").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        developer: g.get("developer").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        system: sys.clone(),
+                                        genre: g.get("genre").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        region: g.get("region").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        edition: g.get("edition").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        version: g.get("version").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        release_date: g.get("releaseDate").or_else(|| g.get("year")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        language: g.get("language").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        description: g.get("description").and_then(|x| x.as_str()).map(sanitize_dashes).unwrap_or_default(),
+                                        cover_url: g.get("coverUrl").or_else(|| g.get("iconUrl")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    });
+                                }
+                            }
                         }
-                        games.push(LibraryGame {
-                            title_id: g.get("id").or_else(|| g.get("titleId")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            name,
-                            publisher: g.get("publisher").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            developer: g.get("developer").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            system: sys.clone(),
-                            genre: g.get("genre").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            region: g.get("region").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            edition: g.get("edition").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            version: g.get("version").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            release_date: g.get("releaseDate").or_else(|| g.get("year")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            language: g.get("language").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                            description: g.get("description").and_then(|x| x.as_str()).map(sanitize_dashes).unwrap_or_default(),
-                            cover_url: g.get("coverUrl").or_else(|| g.get("iconUrl")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                        });
                     }
                 }
             }
         }
+    }
+
+    // Merge all base Switch titles from nutdb.json.zst (~14,000+ titles) matching 9.0.1 EnsureSwitchGamesLoadedAsync
+    let mut existing_tids: std::collections::HashSet<String> = games.iter()
+        .filter(|g| !g.title_id.is_empty())
+        .map(|g| g.title_id.to_ascii_uppercase())
+        .collect();
+    let mut existing_sw_names: std::collections::HashSet<String> = games.iter()
+        .filter(|g| g.system == "Nintendo Switch")
+        .map(|g| g.name.to_ascii_lowercase())
+        .collect();
+    for (tid, info) in cached_titledb_rich() {
+        if tid.len() != 16 || !tid.ends_with("000") || info.name.is_empty() { continue; }
+        if !existing_tids.insert(tid.clone()) { continue; }
+        let low = info.name.to_ascii_lowercase();
+        if !existing_sw_names.insert(low) { continue; }
+        games.push(LibraryGame {
+            title_id: tid.clone(),
+            name: info.name.clone(),
+            publisher: info.publisher.clone(),
+            developer: info.developer.clone(),
+            system: "Nintendo Switch".into(),
+            genre: info.category.clone(),
+            region: info.regions.clone(),
+            edition: String::new(),
+            version: if info.latest_version_code > 0 { format!("v{}", info.latest_version_code) } else { String::new() },
+            release_date: info.release_date.clone(),
+            language: info.languages.join(", "),
+            description: info.description.clone(),
+            cover_url: info.icon_url.clone(),
+        });
     }
     games
 }
@@ -616,12 +794,18 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
     }
 
     let titledb = cached_titledb_names();
+    let rich_db = cached_titledb_rich();
+    static DLC_TAG_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let dlc_re = DLC_TAG_RE.get_or_init(|| regex::Regex::new(r"(?i)\+(\d+)D\b").unwrap());
     let mut items: Vec<CatalogItem> = found_files
         .into_par_iter()
         .enumerate()
         .map(|(idx, (fp, ext, size))| {
             let stem = fp.file_stem().unwrap_or_default().to_string_lossy().to_string();
             let (is_mod, mod_label) = extract_mod_info(&stem);
+            let stem_up = stem.to_ascii_uppercase();
+            let has_rus = stem_up.contains("RUS") || stem.contains("Рус") || stem.contains("рус");
+            let tag_dlc = dlc_re.captures(&stem).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse::<u32>().ok()).unwrap_or(0);
             let mut item = CatalogItem {
                 id: format!("cat_{}", idx + 1),
                 path: fp.to_string_lossy().to_string(),
@@ -641,7 +825,7 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
                 display_version: "1.0.0".into(),
                 release_date: String::new(),
                 region: "WW".into(),
-                dlc_count: 0,
+                dlc_count: tag_dlc,
                 dlc_total: 0,
                 missing_dlcs: Vec::new(),
                 size,
@@ -653,6 +837,17 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
                 available_update_dlc: 0,
                 update_topic_id: String::new(),
                 update_skipped: false,
+                version_code: 0,
+                latest_version: String::new(),
+                latest_version_code: 0,
+                is_outdated: false,
+                developer: String::new(),
+                category: String::new(),
+                languages: Vec::new(),
+                description: String::new(),
+                has_mod: is_mod,
+                has_rus,
+                update_source: String::new(),
             };
 
             if item.platform == "3ds" {
@@ -682,10 +877,13 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
                 enrich_switch_catalog_item(&fp, keys, icons_dir, &settings.language, &mut item);
             }
 
-            // Enrich missing metadata from local NUTDB (nutdb.json.zst)
+            // Enrich missing metadata from local NUTDB (nutdb.json.zst) + online TitleDB overlay
+            item.version_code = item.version.parse::<u32>().unwrap_or(0);
             let mut tdb_reg = String::new();
             if !item.title_id.is_empty() {
-                if let Some((t_name, t_pub, t_rel, t_icon, t_dlc, t_reg)) = titledb.get(&item.title_id.to_ascii_uppercase()) {
+                let tid_up = item.title_id.to_ascii_uppercase();
+                let base_tid = if tid_up.len() == 16 { format!("{}000", &tid_up[..13]) } else { tid_up.clone() };
+                if let Some((t_name, t_pub, t_rel, t_icon, t_dlc, t_reg)) = titledb.get(&tid_up).or_else(|| titledb.get(&base_tid)) {
                     if item.publisher.is_empty() { item.publisher = t_pub.clone(); }
                     if item.release_date.is_empty() { item.release_date = t_rel.clone(); }
                     if item.dlc_total == 0 { item.dlc_total = *t_dlc; }
@@ -695,16 +893,28 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
                         item.title_en = sanitize_dashes(t_name);
                     }
                 }
+                if let Some(ri) = rich_db.get(&tid_up).or_else(|| rich_db.get(&base_tid)) {
+                    if item.developer.is_empty() { item.developer = ri.developer.clone(); }
+                    if item.category.is_empty() { item.category = ri.category.clone(); }
+                    if item.languages.is_empty() { item.languages = ri.languages.clone(); }
+                    if ri.languages.iter().any(|l| l == "RU") { item.has_rus = true; }
+                    if item.description.is_empty() { item.description = ri.description.clone(); }
+                    if item.screenshots.is_empty() { item.screenshots = ri.screenshots.clone(); }
+                    if ri.latest_version_code > item.latest_version_code {
+                        item.latest_version_code = ri.latest_version_code;
+                    }
+                }
+                if let Some(sv) = settings.skipped_ru_tracker_updates.get(&base_tid).or_else(|| settings.skipped_ru_tracker_updates.get(&tid_up)) {
+                    if !sv.is_empty() { item.update_skipped = true; }
+                }
             }
+            if !item.title_ru.is_empty() { item.has_rus = true; }
             item.region = derive_region_from_flag(0, &stem, &tdb_reg);
 
             // Apply custom user EN/RU rename overrides
             if let Some(ov) = settings.custom_title_overrides.get(&item.path).or_else(|| settings.custom_title_overrides.get(&item.title_id)) {
                 if !ov.title_en.is_empty() { item.title_en = sanitize_dashes(&ov.title_en); }
                 if !ov.title_ru.is_empty() { item.title_ru = sanitize_dashes(&ov.title_ru); }
-            }
-            if let Some(sv) = settings.skipped_ru_tracker_updates.get(&item.title_id) {
-                if !sv.is_empty() { item.update_skipped = true; }
             }
             item
         })
@@ -739,6 +949,7 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
     if settings.enable_dlc_completeness_check {
         compute_dlc_completeness(&mut items);
     }
+    let _ = check_catalog_against_titledb(&mut items);
     items.sort_by(|a, b| a.title_en.to_lowercase().cmp(&b.title_en.to_lowercase()));
     items
 }
@@ -853,6 +1064,7 @@ pub async fn sync_titledb_online(cache_dir: &Path) -> Result<usize> {
         .timeout(std::time::Duration::from_secs(30))
         .user_agent("STORM-SWITCH-BOX")
         .build()?;
+    let _ = fs::create_dir_all(cache_dir);
     let url = "https://raw.githubusercontent.com/blawar/titledb/master/US.en.json";
     let resp = client.get(url).send().await?;
     if !resp.status().is_success() {
@@ -862,9 +1074,18 @@ pub async fn sync_titledb_online(cache_dir: &Path) -> Result<usize> {
     let val: Value = serde_json::from_slice(&bytes)?;
     let count = val.as_object().map(|o| o.len()).unwrap_or(0);
     if count > 1000 {
-        let _ = fs::create_dir_all(cache_dir);
         crate::storage::atomic_write_bytes(&cache_dir.join("titledb.json"), &bytes)?;
         let _ = ONLINE_TITLEDB_CACHE_DIR.set(cache_dir.to_path_buf());
+    }
+    // Also fetch TitleDB versions.json for accurate Switch latest version_code comparison
+    if let Ok(vr) = client.get("https://raw.githubusercontent.com/blawar/titledb/master/versions.json").send().await {
+        if vr.status().is_success() {
+            if let Ok(vb) = vr.bytes().await {
+                if vb.len() > 10_000 {
+                    let _ = crate::storage::atomic_write_bytes(&cache_dir.join("versions.json"), &vb);
+                }
+            }
+        }
     }
     Ok(count)
 }
@@ -1089,6 +1310,8 @@ mod tests {
     fn loads_real_catalogs_zst_library() {
         let all = load_nintendo_library(None, None, 50_000);
         assert!(all.len() > 35_000, "expected >35000 games from catalogs.zst, got {}", all.len());
+        let sw_all = load_nintendo_library(Some("Nintendo Switch"), None, 50_000);
+        assert!(sw_all.len() > 10_000, "expected >10000 merged Switch titles from nutdb, got {}", sw_all.len());
         let zelda = load_nintendo_library(Some("Nintendo Switch"), Some("Zelda"), 50);
         assert!(!zelda.is_empty(), "expected Switch Zelda games in library");
         assert!(all.iter().all(|g| !g.name.chars().any(|c| matches!(c, '\u{2012}'..='\u{2015}'))));

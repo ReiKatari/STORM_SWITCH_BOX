@@ -49,6 +49,7 @@ pub fn is_newer_version(remote: &str, current: &str) -> bool {
 }
 
 fn find_asset(assets: &[Value]) -> (String, String, u64) {
+    #[allow(unused_mut)]
     let mut fallback = (String::new(), String::new(), 0u64);
     for a in assets {
         let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();

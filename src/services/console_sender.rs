@@ -355,6 +355,7 @@ pub fn dbi_usb_install(local_path: &Path, target: &str) -> Result<String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = target;
         Err(anyhow!("DBI USB MTP install is Windows-only; use HTTP/QR or FTP."))
     }
 }

@@ -1,3 +1,19 @@
+## 10.5.0 (2026-12-26)
+
+### Русский
+- **Сквозной сценарий RuTracker -> Переименование -> Раздача -> Блочный NSZ**: `RuTrackerSlotPlan` принимает `camelCase`/`PascalCase` (`outputFilename`, `titleEn`, `titleRu`, `publisher`, `iconPath`, `badgePreset`, `audioPath`), отдельное поле имени итогового файла в слоте, `fileSlotMap` по индексу/имени/пути, изолированные подпапки торрентов и автоматический патч `NACP`/иконки/бейджа до сжатия в блочный `NSZ`/`XCZ`.
+- **Мульти-Control NCA и готовые файлы**: обновление всех Control NCA и всех совпадающих Meta CNMT NCA, формат контейнера по расширению `output_path`, устранение двойного наложения бейджей, `read_control_metadata` с живым предпросмотром в Control Studio, `apply_task_control_now` в задачах, поддержка `.cia` и `Z3DS`.
+- **Информация (Каталог) и Библиотека игр**: слияние базовых игр Switch из `nutdb.json.zst`, загрузка `versions.json` в `sync_titledb_online`, парсинг `+ND` DLC и `[1.2.3]`/`+ 5 DLC`, синхронизация Пропуск/Снять пропуск по Base TitleID, кнопка «Применить версию», плашки `RUS`/`MOD`/`OWNED`/`UPD`/`+N DLC`, список недостающих DLC с копированием, скриншоты, кнопки «Сохранить обложку», «Копировать данные», «В очередь», «DBI».
+- **UI и гигиена**: устранение наезда `NSZ` на `(?)` при `1280px` (кнопка справки 3DS скрыта для Switch/Switch 2), все 15 форматов 3DS, плашка `SAVES`, иконки/экономия/удаление и повтор по `input_paths` в Истории, стилизованные контролы Инструкции, валидация `.ncz` в Проверке и 0 предупреждений Rust на Android.
+
+### English
+- **RuTracker -> Rename -> Seed -> Block NSZ**: dual-case `RuTrackerSlotPlan` (`outputFilename` + full metadata), per-torrent download isolation, index+filename `fileSlotMap`, and Control NCA patching prior to block `NSZ`/`XCZ` compression.
+- **Multi-Control NCA & existing files**: patches all Control NCAs & matching Meta CNMTs, derives container format from `output_path`, single-pass badge overlay, Control Studio auto-load + live badge preview, `apply_task_control_now`, and `.cia`/Z3DS support.
+- **Catalog & Game Library**: merges ~14,000+ base Switch games from `nutdb.json.zst`, downloads `versions.json` for `version_code` checking, parses `+ND` DLC and bracketed versions/DLCs, syncs Skip/Unskip by Base TitleID, adds `RUS`/`MOD`/`OWNED`/`UPD`/`+N DLC` badges, missing DLC list copy, screenshots, Save Cover, Copy Details, Queue, and DBI buttons.
+- **UI & hygiene**: fixes `1280px` toolbar `NSZ`/`(?)` overlap, expands 3DS formats to 15, adds `SAVES` pill, History icons/savings/delete/original `input_paths` re-run, styled Guide controls, `.ncz` verification, and clears all 7 Android Rust warnings.
+
+---
+
 ## 10.4.0 (2026-12-25)
 
 ### Русский

@@ -173,6 +173,10 @@
         const out = document.getElementById("gsOut"); if (out) out.textContent = `~${est.toFixed(1)} GB (save ${save.toFixed(1)} GB)`;
       };
       ["gsBase", "gsUpd", "gsFmt"].forEach((id) => { const el = document.getElementById(id); if (el) { el.addEventListener("input", gsCalc); el.addEventListener("change", gsCalc); } });
+      if (window.StormUI) {
+        window.StormUI.syncSelects(root);
+        window.StormUI.syncRanges(root);
+      }
       gsCalc();
       root.querySelectorAll("[data-gch]").forEach((b) => {
         b.onclick = () => {

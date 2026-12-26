@@ -648,6 +648,25 @@ pub fn patch_ncch_smdh_in_place_ext(
     badge_preset: Option<&str>,
     badge_text: Option<&str>,
 ) -> Result<()> {
+    let ext = rom_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if crate::n3ds::z3ds::is_z3ds_extension(&ext) {
+        let tmp_raw = std::env::temp_dir().join(format!("STORM_Z3DS_SMDH_{}.bin", rand::random::<u32>()));
+        let tmp_z = rom_path.with_extension(format!("{ext}.storm_tmp.{}", rand::random::<u32>()));
+        let zh = crate::n3ds::z3ds::decompress_z3ds(rom_path, &tmp_raw)?;
+        let res = (|| -> Result<()> {
+            patch_ncch_smdh_in_place_ext(&tmp_raw, title_en, title_ru, publisher, custom_icon_bytes, badge_preset, badge_text)?;
+            crate::n3ds::z3ds::compress_to_z3ds(&tmp_raw, &tmp_z, 9, Some(zh.metadata))?;
+            Ok(())
+        })();
+        let _ = fs::remove_file(&tmp_raw);
+        if let Err(e) = res {
+            let _ = fs::remove_file(&tmp_z);
+            return Err(e);
+        }
+        if rom_path.exists() { let _ = fs::remove_file(rom_path); }
+        fs::rename(&tmp_z, rom_path)?;
+        return Ok(());
+    }
     let mut data = fs::read(rom_path)?;
     let (ncch_off, ncch_len) = locate_primary_ncch_span(&data)?;
     let ncch = &mut data[ncch_off..ncch_off + ncch_len];
@@ -733,6 +752,25 @@ pub fn locate_primary_ncch_span(data: &[u8]) -> Result<(usize, usize)> {
 /// Replaces the CBMD banner audio (`BCWAV`) inside `.cxi`/`.ncch`/`.3ds`/`.cci`/`.cia` ExeFS `"banner"` entry
 /// and updates both ExeFS file SHA-256 and NCCH ExeFS superblock SHA-256!
 pub fn patch_ncch_banner_audio_in_place(rom_path: &Path, bcwav_bytes: &[u8]) -> Result<()> {
+    let ext = rom_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if crate::n3ds::z3ds::is_z3ds_extension(&ext) {
+        let tmp_raw = std::env::temp_dir().join(format!("STORM_Z3DS_AUD_{}.bin", rand::random::<u32>()));
+        let tmp_z = rom_path.with_extension(format!("{ext}.storm_tmp.{}", rand::random::<u32>()));
+        let zh = crate::n3ds::z3ds::decompress_z3ds(rom_path, &tmp_raw)?;
+        let res = (|| -> Result<()> {
+            patch_ncch_banner_audio_in_place(&tmp_raw, bcwav_bytes)?;
+            crate::n3ds::z3ds::compress_to_z3ds(&tmp_raw, &tmp_z, 9, Some(zh.metadata))?;
+            Ok(())
+        })();
+        let _ = fs::remove_file(&tmp_raw);
+        if let Err(e) = res {
+            let _ = fs::remove_file(&tmp_z);
+            return Err(e);
+        }
+        if rom_path.exists() { let _ = fs::remove_file(rom_path); }
+        fs::rename(&tmp_z, rom_path)?;
+        return Ok(());
+    }
     let mut data = fs::read(rom_path)?;
     let (ncch_off, ncch_len) = locate_primary_ncch_span(&data)?;
     let ncch = &mut data[ncch_off..ncch_off + ncch_len];

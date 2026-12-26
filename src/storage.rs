@@ -154,6 +154,7 @@ pub fn resolve_portable_mode(exe_dir: &Path) -> bool {
 
 impl StoragePaths {
     pub fn resolve(custom_data_dir: Option<&Path>) -> Self {
+        #[allow(unused_mut)]
         let mut is_portable = false;
         let (local_dir, roaming_dir, downloads_dir) = if let Some(d) = custom_data_dir {
             (d.to_path_buf(), d.to_path_buf(), d.join("Downloads"))
@@ -430,6 +431,7 @@ fn normalize_legacy_901_json(mut val: serde_json::Value) -> serde_json::Value {
 }
 
 pub fn load_settings(paths: &StoragePaths, fallback_lang: Option<&str>) -> AppSettings {
+    #[allow(unused_mut)]
     let mut cands = vec![paths.settings_file.clone(), paths.settings_bak.clone()];
     #[cfg(target_os = "windows")]
     {
@@ -532,12 +534,12 @@ pub fn protect_secret(plain: &str) -> String {
 }
 
 pub fn unprotect_secret(stored: &str) -> String {
-    if let Some(b64) = stored.strip_prefix("dpapi:") {
+    if let Some(_b64) = stored.strip_prefix("dpapi:") {
         #[cfg(target_os = "windows")]
         {
             use base64::{engine::general_purpose::STANDARD, Engine};
             use windows_sys::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
-            if let Ok(raw) = STANDARD.decode(b64) {
+            if let Ok(raw) = STANDARD.decode(_b64) {
                 let in_blob = CRYPT_INTEGER_BLOB { cbData: raw.len() as u32, pbData: raw.as_ptr() as *mut u8 };
                 let mut out_blob = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
                 let ok = unsafe { CryptUnprotectData(&in_blob, std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null(), 0, &mut out_blob) };

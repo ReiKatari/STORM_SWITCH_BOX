@@ -1296,7 +1296,7 @@ namespace StormConnect.Installer
     public sealed class InstallerForm : Form
     {
         private const string AppDisplayName = "STORM SWITCH BOX";
-        private const string AppVersion = "10.4.0";
+        private const string AppVersion = "10.5.0";
         private const string AppFolderName = "STORM SWITCH BOX";
         private const string ExeName = "STORM SWITCH BOX.exe";
         private const string UninstallExeName = "Uninstall STORM SWITCH BOX.exe";

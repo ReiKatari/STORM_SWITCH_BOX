@@ -200,8 +200,12 @@ pub fn search_topics(topics: &[RuTrackerTopic], query: &str, limit: usize) -> Ve
 
 pub fn extract_display_version(text: &str) -> String {
     static VER_RE: OnceLock<Regex> = OnceLock::new();
+    static BRACKET_VER_RE: OnceLock<Regex> = OnceLock::new();
     let re = VER_RE.get_or_init(|| {
         Regex::new(r"(?i)\b(?:v|ver\.?|version|upd\.?|update|версия)\s*[:.]?\s*(\d+(?:\.\d+){1,5})").expect("valid version regex")
+    });
+    let bre = BRACKET_VER_RE.get_or_init(|| {
+        Regex::new(r"[\[(]\s*(\d+\.\d+(?:\.\d+){0,3})\s*[\])]").expect("valid bracket version regex")
     });
     for line in text.lines() {
         let low = line.to_ascii_lowercase();
@@ -211,8 +215,34 @@ pub fn extract_display_version(text: &str) -> String {
         if let Some(m) = re.captures(line).and_then(|c| c.get(1)) {
             return m.as_str().to_string();
         }
+        if let Some(m) = bre.captures(line).and_then(|c| c.get(1)) {
+            return m.as_str().to_string();
+        }
     }
     String::new()
+}
+
+pub fn extract_dlc_count(text: &str) -> u32 {
+    static DLC_RE: OnceLock<Regex> = OnceLock::new();
+    let re = DLC_RE.get_or_init(|| Regex::new(r"(?i)(?:\+\s*)?(\d{1,3})\s*DLC\b").expect("valid dlc regex"));
+    re.captures(text)
+        .and_then(|c| c.get(1))
+        .and_then(|m| m.as_str().parse::<u32>().ok())
+        .unwrap_or(0)
+}
+
+pub fn normalize_game_key(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if matches!(ch, '™' | '®' | '©' | ':' | '-' | '_' | '\'' | '"' | ',' | '.' | '!' | '?' | '/') {
+            out.push(' ');
+        } else if ch == '(' || ch == '[' {
+            break;
+        } else if ch.is_alphanumeric() || ch == ' ' {
+            for lc in ch.to_lowercase() { out.push(lc); }
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn extract_cloud_links(text: &str) -> Vec<CloudLink> {
@@ -580,36 +610,77 @@ pub fn check_catalog_updates(
 ) -> usize {
     let mut found = 0usize;
     for item in catalog.iter_mut() {
-        item.available_update_version.clear();
-        item.available_update_dlc = 0;
+        // Keep TitleDB outdated info if present; refresh RuTracker fields cleanly
+        let keep_tdb_ver = item.update_source == "TitleDB" && item.is_outdated;
+        if !keep_tdb_ver {
+            item.available_update_version.clear();
+            item.available_update_dlc = 0;
+        }
         item.update_topic_id.clear();
         item.update_skipped = false;
-        if item.title_id.is_empty() { continue; }
+        if item.title_id.is_empty() && item.title_en.is_empty() { continue; }
         let tid_up = item.title_id.to_ascii_uppercase();
-        let norm_game = item.title_en.to_ascii_lowercase();
+        let base_tid = if tid_up.len() == 16 { format!("{}000", &tid_up[..13]) } else { tid_up.clone() };
+        let norm_en = normalize_game_key(&item.title_en);
+        let norm_ru = normalize_game_key(&item.title_ru);
         let matched = topics
             .iter()
             .filter(|t| {
-                (!t.title_id.is_empty() && t.title_id == tid_up)
-                    || (!norm_game.is_empty() && norm_game.len() >= 5 && t.game_name.to_ascii_lowercase() == norm_game)
+                let t_tid = t.title_id.to_ascii_uppercase();
+                let tid_hit = !tid_up.is_empty() && !t_tid.is_empty() && (t_tid == tid_up || t_tid == base_tid);
+                if tid_hit { return true; }
+                let ng = normalize_game_key(&t.game_name);
+                if norm_en.len() >= 5 && !ng.is_empty() && (ng == norm_en || ng.starts_with(&norm_en) && norm_en.len() >= 10) {
+                    return true;
+                }
+                if norm_ru.len() >= 5 && !ng.is_empty() && ng == norm_ru {
+                    return true;
+                }
+                false
             })
             .max_by_key(|t| t.reg_time);
         if let Some(topic) = matched {
-            let dlc_in_topic = topic.files.iter().filter(|f| f.kind == "DLC").count() as u32;
-            let newer_ver = !topic.display_version.is_empty()
-                && topic.display_version != item.display_version
-                && compare_dotted_versions(&topic.display_version, &item.display_version) > 0;
+            let file_dlc = topic.files.iter().filter(|f| f.kind == "DLC").count() as u32;
+            let title_dlc = extract_dlc_count(&topic.title);
+            let dlc_in_topic = file_dlc.max(title_dlc);
+            let topic_ver = if !topic.display_version.is_empty() {
+                topic.display_version.clone()
+            } else {
+                extract_display_version(&topic.title)
+            };
+            let newer_ver = !topic_ver.is_empty()
+                && topic_ver != item.display_version
+                && compare_dotted_versions(&topic_ver, &item.display_version) > 0;
             let newer_dlc = dlc_in_topic > item.dlc_count;
+            item.update_topic_id = topic.topic_id.clone();
             if newer_ver || newer_dlc {
-                let sig = format!("{}:{dlc_in_topic}", topic.display_version);
-                if skipped.get(&tid_up).map(|s| s == &sig || s.replace('|', ":") == sig).unwrap_or(false) {
+                let sig = format!("{topic_ver}:{dlc_in_topic}");
+                item.available_update_version = if newer_ver { topic_ver } else { item.available_update_version.clone() };
+                item.available_update_dlc = dlc_in_topic;
+                item.update_source = "RuTracker".into();
+                let is_skip = skipped.get(&base_tid)
+                    .or_else(|| skipped.get(&tid_up))
+                    .map(|s| s == &sig || s.replace('|', ":") == sig)
+                    .unwrap_or(false);
+                if is_skip {
                     item.update_skipped = true;
                 } else {
-                    item.available_update_version = topic.display_version.clone();
-                    item.available_update_dlc = dlc_in_topic;
-                    item.update_topic_id = topic.topic_id.clone();
                     found += 1;
                 }
+            } else if keep_tdb_ver {
+                let sig = format!("{}:{}", item.available_update_version, item.dlc_total);
+                if skipped.get(&base_tid).or_else(|| skipped.get(&tid_up)).map(|s| s == &sig || s.replace('|', ":") == sig).unwrap_or(false) {
+                    item.update_skipped = true;
+                } else {
+                    found += 1;
+                }
+            }
+        } else if keep_tdb_ver {
+            let sig = format!("{}:{}", item.available_update_version, item.dlc_total);
+            if skipped.get(&base_tid).or_else(|| skipped.get(&tid_up)).map(|s| s == &sig || s.replace('|', ":") == sig).unwrap_or(false) {
+                item.update_skipped = true;
+            } else {
+                found += 1;
             }
         }
     }
@@ -1189,5 +1260,22 @@ mod tests {
         assert_eq!(loaded[0].info_hash, "deadbeef");
         assert_eq!(loaded[0].total_uploaded_bytes, 4096);
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn slot_plan_accepts_camelcase_and_pascalcase_and_version_parser_handles_brackets() {
+        let camel = r#"{"index":0,"enabled":true,"title":"Game","outputFilename":"My_Game_RU","titleEn":"My Game","titleRu":"Моя Игра","publisher":"STORM","format":"NSZ","iconPath":"ic.png","badgePreset":"RUS","audioPath":"a.wav"}"#;
+        let p: crate::models::RuTrackerSlotPlan = serde_json::from_str(camel).unwrap();
+        assert_eq!(p.output_filename, "My_Game_RU");
+        assert_eq!(p.title_en, "My Game");
+        assert_eq!(p.title_ru, "Моя Игра");
+        assert_eq!(p.format, "NSZ");
+        assert_eq!(p.icon_path, "ic.png");
+        assert_eq!(p.badge_preset, "RUS");
+        assert_eq!(p.audio_path, "a.wav");
+
+        assert_eq!(extract_display_version("Game Name [1.4.2] + 5 DLC"), "1.4.2");
+        assert_eq!(extract_dlc_count("Game Name [1.4.2] + 5 DLC"), 5);
+        assert_eq!(normalize_game_key("The Legend of Zelda™: Breath (EUR)"), "the legend of zelda breath");
     }
 }

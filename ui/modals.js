@@ -137,6 +137,8 @@
       sel.dataset.ssEnhanced = "1";
       const wrap = document.createElement("div");
       wrap.className = "storm-select-wrap";
+      if (sel.classList.contains("tb-sel-plat")) wrap.classList.add("tb-sel-plat");
+      if (sel.classList.contains("tb-sel-fmt")) wrap.classList.add("tb-sel-fmt");
       wrap.style.maxWidth = "100%";
       if (sel.style.width) wrap.style.width = sel.style.width;
       if (sel.style.minWidth) wrap.style.minWidth = sel.style.minWidth;
@@ -586,16 +588,20 @@
       const slotHtml = gameSlots.length ? `
         <div style="display:flex;flex-direction:column;gap:5px;padding-bottom:6px;border-bottom:1px solid var(--border)">
           <div style="font-size:11.2px;font-weight:800;color:var(--muted)">${app.esc(app.t("rt_slots_hdr"))} (${gameSlots.length})</div>
-          ${gameSlots.map((sl, si) => `<div class="rt-slot-card">
+          ${gameSlots.map((sl, si) => {
+            const hasCustom = !!(sl.titleEn || sl.titleRu || sl.publisher || sl.iconPath || sl.badgePreset || sl.audioPath || sl.outputFilename);
+            return `<div class="rt-slot-card" style="flex-wrap:wrap">
             <input class="storm-check" type="checkbox" data-rtslot-en="${si}" ${sl.enabled !== false ? "checked" : ""}/>
             ${sl.iconUrl ? `<img class="rt-slot-thumb" src="${app.esc(sl.iconUrl)}" alt=""/>` : ""}
-            <span class="badge accent">${app.esc(app.t("rt_slot_prefix"))} #${si + 1}</span>
-            <input class="storm-input" data-rtslot-title="${si}" value="${app.esc(sl.title || "")}" style="flex:1;min-width:120px;height:27px;font-size:11.6px"/>
+            <span class="badge ${hasCustom ? "ok" : "accent"}">${app.esc(app.t("rt_slot_prefix"))} #${si + 1}${hasCustom ? " *" : ""}</span>
+            <input class="storm-input" data-rtslot-title="${si}" value="${app.esc(sl.title || "")}" placeholder="${app.esc(app.t("lbl_title_en"))}" style="flex:1;min-width:120px;height:27px;font-size:11.6px"/>
+            <input class="storm-input mono" data-rtslot-outname="${si}" value="${app.esc(sl.outputFilename || "")}" placeholder="${app.esc(app.t("lbl_out_file") || "Output filename")}" style="flex:1;min-width:120px;height:27px;font-size:11.2px"/>
             <select class="storm-select compact" data-rtslot-fmt="${si}" style="width:74px">
               ${["NSZ", "NSP", "XCZ", "XCI"].map((f) => `<option value="${f}" ${(sl.format || "NSZ") === f ? "selected" : ""}>${f}</option>`).join("")}
             </select>
             <button class="btn-3d btn-sm btn-ghost" data-rtslot-studio="${si}" type="button" title="${app.esc(app.t("tool_studio"))}">${ico("studio")}</button>
-          </div>`).join("")}
+          </div>`;
+          }).join("")}
         </div>` : "";
 
       const localHtml = localFilesAdded.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px">${localFilesAdded.map((p, i) => `<span class="badge ok">${app.esc(p.split(/[\\/]/).pop())} <button style="border:0;background:none;color:inherit;cursor:pointer" data-rmlocal="${i}">x</button></span>`).join("")}</div>` : "";
@@ -645,7 +651,8 @@
         sel.onchange = () => { fileSlotMap[Number(sel.dataset.rtfSlot)] = Number(sel.value); };
       });
       fb.querySelectorAll("[data-rtslot-en]").forEach((cb) => { cb.onchange = () => { gameSlots[Number(cb.dataset.rtslotEn)].enabled = cb.checked; }; });
-      fb.querySelectorAll("[data-rtslot-title]").forEach((inp) => { inp.oninput = () => { gameSlots[Number(inp.dataset.rtslotTitle)].title = inp.value; }; });
+      fb.querySelectorAll("[data-rtslot-title]").forEach((inp) => { inp.oninput = () => { const sl = gameSlots[Number(inp.dataset.rtslotTitle)]; sl.title = inp.value; sl.titleEn = inp.value; }; });
+      fb.querySelectorAll("[data-rtslot-outname]").forEach((inp) => { inp.oninput = () => { gameSlots[Number(inp.dataset.rtslotOutname)].outputFilename = inp.value; }; });
       fb.querySelectorAll("[data-rtslot-fmt]").forEach((sel) => { sel.onchange = () => { gameSlots[Number(sel.dataset.rtslotFmt)].format = sel.value; }; });
       fb.querySelectorAll("[data-rtslot-studio]").forEach((b) => {
         b.onclick = () => {
@@ -885,8 +892,17 @@
       const only = selectedFileIdxs.size && selectedFileIdxs.size < files.length ? Array.from(selectedFileIdxs) : null;
       const firstFmt = (gameSlots[0] && gameSlots[0].format) || "NSZ";
       const slotMapObj = {};
-      if (fileSlotMap && fileSlotMap.forEach) { fileSlotMap.forEach((v, k) => { slotMapObj[String(k)] = v; }); }
-      else if (fileSlotMap && typeof fileSlotMap === "object") { Object.assign(slotMapObj, fileSlotMap); }
+      const putMap = (k, v) => {
+        slotMapObj[String(k)] = Number(v);
+        const fobj = files[Number(k)];
+        if (fobj && fobj.path) {
+          const base = String(fobj.path).split(/[\\/]/).pop();
+          if (base) slotMapObj[base] = Number(v);
+          slotMapObj[fobj.path] = Number(v);
+        }
+      };
+      if (fileSlotMap && fileSlotMap.forEach) { fileSlotMap.forEach((v, k) => putMap(k, v)); }
+      else if (fileSlotMap && typeof fileSlotMap === "object") { Object.keys(fileSlotMap).forEach((k) => putMap(k, fileSlotMap[k])); }
       const r = await app.ipc("rutracker_download", {
         infoHash: selectedTopic.info_hash,
         torrentPath: selectedTopic.torrent_path || "",
@@ -894,7 +910,22 @@
         onlyFiles: only,
         autoBuild: true,
         targetFormat: firstFmt.toLowerCase(),
-        slots: gameSlots.slice(0, 10),
+        slots: gameSlots.slice(0, 10).map((sl, si) => ({
+          index: si,
+          enabled: sl.enabled !== false,
+          title: sl.title || "",
+          outputFilename: sl.outputFilename || "",
+          titleEn: sl.titleEn || "",
+          titleRu: sl.titleRu || "",
+          publisher: sl.publisher || "",
+          titleId: sl.titleId || "",
+          displayVersion: sl.displayVersion || "",
+          format: sl.format || "NSZ",
+          iconPath: sl.iconPath || "",
+          badgePreset: sl.badgePreset || "",
+          badgeText: sl.badgePreset || "",
+          audioPath: sl.audioPath || ""
+        })),
         fileSlotMap: slotMapObj,
         localPaths: localFilesAdded,
         deleteSource: body.querySelector("#rtDelSrc").checked
@@ -1044,51 +1075,61 @@
     const app = window.STORM_APP;
     const body = openModal(
       app.t("tool_studio"),
-      `<div class="params-grid">
-        <div class="field-block span-2">
-          <label class="field-label">${app.esc(app.t("cs_in"))}</label>
-          <div class="field-row"><input class="storm-input" id="csIn" value="${app.esc(initialPath || "")}"/><button class="btn-3d btn-sm btn-ghost" id="csPickIn" type="button">${app.esc(app.t("btn_browse"))}</button></div>
-        </div>
-        <div class="field-block span-2">
-          <label class="field-label">${app.esc(app.t("cs_out"))}</label>
-          <input class="storm-input" id="csOut" value="${app.esc(initialPath || "")}"/>
-        </div>
-        <div class="field-block">
-          <label class="field-label">${app.esc(app.t("lbl_title_en"))}</label>
-          <input class="storm-input" id="csEn" value="${app.esc(initialEn || "")}"/>
-        </div>
-        <div class="field-block">
-          <label class="field-label">${app.esc(app.t("lbl_title_ru"))}</label>
-          <input class="storm-input" id="csRu" value="${app.esc(initialRu || "")}"/>
-        </div>
-        <div class="field-block span-2">
-          <label class="field-label">${app.esc(app.t("lbl_publisher"))}</label>
-          <input class="storm-input" id="csPub" value="${app.esc(initialPub || "")}"/>
-        </div>
-        <div class="field-block">
-          <label class="field-label">${app.esc(app.t("cs_icon"))}</label>
-          <div class="field-row"><input class="storm-input" id="csIcon"/><button class="btn-3d btn-sm btn-ghost" id="csPickIcon" type="button">${ico("image")}</button></div>
-        </div>
-        <div class="field-block">
-          <label class="field-label">${app.esc(app.t("cs_audio"))}</label>
-          <div class="field-row"><input class="storm-input" id="csAudio"/><button class="btn-3d btn-sm btn-ghost" id="csPickAudio" type="button">${ico("audio")}</button></div>
-        </div>
-        <div class="field-block">
-          <label class="field-label">${app.esc(app.t("cs_badge"))}</label>
-          <input class="storm-input" id="csBadge" placeholder="RUS / 60 FPS / MOD"/>
-          <div class="pill-bar" style="margin-top:4px">
-            ${["RUS", "60 FPS", "MOD", "ALL DLC", "ENG"].map((b) => `<button class="filter-pill" data-csb="${b}" type="button">${b}</button>`).join("")}
+      `<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">
+        <div style="width:132px;display:flex;flex-direction:column;align-items:center;gap:6px;flex-shrink:0">
+          <div id="csPreviewBox" style="width:128px;height:128px;border-radius:14px;border:1px solid var(--border);background:var(--bg-2);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden">
+            ${ico("image")}
+            <img id="csPreviewImg" src="" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none"/>
+            <span id="csPreviewBadge" class="badge accent" style="position:absolute;bottom:6px;left:50%;transform:translateX(-50%);display:none;font-size:10px"></span>
           </div>
+          <div id="csMetaInfo" class="mono" style="font-size:10.5px;color:var(--muted);text-align:center;word-break:break-all"></div>
         </div>
-        <div class="field-block">
-          <label class="field-label">${app.esc(app.t("cs_badge_pos"))}</label>
-          <select class="storm-select" id="csBadgePos">
-            <option value="bottom">${app.esc(app.t("pos_bottom"))}</option>
-            <option value="tr">${app.esc(app.t("pos_tr"))}</option>
-            <option value="tl">${app.esc(app.t("pos_tl"))}</option>
-            <option value="br">${app.esc(app.t("pos_br"))}</option>
-            <option value="bl">${app.esc(app.t("pos_bl"))}</option>
-          </select>
+        <div class="params-grid" style="flex:1;min-width:260px">
+          <div class="field-block span-2">
+            <label class="field-label">${app.esc(app.t("cs_in"))}</label>
+            <div class="field-row"><input class="storm-input" id="csIn" value="${app.esc(initialPath || "")}"/><button class="btn-3d btn-sm btn-ghost" id="csPickIn" type="button">${app.esc(app.t("btn_browse"))}</button><button class="btn-3d btn-sm btn-ghost" id="csReadMeta" type="button">${ico("retry")}</button></div>
+          </div>
+          <div class="field-block span-2">
+            <label class="field-label">${app.esc(app.t("cs_out"))}</label>
+            <input class="storm-input" id="csOut" value="${app.esc(initialPath || "")}"/>
+          </div>
+          <div class="field-block">
+            <label class="field-label">${app.esc(app.t("lbl_title_en"))}</label>
+            <input class="storm-input" id="csEn" value="${app.esc(initialEn || "")}"/>
+          </div>
+          <div class="field-block">
+            <label class="field-label">${app.esc(app.t("lbl_title_ru"))}</label>
+            <input class="storm-input" id="csRu" value="${app.esc(initialRu || "")}"/>
+          </div>
+          <div class="field-block span-2">
+            <label class="field-label">${app.esc(app.t("lbl_publisher"))}</label>
+            <input class="storm-input" id="csPub" value="${app.esc(initialPub || "")}"/>
+          </div>
+          <div class="field-block">
+            <label class="field-label">${app.esc(app.t("cs_icon"))}</label>
+            <div class="field-row"><input class="storm-input" id="csIcon"/><button class="btn-3d btn-sm btn-ghost" id="csPickIcon" type="button">${ico("image")}</button></div>
+          </div>
+          <div class="field-block">
+            <label class="field-label">${app.esc(app.t("cs_audio"))}</label>
+            <div class="field-row"><input class="storm-input" id="csAudio"/><button class="btn-3d btn-sm btn-ghost" id="csPickAudio" type="button">${ico("audio")}</button></div>
+          </div>
+          <div class="field-block">
+            <label class="field-label">${app.esc(app.t("cs_badge"))}</label>
+            <input class="storm-input" id="csBadge" placeholder="RUS / 60 FPS / MOD"/>
+            <div class="pill-bar" style="margin-top:4px">
+              ${["RUS", "60 FPS", "MOD", "ALL DLC", "ENG"].map((b) => `<button class="filter-pill" data-csb="${b}" type="button">${b}</button>`).join("")}
+            </div>
+          </div>
+          <div class="field-block">
+            <label class="field-label">${app.esc(app.t("cs_badge_pos"))}</label>
+            <select class="storm-select" id="csBadgePos">
+              <option value="bottom">${app.esc(app.t("pos_bottom"))}</option>
+              <option value="tr">${app.esc(app.t("pos_tr"))}</option>
+              <option value="tl">${app.esc(app.t("pos_tl"))}</option>
+              <option value="br">${app.esc(app.t("pos_br"))}</option>
+              <option value="bl">${app.esc(app.t("pos_bl"))}</option>
+            </select>
+          </div>
         </div>
       </div>`,
       "modal-lg",
@@ -1096,6 +1137,42 @@
        <button class="btn-3d btn-ghost" id="csClose" type="button">${app.esc(app.t("btn_close"))}</button>`,
       "studio"
     );
+
+    const updateBadgePreview = () => {
+      const bEl = body.querySelector("#csPreviewBadge");
+      const txt = (body.querySelector("#csBadge").value || "").trim();
+      const pos = body.querySelector("#csBadgePos").value || "bottom";
+      if (!txt) { bEl.style.display = "none"; return; }
+      bEl.textContent = txt;
+      bEl.style.display = "inline-flex";
+      bEl.style.top = pos.startsWith("t") ? "6px" : "auto";
+      bEl.style.bottom = pos.startsWith("b") || pos === "bottom" ? "6px" : "auto";
+      bEl.style.left = pos === "bottom" ? "50%" : (pos.endsWith("l") ? "6px" : "auto");
+      bEl.style.right = pos.endsWith("r") ? "6px" : "auto";
+      bEl.style.transform = pos === "bottom" ? "translateX(-50%)" : "none";
+    };
+    const loadMeta = async (fp) => {
+      if (!fp) return;
+      const r = await app.ipc("read_control_metadata", { path: fp });
+      if (r.ok && r.data) {
+        const d = r.data;
+        if (!body.querySelector("#csEn").value && d.titleEn) body.querySelector("#csEn").value = d.titleEn;
+        if (!body.querySelector("#csRu").value && d.titleRu) body.querySelector("#csRu").value = d.titleRu;
+        if (!body.querySelector("#csPub").value && d.publisher) body.querySelector("#csPub").value = d.publisher;
+        const img = body.querySelector("#csPreviewImg");
+        if (d.iconDataUrl) { img.src = d.iconDataUrl; img.style.display = "block"; }
+        body.querySelector("#csMetaInfo").textContent = `${d.format || ""} ${d.titleId || ""} ${d.displayVersion || ""}`.trim();
+      }
+    };
+    body.querySelector("#csBadge").addEventListener("input", updateBadgePreview);
+    body.querySelector("#csBadgePos").addEventListener("change", updateBadgePreview);
+    body.querySelector("#csReadMeta").onclick = () => {
+      body.querySelector("#csEn").value = "";
+      body.querySelector("#csRu").value = "";
+      body.querySelector("#csPub").value = "";
+      loadMeta(body.querySelector("#csIn").value.trim());
+    };
+    if (initialPath) setTimeout(() => loadMeta(initialPath), 50);
 
     activePickerCallback = (mode, paths) => {
       if (mode === "control_in" && paths[0]) { body.querySelector("#csIn").value = paths[0]; body.querySelector("#csOut").value = paths[0]; }

@@ -17,7 +17,7 @@ use crate::hac::pfs0::Pfs0Header;
 use crate::hac::storage::{FileStorage, VirtualStorage};
 use crate::hac::xci::OpenedXci;
 use crate::hacpack::{
-    overlay_badge_on_image, patch_container_control_in_place, patch_container_control_in_place_ext,
+    patch_container_control_in_place, patch_container_control_in_place_ext,
     read_control_metadata_from_container,
 };
 use crate::models::{
@@ -367,50 +367,82 @@ impl AppController {
             Vec::new()
         };
 
-        if !slot_plans.is_empty() && !file_slot_map.is_empty() {
+        let apply_slot_plan = |task: &mut ProcessingTask, plan: &crate::models::RuTrackerSlotPlan, fmt: &str, out_dir_hint: &str| {
+            let mut wants_ctrl = false;
+            if !plan.title_en.trim().is_empty() { task.title_en = plan.title_en.trim().to_string(); wants_ctrl = true; }
+            if !plan.title_ru.trim().is_empty() { task.title_ru = plan.title_ru.trim().to_string(); wants_ctrl = true; }
+            if !plan.publisher.trim().is_empty() { task.publisher = plan.publisher.trim().to_string(); wants_ctrl = true; }
+            if !plan.title_id.trim().is_empty() { task.title_id = plan.title_id.trim().to_string(); }
+            if !plan.display_version.trim().is_empty() { task.display_version = plan.display_version.trim().to_string(); }
+            if !plan.icon_base64.trim().is_empty() { task.icon_base64 = plan.icon_base64.trim().to_string(); }
+            if !plan.icon_path.trim().is_empty() { task.custom_icon_path = plan.icon_path.trim().to_string(); wants_ctrl = true; }
+            if !plan.badge_preset.trim().is_empty() { task.badge_preset = plan.badge_preset.trim().to_string(); wants_ctrl = true; }
+            if !plan.badge_text.trim().is_empty() { task.badge_text = plan.badge_text.trim().to_string(); wants_ctrl = true; }
+            if !plan.audio_path.trim().is_empty() { task.audio_path = plan.audio_path.trim().to_string(); wants_ctrl = true; }
+            if !plan.build_mode.trim().is_empty() { task.build_mode = plan.build_mode.trim().to_string(); }
+            if wants_ctrl { task.rename_control = true; }
+
+            let desired_name = if !plan.output_filename.trim().is_empty() {
+                plan.output_filename.trim()
+            } else {
+                ""
+            };
+            if !desired_name.is_empty() {
+                let clean = sanitize_download_filename(desired_name);
+                let stem = Path::new(&clean).file_stem().and_then(|x| x.to_str()).unwrap_or(&clean);
+                let ext = fmt.split('+').last().unwrap_or(fmt).trim().to_ascii_lowercase();
+                let parent = if !out_dir_hint.trim().is_empty() {
+                    PathBuf::from(out_dir_hint.trim())
+                } else {
+                    PathBuf::from(&task.output_path).parent().map(|p| p.to_path_buf()).unwrap_or_else(std::env::temp_dir)
+                };
+                task.output_path = parent.join(format!("{stem}.{ext}")).to_string_lossy().to_string();
+            }
+        };
+
+        let mut sorted_paths = paths.clone();
+        sorted_paths.sort();
+        let active_plans: Vec<&crate::models::RuTrackerSlotPlan> = slot_plans.iter().filter(|x| x.enabled).collect();
+        let plans_ref: Vec<&crate::models::RuTrackerSlotPlan> = if active_plans.is_empty() { slot_plans.iter().collect() } else { active_plans };
+
+        if !plans_ref.is_empty() && !file_slot_map.is_empty() {
             let mut grouped: HashMap<usize, Vec<String>> = HashMap::new();
-            for p_str in &paths {
+            for (idx, p_str) in sorted_paths.iter().enumerate() {
                 let fname = Path::new(p_str).file_name().and_then(|x| x.to_str()).unwrap_or("");
+                let idx_key = idx.to_string();
                 let slot_idx = file_slot_map.get(p_str)
                     .or_else(|| file_slot_map.get(fname))
+                    .or_else(|| file_slot_map.get(&idx_key))
                     .copied()
                     .unwrap_or(0);
                 grouped.entry(slot_idx).or_default().push(p_str.clone());
             }
             for (sidx, spaths) in grouped {
-                let sp = slot_plans.get(sidx);
+                let sp = slot_plans.get(sidx).or_else(|| plans_ref.first().copied());
                 let fmt = sp.map(|x| x.format.as_str()).filter(|x| !x.is_empty()).unwrap_or(&tgt_fmt);
                 let before = self.inner.lock().unwrap_or_else(|e| e.into_inner()).tasks.len();
                 self.add_paths_as_tasks(spaths, "multi", fmt, None);
                 let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let out_hint = g.settings.output_folder.clone();
                 for task in g.tasks.iter_mut().skip(before) {
                     task.delete_source = del_src;
                     if let Some(plan) = sp {
-                        if !plan.title_en.is_empty() { task.title_en = plan.title_en.clone(); }
-                        if !plan.title_ru.is_empty() { task.title_ru = plan.title_ru.clone(); }
-                        if !plan.publisher.is_empty() { task.publisher = plan.publisher.clone(); }
-                        if !plan.title_id.is_empty() { task.title_id = plan.title_id.clone(); }
-                        if !plan.display_version.is_empty() { task.display_version = plan.display_version.clone(); }
-                        if !plan.icon_base64.is_empty() { task.icon_base64 = plan.icon_base64.clone(); }
+                        apply_slot_plan(task, plan, fmt, &out_hint);
                     }
                 }
                 let _ = storage::save_tasks(&g.paths, &g.tasks);
             }
         } else {
             let before = self.inner.lock().unwrap_or_else(|e| e.into_inner()).tasks.len();
-            let sp = slot_plans.first();
+            let sp = plans_ref.first().copied();
             let fmt = sp.map(|x| x.format.as_str()).filter(|x| !x.is_empty()).unwrap_or(&tgt_fmt);
-            self.add_paths_as_tasks(paths, "multi", fmt, None);
+            self.add_paths_as_tasks(sorted_paths, "multi", fmt, None);
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let out_hint = g.settings.output_folder.clone();
             for task in g.tasks.iter_mut().skip(before) {
                 task.delete_source = del_src;
                 if let Some(plan) = sp {
-                    if !plan.title_en.is_empty() { task.title_en = plan.title_en.clone(); }
-                    if !plan.title_ru.is_empty() { task.title_ru = plan.title_ru.clone(); }
-                    if !plan.publisher.is_empty() { task.publisher = plan.publisher.clone(); }
-                    if !plan.title_id.is_empty() { task.title_id = plan.title_id.clone(); }
-                    if !plan.display_version.is_empty() { task.display_version = plan.display_version.clone(); }
-                    if !plan.icon_base64.is_empty() { task.icon_base64 = plan.icon_base64.clone(); }
+                    apply_slot_plan(task, plan, fmt, &out_hint);
                 }
             }
             let _ = storage::save_tasks(&g.paths, &g.tasks);
@@ -701,6 +733,11 @@ impl AppController {
                 verify_structure: String::new(),
                 verify_detail: String::new(),
                 has_saves,
+                custom_icon_path: String::new(),
+                badge_preset: String::new(),
+                badge_text: String::new(),
+                audio_path: String::new(),
+                rename_control: false,
             });
         }
 
@@ -1252,11 +1289,143 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 if let Some(pb) = a.get("publisher").and_then(|v| v.as_str()) { t.publisher = pb.to_string(); }
                 if let Some(tid) = a.get("titleId").and_then(|v| v.as_str()) { t.title_id = tid.to_string(); }
                 if let Some(ds) = a.get("deleteSource").and_then(|v| v.as_bool()) { t.delete_source = ds; }
+                if let Some(ic) = a.get("customIconPath").and_then(|v| v.as_str()) { t.custom_icon_path = ic.to_string(); t.rename_control = true; }
+                if let Some(bp) = a.get("badgePreset").and_then(|v| v.as_str()) { t.badge_preset = bp.to_string(); t.rename_control = true; }
+                if let Some(bt) = a.get("badgeText").and_then(|v| v.as_str()) { t.badge_text = bt.to_string(); t.rename_control = true; }
+                if let Some(ap) = a.get("audioPath").and_then(|v| v.as_str()) { t.audio_path = ap.to_string(); t.rename_control = true; }
+                if let Some(rc) = a.get("renameControl").and_then(|v| v.as_bool()) { t.rename_control = rc; }
+                if a.get("titleEn").is_some() || a.get("titleRu").is_some() || a.get("publisher").is_some() {
+                    t.rename_control = true;
+                }
                 if let Some(mp) = a.get("modPaths").and_then(|v| v.as_array()) {
                     t.mod_paths = mp.iter().filter_map(|x| x.as_str().map(String::from)).collect();
                 }
                 let _ = storage::save_tasks(&g.paths, &g.tasks);
             }
+            drop(g);
+            ctrl.push_state();
+            IpcResponse { ok: true, data: None, error: None }
+        }
+        "apply_task_control_now" => {
+            let id = s("id");
+            let (task_opt, s_snap) = {
+                let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                (g.tasks.iter().find(|x| x.id == id).cloned(), g.settings.clone())
+            };
+            let Some(task) = task_opt else {
+                return IpcResponse { ok: false, data: None, error: Some("Task not found".into()) };
+            };
+            let target_file = if !task.output_path.is_empty() && Path::new(&task.output_path).is_file() {
+                PathBuf::from(&task.output_path)
+            } else if let Some(first) = task.input_paths.first() {
+                PathBuf::from(first)
+            } else {
+                return IpcResponse { ok: false, data: None, error: Some("No file found for task".into()) };
+            };
+            let dst_file = if !task.output_path.is_empty() && target_file != PathBuf::from(&task.output_path) && task.status == "completed" {
+                PathBuf::from(&task.output_path)
+            } else {
+                target_file.clone()
+            };
+            let res = tokio::task::spawn_blocking(move || {
+                let ext = target_file.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                if matches!(ext.as_str(), "cxi" | "3ds" | "cci" | "cia" | "zcci" | "zcxi" | "zcia") {
+                    if target_file != dst_file { std::fs::copy(&target_file, &dst_file)?; }
+                    let ic = (!task.custom_icon_path.trim().is_empty()).then(|| std::fs::read(task.custom_icon_path.trim()).ok()).flatten();
+                    patch_ncch_smdh_in_place_ext(
+                        &dst_file,
+                        (!task.title_en.trim().is_empty()).then_some(task.title_en.trim()),
+                        (!task.title_ru.trim().is_empty()).then_some(task.title_ru.trim()),
+                        (!task.publisher.trim().is_empty()).then_some(task.publisher.trim()),
+                        ic.as_deref(),
+                        (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
+                        (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
+                    )?;
+                    if !task.audio_path.trim().is_empty() {
+                        let wav = std::fs::read(task.audio_path.trim())?;
+                        patch_ncch_banner_audio_in_place(&dst_file, &wav)?;
+                    }
+                    Ok::<PathBuf, anyhow::Error>(dst_file)
+                } else {
+                    let keys = task_svc::resolve_switch_keys(&s_snap, false);
+                    let tmp_dst = if target_file != dst_file { dst_file.clone() } else { target_file.clone() };
+                    let ic = (!task.custom_icon_path.trim().is_empty()).then(|| std::fs::read(task.custom_icon_path.trim()).ok()).flatten();
+                    patch_container_control_in_place_ext(
+                        &target_file,
+                        &tmp_dst,
+                        (!task.title_en.trim().is_empty()).then_some(task.title_en.trim()),
+                        (!task.title_ru.trim().is_empty()).then_some(task.title_ru.trim()),
+                        (!task.publisher.trim().is_empty()).then_some(task.publisher.trim()),
+                        ic.as_deref(),
+                        (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
+                        (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
+                        &keys,
+                    )?;
+                    Ok::<PathBuf, anyhow::Error>(tmp_dst)
+                }
+            }).await;
+            match res {
+                Ok(Ok(saved)) => {
+                    ctrl.toast("ok", &format!("Updated metadata: {}", saved.file_name().unwrap_or_default().to_string_lossy()));
+                    IpcResponse { ok: true, data: Some(json!({ "path": saved.to_string_lossy() })), error: None }
+                }
+                Ok(Err(e)) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+                Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+            }
+        }
+        "read_control_metadata" => {
+            let fp = PathBuf::from(s("path"));
+            let s_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                let ext = fp.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                if matches!(ext.as_str(), "cxi" | "3ds" | "cci" | "cia" | "3dsx" | "zcci" | "zcxi" | "zcia" | "z3dsx") {
+                    let info = inspect_3ds_file(&fp)?;
+                    let icon_url = info.icon_png.map(|b| format!("data:image/png;base64,{}", STANDARD.encode(b))).unwrap_or_default();
+                    Ok::<Value, anyhow::Error>(json!({
+                        "format": info.format,
+                        "titleId": format!("{:016X}", info.title_id),
+                        "titleEn": info.title_en,
+                        "titleRu": info.title_ru,
+                        "publisher": info.publisher,
+                        "displayVersion": "",
+                        "iconDataUrl": icon_url
+                    }))
+                } else {
+                    let keys = task_svc::resolve_switch_keys(&s_snap, false);
+                    let (tid, nacp_opt, icon_opt) = read_control_metadata_from_container(&fp, &keys)?;
+                    let (en, ru, pub_s, ver) = if let Some(nb) = nacp_opt {
+                        if let Ok(info) = crate::hac::nacp::NacpInfo::parse(&nb) {
+                            (
+                                info.primary_title().to_string(),
+                                info.russian_title().to_string(),
+                                info.publishers.iter().find(|x| !x.is_empty()).cloned().unwrap_or_default(),
+                                info.display_version,
+                            )
+                        } else { (String::new(), String::new(), String::new(), String::new()) }
+                    } else { (String::new(), String::new(), String::new(), String::new()) };
+                    let icon_url = icon_opt.map(|b| format!("data:image/jpeg;base64,{}", STANDARD.encode(b))).unwrap_or_default();
+                    Ok::<Value, anyhow::Error>(json!({
+                        "format": ext.to_ascii_uppercase(),
+                        "titleId": format!("{tid:016X}"),
+                        "titleEn": en,
+                        "titleRu": ru,
+                        "publisher": pub_s,
+                        "displayVersion": ver,
+                        "iconDataUrl": icon_url
+                    }))
+                }
+            }).await;
+            match res {
+                Ok(Ok(v)) => IpcResponse { ok: true, data: Some(v), error: None },
+                Ok(Err(e)) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+                Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+            }
+        }
+        "delete_history_item" => {
+            let id = s("id");
+            let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.history.retain(|h| h.id != id);
+            let _ = storage::save_history(&g.paths, &g.history);
             drop(g);
             ctrl.push_state();
             IpcResponse { ok: true, data: None, error: None }
@@ -1315,45 +1484,72 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let tid = s("titleId");
             let en = s("titleEn");
             let ru = s("titleRu");
+            let pub_s = s("publisher");
+            let new_fname = s("newFileName");
             let patch_file = a.get("patchFile").and_then(|v| v.as_bool()).unwrap_or(false);
+            let mut active_path = path.clone();
+
+            if patch_file && !path.is_empty() {
+                let s_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
+                let pb = PathBuf::from(&path);
+                let en_c = en.clone();
+                let ru_c = ru.clone();
+                let pub_c = pub_s.clone();
+                let patch_res = tokio::task::spawn_blocking(move || {
+                    let ext = pb.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                    if matches!(ext.as_str(), "cxi" | "3ds" | "cci" | "cia" | "zcci" | "zcxi" | "zcia") {
+                        patch_ncch_smdh_in_place(&pb, (!en_c.is_empty()).then_some(&en_c), (!ru_c.is_empty()).then_some(&ru_c), (!pub_c.is_empty()).then_some(&pub_c))
+                    } else {
+                        let keys = task_svc::resolve_switch_keys(&s_snap, false);
+                        patch_container_control_in_place(&pb, &pb, (!en_c.is_empty()).then_some(&en_c), (!ru_c.is_empty()).then_some(&ru_c), (!pub_c.is_empty()).then_some(&pub_c), None, &keys)
+                    }
+                }).await;
+                match patch_res {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => return IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+                    Err(e) => return IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
+                }
+            }
+
+            if !new_fname.trim().is_empty() && !path.is_empty() {
+                let old_pb = PathBuf::from(&path);
+                if old_pb.is_file() {
+                    let ext = old_pb.extension().and_then(|e| e.to_str()).unwrap_or("");
+                    let clean = sanitize_download_filename(new_fname.trim());
+                    let stem = Path::new(&clean).file_stem().and_then(|x| x.to_str()).unwrap_or(&clean);
+                    if let Some(parent) = old_pb.parent() {
+                        let target = parent.join(if ext.is_empty() { stem.to_string() } else { format!("{stem}.{ext}") });
+                        if target != old_pb {
+                            if let Err(e) = std::fs::rename(&old_pb, &target) {
+                                return IpcResponse { ok: false, data: None, error: Some(e.to_string()) };
+                            }
+                            active_path = target.to_string_lossy().to_string();
+                        }
+                    }
+                }
+            }
+
             {
                 let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
                 let ov = CustomTitleOverride { title_en: en.clone(), title_ru: ru.clone() };
-                if !path.is_empty() { g.settings.custom_title_overrides.insert(path.clone(), ov.clone()); }
+                if !active_path.is_empty() { g.settings.custom_title_overrides.insert(active_path.clone(), ov.clone()); }
                 if !tid.is_empty() { g.settings.custom_title_overrides.insert(tid.clone(), ov); }
                 for item in &mut g.catalog {
                     if item.path == path || (!tid.is_empty() && item.title_id == tid) {
+                        item.path = active_path.clone();
                         if !en.is_empty() { item.title_en = en.clone(); }
-                        if !ru.is_empty() { item.title_ru = ru.clone(); }
+                        if !ru.is_empty() { item.title_ru = ru.clone(); item.has_rus = true; }
+                        if !pub_s.is_empty() { item.publisher = pub_s.clone(); }
                     }
                 }
                 let _ = storage::save_settings(&g.paths, &g.settings);
             }
-            if patch_file && !path.is_empty() {
-                let s_snap = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
-                let pb = PathBuf::from(&path);
-                let _ = tokio::task::spawn_blocking(move || {
-                    let ext = pb.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-                    if matches!(ext.as_str(), "cxi" | "3ds" | "cci") {
-                        patch_ncch_smdh_in_place(&pb, (!en.is_empty()).then_some(&en), (!ru.is_empty()).then_some(&ru), None)
-                    } else {
-                        let keys = task_svc::resolve_switch_keys(&s_snap, false);
-                        let tmp = pb.with_extension("storm_ctrl_tmp");
-                        let r = patch_container_control_in_place(&pb, &tmp, (!en.is_empty()).then_some(&en), (!ru.is_empty()).then_some(&ru), None, None, &keys);
-                        if r.is_ok() {
-                            let _ = std::fs::rename(&tmp, &pb);
-                        } else {
-                            let _ = std::fs::remove_file(&tmp);
-                        }
-                        r
-                    }
-                }).await;
-            }
             ctrl.push_state();
-            IpcResponse { ok: true, data: None, error: None }
+            IpcResponse { ok: true, data: Some(json!({ "path": active_path })), error: None }
         }
         "skip_catalog_update" => {
             let tid = s("titleId").to_ascii_uppercase();
+            let base_tid = if tid.len() == 16 { format!("{}000", &tid[..13]) } else { tid.clone() };
             let sig = s("signature");
             let clear = a.get("clear").and_then(|v| v.as_bool()).unwrap_or(false);
             {
@@ -1361,14 +1557,44 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 if clear {
                     if tid.is_empty() {
                         g.settings.skipped_ru_tracker_updates.clear();
+                        for it in &mut g.catalog { it.update_skipped = false; }
                     } else {
                         g.settings.skipped_ru_tracker_updates.remove(&tid);
+                        g.settings.skipped_ru_tracker_updates.remove(&base_tid);
+                        for it in &mut g.catalog {
+                            let it_tid = it.title_id.to_ascii_uppercase();
+                            if it_tid == tid || (it_tid.len() == 16 && format!("{}000", &it_tid[..13]) == base_tid) {
+                                it.update_skipped = false;
+                            }
+                        }
                     }
                 } else {
-                    g.settings.skipped_ru_tracker_updates.insert(tid.clone(), sig);
+                    g.settings.skipped_ru_tracker_updates.insert(base_tid.clone(), sig);
+                    for it in &mut g.catalog {
+                        let it_tid = it.title_id.to_ascii_uppercase();
+                        if it_tid == tid || (it_tid.len() == 16 && format!("{}000", &it_tid[..13]) == base_tid) {
+                            it.update_skipped = true;
+                        }
+                    }
                 }
                 let _ = storage::save_settings(&g.paths, &g.settings);
             }
+            ctrl.push_state();
+            IpcResponse { ok: true, data: None, error: None }
+        }
+        "accept_catalog_version" => {
+            let tid = s("titleId").to_ascii_uppercase();
+            let ver = s("version");
+            let mut g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+            for it in &mut g.catalog {
+                if it.title_id.eq_ignore_ascii_case(&tid) {
+                    if !ver.is_empty() { it.display_version = ver.clone(); }
+                    it.available_update_version.clear();
+                    it.is_outdated = false;
+                    it.update_skipped = false;
+                }
+            }
+            drop(g);
             ctrl.push_state();
             IpcResponse { ok: true, data: None, error: None }
         }
@@ -1388,7 +1614,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 };
                 let topics = rutracker::cached_offline_index();
                 let total = cat_snap.len();
-                let mut found = 0usize;
+                let mut found = catalog::check_catalog_against_titledb(&mut cat_snap);
                 for (i, item) in cat_snap.iter_mut().enumerate() {
                     if flag.load(Ordering::Relaxed) {
                         bg.host.emit_event(UserEvent::Toast {
@@ -1725,6 +1951,8 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
                 (g.settings.clone(), g.paths.cache_dir.clone(), PathBuf::from(&g.settings.ru_tracker_download_folder))
             };
+            #[cfg(not(target_os = "windows"))]
+            let _ = &dl_dir;
             let live_meta = rutracker::inspect_topic_live(&tid, &s_snap).await.unwrap_or_else(|_| json!({}));
             let mut files = Vec::new();
             let mut torrent_path = String::new();
@@ -1826,7 +2054,14 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                     g.paths.local_dir.join("rutracker_seeding_state.json"),
                 )
             };
-            let _ = std::fs::create_dir_all(&dl_dir);
+            #[cfg(not(target_os = "windows"))]
+            let _ = &seed_state_path;
+            let topic_dir = if cloud_url.is_empty() && (!title.is_empty() || !info_hash.is_empty()) {
+                dl_dir.join(sanitize_folder_name(&title, &info_hash))
+            } else {
+                dl_dir.clone()
+            };
+            let _ = std::fs::create_dir_all(&topic_dir);
             let active_dl = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner())
                 .transfers.iter().filter(|t| t.stage == "downloading" || t.stage == "metadata").count();
             let start_paused = active_dl >= max_conc_dl;
@@ -1955,7 +2190,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                     return IpcResponse { ok: false, data: None, error: Some("Missing infoHash or torrentPath".into()) };
                 };
                 let mut opts = librqbit::AddTorrentOptions::default();
-                opts.output_folder = Some(dl_dir.to_string_lossy().to_string());
+                opts.output_folder = Some(topic_dir.to_string_lossy().to_string());
                 opts.only_files = only_files;
                 opts.paused = start_paused;
                 match sess.add_torrent(add_req, Some(opts)).await {
@@ -1974,7 +2209,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                                     stage: if start_paused { "paused".into() } else { "metadata".into() },
                                     paused: start_paused,
                                     delete_source: del_src && !auto_seed,
-                                    save_dir: dl_dir.to_string_lossy().to_string(),
+                                    save_dir: topic_dir.to_string_lossy().to_string(),
                                     auto_build,
                                     target_format: target_fmt.clone(),
                                     cloud_paths: cloud_paths.clone(),
@@ -1990,7 +2225,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                                     recs.push(crate::models::PersistedSeedingRecord {
                                         info_hash: ih,
                                         display_title: name.clone(),
-                                        content_dir: dl_dir.to_string_lossy().to_string(),
+                                        content_dir: topic_dir.to_string_lossy().to_string(),
                                         torrent_file_path: torrent_path,
                                         added_at: chrono::Utc::now().to_rfc3339(),
                                         is_paused: start_paused,
@@ -2022,7 +2257,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                         stage: if start_paused { "paused".into() } else { "metadata".into() },
                         paused: start_paused,
                         delete_source: del_src && !auto_seed,
-                        save_dir: dl_dir.to_string_lossy().to_string(),
+                        save_dir: topic_dir.to_string_lossy().to_string(),
                         auto_build,
                         target_format: target_fmt.clone(),
                         cloud_paths,
@@ -2040,7 +2275,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                     "torrentPath": torrent_path,
                     "infoHash": info_hash,
                     "title": title,
-                    "saveDir": dl_dir.to_string_lossy(),
+                    "saveDir": topic_dir.to_string_lossy(),
                     "onlyFiles": only_files,
                     "startPaused": start_paused,
                     "autoSeed": auto_seed
@@ -2187,16 +2422,11 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let res = tokio::task::spawn_blocking(move || {
                 let ext = in_p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
                 let icon_bytes: Option<Vec<u8>> = if !icon_p.is_empty() && Path::new(&icon_p).is_file() {
-                    let raw = std::fs::read(&icon_p)?;
-                    if !badge_txt.trim().is_empty() {
-                        Some(overlay_badge_on_image(&raw, &badge_txt, &badge_pos, !matches!(ext.as_str(), "cxi" | "3ds" | "cci"))?)
-                    } else {
-                        Some(raw)
-                    }
+                    Some(std::fs::read(&icon_p)?)
                 } else {
                     None
                 };
-                if matches!(ext.as_str(), "cxi" | "3ds" | "cci" | "cia") {
+                if matches!(ext.as_str(), "cxi" | "3ds" | "cci" | "cia" | "zcci" | "zcxi" | "zcia") {
                     if in_p != out_p { std::fs::copy(&in_p, &out_p)?; }
                     patch_ncch_smdh_in_place_ext(
                         &out_p,
@@ -2703,6 +2933,17 @@ fn extract_virtual_entry(path: &Path, entry_name: &str, inner_path: &str, dest_d
 pub(crate) fn is_3ds_ext(path: &str) -> bool {
     let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     matches!(ext.as_str(), "3ds" | "cci" | "cxi" | "cia" | "3dsx" | "zcci" | "zcxi" | "zcia" | "z3dsx" | "bcci" | "bcxi" | "bcia")
+}
+
+pub(crate) fn sanitize_folder_name(title: &str, hash: &str) -> String {
+    let base = sanitize_download_filename(title);
+    let short: String = base.chars().take(60).collect();
+    let h8: String = hash.chars().filter(|c| c.is_ascii_hexdigit()).take(8).collect();
+    if !h8.is_empty() {
+        format!("{}_{}", short.trim_matches([' ', '.']), h8.to_ascii_lowercase())
+    } else {
+        short.trim_matches([' ', '.']).to_string()
+    }
 }
 
 pub(crate) fn sanitize_download_filename(raw: &str) -> String {

@@ -654,13 +654,11 @@ pub fn patch_container_control_in_place_ext(
     let harvested_keys = crate::hac::ticket::harvest_tickets_into_keys(&entries, keys);
     let keys = &harvested_keys;
 
-    // Locate Control NCA & Meta NCA (handles both raw .nca and compressed .ncz Control entries)
-    let mut ctrl_idx = None;
-    let mut meta_idx = None;
-    let mut title_id = 0u64;
-    let mut key_gen = 1u8;
-    let mut patched_nacp = None;
-    let mut existing_icon = None;
+    // Locate ALL Control NCAs & Meta NCAs (handles raw .nca and compressed .ncz entries)
+    let mut ctrl_replacements: std::collections::HashMap<usize, BuiltNca> = std::collections::HashMap::new();
+    let mut ctrl_by_old_id: std::collections::HashMap<[u8; 16], BuiltNca> = std::collections::HashMap::new();
+    let mut meta_indices: Vec<usize> = Vec::new();
+    let mut any_ctrl = false;
 
     for (i, (name, est)) in entries.iter().enumerate() {
         let low = name.to_ascii_lowercase();
@@ -679,9 +677,11 @@ pub fn patch_container_control_in_place_ext(
         let Some(ns) = nca_storage else { continue; };
         if let Ok(nca) = OpenedNca::open(ns, keys) {
             if nca.header.content_type == NcaContentType::Control {
-                ctrl_idx = Some(i);
-                title_id = nca.header.title_id;
-                key_gen = nca.header.key_generation().max(1);
+                any_ctrl = true;
+                let title_id = nca.header.title_id;
+                let key_gen = nca.header.key_generation().max(1);
+                let mut patched_nacp = None;
+                let mut existing_icon = None;
                 if let Ok(romfs) = nca.open_romfs(0, None) {
                     if let Ok(mut raw_nacp) = romfs.read_file_by_path("control.nacp") {
                         let _ = patch_nacp_in_place(&mut raw_nacp, new_title_en, new_title_ru, new_publisher, None, None);
@@ -695,25 +695,48 @@ pub fn patch_container_control_in_place_ext(
                         }
                     }
                 }
-            } else if nca.header.content_type == NcaContentType::Meta && meta_idx.is_none() {
-                meta_idx = Some(i);
+                if let Some(nacp) = patched_nacp {
+                    let mut icon = new_icon_jpg.map(|b| b.to_vec()).or(existing_icon);
+                    if let (Some(raw_ic), Some(bp)) = (icon.as_deref(), badge_preset.filter(|s| !s.is_empty())) {
+                        let bt = badge_text.unwrap_or("");
+                        if let Ok(badged) = overlay_badge_on_image(raw_ic, bt, bp, true) {
+                            icon = Some(badged);
+                        }
+                    }
+                    let new_ctrl = pack_control_nca(title_id, key_gen, nacp, icon, keys)?;
+                    // Derive old NCA ID from filename hex prefix (first 32 hex chars)
+                    let stem = name.split('.').next().unwrap_or("");
+                    if stem.len() >= 32 {
+                        let mut old_id = [0u8; 16];
+                        let mut ok_hex = true;
+                        for bi in 0..16 {
+                            if let Ok(bv) = u8::from_str_radix(&stem[bi * 2..bi * 2 + 2], 16) {
+                                old_id[bi] = bv;
+                            } else {
+                                ok_hex = false;
+                                break;
+                            }
+                        }
+                        if ok_hex {
+                            ctrl_by_old_id.insert(old_id, new_ctrl.clone());
+                        }
+                    }
+                    ctrl_replacements.insert(i, new_ctrl);
+                }
+            } else if nca.header.content_type == NcaContentType::Meta {
+                meta_indices.push(i);
             }
         }
     }
 
-    let ctrl_i = ctrl_idx.ok_or_else(|| anyhow!("No Control NCA found in container"))?;
-    let nacp = patched_nacp.ok_or_else(|| anyhow!("Failed to read control.nacp from Control NCA"))?;
-    let mut icon = new_icon_jpg.map(|b| b.to_vec()).or(existing_icon);
-    if let (Some(raw_ic), Some(bp)) = (icon.as_deref(), badge_preset.filter(|s| !s.is_empty())) {
-        let bt = badge_text.unwrap_or("");
-        if let Ok(badged) = overlay_badge_on_image(raw_ic, bt, bp, true) {
-            icon = Some(badged);
-        }
+    if !any_ctrl || ctrl_replacements.is_empty() {
+        return Err(anyhow!("No patchable Control NCA (control.nacp) found in container"));
     }
-    let new_ctrl = pack_control_nca(title_id, key_gen, nacp, icon, keys)?;
 
-    // Rebuild Meta CNMT if present (handles .cnmt.nca)
-    let new_meta = if let Some(mi) = meta_idx {
+    // Rebuild EVERY Meta CNMT NCA whose CONTENT_CONTROL record references a patched Control NCA
+    let mut meta_replacements: std::collections::HashMap<usize, BuiltNca> = std::collections::HashMap::new();
+    let fallback_ctrl = ctrl_replacements.values().next().cloned();
+    for mi in meta_indices {
         let m_low = entries[mi].0.to_ascii_lowercase();
         let m_st: Option<Arc<dyn VirtualStorage>> = if m_low.ends_with(".ncz") {
             let mut dec = Vec::new();
@@ -724,37 +747,53 @@ pub fn patch_container_control_in_place_ext(
             Some(entries[mi].1.clone())
         };
         if let Some(ms) = m_st {
-            let m_nca = OpenedNca::open(ms, keys)?;
-            let mut cnmt = m_nca.read_cnmt()?;
-            for rec in &mut cnmt.contents {
-                if rec.content_type == CONTENT_CONTROL {
-                    rec.hash = new_ctrl.sha256;
-                    rec.nca_id = new_ctrl.nca_id;
-                    rec.size = new_ctrl.size;
+            if let Ok(m_nca) = OpenedNca::open(ms, keys) {
+                let m_kg = m_nca.header.key_generation().max(1);
+                if let Ok(mut cnmt) = m_nca.read_cnmt() {
+                    let mut updated = false;
+                    for rec in &mut cnmt.contents {
+                        if rec.content_type == CONTENT_CONTROL {
+                            let matched = ctrl_by_old_id
+                                .get(&rec.nca_id)
+                                .cloned()
+                                .or_else(|| {
+                                    if ctrl_replacements.len() == 1 {
+                                        fallback_ctrl.clone()
+                                    } else {
+                                        None
+                                    }
+                                });
+                            if let Some(nc) = matched {
+                                rec.hash = nc.sha256;
+                                rec.nca_id = nc.nca_id;
+                                rec.size = nc.size;
+                                updated = true;
+                            }
+                        }
+                    }
+                    if updated {
+                        if let Ok(rebuilt_meta) = pack_meta_nca(&cnmt, m_kg, keys) {
+                            meta_replacements.insert(mi, rebuilt_meta);
+                        }
+                    }
                 }
             }
-            Some((mi, pack_meta_nca(&cnmt, key_gen, keys)?))
-        } else {
-            None
         }
-    } else {
-        None
-    };
+    }
 
     let mut out_sources = Vec::with_capacity(entries.len());
     for (i, (name, est)) in entries.into_iter().enumerate() {
-        if i == ctrl_i {
-            out_sources.push(Pfs0WriteSource::Bytes(new_ctrl.file_name.clone(), new_ctrl.bytes.clone()));
-        } else if let Some((mi, ref m_built)) = new_meta {
-            if i == mi {
-                out_sources.push(Pfs0WriteSource::Bytes(m_built.file_name.clone(), m_built.bytes.clone()));
-                continue;
-            }
-            out_sources.push(Pfs0WriteSource::Storage(name, est));
+        if let Some(nc) = ctrl_replacements.get(&i) {
+            out_sources.push(Pfs0WriteSource::Bytes(nc.file_name.clone(), nc.bytes.clone()));
+        } else if let Some(nm) = meta_replacements.get(&i) {
+            out_sources.push(Pfs0WriteSource::Bytes(nm.file_name.clone(), nm.bytes.clone()));
         } else {
             out_sources.push(Pfs0WriteSource::Storage(name, est));
         }
     }
+
+    let out_ext = output_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let out_is_xci = if out_ext.is_empty() { is_xci } else { out_ext == "xci" || out_ext == "xcz" };
 
     let same = crate::storage::same_disk_path(input_path, output_path);
     let write_path = if same {
@@ -768,7 +807,7 @@ pub fn patch_container_control_in_place_ext(
         }
     }
     let mut out_f = File::create(&write_path)?;
-    if is_xci {
+    if out_is_xci {
         write_xci_to_writer(&mut out_f, &out_sources, None)?;
     } else {
         write_pfs0_to_writer(&mut out_f, &out_sources, None)?;
@@ -1274,6 +1313,67 @@ mod tests {
         assert!(found_ctrl);
 
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn rename_control_then_block_nsz_roundtrip_preserves_new_nacp_title() {
+        let mut ks = SwitchKeySet::default();
+        ks.header_key = Some([0x21u8; 32]);
+        ks.has_kaek_app[0] = true;
+        ks.key_area_key_application[0] = [0x43u8; 16];
+
+        let dir = std::env::temp_dir().join(format!("storm_nsz_rename_{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+        let nsp = dir.join("base.nsp");
+        let nsz = dir.join("renamed.nsz");
+        let dec = dir.join("decompressed.nsp");
+        let mut romfs = BTreeMap::new();
+        romfs.insert("data/a.txt".into(), RomFsInputSource::Bytes(b"hello world ".repeat(200)));
+        let nacp = crate::hac::nacp::build_nacp("Old Name", None, "Old Pub", "1.0.0", 0x0100_3333_4444_0000);
+        pack_game_container(
+            &PackGameOptions {
+                title_id: 0x0100_3333_4444_0000,
+                version: 0,
+                key_generation: 1,
+                exefs_files: BTreeMap::new(),
+                romfs_files: romfs,
+                nacp_bytes: nacp,
+                icon_bytes: None,
+                output_path: nsp.clone(),
+                output_format: "nsp".into(),
+                compress_level: 3,
+                rsv_cap: None,
+                strip_titlerights: true,
+                block_compression: true,
+                block_size_mb: 1,
+                threads: 0,
+            },
+            &ks,
+            None,
+        ).unwrap();
+
+        patch_container_control_in_place_ext(
+            &nsp,
+            &nsp,
+            Some("New Internal Name"),
+            Some("Новое Имя"),
+            Some("STORM TEAM"),
+            None,
+            None,
+            None,
+            &ks,
+        ).unwrap();
+        crate::hac::ncz::compress_container_to_nsz_or_xcz_ext(
+            &nsp, &nsz, &ks, false, 3, true, 1, 0, false, None,
+        ).unwrap();
+        crate::hac::ncz::decompress_nsz_or_xcz_to_container(&nsz, &dec, false, None).unwrap();
+
+        let (_tid, nacp_after, _ic) = read_control_metadata_from_container(&dec, &ks).unwrap();
+        let info = crate::hac::nacp::NacpInfo::parse(&nacp_after.unwrap()).unwrap();
+        assert_eq!(info.primary_title(), "New Internal Name");
+        assert_eq!(info.russian_title(), "Новое Имя");
+        assert_eq!(info.publishers.iter().find(|x| !x.is_empty()).map(|x| x.as_str()), Some("STORM TEAM"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 

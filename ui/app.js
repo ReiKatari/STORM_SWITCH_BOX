@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "10.3.0";
+  const APP_VERSION = "10.5.0";
   const ico = (name, cls) => (window.StormIcons ? window.StormIcons.get(name, cls) : "");
   const fmtBytes = (b) => window.StormUI.fmtBytes(b);
   const fmtSpeed = (b) => window.StormUI.fmtSpeed(b);
@@ -123,7 +123,7 @@
   const FORMATS_BY_PLAT = {
     switch: ["NSZ", "NSP", "XCZ", "XCI", "NSP + NSZ", "XCI + XCZ"],
     switch2: ["NSZ", "NSP", "NUP", "NSP + NSZ"],
-    "3ds": ["ZCCI", "ZCXI", "ZCIA", "CCI", "CIA", "3DSX", "3DS + CIA", "3DS + ZCCI"],
+    "3ds": ["ZCCI", "ZCXI", "ZCIA", "Z3DSX", "Z3DS", "BCCI", "BCXI", "BCIA", "3DS", "CCI", "CXI", "CIA", "3DSX", "3DS + CIA", "3DS + ZCCI"],
   };
 
   const APP = {
@@ -405,6 +405,8 @@
         p.insertBefore(sel, oldWrap);
         oldWrap.remove();
       }
+      const gBtn = document.getElementById("btn3dsFormatGuide");
+      if (gBtn) gBtn.classList.toggle("hidden", plat !== "3ds");
       window.StormUI.syncSelects(sel.parentNode);
     },
 
@@ -490,7 +492,7 @@
         const verResTxt = t.verify_ok === true ? (t.verify_detail || "OK") : t.verify_ok === false ? (t.verify_detail || "ERR") : this.t(ST_KEYS[t.status] || "st_pending");
         const cells = {
           icon: `<td class="task-icon-cell">${t.icon_base64 ? `<img class="task-thumb" src="${this.esc(t.icon_base64)}" alt=""/>` : `<span class="task-thumb">${ico("chip")}</span>`}</td>`,
-          task: `<td class="task-name-cell"><div class="task-name-title">${this.esc(dispName)}</div><div class="task-name-sub mono">${this.esc(t.title_id || t.platform.toUpperCase())}${t.display_version ? " · " + this.esc(t.display_version) : ""}${t.has_romfs ? " · RomFS" : ""}${t.has_exefs ? " · ExeFS" : ""}</div></td>`,
+          task: `<td class="task-name-cell"><div class="task-name-title">${this.esc(dispName)}</div><div class="task-name-sub mono">${this.esc(t.title_id || t.platform.toUpperCase())}${t.display_version ? " · " + this.esc(t.display_version) : ""}${t.has_romfs ? " · RomFS" : ""}${t.has_exefs ? " · ExeFS" : ""}${t.has_saves ? " · SAVES" : ""}</div></td>`,
           op: `<td class="center"><span class="badge accent">${this.esc(this.t(OP_KEYS[t.operation] || "nav_convert"))}</span></td>`,
           src_fmt: `<td class="center"><span class="badge">${this.esc(t.source_format || "-")}</span></td>`,
           tgt_fmt: `<td class="center"><select class="storm-select compact row-fmt" data-id="${this.esc(t.id)}" style="width:94px">${fmts.map((f) => `<option value="${f}" ${(t.target_format || "").toUpperCase() === f ? "selected" : ""}>${f}</option>`).join("")}</select></td>`,
@@ -560,7 +562,7 @@
           const act = btn.dataset.act;
           if (act === "retry") this.ipc("retry_task", { id: t.id });
           if (act === "inspect") window.StormModals.openInspector((t.input_paths || [])[0] || "");
-          if (act === "studio") window.StormModals.openControlStudio((t.input_paths || [])[0] || "", t.title_en, t.title_ru, t.publisher);
+          if (act === "studio") window.StormModals.openControlStudio((t.status === "completed" && t.output_path) ? t.output_path : ((t.input_paths || [])[0] || ""), t.title_en, t.title_ru, t.publisher);
           if (act === "folder") this.ipc("show_in_folder", { path: t.output_path || (t.input_paths || [])[0] || "" });
           if (act === "del") this.ipc("remove_task", { id: t.id });
         };
@@ -597,16 +599,20 @@
         </div>
         <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_out_dir"))}</label><input class="storm-input mono" id="tpOutDir" value="${this.esc(outDir)}"/></div>
         <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_out_file"))}</label><input class="storm-input mono" id="tpOutFile" value="${this.esc(outFile)}"/></div>
-        <div class="field-block span-2" style="flex-direction:row;align-items:center;gap:12px">
+        <div class="field-block"><label class="field-label">${this.esc(this.t("cs_badge"))}</label><input class="storm-input" id="tpBadge" value="${this.esc(t.badge_text || t.badge_preset || "")}" placeholder="RUS / 60 FPS / MOD"/></div>
+        <div class="field-block"><label class="field-label">${this.esc(this.t("cs_icon"))}</label><input class="storm-input mono" id="tpIcon" value="${this.esc(t.custom_icon_path || "")}" placeholder="icon.png / jpg"/></div>
+        <div class="field-block span-2" style="flex-direction:row;align-items:center;gap:10px;flex-wrap:wrap">
           <label class="check-row"><input class="storm-check" type="checkbox" id="tpDelSrc" ${t.delete_source ? "checked" : ""}/><span>${this.esc(this.t("lbl_del_src"))}</span></label>
           <button class="btn-3d btn-sm btn-primary" id="tpSave" type="button">${this.esc(this.t("btn_save"))}</button>
+          <button class="btn-3d btn-sm btn-emerald" id="tpApplyNow" type="button">${ico("studio")}<span>${this.esc(this.t("cs_apply"))}</span></button>
         </div>`;
       logBox.textContent = t.logs || this.t("no_logs");
       window.StormUI.syncSelects(box);
-      document.getElementById("tpSave").onclick = () => {
-        const d = document.getElementById("tpOutDir").value.trim().replace(/[\\/]+$/, "");
+      const savePayload = () => {
+        const d = document.getElementById("tpOutDir").value.trim().replace(/[\/]+$/, "");
         const f = document.getElementById("tpOutFile").value.trim();
-        this.ipc("update_task", {
+        const badge = document.getElementById("tpBadge").value.trim();
+        return {
           id: t.id,
           titleEn: document.getElementById("tpEn").value,
           titleRu: document.getElementById("tpRu").value,
@@ -614,7 +620,16 @@
           buildMode: document.getElementById("tpMode").value,
           outputPath: d ? `${d}${sep}${f}` : f,
           deleteSource: document.getElementById("tpDelSrc").checked,
-        });
+          badgePreset: badge ? "bottom" : "",
+          badgeText: badge,
+          customIconPath: document.getElementById("tpIcon").value.trim(),
+        };
+      };
+      document.getElementById("tpSave").onclick = () => this.ipc("update_task", savePayload());
+      document.getElementById("tpApplyNow").onclick = async () => {
+        await this.ipc("update_task", savePayload());
+        const r = await this.ipc("apply_task_control_now", { id: t.id });
+        this.toast(r.ok ? "ok" : "err", r.ok ? (r.data && r.data.path ? r.data.path : this.t("btn_saved")) : (r.error || "Error"));
       };
     },
 
@@ -723,17 +738,21 @@
       const items = d.items || [];
       grid.innerHTML = items.map((g, i) => {
         const covSrc = g.cover_url || `/api/cover?sys=${encodeURIComponent(g.system || "")}&name=${encodeURIComponent(g.name || "")}&tid=${encodeURIComponent(g.title_id || "")}`;
+        const owned = (this.state.catalog || []).find((c) => (g.title_id && c.title_id && c.title_id.toUpperCase() === g.title_id.toUpperCase()) || (c.title_en && g.name && c.title_en.toLowerCase() === g.name.toLowerCase()));
+        const ownedUpd = owned && owned.available_update_version && !owned.update_skipped;
         return `<div class="game-card" data-lidx="${i}">
           <div class="game-cover-wrap">
             ${ico("library", "ico-indigo")}
-            <img src="${this.esc(covSrc)}" loading="lazy" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.remove()"/>
+            <img src="${this.esc(covSrc)}" loading="lazy" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain" onerror="this.remove()"/>
+            <div class="game-cover-top">${owned ? `<span class="badge ${ownedUpd ? "warn" : "ok"}">${ownedUpd ? "UPD " + this.esc(owned.available_update_version) : "OWNED"}</span>` : "<span></span>"}${g.edition ? `<span class="badge mod">${this.esc(g.edition)}</span>` : ""}</div>
             <div class="game-cover-overlay"><span class="badge accent">${this.esc(g.system)}</span>${g.region ? `<span class="badge">${this.esc(g.region)}</span>` : ""}</div>
           </div>
           <div class="game-card-body">
             <div class="game-card-title">${this.esc(g.name)}</div>
-            <div class="game-card-sub">${this.esc(g.publisher || g.developer || g.genre || "-")}</div>
+            <div class="game-card-sub">${this.esc(g.genre || g.publisher || g.developer || "-")}</div>
             <div class="game-meta-row">
               ${g.release_date ? `<span class="badge tabular">${this.esc(g.release_date)}</span>` : ""}
+              ${g.version ? `<span class="badge info tabular">${this.esc(g.version)}</span>` : ""}
               ${g.title_id ? `<span class="badge info mono">${this.esc(g.title_id)}</span>` : ""}
             </div>
           </div>
@@ -768,6 +787,8 @@
             </div>`,
             "modal-lg",
             `<button class="btn-3d btn-emerald" id="lgEshop" type="button">${ico("globe")}<span>${this.esc(this.t("btn_find_online") || "Find info online")}</span></button>
+             <button class="btn-3d btn-ghost" id="lgSaveCov" type="button">${ico("image")}<span>${this.esc(this.t("btn_save_cover") || "Save cover")}</span></button>
+             <button class="btn-3d btn-ghost" id="lgCopyInfo" type="button">${ico("copy")}<span>${this.esc(this.t("btn_copy"))}</span></button>
              <button class="btn-3d btn-primary" id="lgRt" type="button">${ico("rutracker")}<span>RuTracker</span></button>
              <button class="btn-3d btn-ghost" id="lgClose" type="button">${this.esc(this.t("btn_close"))}</button>`,
             "library"
@@ -802,6 +823,10 @@
             if (pEl && info.description) pEl.textContent = info.description;
             this.toast("ok", `${info.title || g.name} (${shots.length} shots)`);
           };
+          const lgSc = document.getElementById("lgSaveCov");
+          if (lgSc && lgImg) lgSc.onclick = async () => { const rr = await this.ipc("save_cover_image", { url: lgImg.src, fileName: `${g.name.replace(/[^a-zA-Z0-9_-]/g,"_")}.png` }); this.toast(rr.ok ? "ok" : "err", rr.ok ? rr.data.path : rr.error); };
+          const lgCi = document.getElementById("lgCopyInfo");
+          if (lgCi) lgCi.onclick = () => { this.ipc("copy_text", { text: `${g.name}\nSystem: ${g.system}\nTitleID: ${g.title_id || "-"}\nPublisher: ${g.publisher || "-"}\nVersion: ${g.version || "-"}\nRelease: ${g.release_date || "-"}` }); this.toast("ok", this.t("btn_copied")); };
           document.getElementById("lgRt").onclick = () => window.StormModals.openRuTracker(g.name);
           document.getElementById("lgClose").onclick = window.StormModals.closeModal;
         };
@@ -811,36 +836,56 @@
     // ==================== CATALOG / INFORMATION (DETAILS MODAL + REPLACE COVER + ASYNC CHECK) ====================
     openCatalogDetails(c) {
       const title = (this.lang() === "ru" && c.title_ru) ? c.title_ru : (c.title_en || c.title_ru);
+      const hasUpd = (c.available_update_version || c.is_outdated || c.available_update_dlc > c.dlc_count);
+      const missingDlcs = c.missing_dlcs || [];
+      const shots = c.screenshots || [];
       const b = window.StormUI.openModal(
         title,
         `<div style="display:flex;gap:14px;flex-wrap:wrap">
           <div style="width:172px;height:172px;border-radius:12px;overflow:hidden;border:1px solid var(--border);background:var(--bg-2);display:flex;align-items:center;justify-content:center;flex-shrink:0">
-            ${c.icon_url ? `<img src="${this.esc(c.icon_url)}" style="width:100%;height:100%;object-fit:cover" alt=""/>` : ico("chip")}
+            ${c.icon_url ? `<img src="${this.esc(c.icon_url)}" style="width:100%;height:100%;object-fit:contain" alt=""/>` : ico("chip")}
           </div>
           <div style="flex:1;min-width:240px;display:flex;flex-direction:column;gap:7px">
             <div class="game-meta-row">
               <span class="badge info">${this.esc(c.platform.toUpperCase())}</span>
               <span class="badge">${this.esc(c.format)}</span>
               <span class="badge">${this.esc(c.region || "WW")}</span>
-              ${c.is_mod ? `<span class="badge mod">${this.esc(c.mod_label || "MOD")}</span>` : ""}
+              ${c.release_date ? `<span class="badge tabular">${this.esc(c.release_date)}</span>` : ""}
+              ${c.has_rus ? `<span class="badge ok">RUS</span>` : ""}
+              ${c.is_mod || c.has_mod ? `<span class="badge mod">${this.esc(c.mod_label || "MOD")}</span>` : ""}
               <span class="badge tabular">${fmtBytes(c.size)}</span>
             </div>
+            ${hasUpd ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;border:1px solid var(--emerald);background:rgba(16,185,129,0.12)">
+              <span class="badge ok">${this.esc(c.update_source || "UPDATE")}: ${this.esc(c.display_version || "1.0.0")} -&gt; ${this.esc(c.available_update_version || c.latest_version || "NEW")}</span>
+              ${c.available_update_dlc > c.dlc_count ? `<span class="badge warn">DLC: ${c.dlc_count} -&gt; ${c.available_update_dlc}</span>` : ""}
+              ${c.update_skipped ? `<span class="badge">${this.esc(this.t("cat_skipped"))}</span>` : ""}
+              <button class="btn-3d btn-sm btn-emerald" id="cdAcceptVer" type="button">${this.esc(this.t("btn_save"))}</button>
+              <button class="btn-3d btn-sm btn-ghost" id="cdToggleSkip" type="button">${this.esc(c.update_skipped ? this.t("cat_unskip") || "Unskip" : this.t("cat_skip"))}</button>
+            </div>` : ""}
             <div><strong>${this.esc(this.t("lbl_title_en"))}:</strong> ${this.esc(c.title_en || "-")}</div>
             <div><strong>${this.esc(this.t("lbl_title_ru"))}:</strong> ${this.esc(c.title_ru || "-")}</div>
-            <div><strong>${this.esc(this.t("lbl_publisher"))}:</strong> ${this.esc(c.publisher || "-")}</div>
-            <div class="mono"><strong>Title ID:</strong> ${this.esc(c.title_id || "-")} · <strong>Ver:</strong> ${this.esc(c.display_version || c.version || "1.0.0")} · <strong>DLC:</strong> ${c.dlc_count}${c.dlc_total ? "/" + c.dlc_total : ""}</div>
+            <div><strong>${this.esc(this.t("lbl_publisher"))}:</strong> ${this.esc(c.publisher || "-")}${c.developer ? ` · <strong>${this.esc(this.t("lib_dev"))}:</strong> ${this.esc(c.developer)}` : ""}</div>
+            ${c.category ? `<div><strong>${this.esc(this.t("lib_genre") || "Genre")}:</strong> ${this.esc(c.category)}</div>` : ""}
+            ${c.languages && c.languages.length ? `<div><strong>${this.esc(this.t("lib_lang"))}:</strong> ${this.esc(c.languages.join(", "))}</div>` : ""}
+            <div class="mono"><strong>Title ID:</strong> ${this.esc(c.title_id || "-")} · <strong>Ver:</strong> ${this.esc(c.display_version || c.version || "1.0.0")}${c.version_code ? ` (${c.version_code})` : ""} · <strong>DLC:</strong> ${c.dlc_count}${c.dlc_total ? "/" + c.dlc_total : ""}</div>
             <div class="mono selectable" style="font-size:11px;color:var(--muted);word-break:break-all">${this.esc(c.path)}</div>
+            ${c.description ? `<p style="font-size:12px;color:var(--muted);line-height:1.45;margin:2px 0">${this.esc(c.description.slice(0, 420))}</p>` : ""}
+            ${missingDlcs.length ? `<details style="font-size:11.5px;border:1px solid var(--border);border-radius:8px;padding:6px 9px"><summary style="cursor:pointer;font-weight:700">Missing DLC (${missingDlcs.length})</summary><div style="margin-top:6px;display:flex;flex-direction:column;gap:3px">${missingDlcs.map((d) => `<span class="mono">${this.esc(d)}</span>`).join("")}<button class="btn-3d btn-sm btn-ghost" id="cdCopyDlcs" type="button" style="margin-top:4px;align-self:flex-start">${ico("copy")}<span>Copy DLC list</span></button></div></details>` : ""}
             <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
               <button class="btn-3d btn-sm btn-ghost" id="cdCopyTid" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_tid"))}</span></button>
               <button class="btn-3d btn-sm btn-ghost" id="cdCopyName" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_name"))}</span></button>
               <button class="btn-3d btn-sm btn-ghost" id="cdCopyPath" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_path"))}</span></button>
             </div>
           </div>
+          ${shots.length ? `<div class="shot-grid" style="width:100%">${shots.map((u, si) => `<img class="shot-thumb" src="${this.esc(u)}" data-csi="${si}" loading="lazy" alt=""/>`).join("")}</div>` : ""}
         </div>`,
         "modal-lg",
         `<button class="btn-3d btn-ghost" id="cdCovFile" type="button">${ico("image")}<span>${this.esc(this.t("cat_cover_file"))}</span></button>
          <button class="btn-3d btn-ghost" id="cdCovEshop" type="button">${ico("globe")}<span>${this.esc(this.t("cat_cover_eshop"))}</span></button>
+         <button class="btn-3d btn-ghost" id="cdStudio" type="button">${ico("studio")}<span>${this.esc(this.t("tool_studio"))}</span></button>
          <button class="btn-3d btn-ghost" id="cdRename" type="button">${ico("studio")}<span>${this.esc(this.t("cat_rename"))}</span></button>
+         <button class="btn-3d btn-emerald" id="cdQueue" type="button">${ico("convert")}<span>${this.esc(this.t("nav_convert"))}</span></button>
+         <button class="btn-3d btn-ghost" id="cdSend" type="button">${ico("sender")}<span>DBI</span></button>
          <button class="btn-3d btn-primary" id="cdRt" type="button">${ico("rutracker")}<span>RuTracker</span></button>
          <button class="btn-3d btn-ghost" id="cdFolder" type="button">${ico("folder")}<span>${this.esc(this.t("btn_open_folder"))}</span></button>
          <button class="btn-3d btn-ghost" id="cdClose" type="button">${this.esc(this.t("btn_close"))}</button>`,
@@ -860,6 +905,16 @@
           this.toast("warn", r.error || "Not found");
         }
       };
+      const avb = b.querySelector("#cdAcceptVer");
+      if (avb) avb.onclick = async () => { await this.ipc("accept_catalog_version", { titleId: c.title_id, version: c.available_update_version || c.latest_version }); this.toast("ok", this.t("btn_saved")); window.StormModals.closeModal(); };
+      const tsb = b.querySelector("#cdToggleSkip");
+      if (tsb) tsb.onclick = async () => { await this.ipc("skip_catalog_update", { titleId: c.title_id, signature: `${c.available_update_version}:${c.available_update_dlc}`, clear: !!c.update_skipped }); window.StormModals.closeModal(); };
+      const cdb = b.querySelector("#cdCopyDlcs");
+      if (cdb) cdb.onclick = () => { this.ipc("copy_text", { text: missingDlcs.join("\n") }); this.toast("ok", this.t("btn_copied")); };
+      b.querySelectorAll("[data-csi]").forEach((im) => { im.onclick = () => window.StormModals.openFullscreenGallery(shots, Number(im.dataset.csi)); });
+      document.getElementById("cdStudio").onclick = () => window.StormModals.openControlStudio(c.path, c.title_en, c.title_ru, c.publisher);
+      document.getElementById("cdQueue").onclick = async () => { await this.ipc("add_tasks", { paths: [c.path], operation: "convert", platform: c.platform, targetFormat: c.platform === "3ds" ? "zcci" : "nsz" }); this.switchPage("tasks"); window.StormModals.closeModal(); };
+      document.getElementById("cdSend").onclick = () => window.StormModals.openSender([c.path]);
       document.getElementById("cdRename").onclick = () => this.openCatalogRename(c);
       document.getElementById("cdRt").onclick = () => window.StormModals.openRuTracker(c.title_en || c.title_ru);
       document.getElementById("cdFolder").onclick = () => this.ipc("show_in_folder", { path: c.path });
@@ -867,11 +922,14 @@
     },
 
     openCatalogRename(c) {
+      const curFile = (c.path || "").split(/[\/]/).pop() || "";
       const b = window.StormUI.openModal(
         this.t("cat_rename"),
         `<div class="field-block"><label class="field-label">${this.esc(this.t("lbl_title_en"))}</label><input class="storm-input" id="rnEn" value="${this.esc(c.title_en || "")}"/></div>
          <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_title_ru"))}</label><input class="storm-input" id="rnRu" value="${this.esc(c.title_ru || "")}"/></div>
-         <label class="check-row"><input class="storm-check" type="checkbox" id="rnPatch"/><span>${this.esc(this.t("cs_apply"))}</span></label>`,
+         <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_publisher"))}</label><input class="storm-input" id="rnPub" value="${this.esc(c.publisher || "")}"/></div>
+         <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_out_file") || "Filename on disk")}</label><input class="storm-input mono" id="rnFile" value="${this.esc(curFile)}"/></div>
+         <label class="check-row"><input class="storm-check" type="checkbox" id="rnPatch" checked/><span>${this.esc(this.t("cs_apply"))}</span></label>`,
         "modal-sm",
         `<button class="btn-3d btn-primary" id="rnSave" type="button">${this.esc(this.t("btn_save"))}</button>
          <button class="btn-3d btn-ghost" id="rnCancel" type="button">${this.esc(this.t("btn_cancel"))}</button>`,
@@ -879,12 +937,16 @@
       );
       document.getElementById("rnCancel").onclick = window.StormModals.closeModal;
       document.getElementById("rnSave").onclick = async () => {
-        await this.ipc("rename_catalog_item", {
+        const res = await this.ipc("rename_catalog_item", {
           path: c.path, titleId: c.title_id,
           titleEn: b.querySelector("#rnEn").value.trim(),
           titleRu: b.querySelector("#rnRu").value.trim(),
+          publisher: b.querySelector("#rnPub").value.trim(),
+          newFileName: b.querySelector("#rnFile").value.trim(),
           patchFile: b.querySelector("#rnPatch").checked,
         });
+        if (!res.ok) { this.toast("err", res.error || "Rename failed"); return; }
+        this.toast("ok", this.t("btn_saved"));
         window.StormModals.closeModal();
       };
     },
@@ -915,19 +977,19 @@
         return `<div class="game-card" data-ci="${idx}">
           <div class="game-cover-wrap">
             ${c.icon_url ? `<img src="${this.esc(c.icon_url)}" loading="lazy" alt="" onerror="this.remove()"/>` : ico("chip")}
-            <div class="game-cover-top">${c.is_mod ? `<span class="badge mod">${this.esc(c.mod_label || "MOD")}</span>` : "<span></span>"}<span class="badge">${this.esc(c.format)}</span></div>
-            <div class="game-cover-overlay"><span class="badge info">${this.esc(c.platform.toUpperCase())}</span><span class="badge">${this.esc(c.region || "WW")}</span></div>
+            <div class="game-cover-top">${c.is_mod || c.has_mod ? `<span class="badge mod">${this.esc(c.mod_label || "MOD")}</span>` : (c.has_rus ? `<span class="badge ok">RUS</span>` : "<span></span>")}<span class="badge">${this.esc(c.format)}</span></div>
+            <div class="game-cover-overlay"><span class="badge info">${this.esc(c.platform.toUpperCase())}</span><span class="badge">${this.esc(c.region || "WW")}</span>${c.release_date ? `<span class="badge tabular">${this.esc(c.release_date)}</span>` : ""}</div>
           </div>
           <div class="game-card-body">
             <div class="game-card-title">${this.esc(title)}</div>
-            <div class="game-card-sub">${this.esc(c.publisher || "-")}</div>
+            <div class="game-card-sub">${this.esc(c.publisher || c.developer || "-")}</div>
             <div class="game-meta-row">
               <span class="badge info tabular">${this.esc(c.display_version || c.version || "1.0.0")}</span>
               <span class="badge mono">${this.esc(c.title_id)}</span>
               <span class="badge ${c.dlc_count ? "warn" : ""} tabular">DLC: ${c.dlc_count}${c.dlc_total ? "/" + c.dlc_total : ""}</span>
               <span class="badge tabular">${fmtBytes(c.size)}</span>
             </div>
-            ${hasUpd ? `<div style="display:flex;align-items:center;gap:5px"><span class="badge ok">${this.esc(c.available_update_version)}</span><button class="btn-3d btn-sm btn-ghost" data-cact="skip" data-ci="${idx}" type="button">${this.esc(this.t("cat_skip"))}</button></div>` : ""}
+            ${(hasUpd || (c.available_update_dlc > c.dlc_count && !c.update_skipped)) ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${c.available_update_version ? `<span class="badge ok">↑ ${this.esc(c.available_update_version)}</span>` : ""}${c.available_update_dlc > c.dlc_count ? `<span class="badge warn">+${c.available_update_dlc - c.dlc_count} DLC</span>` : ""}<button class="btn-3d btn-sm btn-ghost" data-cact="skip" data-ci="${idx}" type="button">${this.esc(this.t("cat_skip"))}</button></div>` : ""}
             <div class="game-card-actions">
               <button class="storm-sq-btn storm-sq-xs" data-cact="rename" data-ci="${idx}" data-tip="${this.esc(this.t("cat_rename"))}">${ico("studio")}</button>
               <button class="storm-sq-btn storm-sq-xs" data-cact="cover" data-ci="${idx}" data-tip="${this.esc(this.t("cat_cover_eshop"))}">${ico("image")}</button>
@@ -992,8 +1054,10 @@
       const tb = document.getElementById("histTbody");
       tb.innerHTML = rows.map((h, i) => {
         const cls = h.status === "completed" ? "ok" : h.status === "failed" ? "err" : "warn";
+        const diff = h.output_size > 0 && h.input_size > 0 ? h.output_size - h.input_size : 0;
+        const diffTag = diff < 0 ? ` <span class="badge ok tabular">-${fmtBytes(-diff)}</span>` : "";
         return `<tr data-hidx="${i}">
-          <td>${this.esc(h.name)}</td>
+          <td style="display:flex;align-items:center;gap:7px">${h.icon_base64 ? `<img class="task-thumb" src="${this.esc(h.icon_base64)}" alt="" style="width:24px;height:24px"/>` : ""}<span>${this.esc(h.name)}</span>${diffTag}<button class="storm-sq-btn storm-sq-xs danger" data-hdel="${this.esc(h.id)}" style="margin-left:auto" type="button">${ico("trash")}</button></td>
           <td class="center"><span class="badge accent">${this.esc(this.t(OP_KEYS[h.operation] || "nav_convert"))}</span></td>
           <td class="center">${this.esc(h.source_format)}</td>
           <td class="center">${this.esc(h.target_format)}</td>
@@ -1003,6 +1067,9 @@
           <td class="center tabular">${this.esc(h.finished_at)}</td>
         </tr>`;
       }).join("");
+      tb.querySelectorAll("[data-hdel]").forEach((btn) => {
+        btn.onclick = (ev) => { ev.stopPropagation(); this.ipc("delete_history_item", { id: btn.dataset.hdel }); };
+      });
       tb.querySelectorAll("tr[data-hidx]").forEach((tr) => {
         const h = rows[Number(tr.dataset.hidx)];
         tr.onclick = () => {
@@ -1025,7 +1092,7 @@
           window.StormUI.openCtxMenu(e.clientX, e.clientY, [
             { icon: "folder", label: this.t("btn_open_folder"), onClick: () => this.ipc("show_in_folder", { path: h.output_path || "" }) },
             { icon: "copy", label: this.t("ctx_copy_log"), onClick: () => { this.ipc("copy_text", { text: h.logs || "" }); this.toast("ok", this.t("btn_copied")); } },
-            { icon: "play", label: this.t("btn_start_all"), onClick: () => this.ipc("add_tasks", { paths: [h.output_path], operation: h.operation, targetFormat: (h.target_format || "").toLowerCase(), platform: h.platform }) },
+            { icon: "play", label: this.t("btn_start_all"), onClick: () => this.ipc("add_tasks", { paths: (h.input_paths && h.input_paths.length) ? h.input_paths : [h.output_path], operation: h.operation, targetFormat: (h.target_format || "").toLowerCase(), platform: h.platform }) },
           ]);
         };
       });

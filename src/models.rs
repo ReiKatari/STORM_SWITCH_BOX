@@ -287,6 +287,16 @@ pub struct ProcessingTask {
     pub verify_detail: String,
     #[serde(default)]
     pub has_saves: bool,
+    #[serde(default)]
+    pub custom_icon_path: String,
+    #[serde(default)]
+    pub badge_preset: String,
+    #[serde(default)]
+    pub badge_text: String,
+    #[serde(default)]
+    pub audio_path: String,
+    #[serde(default)]
+    pub rename_control: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -329,20 +339,43 @@ pub struct RuTrackerTransfer {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct RuTrackerSlotPlan {
+    #[serde(alias = "index", alias = "slotIndex")]
     pub index: usize,
+    #[serde(alias = "enabled")]
     pub enabled: bool,
+    #[serde(alias = "title")]
     pub title: String,
+    #[serde(alias = "outputFilename", alias = "output_filename")]
+    pub output_filename: String,
+    #[serde(alias = "titleEn", alias = "title_en")]
     pub title_en: String,
+    #[serde(alias = "titleRu", alias = "title_ru")]
     pub title_ru: String,
+    #[serde(alias = "titleId", alias = "title_id")]
     pub title_id: String,
+    #[serde(alias = "displayVersion", alias = "display_version")]
     pub display_version: String,
+    #[serde(alias = "internalVersion", alias = "internal_version")]
     pub internal_version: u32,
+    #[serde(alias = "publisher")]
     pub publisher: String,
+    #[serde(alias = "format")]
     pub format: String,
+    #[serde(alias = "buildMode", alias = "build_mode")]
+    pub build_mode: String,
+    #[serde(alias = "iconBase64", alias = "icon_base64")]
     pub icon_base64: String,
+    #[serde(alias = "iconPath", alias = "icon_path")]
+    pub icon_path: String,
+    #[serde(alias = "badgePreset", alias = "badge_preset")]
     pub badge_preset: String,
+    #[serde(alias = "badgeText", alias = "badge_text")]
     pub badge_text: String,
+    #[serde(alias = "audioWavBase64", alias = "audio_wav_base64")]
     pub audio_wav_base64: String,
+    #[serde(alias = "audioPath", alias = "audio_path")]
+    pub audio_path: String,
+    #[serde(alias = "extraLinks", alias = "extra_links")]
     pub extra_links: Vec<String>,
 }
 
@@ -377,6 +410,10 @@ pub struct HistoryEntry {
     pub output_path: String,
     pub logs: String,
     pub finished_at: String,
+    #[serde(default)]
+    pub icon_base64: String,
+    #[serde(default)]
+    pub input_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -406,6 +443,28 @@ pub struct CatalogItem {
     pub available_update_dlc: u32,
     pub update_topic_id: String,
     pub update_skipped: bool,
+    #[serde(default)]
+    pub version_code: u32,
+    #[serde(default)]
+    pub latest_version: String,
+    #[serde(default)]
+    pub latest_version_code: u32,
+    #[serde(default)]
+    pub is_outdated: bool,
+    #[serde(default)]
+    pub developer: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub languages: Vec<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub has_mod: bool,
+    #[serde(default)]
+    pub has_rus: bool,
+    #[serde(default)]
+    pub update_source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

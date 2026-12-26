@@ -8,10 +8,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <NoWarn>$(NoWarn);WFO1000;SYSLIB0057</NoWarn>
     <ApplicationIcon>..\..\Assets\AppIcon.ico</ApplicationIcon>
-    <AssemblyName>STORM_SWITCH_BOX_10.4.0_Setup</AssemblyName>
-    <Version>10.4.0</Version>
-    <AssemblyVersion>10.4.0.0</AssemblyVersion>
-    <FileVersion>10.4.0.0</FileVersion>
+    <AssemblyName>STORM_SWITCH_BOX_10.5.0_Setup</AssemblyName>
+    <Version>10.5.0</Version>
+    <AssemblyVersion>10.5.0.0</AssemblyVersion>
+    <FileVersion>10.5.0.0</FileVersion>
     <AssemblyTitle>STORM SWITCH BOX</AssemblyTitle>
     <Product>STORM SWITCH BOX</Product>
     <Title>STORM SWITCH BOX</Title>

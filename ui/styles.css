@@ -1012,8 +1012,18 @@ html.is-android .guide-kb-strip,
 html.is-android .m-resize { display: none !important; }
 html.is-android .app-shell { border: none; }
 
-.tb-sel-plat { width: 118px; }
-.tb-sel-fmt { width: 76px; }
+.tb-sel-plat { width: 122px; }
+.tb-sel-fmt { width: 80px; }
+.toolbar .storm-select-wrap { flex-shrink: 0; }
+.toolbar .storm-select-wrap.tb-sel-plat { width: 122px; }
+.toolbar .storm-select-wrap.tb-sel-fmt { width: 80px; }
+@media (max-width: 1380px) {
+  .toolbar { gap: 3px; }
+  .toolbar .btn-3d { padding: 0 6px; font-size: 10.6px; }
+  .toolbar .storm-select-wrap.tb-sel-plat { width: 108px; }
+  .toolbar .storm-select-wrap.tb-sel-fmt { width: 72px; }
+  .toolbar .storm-input.search { max-width: 120px; }
+}
 .tb-search-input { width: 94px; }
 .lib-sel-sys { width: 175px; }
 .lib-sel-genre { width: 148px; }
@@ -1467,7 +1477,7 @@ body.theme-day .log-view { background: #f8fafc; }
   overflow: hidden; display: flex; align-items: center; justify-content: center;
 }
 .game-cover-wrap .s-ico { width: 58px; height: 58px; opacity: 0.55; }
-.game-cover-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.game-cover-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; background: rgba(0,0,0,0.18); }
 .game-cover-overlay { position: absolute; left: 7px; right: 7px; bottom: 7px; display: flex; gap: 4px; flex-wrap: wrap; }
 .game-cover-top { position: absolute; left: 7px; right: 7px; top: 7px; display: flex; justify-content: space-between; gap: 4px; }
 .game-card-body { padding: 9px 10px; display: flex; flex-direction: column; gap: 5px; flex: 1; }

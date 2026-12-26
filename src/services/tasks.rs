@@ -18,7 +18,7 @@ use crate::hac::pfs0::{write_pfs0_to_writer, Pfs0Header, Pfs0WriteSource};
 use crate::hac::storage::{FileStorage, VirtualStorage};
 use crate::hac::switch2::{compile_switch2_to_container, is_dump_directory, Switch2CompileOptions};
 use crate::hac::xci::{split_fat32, trim_xci_file, write_xci_to_writer, OpenedXci};
-use crate::hacpack::{pack_nro_forwarder, patch_container_control_in_place};
+use crate::hacpack::{pack_nro_forwarder, patch_container_control_in_place_ext};
 use crate::models::{AppSettings, HistoryEntry, ProcessingTask};
 use crate::n3ds::bundle::{create_3ds_bundle, extract_3ds_bundle, is_3ds_bundle_extension};
 use crate::n3ds::crypto::{decrypt_ncch_in_place, discover_3ds_key_files, ThreeDsKeySet};
@@ -134,6 +134,45 @@ pub fn parse_nro_aset(nro_path: &Path) -> (Option<Vec<u8>>, Option<Vec<u8>>, u64
         }
     }
     (None, None, sha_tid)
+}
+
+fn task_wants_control_patch(task: &ProcessingTask) -> bool {
+    task.rename_control
+        || !task.custom_icon_path.trim().is_empty()
+        || !task.badge_preset.trim().is_empty()
+        || !task.badge_text.trim().is_empty()
+        || !task.audio_path.trim().is_empty()
+}
+
+pub fn apply_switch_task_control_patch(
+    container_path: &Path,
+    task: &ProcessingTask,
+    keys: &SwitchKeySet,
+) -> Result<()> {
+    let icon_bytes = if !task.custom_icon_path.trim().is_empty() {
+        fs::read(task.custom_icon_path.trim()).ok()
+    } else {
+        None
+    };
+    let en = (!task.title_en.trim().is_empty()).then_some(task.title_en.trim());
+    let ru = (!task.title_ru.trim().is_empty()).then_some(task.title_ru.trim());
+    let pub_s = (!task.publisher.trim().is_empty()).then_some(task.publisher.trim());
+    let bp = (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim());
+    let bt = (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim());
+    if en.is_none() && ru.is_none() && pub_s.is_none() && icon_bytes.is_none() && bp.is_none() && bt.is_none() {
+        return Ok(());
+    }
+    patch_container_control_in_place_ext(
+        container_path,
+        container_path,
+        en,
+        ru,
+        pub_s,
+        icon_bytes.as_deref(),
+        bp,
+        bt,
+        keys,
+    )
 }
 
 pub fn execute_task(
@@ -323,22 +362,29 @@ pub fn execute_task_with_control(
                         &keys,
                         None,
                     )?;
+                    if task_wants_control_patch(task) {
+                        apply_switch_task_control_patch(out_path, task, &keys)?;
+                        append("Applied custom internal title/icon/badge to HardPatch output.");
+                    }
                     append(&format!("HardPatch ({effective_mode}) rebuilt container with streaming NCA packer."));
                 } else if use_multicontent {
                     let inputs: Vec<PathBuf> = task.input_paths.iter().map(PathBuf::from).collect();
-                    let cnt = bundle_multi_content_switch(&inputs, out_path, &tgt, settings, &keys)?;
+                    let cnt = bundle_multi_content_switch(&inputs, out_path, &tgt, settings, &keys, Some(task))?;
                     append(&format!("Bundled {cnt} entries into {} (mode={effective_mode}, delta_strip={}, rsv_cap={}).", tgt.to_ascii_uppercase(), settings.remove_delta_nca, settings.enable_rsv_cap));
-                } else if (tgt == "nsp" || tgt == "xci") && in_ext == tgt && op == "pack" && (!task.title_en.is_empty() || !task.title_ru.is_empty() || !task.publisher.is_empty()) {
-                    patch_container_control_in_place(
+                } else if (tgt == "nsp" || tgt == "xci") && in_ext == tgt && op == "pack" && (task_wants_control_patch(task) || !task.title_en.is_empty() || !task.title_ru.is_empty() || !task.publisher.is_empty()) {
+                    let icon_bytes = (!task.custom_icon_path.trim().is_empty()).then(|| fs::read(task.custom_icon_path.trim()).ok()).flatten();
+                    patch_container_control_in_place_ext(
                         in_path,
                         out_path,
                         (!task.title_en.is_empty()).then_some(task.title_en.as_str()),
                         (!task.title_ru.is_empty()).then_some(task.title_ru.as_str()),
                         (!task.publisher.is_empty()).then_some(task.publisher.as_str()),
-                        None,
+                        icon_bytes.as_deref(),
+                        (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
+                        (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
                         &keys,
                     )?;
-                    append("Updated Control NCA (NACP) and Meta CNMT in-place.");
+                    append("Updated Control NCA (NACP/icon/badge) and Meta CNMT in-place.");
                 } else if tgt == "nsp + nsz" || tgt == "xci + xcz" {
                     let is_xci = tgt.starts_with("xci");
                     let raw_out = out_path.with_extension(if is_xci { "xci" } else { "nsp" });
@@ -349,14 +395,27 @@ pub fn execute_task_with_control(
                     } else {
                         convert_nsp_xci_direct(in_path, &raw_out, is_xci)?;
                     }
+                    if task_wants_control_patch(task) {
+                        apply_switch_task_control_patch(&raw_out, task, &keys)?;
+                        append("Applied custom internal title/icon/badge before compression.");
+                    }
                     compress_container_to_nsz_or_xcz_ext(&raw_out, &comp_out, &keys, is_xci, level, !settings.solid_compression, 1, cores, true, None)?;
                     append(&format!("Dual output created: {} and {}", raw_out.display(), comp_out.display()));
                 } else if tgt == "nsz" || tgt == "xcz" {
                     let level = settings.compression_level.clamp(1, 22);
                     let block = !settings.solid_compression;
-                    if in_ext == "nsz" || in_ext == "xcz" {
+                    let want_patch = task_wants_control_patch(task);
+                    if in_ext == "nsz" || in_ext == "xcz" || want_patch {
                         let tmp = out_path.with_extension(if tgt == "xcz" { "xci.tmp" } else { "nsp.tmp" });
-                        decompress_nsz_or_xcz_to_container(in_path, &tmp, tgt == "xcz", None)?;
+                        if in_ext == "nsz" || in_ext == "xcz" {
+                            decompress_nsz_or_xcz_to_container(in_path, &tmp, tgt == "xcz", None)?;
+                        } else {
+                            convert_nsp_xci_direct(in_path, &tmp, tgt == "xcz")?;
+                        }
+                        if want_patch {
+                            apply_switch_task_control_patch(&tmp, task, &keys)?;
+                            append("Applied custom internal title/icon/badge into Control NCA before NSZ/XCZ compression.");
+                        }
                         let r = compress_container_to_nsz_or_xcz_ext(&tmp, out_path, &keys, tgt == "xcz", level, block, 1, cores, true, None);
                         let _ = fs::remove_file(&tmp);
                         r?;
@@ -374,6 +433,10 @@ pub fn execute_task_with_control(
                     } else {
                         convert_nsp_xci_direct(in_path, out_path, tgt == "xci")?;
                         append(&format!("Converted {in_ext} -> {tgt}."));
+                    }
+                    if task_wants_control_patch(task) {
+                        apply_switch_task_control_patch(out_path, task, &keys)?;
+                        append("Applied custom internal title/icon/badge to output.");
                     }
                 } else if tgt == "nup" {
                     let tid = u64::from_str_radix(task.title_id.trim_start_matches("0x"), 16).unwrap_or(0);
@@ -507,7 +570,7 @@ fn execute_switch2_task(
     on_progress(15.0, "Compiling Switch 2 dump/NUP into NCA3 container...");
     if settings.switch2_auto_stitch_multi_content && task.input_paths.len() >= 2 && task.input_paths.iter().all(|p| Path::new(p).is_file()) {
         let inputs: Vec<PathBuf> = task.input_paths.iter().map(PathBuf::from).collect();
-        let cnt = bundle_multi_content_switch(&inputs, out_path, &task.target_format.to_ascii_lowercase(), settings, keys)?;
+        let cnt = bundle_multi_content_switch(&inputs, out_path, &task.target_format.to_ascii_lowercase(), settings, keys, Some(task))?;
         log.push_str(&format!("Switch 2 auto-stitched {cnt} entries into container."));
     } else if settings.switch2_hard_patch_romfs && in_path.is_file() && matches!(in_ext.as_str(), "nsp" | "nsz" | "xci" | "xcz") {
         let mod_dirs: Vec<PathBuf> = task.input_paths.iter().skip(1).map(PathBuf::from).filter(|p| p.is_dir()).collect();
@@ -768,6 +831,23 @@ fn execute_3ds_task(
     let ks = resolve_3ds_keys(settings);
     let msg = convert_3ds_format(in_path, out_path, &tgt, settings.compression_level, &ks)?;
     log.push_str(&msg);
+    if task_wants_control_patch(task) {
+        let icon_bytes = (!task.custom_icon_path.trim().is_empty()).then(|| fs::read(task.custom_icon_path.trim()).ok()).flatten();
+        let _ = crate::n3ds::formats::patch_ncch_smdh_in_place_ext(
+            out_path,
+            (!task.title_en.trim().is_empty()).then_some(task.title_en.trim()),
+            (!task.title_ru.trim().is_empty()).then_some(task.title_ru.trim()),
+            (!task.publisher.trim().is_empty()).then_some(task.publisher.trim()),
+            icon_bytes.as_deref(),
+            (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
+            (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
+        )?;
+        if !task.audio_path.trim().is_empty() {
+            let wav = fs::read(task.audio_path.trim())?;
+            crate::n3ds::formats::patch_ncch_banner_audio_in_place(out_path, &wav)?;
+        }
+        log.push_str("\nApplied custom 3DS SMDH/icon/audio metadata.");
+    }
     Ok(())
 }
 
@@ -803,6 +883,26 @@ pub fn verify_switch_container(path: &Path, keys: &SwitchKeySet) -> Result<(bool
                     all_ok = false;
                     report.push(format!("[WARN] {name}: {e}"));
                 }
+            }
+        } else if name.to_ascii_lowercase().ends_with(".ncz") {
+            let sectn = est.read_vec(0x4000, 16).unwrap_or_default();
+            if sectn.len() >= 8 && &sectn[0..8] == b"NCZSECTN" {
+                let hdr_ok = if keys.is_valid() {
+                    let prefix = est.read_vec(0, 0x4000).unwrap_or_default();
+                    let st_p: Arc<dyn VirtualStorage> = Arc::new(crate::hac::storage::MemoryStorage::new(prefix));
+                    crate::hac::nca::NcaHeader::parse_from_storage(st_p.as_ref(), keys).is_ok()
+                } else {
+                    true
+                };
+                if hdr_ok {
+                    report.push(format!("[OK]   {name} (NCZ valid header, {} bytes)", est.size()));
+                } else {
+                    all_ok = false;
+                    report.push(format!("[FAIL] {name}: invalid encrypted NCA3/NCA2 header inside NCZ"));
+                }
+            } else {
+                all_ok = false;
+                report.push(format!("[FAIL] {name}: missing NCZSECTN magic at 0x4000"));
             }
         } else {
             // Streaming SHA-256 hash check for non-NCA files
@@ -862,6 +962,7 @@ fn bundle_multi_content_switch(
     tgt: &str,
     settings: &AppSettings,
     keys: &SwitchKeySet,
+    task_meta: Option<&ProcessingTask>,
 ) -> Result<usize> {
     let mut sources: Vec<Pfs0WriteSource> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -936,6 +1037,9 @@ fn bundle_multi_content_switch(
                 write_pfs0_to_writer(&mut f, &sources, None)?;
             }
         }
+        if let Some(t) = task_meta.filter(|t| task_wants_control_patch(t)) {
+            apply_switch_task_control_patch(&tmp_raw, t, keys)?;
+        }
         let level = settings.compression_level.clamp(1, 22);
         let block = !settings.solid_compression;
         let res = compress_container_to_nsz_or_xcz_ext(&tmp_raw, out_path, keys, is_xci, level, block, 1, settings.used_cores.max(0) as u32, true, None);
@@ -947,6 +1051,10 @@ fn bundle_multi_content_switch(
             write_xci_to_writer(&mut f, &sources, None)?;
         } else {
             write_pfs0_to_writer(&mut f, &sources, None)?;
+        }
+        drop(f);
+        if let Some(t) = task_meta.filter(|t| task_wants_control_patch(t)) {
+            apply_switch_task_control_patch(out_path, t, keys)?;
         }
     }
     Ok(count)
@@ -986,6 +1094,8 @@ pub fn make_history_entry(task: &ProcessingTask, status: &str, out_size: u64, lo
         output_path: task.output_path.clone(),
         logs,
         finished_at: Utc::now().format("%d.%m.%Y %H:%M").to_string(),
+        icon_base64: task.icon_base64.clone(),
+        input_paths: task.input_paths.clone(),
     }
 }
 
