@@ -848,6 +848,7 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
                 has_mod: is_mod,
                 has_rus,
                 update_source: String::new(),
+                ..Default::default()
             };
 
             if item.platform == "3ds" {

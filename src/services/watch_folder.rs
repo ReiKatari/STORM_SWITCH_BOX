@@ -6,8 +6,24 @@ use std::time::{Duration, Instant};
 
 use crate::ipc::AppController;
 
-const SWITCH_EXTS: &[&str] = &["nsp", "nsz", "xci", "xcz", "nup"];
-const THREE_DS_EXTS: &[&str] = &["3ds", "cci", "cxi", "cia", "3dsx", "zcci", "zcxi", "zcia", "z3dsx", "bcci", "bcxi", "bcia"];
+const SWITCH_EXTS: &[&str] = &["nsp", "nsz", "xci", "xcz", "nup", "zip", "7z", "rar"];
+const THREE_DS_EXTS: &[&str] = &["3ds", "cci", "cxi", "cia", "3dsx", "zcci", "zcxi", "zcia", "z3dsx", "bcci", "bcxi", "bcia", "zip", "7z", "rar"];
+
+fn resolve_watch_action(raw_op: &str, raw_fmt: &str, default_fmt: &str) -> (String, String) {
+    let trimmed_op = raw_op.trim();
+    let trimmed_fmt = raw_fmt.trim();
+    let fmt = if trimmed_fmt.is_empty() {
+        default_fmt.to_string()
+    } else {
+        trimmed_fmt.to_ascii_lowercase()
+    };
+    let op = if trimmed_op.is_empty() || trimmed_op.eq_ignore_ascii_case("compress") {
+        "convert".to_string()
+    } else {
+        trimmed_op.to_ascii_lowercase()
+    };
+    (op, fmt)
+}
 
 pub fn spawn_watch_folder_loop(ctrl: AppController) {
     let rt = ctrl.rt.clone();
@@ -41,9 +57,9 @@ pub fn spawn_watch_folder_loop(ctrl: AppController) {
                 scan_ready(Path::new(&sw_dir), Path::new(&out_sw), SWITCH_EXTS, &mut seen_sizes, &mut processed, &mut ready_sw);
             }
             if !ready_sw.is_empty() {
-                let op = if sw_op.is_empty() { "convert" } else { &sw_op };
-                let fmt = if sw_fmt.is_empty() { "nsz" } else { &sw_fmt };
-                ctrl.add_paths_as_tasks(ready_sw, op, fmt, Some("switch"));
+                let (op, fmt) = resolve_watch_action(&sw_op, &sw_fmt, "nsz");
+                ctrl.add_paths_as_tasks(ready_sw, &op, &fmt, Some("switch"));
+                ctrl.start_all_tasks();
             }
 
             let mut ready_3ds = Vec::new();
@@ -51,9 +67,9 @@ pub fn spawn_watch_folder_loop(ctrl: AppController) {
                 scan_ready(Path::new(&d3_dir), Path::new(&out_3ds), THREE_DS_EXTS, &mut seen_sizes, &mut processed, &mut ready_3ds);
             }
             if !ready_3ds.is_empty() {
-                let op = if d3_op.is_empty() { "convert" } else { &d3_op };
-                let fmt = if d3_fmt.is_empty() { "zcci" } else { &d3_fmt };
-                ctrl.add_paths_as_tasks(ready_3ds, op, fmt, Some("3ds"));
+                let (op, fmt) = resolve_watch_action(&d3_op, &d3_fmt, "zcci");
+                ctrl.add_paths_as_tasks(ready_3ds, &op, &fmt, Some("3ds"));
+                ctrl.start_all_tasks();
             }
         }
     });
@@ -100,5 +116,23 @@ fn scan_ready(
         } else {
             *ent = (sz, 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watch_folder_exts_and_compress_mapping() {
+        for ext in ["zip", "7z", "rar"] {
+            assert!(SWITCH_EXTS.contains(&ext), "SWITCH_EXTS missing {ext}");
+            assert!(THREE_DS_EXTS.contains(&ext), "THREE_DS_EXTS missing {ext}");
+        }
+        assert_eq!(resolve_watch_action("compress", "", "nsz"), ("convert".into(), "nsz".into()));
+        assert_eq!(resolve_watch_action("compress", "", "zcci"), ("convert".into(), "zcci".into()));
+        assert_eq!(resolve_watch_action("compress", "XCZ", "nsz"), ("convert".into(), "xcz".into()));
+        assert_eq!(resolve_watch_action("unpack", "", "nsz"), ("unpack".into(), "nsz".into()));
+        assert_eq!(resolve_watch_action("", "", "zcci"), ("convert".into(), "zcci".into()));
     }
 }

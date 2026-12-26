@@ -72,6 +72,7 @@ pub struct AppSettings {
     pub keys_path3ds: String,
     pub default_format3ds: String,
     pub hard_patch3ds: bool,
+    #[serde(default)]
     pub selected_format_index3ds: i32,
     pub watch_folder3ds: String,
     pub enable_watch_folder3ds: bool,
@@ -80,18 +81,21 @@ pub struct AppSettings {
     pub output_folder3ds: String,
     // Platform & navigation
     pub selected_platform_index: i32,
+    #[serde(default)]
     pub selected_settings_tab: i32,
     pub watch_folder_switch: String,
     pub enable_watch_folder_switch: bool,
     pub watch_folder_action_switch: String,
     pub watch_folder_format_switch: String,
     pub auto_download_covers: bool,
+    #[serde(default)]
     pub selected_format_index: i32,
     pub output_folder: String,
     pub sdmc_archive_folder: String,
     // Catalog
     pub catalog_folders: Vec<String>,
     pub catalog_recursive_folders: Vec<String>,
+    #[serde(default)]
     pub version_overrides: HashMap<String, String>,
     pub skipped_ru_tracker_updates: HashMap<String, String>,
     pub custom_title_overrides: HashMap<String, CustomTitleOverride>,
@@ -99,7 +103,10 @@ pub struct AppSettings {
     pub task_panel_visible: bool,
     pub log_panel_height: i32,
     pub column_visibility: HashMap<String, bool>,
+    #[serde(default)]
     pub column_widths: HashMap<String, i32>,
+    #[serde(default)]
+    pub last_out_paths: HashMap<String, String>,
     // RuTracker
     pub ru_tracker_mirror: String,
     pub ru_tracker_use_doh: bool,
@@ -217,6 +224,7 @@ impl Default for AppSettings {
             log_panel_height: 190,
             column_visibility: HashMap::new(),
             column_widths: HashMap::new(),
+            last_out_paths: HashMap::new(),
             ru_tracker_mirror: "https://rutracker.org".to_string(),
             ru_tracker_use_doh: true,
             ru_tracker_proxy: String::new(),
@@ -375,8 +383,12 @@ pub struct RuTrackerSlotPlan {
     pub audio_wav_base64: String,
     #[serde(alias = "audioPath", alias = "audio_path")]
     pub audio_path: String,
-    #[serde(alias = "extraLinks", alias = "extra_links")]
+    #[serde(default, alias = "extraLinks", alias = "extra_links")]
     pub extra_links: Vec<String>,
+    #[serde(default, alias = "stitchDlcUnlocker", alias = "stitch_dlc_unlocker")]
+    pub stitch_dlc_unlocker: bool,
+    #[serde(default, alias = "appendAutoTags", alias = "append_auto_tags")]
+    pub append_auto_tags: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -416,7 +428,7 @@ pub struct HistoryEntry {
     pub input_paths: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CatalogItem {
     pub id: String,
     pub path: String,
@@ -465,6 +477,18 @@ pub struct CatalogItem {
     pub has_rus: bool,
     #[serde(default)]
     pub update_source: String,
+    #[serde(default)]
+    pub rating_age: String,
+    #[serde(default)]
+    pub video_capture: bool,
+    #[serde(default)]
+    pub save_data_size: u64,
+    #[serde(default)]
+    pub intro: String,
+    #[serde(default)]
+    pub installed_dlc_ids: Vec<String>,
+    #[serde(default)]
+    pub missing_dlc_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

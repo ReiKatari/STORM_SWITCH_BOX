@@ -50,6 +50,12 @@ pub struct WebState {
 struct OpenArgBody {
     #[serde(default)]
     path: String,
+    #[serde(default)]
+    paths: Vec<String>,
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    format: String,
 }
 
 #[derive(Deserialize)]
@@ -171,8 +177,18 @@ async fn api_open_arg(State(st): State<Arc<WebState>>, Json(body): Json<OpenArgB
     if let Some(ctrl) = st.ctrl.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         ctrl.host.window_cmd("focus".into());
         ctrl.toast("info", "already_running");
-        if !body.path.is_empty() {
-            ctrl.add_paths_as_tasks(vec![body.path], "convert", "", None);
+        let mut paths: Vec<String> = body.paths.into_iter().filter(|p| !p.trim().is_empty()).collect();
+        if paths.is_empty() && !body.path.trim().is_empty() {
+            paths.push(body.path);
+        }
+        let action = if body.action.trim().is_empty() {
+            "convert".to_string()
+        } else {
+            body.action.trim().to_ascii_lowercase()
+        };
+        let format = body.format.trim().to_ascii_lowercase();
+        if !paths.is_empty() {
+            ctrl.add_paths_as_tasks(paths, &action, &format, None);
         }
     }
     Json(json!({ "ok": true })).into_response()

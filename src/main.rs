@@ -32,6 +32,74 @@ use wry::{DragDropEvent, WebContext, WebViewBuilder};
 const ICON_PNG: &[u8] = include_bytes!("../Assets/icon.png");
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 
+pub fn parse_cli_args(args: &[String]) -> (String, String, Vec<String>) {
+    let mut action = "convert".to_string();
+    let mut format = String::new();
+    let mut paths = Vec::new();
+    let mut positional_only = false;
+    let mut i = 0;
+
+    while i < args.len() {
+        let arg = &args[i];
+        if positional_only {
+            if !arg.trim().is_empty() {
+                paths.push(arg.clone());
+            }
+            i += 1;
+            continue;
+        }
+        if arg == "--" {
+            positional_only = true;
+            i += 1;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--action=").or_else(|| arg.strip_prefix("--mode=")) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                action = trimmed.to_ascii_lowercase();
+            }
+            i += 1;
+            continue;
+        }
+        if arg == "--action" || arg == "--mode" {
+            if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                let trimmed = args[i + 1].trim();
+                if !trimmed.is_empty() {
+                    action = trimmed.to_ascii_lowercase();
+                }
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--format=") {
+            format = val.trim().to_ascii_lowercase();
+            i += 1;
+            continue;
+        }
+        if arg == "--format" {
+            if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                format = args[i + 1].trim().to_ascii_lowercase();
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if arg.starts_with("--") {
+            i += 1;
+            continue;
+        }
+        if !arg.trim().is_empty() {
+            paths.push(arg.clone());
+        }
+        i += 1;
+    }
+
+    (action, format, paths)
+}
+
 fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
 }
@@ -86,10 +154,14 @@ impl HostBridge for WindowsHostBridge {
                     dlg = dlg.add_filter("Audio", &["wav", "bcwav"]);
                 } else if m == "torrent" {
                     dlg = dlg.add_filter("Torrent", &["torrent"]);
+                } else if m == "emu_exe" {
+                    dlg = dlg.add_filter("Emulator Executable", &["exe"]);
+                } else if m == "emu_bak" {
+                    dlg = dlg.add_filter("Emulator or Backup", &["exe", "bak"]);
                 } else {
                     dlg = dlg.add_filter("Nintendo Containers", &[
                         "nsp", "nsz", "xci", "xcz", "nup", "nro", "3ds", "cci", "cxi", "cia",
-                        "3dsx", "zcci", "zcxi", "zcia", "z3dsx", "bcci", "bcxi", "bcia", "zip", "7z", "ips", "bps", "pchtxt",
+                        "3dsx", "zcci", "zcxi", "zcia", "z3dsx", "bcci", "bcxi", "bcia", "zip", "7z", "rar", "ips", "bps", "pchtxt",
                     ]);
                 }
                 dlg.pick_files()
@@ -111,7 +183,7 @@ impl HostBridge for WindowsHostBridge {
                             ctrl.push_state();
                         }
                     }
-                    "icon" | "audio" | "torrent" | "inspector" | "control_in" | "sender" | "multicart" | "mod" | "cat_cover_file" | "attach_mod" | "rt_local" | "cover_replace" => {
+                    "icon" | "audio" | "torrent" | "inspector" | "control_in" | "sender" | "multicart" | "mod" | "cat_cover_file" | "attach_mod" | "rt_local" | "cover_replace" | "emu_exe" | "emu_bak" => {
                         ctrl.host.emit_event(UserEvent::Toast {
                             kind: "__PICKED__".into(),
                             text: json!({ "mode": mode, "paths": strs }).to_string(),
@@ -145,11 +217,11 @@ impl HostBridge for WindowsHostBridge {
                     "watch_switch" => g.settings.watch_folder_switch = s,
                     "watch_3ds" => g.settings.watch_folder3ds = s,
                     "rutracker_dl" => g.settings.ru_tracker_download_folder = s,
-                    "extract_dest" => {
+                    "extract_dest" | "audit_folder" | "multicart_out" => {
                         drop(g);
                         ctrl.host.emit_event(UserEvent::Toast {
                             kind: "__PICKED__".into(),
-                            text: json!({ "mode": "extract_dest", "paths": [s] }).to_string(),
+                            text: json!({ "mode": target, "paths": [s] }).to_string(),
                         });
                         return;
                     }
@@ -345,14 +417,26 @@ fn main() {
                     if let (Some(p), Some(t)) = (v.get("port").and_then(|x| x.as_u64()), v.get("token").and_then(|x| x.as_str())) {
                         let pid = v.get("pid").and_then(|x| x.as_u64()).map(|x| x as u32).unwrap_or(ASFW_ANY);
                         let _ = AllowSetForegroundWindow(pid);
-                        let arg = std::env::args().skip(1).find(|a| !a.starts_with("--")).unwrap_or_default();
+                        let raw_args: Vec<String> = std::env::args().skip(1).collect();
+                        let (cli_action, cli_format, cli_paths) = parse_cli_args(&raw_args);
+                        let first = cli_paths.first().cloned().unwrap_or_default();
                         let rt_tmp = tokio::runtime::Runtime::new().ok();
                         if let Some(rt) = rt_tmp {
                             let url = format!("http://127.0.0.1:{p}/api/open-arg");
                             let tok = t.to_string();
                             let _ = rt.block_on(async move {
                                 let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(2)).build().ok()?;
-                                c.post(url).header("x-storm-token", tok).json(&json!({"path": arg})).send().await.ok()
+                                c.post(url)
+                                    .header("x-storm-token", tok)
+                                    .json(&json!({
+                                        "paths": cli_paths,
+                                        "path": first,
+                                        "action": cli_action,
+                                        "format": cli_format,
+                                    }))
+                                    .send()
+                                    .await
+                                    .ok()
                             });
                         }
                     }
@@ -437,9 +521,11 @@ fn main() {
         .expect("Failed to create WebView2");
 
     // Process CLI file arguments
-    let cli_files: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--") && std::path::Path::new(a).exists()).collect();
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let (cli_action, cli_format, cli_paths) = parse_cli_args(&raw_args);
+    let cli_files: Vec<String> = cli_paths.into_iter().filter(|a| std::path::Path::new(a).exists()).collect();
     if !cli_files.is_empty() {
-        ctrl.add_paths_as_tasks(cli_files, "convert", "", None);
+        ctrl.add_paths_as_tasks(cli_files, &cli_action, &cli_format, None);
     }
 
     let win_arc = Arc::new(Mutex::new(window));
@@ -588,4 +674,48 @@ fn main() {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_cli_args;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn parse_cli_args_defaults_and_flags() {
+        let (action, fmt, paths) = parse_cli_args(&args(&["game1.nsp", "game2.xci"]));
+        assert_eq!(action, "convert");
+        assert_eq!(fmt, "");
+        assert_eq!(paths, vec!["game1.nsp", "game2.xci"]);
+
+        let (action, fmt, paths) = parse_cli_args(&args(&[
+            "--action", "multi",
+            "--format", "NSZ",
+            "base.nsp",
+            "upd.nsp",
+        ]));
+        assert_eq!(action, "multi");
+        assert_eq!(fmt, "nsz");
+        assert_eq!(paths, vec!["base.nsp", "upd.nsp"]);
+
+        let (action, fmt, paths) = parse_cli_args(&args(&[
+            "--mode=unpack",
+            "--format=cia",
+            "--temp-data",
+            "rom.3ds",
+            "--",
+            "--weird-name.nsp",
+        ]));
+        assert_eq!(action, "unpack");
+        assert_eq!(fmt, "cia");
+        assert_eq!(paths, vec!["rom.3ds", "--weird-name.nsp"]);
+
+        let (action, fmt, paths) = parse_cli_args(&args(&["--action=Verify", "--action", "--format"]));
+        assert_eq!(action, "verify");
+        assert_eq!(fmt, "");
+        assert!(paths.is_empty());
+    }
 }
