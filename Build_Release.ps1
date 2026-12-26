@@ -1,4 +1,4 @@
-# STORM SWITCH BOX 10.0.0 - Rust + WebView2 + Android JNI Production Release Pipeline
+# STORM SWITCH BOX 10.5.1 - Rust + WebView2 + Android JNI Production Release Pipeline
 $ErrorActionPreference = "Stop"
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
 
@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
 # Read version from Cargo.toml
 $cargoTxt = Get-Content (Join-Path $baseDir "Cargo.toml") -Raw
-$appVersion = "10.5.0"
+$appVersion = "10.5.1"
 if ($cargoTxt -match '(?m)^version\s*=\s*"([^"]+)"') { $appVersion = $Matches[1] }
 
 $portableZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Portable.zip"
@@ -70,7 +70,7 @@ try {
     # Step 1: Build Windows Rust release binary
     Write-Host "[1/5] Building Windows STORM SWITCH BOX.exe (Rust Release)..." -ForegroundColor Yellow
     Push-Location $baseDir
-    cargo build --release --bin StormSwitchBox --jobs 3
+    cargo rustc --release --bin StormSwitchBox --jobs 3 -- -C opt-level=2 -C codegen-units=16
     if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
     Pop-Location
 
@@ -136,13 +136,13 @@ try {
     $env:AR_i686_linux_android = "$ndkBin\llvm-ar.exe"
 
     Push-Location $baseDir
-    cargo build --release --lib --target aarch64-linux-android --jobs 3
+    cargo rustc --release --lib --target aarch64-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
     if ($LASTEXITCODE -ne 0) { throw "Android arm64 Rust build failed" }
-    cargo build --release --lib --target x86_64-linux-android --jobs 3
+    cargo rustc --release --lib --target x86_64-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
     if ($LASTEXITCODE -ne 0) { throw "Android x86_64 Rust build failed" }
-    cargo build --release --lib --target armv7-linux-androideabi --jobs 3
+    cargo rustc --release --lib --target armv7-linux-androideabi --jobs 3 -- -C opt-level=2 -C codegen-units=16
     if ($LASTEXITCODE -ne 0) { throw "Android armeabi-v7a Rust build failed" }
-    cargo build --release --lib --target i686-linux-android --jobs 3
+    cargo rustc --release --lib --target i686-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
     if ($LASTEXITCODE -ne 0) { throw "Android x86 Rust build failed" }
     Pop-Location
 

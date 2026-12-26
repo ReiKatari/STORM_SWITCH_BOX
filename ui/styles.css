@@ -1017,13 +1017,6 @@ html.is-android .app-shell { border: none; }
 .toolbar .storm-select-wrap { flex-shrink: 0; }
 .toolbar .storm-select-wrap.tb-sel-plat { width: 122px; }
 .toolbar .storm-select-wrap.tb-sel-fmt { width: 80px; }
-@media (max-width: 1380px) {
-  .toolbar { gap: 3px; }
-  .toolbar .btn-3d { padding: 0 6px; font-size: 10.6px; }
-  .toolbar .storm-select-wrap.tb-sel-plat { width: 108px; }
-  .toolbar .storm-select-wrap.tb-sel-fmt { width: 72px; }
-  .toolbar .storm-input.search { max-width: 120px; }
-}
 .tb-search-input { width: 94px; }
 .lib-sel-sys { width: 175px; }
 .lib-sel-genre { width: 148px; }
@@ -1337,6 +1330,17 @@ input[type="range"].storm-range::-webkit-slider-thumb {
 .toolbar .storm-select-trigger { height: 30px; font-size: 11.2px; padding: 0 7px; min-width: 68px; }
 .toolbar .storm-input.search { height: 30px; min-width: 84px; max-width: 170px; font-size: 11.2px; padding: 0 8px; }
 .tool-sep { width: 1px; height: 20px; background: var(--border); flex-shrink: 0; margin: 0 1px; }
+@media (max-width: 1380px) {
+  .toolbar { gap: 3px; padding: 5px 6px; }
+  .toolbar .btn-3d { padding: 0 6px; font-size: 10.6px; gap: 3px; }
+  .toolbar .btn-3d .s-ico { width: 12px; height: 12px; }
+  .toolbar .storm-sq-btn { width: 26px; height: 26px; min-width: 26px; }
+  .toolbar .storm-select-wrap.tb-sel-plat { width: 122px; }
+  .toolbar .storm-select-wrap.tb-sel-fmt { width: 68px; }
+  .toolbar .storm-select-trigger { padding: 0 6px; font-size: 10.6px; min-width: 58px; }
+  .toolbar .storm-input.search.tb-search-input { width: 76px; min-width: 68px; max-width: 100px; padding: 0 6px; font-size: 10.6px; flex: 0 1 82px; }
+  .toolbar .grow { display: none; }
+}
 
 /* STORM Table with Visible Vertical Column Dividers (Law #12) */
 .storm-table-wrap {

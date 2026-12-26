@@ -1,3 +1,19 @@
+## 10.5.1 (2026-12-26)
+
+### Русский
+- **Исправление панели инструментов на `1280x800` (3DS)**: компактный блок `@media (max-width: 1380px)` в `ui/styles.css` перенесён ниже базовых правил `.toolbar`, чтобы не перебивался каскад; поле `Поиск...` больше не подрезается справа при видимой кнопке справки `(?)` для `3DS`.
+- **Чистая сборка Android Gradle (0 предупреждений)**: миграция `kotlinOptions` -> `kotlin.compilerOptions.jvmTarget`, добавление `android.suppressUnsupportedCompileSdk=36` в `gradle.properties` и удаление устаревшего атрибута `package=` из `AndroidManifest.xml`.
+- **Усиленный подъём окна единственного экземпляра (Закон 68)**: сохранение `pid` в `instance.json`, вызов `AllowSetForegroundWindow(pid)` при повторном запуске и гарантированный выход из трея/свёрнутого состояния через `ShowWindow(SW_SHOW/SW_RESTORE)` + `SetForegroundWindow`.
+- **Ускорение релизного конвейера**: `Build_Release.ps1` переведён на `cargo rustc -- -C opt-level=2 -C codegen-units=16` (сохраняет кеш всех зависимостей на `opt-level=3` и ускоряет сборку крейта под Windows и 4 цели Android).
+
+### English
+- **`1280x800` 3DS toolbar clipping fix**: moved `@media (max-width: 1380px)` below base `.toolbar` rules in `ui/styles.css` so compact widths actually apply and the `Search...` input remains fully visible with the 3DS guide button shown.
+- **Zero Android Gradle warnings**: migrated `kotlinOptions` to `kotlin.compilerOptions.jvmTarget`, added `android.suppressUnsupportedCompileSdk=36`, and removed deprecated `package=` from `AndroidManifest.xml`.
+- **Law 68 single-instance wake hardening**: stores `pid` in `instance.json`, invokes `AllowSetForegroundWindow(pid)` on secondary launch, and restores tray/minimized windows via `ShowWindow(SW_SHOW/SW_RESTORE)` + `SetForegroundWindow`.
+- **Faster release pipeline**: switched `Build_Release.ps1` to `cargo rustc -- -C opt-level=2 -C codegen-units=16` while keeping all cached dependencies at `opt-level=3`.
+
+---
+
 ## 10.5.0 (2026-12-26)
 
 ### Русский

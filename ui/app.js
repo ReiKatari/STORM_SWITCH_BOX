@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "10.5.0";
+  const APP_VERSION = "10.5.1";
   const ico = (name, cls) => (window.StormIcons ? window.StormIcons.get(name, cls) : "");
   const fmtBytes = (b) => window.StormUI.fmtBytes(b);
   const fmtSpeed = (b) => window.StormUI.fmtSpeed(b);

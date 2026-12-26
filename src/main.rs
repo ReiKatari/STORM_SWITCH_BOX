@@ -24,7 +24,8 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ChangeWindowMessageFilterEx, MSGFLT_ALLOW,
+    ASFW_ANY, AllowSetForegroundWindow, ChangeWindowMessageFilterEx, MSGFLT_ALLOW,
+    SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
 };
 use wry::{DragDropEvent, WebContext, WebViewBuilder};
 
@@ -342,6 +343,8 @@ fn main() {
             if let Ok(txt) = std::fs::read_to_string(&inst_file) {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
                     if let (Some(p), Some(t)) = (v.get("port").and_then(|x| x.as_u64()), v.get("token").and_then(|x| x.as_str())) {
+                        let pid = v.get("pid").and_then(|x| x.as_u64()).map(|x| x as u32).unwrap_or(ASFW_ANY);
+                        let _ = AllowSetForegroundWindow(pid);
                         let arg = std::env::args().skip(1).find(|a| !a.starts_with("--")).unwrap_or_default();
                         let rt_tmp = tokio::runtime::Runtime::new().ok();
                         if let Some(rt) = rt_tmp {
@@ -369,7 +372,7 @@ fn main() {
     let paths = StoragePaths::resolve(None);
     let _ = std::fs::write(
         paths.local_dir.join("instance.json"),
-        json!({"port": port, "token": token}).to_string(),
+        json!({"port": port, "token": token, "pid": std::process::id()}).to_string(),
     );
     let events_tx_win = events_tx.clone();
     let host: Arc<dyn HostBridge> = Arc::new(WindowsHostBridge { proxy: proxy.clone(), events_tx });
@@ -525,6 +528,11 @@ fn main() {
                 if let Ok(w) = win_arc.lock() {
                     w.set_visible(true);
                     w.set_minimized(false);
+                    unsafe {
+                        ShowWindow(hwnd as HWND, SW_SHOW);
+                        ShowWindow(hwnd as HWND, SW_RESTORE);
+                        SetForegroundWindow(hwnd as HWND);
+                    }
                     w.set_focus();
                 }
             }
