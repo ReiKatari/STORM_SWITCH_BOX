@@ -58,6 +58,7 @@ pub struct TitleDbRich {
     pub description: String,
     pub intro: String,
     pub rating_age: String,
+    pub players: String,
     pub screenshots: Vec<String>,
     pub latest_version_code: u32,
     pub latest_display_version: String,
@@ -224,6 +225,18 @@ pub fn load_local_titledb_rich() -> HashMap<String, TitleDbRich> {
                         None
                     }
                 }).unwrap_or_default();
+                let players = v.get("numberOfPlayers").or_else(|| v.get("players")).and_then(|x| {
+                    if let Some(n) = x.as_u64() {
+                        if n == 0 { None }
+                        else if n == 1 { Some("1".to_string()) }
+                        else { Some(format!("1-{n}")) }
+                    } else if let Some(s) = x.as_str() {
+                        let t = sanitize_dashes(s.trim());
+                        (!t.is_empty()).then_some(t)
+                    } else {
+                        None
+                    }
+                }).unwrap_or_default();
                 let screenshots = v.get("screenshots").and_then(|x| x.as_array())
                     .map(|arr| arr.iter().filter_map(|s| s.as_str().map(String::from)).take(12).collect::<Vec<_>>())
                     .unwrap_or_default();
@@ -240,6 +253,7 @@ pub fn load_local_titledb_rich() -> HashMap<String, TitleDbRich> {
                 if !description.is_empty() { entry.description = description; }
                 if !intro.is_empty() { entry.intro = intro; }
                 if !rating_age.is_empty() { entry.rating_age = rating_age; }
+                if !players.is_empty() { entry.players = players; }
                 if !screenshots.is_empty() { entry.screenshots = screenshots; }
                 if ver_code > entry.latest_version_code { entry.latest_version_code = ver_code; }
             }
@@ -517,6 +531,7 @@ fn parse_scat_binary(data: &[u8]) -> Option<Vec<LibraryGame>> {
                     version,
                     release_date: if year > 0 { year.to_string() } else { String::new() },
                     language,
+                    players: String::new(),
                     description,
                     cover_url: String::new(),
                 });
@@ -548,6 +563,7 @@ fn builtin_tvg_and_gw_games() -> Vec<LibraryGame> {
             version: "1.0".into(),
             release_date: date.into(),
             language: "JA".into(),
+            players: if id == "TVG-003" || id == "TVG-004" { "1".into() } else { "1-2".into() },
             description: sanitize_dashes(desc),
             cover_url: String::new(),
         });
@@ -628,6 +644,7 @@ fn builtin_tvg_and_gw_games() -> Vec<LibraryGame> {
             version: "1.0".into(),
             release_date: date.into(),
             language: String::new(),
+            players: if id == "GW-005" || series == "Micro Vs. System" { "1-2".into() } else { "1".into() },
             description: sanitize_dashes(desc),
             cover_url: String::new(),
         });
@@ -661,6 +678,13 @@ fn load_all_library_games() -> Vec<LibraryGame> {
                                         version: g.get("version").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                         release_date: g.get("releaseDate").or_else(|| g.get("year")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                         language: g.get("language").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        players: g.get("players").or_else(|| g.get("numberOfPlayers")).and_then(|x| {
+                                            if let Some(n) = x.as_u64() {
+                                                if n == 0 { None } else if n == 1 { Some("1".into()) } else { Some(format!("1-{n}")) }
+                                            } else {
+                                                x.as_str().map(|s| sanitize_dashes(s.trim()))
+                                            }
+                                        }).unwrap_or_default(),
                                         description: g.get("description").and_then(|x| x.as_str()).map(sanitize_dashes).unwrap_or_default(),
                                         cover_url: g.get("coverUrl").or_else(|| g.get("iconUrl")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                     });
@@ -700,6 +724,7 @@ fn load_all_library_games() -> Vec<LibraryGame> {
             version: if info.latest_version_code > 0 { info.latest_version_code.to_string() } else { String::new() },
             release_date: info.release_date.clone(),
             language: info.languages.join(", "),
+            players: info.players.clone(),
             description: info.description.clone(),
             cover_url: info.icon_url.clone(),
         });
@@ -1376,6 +1401,7 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
     let mut best_ctrl_rank = -1i32;
     let mut best_flag = 0u32;
     let mut ctrl_candidates: Vec<(u64, crate::hac::nacp::NacpInfo, Option<Vec<u8>>, (String, bool, u64))> = Vec::new();
+    let mut local_screenshots: Vec<String> = Vec::new();
     for (name, est) in entries {
         let low = name.to_ascii_lowercase();
         let nca_st: Option<Arc<dyn VirtualStorage>> = if low.ends_with(".nca") {
@@ -1393,13 +1419,71 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
         match nca.header.content_type {
             NcaContentType::Control => {
                 if let Ok((nacp, icon)) = nca.read_control_data_lang(prefer_lang) {
-                    let extra = nca.open_romfs(0, None).ok().and_then(|romfs| {
+                    let extra = nca.open_romfs(0, None).ok().map(|romfs| {
+                        // Also collect non-icon local screenshots embedded inside Control NCA RomFS (if any)
+                        if local_screenshots.len() < 5 {
+                            if let Ok(files) = romfs.list_files() {
+                                for rf in files {
+                                    if local_screenshots.len() >= 5 { break; }
+                                    let fl = rf.path.to_ascii_lowercase();
+                                    let ext_opt = if fl.ends_with(".jpg") || fl.ends_with(".jpeg") {
+                                        Some("jpg")
+                                    } else if fl.ends_with(".png") {
+                                        Some("png")
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(img_ext) = ext_opt {
+                                        if rf.size >= 1024 && rf.size <= 4 * 1024 * 1024 && !fl.contains("icon_") {
+                                            if let Ok(bytes) = romfs.read_file_by_path(&rf.path) {
+                                                let url = save_icon_cached(icons_dir, &bytes, img_ext);
+                                                if !local_screenshots.contains(&url) {
+                                                    local_screenshots.push(url);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         romfs
                             .read_file_by_path("control.nacp")
                             .or_else(|_| romfs.read_file_by_path("Acd_1/control.nacp"))
                             .ok()
-                    }).map(|raw| extract_nacp_extra_metadata(&raw)).unwrap_or_default();
+                            .map(|raw| extract_nacp_extra_metadata(&raw))
+                            .unwrap_or_default()
+                    }).unwrap_or_default();
                     ctrl_candidates.push((nca.header.title_id, nacp, icon, extra));
+                }
+            }
+            NcaContentType::Manual => {
+                // Match 9.0.1 CatalogScannerService.cs: extract up to 5 embedded JPG/PNG screenshots from Manual NCA RomFS
+                if local_screenshots.len() < 5 {
+                    if let Ok(romfs) = nca.open_romfs(0, None) {
+                        if let Ok(files) = romfs.list_files() {
+                            for rf in files {
+                                if local_screenshots.len() >= 5 { break; }
+                                let fl = rf.path.to_ascii_lowercase();
+                                let ext_opt = if fl.ends_with(".jpg") || fl.ends_with(".jpeg") {
+                                    Some("jpg")
+                                } else if fl.ends_with(".png") {
+                                    Some("png")
+                                } else {
+                                    None
+                                };
+                                if let Some(img_ext) = ext_opt {
+                                    if rf.size >= 1024 && rf.size <= 4 * 1024 * 1024 {
+                                        if let Ok(bytes) = romfs.read_file_by_path(&rf.path) {
+                                            let url = save_icon_cached(icons_dir, &bytes, img_ext);
+                                            if !local_screenshots.contains(&url) {
+                                                local_screenshots.push(url);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             NcaContentType::PublicData => {
@@ -1461,6 +1545,13 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
         let stem = fp.file_stem().unwrap_or_default().to_string_lossy();
         item.region = derive_region_from_flag(best_flag, &stem, "");
     }
+    if !local_screenshots.is_empty() {
+        for s_url in local_screenshots {
+            if !item.screenshots.contains(&s_url) {
+                item.screenshots.push(s_url);
+            }
+        }
+    }
     item.installed_dlc_ids = installed_dlc_ids.into_iter().collect();
     item.dlc_count = dlc_cnt.max(item.installed_dlc_ids.len() as u32);
 }
@@ -1507,6 +1598,7 @@ fn extract_tid_from_name(stem: &str) -> String {
 pub fn lookup_error_codes(query: &str) -> Vec<serde_json::Value> {
     let q = query.trim().to_ascii_lowercase();
     let db = [
+        // Nintendo Switch / Horizon OS / Atmosphere
         ("2002-0001", "FS", "fs"),
         ("2002-2060", "FS", "fs"),
         ("2002-3502", "FS", "fs"),
@@ -1527,16 +1619,34 @@ pub fn lookup_error_codes(query: &str) -> Vec<serde_json::Value> {
         ("2168-0002", "CRASH", "crash"),
         ("2181-4008", "EC", "net"),
         ("2356-0001", "TINFOIL", "keys"),
+        // Nintendo 3DS / CTR / Luma3DS / FBI
+        ("001-0502", "3DS NET", "3ds"),
+        ("002-0102", "3DS BAN", "3ds"),
+        ("002-0120", "3DS UPDATE", "3ds"),
+        ("003-1099", "3DS WIFI", "3ds"),
+        ("005-4270", "3DS ESHOP", "3ds"),
+        ("007-2100", "3DS ESHOP", "3ds"),
+        ("009-1000", "3DS SYS", "3ds"),
+        ("011-3021", "3DS REGION", "3ds"),
+        ("022-2634", "3DS NNID", "3ds"),
+        ("022-2812", "3DS NNID", "3ds"),
+        ("090-0211", "3DS SEED", "3ds"),
+        ("0xD8E0806A", "3DS FBI", "3ds"),
+        ("0xD900458B", "3DS CTR", "3ds"),
+        ("ARM11-ErrDisp", "3DS LUMA", "3ds"),
     ];
     db.iter()
         .filter(|(c, cat, grp)| q.is_empty() || c.to_ascii_lowercase().contains(&q) || cat.to_ascii_lowercase().contains(&q) || grp.contains(&q))
-        .map(|(c, cat, grp)| serde_json::json!({
-            "code": c,
-            "category": cat,
-            "group": grp,
-            "causeKey": format!("ec_{}_cause", c.replace('-', "_")),
-            "fixKey": format!("ec_{}_fix", c.replace('-', "_")),
-        }))
+        .map(|(c, cat, grp)| {
+            let key_slug = c.to_ascii_lowercase().replace('-', "_");
+            serde_json::json!({
+                "code": c,
+                "category": cat,
+                "group": grp,
+                "causeKey": format!("ec_{key_slug}_cause"),
+                "fixKey": format!("ec_{key_slug}_fix"),
+            })
+        })
         .collect()
 }
 
@@ -1813,5 +1923,27 @@ mod tests {
         assert_eq!(rating, "PEGI 12+");
         assert!(vc);
         assert_eq!(save, 0x0400_0000);
+    }
+
+    #[test]
+    fn lookup_error_codes_returns_3ds_and_switch_codes() {
+        let tds = lookup_error_codes("3ds");
+        assert!(tds.len() >= 14, "expected >=14 3DS error codes, got {}", tds.len());
+        assert!(tds.iter().any(|e| e["code"] == "002-0102"));
+        assert!(tds.iter().any(|e| e["code"] == "0xD8E0806A"));
+        assert!(tds.iter().any(|e| e["code"] == "ARM11-ErrDisp"));
+        let all = lookup_error_codes("");
+        assert!(all.len() >= 34);
+    }
+
+    #[test]
+    fn library_games_populate_players_for_tvg_gw_and_switch() {
+        let games = get_library_arc();
+        let tvg = games.iter().find(|g| g.title_id == "TVG-001").expect("TVG-001");
+        assert_eq!(tvg.players, "1-2");
+        let gw_vs = games.iter().find(|g| g.title_id == "GW-052").expect("GW-052");
+        assert_eq!(gw_vs.players, "1-2");
+        let sw_with_players = games.iter().filter(|g| g.system == "Nintendo Switch" && !g.players.is_empty()).count();
+        assert!(sw_with_players > 5000, "expected >5000 Switch titles with players, got {sw_with_players}");
     }
 }

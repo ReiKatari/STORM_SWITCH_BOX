@@ -213,8 +213,10 @@ impl AppController {
     fn spawn_transfer_poller(&self) {
         let ctrl = self.clone();
         self.rt.spawn(async move {
+            let mut seed_flush_ticks: u32 = 0;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                seed_flush_ticks = seed_flush_ticks.wrapping_add(1);
                 let mut to_auto_build: Vec<(String, String, Option<bool>, Vec<String>, Vec<String>, String, HashMap<String, usize>)> = Vec::new();
                 let mut total_down_bps = 0u64;
                 let mut peak_updated: Option<(Arc<librqbit::Session>, librqbit::limits::LimitsConfig)> = None;
@@ -324,6 +326,37 @@ impl AppController {
                 }
                 if changed {
                     ctrl.emit_transfers();
+                }
+                if seed_flush_ticks % 30 == 0 {
+                    let (sp, updates): (PathBuf, Vec<(String, u64, bool)>) = {
+                        let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        let list = g
+                            .transfers
+                            .iter()
+                            .filter(|t| !t.info_hash.is_empty() && !t.is_cloud)
+                            .map(|t| (t.info_hash.clone(), t.uploaded, t.paused))
+                            .collect();
+                        (g.paths.local_dir.join("rutracker_seeding_state.json"), list)
+                    };
+                    if sp.is_file() && !updates.is_empty() {
+                        let mut recs = rutracker::load_seeding_state(&sp);
+                        let mut dirty = false;
+                        for (ih, up, paused) in updates {
+                            if let Some(rec) = recs.iter_mut().find(|r| r.info_hash.eq_ignore_ascii_case(&ih)) {
+                                if up > rec.total_uploaded_bytes {
+                                    rec.total_uploaded_bytes = up;
+                                    dirty = true;
+                                }
+                                if rec.is_paused != paused {
+                                    rec.is_paused = paused;
+                                    dirty = true;
+                                }
+                            }
+                        }
+                        if dirty {
+                            let _ = rutracker::save_seeding_state(&sp, &recs);
+                        }
+                    }
                 }
                 for (save_dir, tgt_fmt, del_src, cloud_paths, local_paths, slots_json, file_slot_map) in to_auto_build {
                     let bg = ctrl.clone();
@@ -712,7 +745,16 @@ impl AppController {
             } else {
                 target_fmt.to_string()
             };
-            let out_dir = if plat == "3ds" && !settings_snap.output_folder3ds.is_empty() {
+            let remembered_out = settings_snap
+                .last_out_paths
+                .get(&format!("{plat}:{effective_op}"))
+                .or_else(|| settings_snap.last_out_paths.get(effective_op))
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty() && Path::new(s).is_dir())
+                .map(PathBuf::from);
+            let out_dir = if let Some(rem) = remembered_out {
+                rem
+            } else if plat == "3ds" && !settings_snap.output_folder3ds.is_empty() {
                 PathBuf::from(&settings_snap.output_folder3ds)
             } else if plat == "switch2" && !settings_snap.output_folder_switch2.is_empty() {
                 PathBuf::from(&settings_snap.output_folder_switch2)
@@ -1224,13 +1266,23 @@ async fn get_or_init_rqbit(ctrl: &AppController, dl_dir: PathBuf) -> anyhow::Res
     if let Some(s) = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).rqbit_session.clone() {
         return Ok(s);
     }
-    let limits = {
+    let (limits, local_dir) = {
         let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
-        compute_rqbit_limits(&g.settings, g.observed_peak_bps.load(Ordering::Relaxed))
+        (
+            compute_rqbit_limits(&g.settings, g.observed_peak_bps.load(Ordering::Relaxed)),
+            g.paths.local_dir.clone(),
+        )
     };
     let _ = std::fs::create_dir_all(&dl_dir);
+    let _ = std::fs::create_dir_all(&local_dir);
     let mut opts = librqbit::SessionOptions::default();
     opts.ratelimits = limits;
+    let mut dht_cfg = librqbit::DhtSessionConfig::default();
+    dht_cfg.persistence = Some(librqbit::dht::DhtPersistenceConfig {
+        dump_interval: Some(std::time::Duration::from_secs(60)),
+        config_filename: Some(local_dir.join("seeding_dht.state")),
+    });
+    opts.dht = Some(dht_cfg);
     let sess = librqbit::Session::new_with_opts(dl_dir, opts).await?;
     ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).rqbit_session = Some(sess.clone());
     Ok(sess)
@@ -1942,7 +1994,16 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 }
                 if let Some(op) = a.get("operation").and_then(|v| v.as_str()) { t.operation = op.to_string(); }
                 if let Some(bm) = a.get("buildMode").and_then(|v| v.as_str()) { t.build_mode = bm.to_string(); }
-                if let Some(op) = a.get("outputPath").and_then(|v| v.as_str()) { t.output_path = op.to_string(); }
+                let mut remember_dir: Option<(String, String)> = None;
+                if let Some(op) = a.get("outputPath").and_then(|v| v.as_str()) {
+                    t.output_path = op.to_string();
+                    if let Some(parent) = Path::new(op).parent().filter(|p| !p.as_os_str().is_empty()) {
+                        let p_str = parent.to_string_lossy().to_string();
+                        if !p_str.is_empty() {
+                            remember_dir = Some((t.operation.clone(), p_str));
+                        }
+                    }
+                }
                 if let Some(en) = a.get("titleEn").and_then(|v| v.as_str()) { t.title_en = en.to_string(); }
                 if let Some(ru) = a.get("titleRu").and_then(|v| v.as_str()) { t.title_ru = ru.to_string(); }
                 if let Some(pb) = a.get("publisher").and_then(|v| v.as_str()) { t.publisher = pb.to_string(); }
@@ -1960,10 +2021,31 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                     t.mod_paths = mp.iter().filter_map(|x| x.as_str().map(String::from)).collect();
                 }
                 let _ = storage::save_tasks(&g.paths, &g.tasks);
+                if let Some((op_key, dir_str)) = remember_dir {
+                    g.settings.last_out_paths.insert(op_key, dir_str);
+                    let _ = storage::save_settings(&g.paths, &g.settings);
+                }
             }
             drop(g);
             ctrl.push_state();
             IpcResponse { ok: true, data: None, error: None }
+        }
+        "add_paths_from_drop" => {
+            let paths: Vec<String> = a
+                .get("paths")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            let op = {
+                let raw = s("operation");
+                if raw.is_empty() { "convert".to_string() } else { raw }
+            };
+            let fmt = s("format");
+            let plat = s("platform");
+            let plat_opt = (!plat.is_empty()).then_some(plat.as_str());
+            let count = paths.len();
+            ctrl.add_paths_as_tasks(paths, &op, &fmt, plat_opt);
+            IpcResponse { ok: true, data: Some(json!({ "added": count })), error: None }
         }
         "apply_task_control_now" => {
             let id = s("id");
@@ -2636,10 +2718,28 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             }
         }
         "dbi_usb_install" => {
-            let lp = PathBuf::from(s("path"));
+            let mut list: Vec<PathBuf> = a
+                .get("paths")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str())
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .map(PathBuf::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if list.is_empty() {
+                let single = s("path");
+                if !single.trim().is_empty() {
+                    list.push(PathBuf::from(single.trim()));
+                }
+            }
+            let count = list.len();
             let target = s("target");
-            match tokio::task::spawn_blocking(move || console_sender::dbi_usb_install(&lp, &target)).await {
-                Ok(Ok(msg)) => IpcResponse { ok: true, data: Some(json!({ "device": msg })), error: None },
+            match tokio::task::spawn_blocking(move || console_sender::dbi_usb_install_batch(&list, &target)).await {
+                Ok(Ok(msg)) => IpcResponse { ok: true, data: Some(json!({ "device": msg, "count": count })), error: None },
                 Ok(Err(e)) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
                 Err(e) => IpcResponse { ok: false, data: None, error: Some(e.to_string()) },
             }
@@ -3120,8 +3220,11 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                             for (_, h) in handles { let _ = sess.unpause(&h).await; }
                         }
                         "reannounce" => {
-                            // Real tracker reannounce cycle via librqbit handle pause/unpause
+                            // Real tracker + DHT reannounce cycle via librqbit
                             for (_, h) in handles {
+                                if let Some(dht) = sess.get_dht() {
+                                    let _ = dht.get_peers(h.info_hash(), sess.announce_port());
+                                }
                                 let was_paused = h.is_paused();
                                 let _ = sess.pause(&h).await;
                                 tokio::time::sleep(std::time::Duration::from_millis(120)).await;
@@ -3348,13 +3451,29 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 };
                 if matches!(ext.as_str(), "cxi" | "3ds" | "cci" | "cia" | "zcci" | "zcxi" | "zcia") {
                     if in_p != out_p { std::fs::copy(&in_p, &out_p)?; }
+                    let mut tokens_3ds: Vec<String> = effective_badge_preset
+                        .split([',', ';'])
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .collect();
+                    if !mod_name_romfs.trim().is_empty() && !tokens_3ds.iter().any(|t| t.eq_ignore_ascii_case("MOD")) {
+                        tokens_3ds.push("MOD".to_string());
+                    }
+                    if !mod_name_exefs.trim().is_empty() {
+                        let ex_tok = if mod_name_exefs.to_ascii_lowercase().contains("60") { "60FPS" } else { "EXEFS" };
+                        if !tokens_3ds.iter().any(|t| t.eq_ignore_ascii_case(ex_tok)) {
+                            tokens_3ds.push(ex_tok.to_string());
+                        }
+                    }
+                    let combined_3ds = (!tokens_3ds.is_empty()).then(|| tokens_3ds.join(","));
                     patch_ncch_smdh_in_place_ext(
                         &out_p,
                         (!en.is_empty()).then_some(&en),
                         (!ru.is_empty()).then_some(&ru),
                         (!pub_s.is_empty()).then_some(&pub_s),
                         icon_bytes.as_deref(),
-                        (!effective_badge_preset.is_empty()).then_some(effective_badge_preset.as_str()),
+                        combined_3ds.as_deref(),
                         (!badge_txt.trim().is_empty()).then_some(badge_txt.as_str()),
                     )?;
                     if !audio_p.is_empty() && Path::new(&audio_p).is_file() {
@@ -4462,5 +4581,47 @@ mod tests {
         assert!(std::fs::metadata(&rom).unwrap().len() < buf.len() as u64);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn add_paths_as_tasks_applies_last_out_paths_and_dbi_batch_validates() {
+        let rt = Arc::new(tokio::runtime::Runtime::new().unwrap());
+        let tmp = std::env::temp_dir().join(format!("storm_ipc_lop_{}", rand::random::<u32>()));
+        let custom_out = tmp.join("remembered_out");
+        let src_dir = tmp.join("src");
+        std::fs::create_dir_all(&custom_out).unwrap();
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let game = src_dir.join("test.nsp");
+        std::fs::write(&game, b"PFS0").unwrap();
+
+        let paths = StoragePaths::resolve(Some(&tmp));
+        let ctrl = AppController::new(paths, Some("en"), Arc::new(DummyBridge), rt.clone());
+        {
+            let mut g = ctrl.inner.lock().unwrap();
+            g.settings
+                .last_out_paths
+                .insert("convert".into(), custom_out.to_string_lossy().to_string());
+        }
+        ctrl.add_paths_as_tasks(vec![game.to_string_lossy().to_string()], "convert", "nsz", Some("switch"));
+        {
+            let g = ctrl.inner.lock().unwrap();
+            assert_eq!(g.tasks.len(), 1);
+            assert!(
+                g.tasks[0].output_path.starts_with(&custom_out.to_string_lossy().to_string()),
+                "expected remembered output dir {}, got {}",
+                custom_out.display(),
+                g.tasks[0].output_path
+            );
+        }
+
+        // Batch DBI USB install with non-existent paths returns structured error cleanly
+        let r_dbi = rt.block_on(handle_ipc(ctrl.clone(), IpcMessage {
+            cmd: "dbi_usb_install".into(),
+            args: json!({ "paths": ["missing1.nsp", "missing2.nsz"], "target": "nand" }),
+        }));
+        assert!(!r_dbi.ok);
+        assert!(r_dbi.error.unwrap_or_default().contains("No valid files"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

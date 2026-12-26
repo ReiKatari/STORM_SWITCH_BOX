@@ -319,18 +319,24 @@ pub fn scan_lan_consoles() -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// Copies an NSP/NSZ/XCI/XCZ file to a connected Nintendo Switch running DBI MTP Responder
-/// (`5: MicroSD install` or `6: NAND install`).
-pub fn dbi_usb_install(local_path: &Path, target: &str) -> Result<String> {
-    if !local_path.is_file() {
-        return Err(anyhow!("File not found: {}", local_path.display()));
+/// Copies one or more NSP/NSZ/XCI/XCZ files to a connected Nintendo Switch running DBI MTP Responder
+/// (`5: MicroSD install` or `6: NAND install`) in a single Shell.Application batch session.
+pub fn dbi_usb_install_batch(local_paths: &[PathBuf], target: &str) -> Result<String> {
+    let valid: Vec<&PathBuf> = local_paths.iter().filter(|p| p.is_file()).collect();
+    if valid.is_empty() {
+        return Err(anyhow!("No valid files selected for DBI USB install"));
     }
     #[cfg(target_os = "windows")]
     {
-        let escaped = local_path.to_string_lossy().replace('\'', "''");
+        let arr_items: Vec<String> = valid
+            .iter()
+            .map(|p| format!("'{}'", p.to_string_lossy().replace('\'', "''")))
+            .collect();
+        let files_ps = arr_items.join(", ");
         let is_nand = target.eq_ignore_ascii_case("nand") || target == "6";
         let match_expr = if is_nand { "NAND install|6:" } else { "MicroSD install|5:" };
         let label = if is_nand { "6: NAND install" } else { "5: MicroSD install" };
+        let count = valid.len();
         let ps = format!(
             "$shell = New-Object -ComObject Shell.Application; \
              $pc = $shell.Namespace(17); \
@@ -338,8 +344,9 @@ pub fn dbi_usb_install(local_path: &Path, target: &str) -> Result<String> {
              if (-not $sw) {{ throw 'Switch DBI MTP device not found. Enable DBI -> Run MTP responder on console.' }}; \
              $folder = $sw.GetFolder.Items() | Where-Object {{ $_.Name -match '{match_expr}' }} | Select-Object -First 1; \
              if (-not $folder) {{ throw 'DBI {label} folder not found.' }}; \
-             $folder.GetFolder.CopyHere('{escaped}', 16); \
-             Write-Output ('OK:' + $sw.Name + ' -> {label}')"
+             $dest = $folder.GetFolder; \
+             foreach ($f in @({files_ps})) {{ $dest.CopyHere($f, 16) }}; \
+             Write-Output ('OK:' + $sw.Name + ' -> {label} ({count} file(s))')"
         );
         use std::os::windows::process::CommandExt;
         let out = std::process::Command::new("powershell")
@@ -355,11 +362,19 @@ pub fn dbi_usb_install(local_path: &Path, target: &str) -> Result<String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = target;
+        let _ = (valid, target);
         Err(anyhow!(
             "DBI USB MTP install (5: MicroSD / 6: NAND) is Windows-only. On Android, use DBI Wi-Fi HTTP/Tinfoil streaming or USB-OTG SD copy (copy_to_drive / copy_to_sd_usb)."
         ))
     }
+}
+
+/// Copies a single NSP/NSZ/XCI/XCZ file to a connected Nintendo Switch running DBI MTP Responder.
+pub fn dbi_usb_install(local_path: &Path, target: &str) -> Result<String> {
+    if !local_path.is_file() {
+        return Err(anyhow!("File not found: {}", local_path.display()));
+    }
+    dbi_usb_install_batch(&[local_path.to_path_buf()], target)
 }
 
 #[cfg(test)]

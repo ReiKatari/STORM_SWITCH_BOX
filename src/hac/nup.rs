@@ -230,41 +230,107 @@ pub fn inspect_nup_storage(st: &dyn VirtualStorage) -> Result<NupContainerInfo> 
     })
 }
 
-/// Packs a directory tree into a deduplicated Zstd-compressed Switch 2 NUP v1.0 container.
-pub fn pack_directory_to_nup(
-    input_dir: &Path,
+#[derive(Debug, Clone)]
+pub struct NupPackageInput {
+    pub root_dir: std::path::PathBuf,
+    pub rel_prefix: String,
+    pub title_id: u64,
+    pub version: u32,
+    pub pkg_type: u32, // 0 = Base, 1 = Update, 2 = DLC
+    pub title: String,
+    pub publisher: String,
+    pub display_version: String,
+    pub icon_bytes: Option<Vec<u8>>,
+}
+
+/// Packs one or more Switch 2 packages (Base + Updates + DLCs) into a single deduplicated
+/// Zstd-compressed NUP v1.0 container with per-package TLV metadata and TOC SHA-256 verification.
+pub fn pack_multi_packages_to_nup(
+    packages: &[NupPackageInput],
     output_path: &Path,
-    title_id: u64,
-    version: u32,
-    title: &str,
-    publisher: &str,
-    display_version: &str,
-    icon_bytes: Option<&[u8]>,
     zstd_level: i32,
 ) -> Result<NupContainerInfo> {
+    if packages.is_empty() {
+        return Err(anyhow!("No packages provided for NUP packing"));
+    }
     let mut file_list: Vec<(String, std::path::PathBuf)> = Vec::new();
-    for entry in walkdir::WalkDir::new(input_dir).into_iter().filter_map(|e| e.ok()) {
-        if entry.file_type().is_file() {
-            let rel = entry.path().strip_prefix(input_dir)?.to_string_lossy().replace('\\', "/");
-            file_list.push((rel, entry.path().to_path_buf()));
+    for pkg in packages {
+        if !pkg.root_dir.is_dir() {
+            continue;
+        }
+        let pref = pkg.rel_prefix.trim_matches('/').to_string();
+        for entry in walkdir::WalkDir::new(&pkg.root_dir).into_iter().filter_map(|e| e.ok()) {
+            if entry.file_type().is_file() {
+                let rel = entry.path().strip_prefix(&pkg.root_dir)?.to_string_lossy().replace('\\', "/");
+                let full_rel = if pref.is_empty() { rel } else { format!("{pref}/{rel}") };
+                file_list.push((full_rel, entry.path().to_path_buf()));
+            }
         }
     }
     file_list.sort_by(|a, b| a.0.cmp(&b.0));
 
-    // Build TLV block
-    let mut tlv = Vec::new();
     let push_tlv = |buf: &mut Vec<u8>, tag: u32, data: &[u8]| {
         buf.extend_from_slice(&tag.to_le_bytes());
         buf.extend_from_slice(&(data.len() as u32).to_le_bytes());
         buf.extend_from_slice(data);
     };
-    if !title.is_empty() { push_tlv(&mut tlv, TLV_TITLE, title.as_bytes()); }
-    if !publisher.is_empty() { push_tlv(&mut tlv, TLV_PUBLISHER, publisher.as_bytes()); }
-    if !display_version.is_empty() { push_tlv(&mut tlv, TLV_DISPLAY_VERSION, display_version.as_bytes()); }
-    if let Some(ic) = icon_bytes { push_tlv(&mut tlv, TLV_ICON, ic); }
+
+    // Build per-package TLV blocks (enriching from control/control.nacp and exefs/main.npdm if present)
+    let mut pkg_tlvs: Vec<Vec<u8>> = Vec::with_capacity(packages.len());
+    for pkg in packages {
+        let mut tlv = Vec::new();
+        let mut title = pkg.title.clone();
+        let mut publisher = pkg.publisher.clone();
+        let mut display_ver = pkg.display_version.clone();
+        let mut icon = pkg.icon_bytes.clone();
+
+        let nacp_candidates = [
+            pkg.root_dir.join("control").join("control.nacp"),
+            pkg.root_dir.join("basedata").join("control").join("control.nacp"),
+        ];
+        if let Some(nacp_p) = nacp_candidates.iter().find(|p| p.is_file()) {
+            if let Ok(nacp_raw) = fs::read(nacp_p) {
+                if let Ok(info) = NacpInfo::parse(&nacp_raw) {
+                    if title.is_empty() { title = info.primary_title().to_string(); }
+                    if publisher.is_empty() { publisher = info.primary_publisher().to_string(); }
+                    if display_ver.is_empty() { display_ver = info.display_version; }
+                }
+                push_tlv(&mut tlv, TLV_NACP, &nacp_raw);
+            }
+        }
+        if icon.is_none() {
+            for cdir in [pkg.root_dir.join("control"), pkg.root_dir.join("basedata").join("control")] {
+                if let Ok(rd) = fs::read_dir(cdir) {
+                    for e in rd.filter_map(|x| x.ok()) {
+                        let nm = e.file_name().to_string_lossy().to_ascii_lowercase();
+                        if nm.starts_with("icon_") && nm.ends_with(".dat") {
+                            if let Ok(b) = fs::read(e.path()) {
+                                if b.len() > 64 {
+                                    icon = Some(b);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if icon.is_some() { break; }
+            }
+        }
+        let npdm_p = pkg.root_dir.join("exefs").join("main.npdm");
+        if npdm_p.is_file() {
+            if let Ok(npdm) = fs::read(&npdm_p) {
+                push_tlv(&mut tlv, TLV_NPDM, &npdm);
+            }
+        }
+        if !title.is_empty() { push_tlv(&mut tlv, TLV_TITLE, title.as_bytes()); }
+        if !publisher.is_empty() { push_tlv(&mut tlv, TLV_PUBLISHER, publisher.as_bytes()); }
+        if !display_ver.is_empty() { push_tlv(&mut tlv, TLV_DISPLAY_VERSION, display_ver.as_bytes()); }
+        if let Some(ref ic) = icon { push_tlv(&mut tlv, TLV_ICON, ic); }
+        pkg_tlvs.push(tlv);
+    }
 
     // Deduplicate file payloads by SHA-256 into temporary blob file
-    let tmp_blob = output_path.with_extension("nup.blob.tmp");
+    let tmp_blob = output_path.with_extension(format!("nup.blob.{}.tmp", rand::random::<u32>()));
     if let Some(p) = output_path.parent() {
         fs::create_dir_all(p)?;
     }
@@ -303,26 +369,30 @@ pub fn pack_directory_to_nup(
     blob_f.flush()?;
     drop(blob_f);
 
-    // Assemble TOC: 0x30 hdr + 0x40 pkg + 0x50*files + tlv + str_pool
-    let toc_tlv_off = 0x30 + 0x40 + file_recs.len() * 0x50;
-    let str_pool_off = toc_tlv_off + tlv.len();
+    // Assemble TOC: 0x30 hdr + 0x40*pkgs + 0x50*files + concatenated_tlvs + str_pool
+    let tlv_base_off = 0x30 + packages.len() * 0x40 + file_recs.len() * 0x50;
+    let total_tlv_len: usize = pkg_tlvs.iter().map(|v| v.len()).sum();
+    let str_pool_off = tlv_base_off + total_tlv_len;
     let mut toc = Vec::with_capacity(str_pool_off + str_pool.len());
     toc.extend_from_slice(TOC_MAGIC);
-    toc.extend_from_slice(&1u32.to_le_bytes()); // pkg_cnt
+    toc.extend_from_slice(&(packages.len() as u32).to_le_bytes());
     toc.extend_from_slice(&0u64.to_le_bytes()); // dir_cnt
     toc.extend_from_slice(&(file_recs.len() as u64).to_le_bytes());
     toc.extend_from_slice(&(str_pool_off as u64).to_le_bytes());
     toc.extend_from_slice(&(str_pool.len() as u64).to_le_bytes());
     toc.extend_from_slice(&0u64.to_le_bytes());
 
-    // NupPackage (0x40)
-    let mut pkg = [0u8; 0x40];
-    pkg[0x00..0x08].copy_from_slice(&title_id.to_le_bytes());
-    pkg[0x08..0x0C].copy_from_slice(&version.to_le_bytes());
-    pkg[0x0C..0x10].copy_from_slice(&0u32.to_le_bytes());
-    pkg[0x14..0x18].copy_from_slice(&(toc_tlv_off as u32).to_le_bytes());
-    pkg[0x18..0x1C].copy_from_slice(&(tlv.len() as u32).to_le_bytes());
-    toc.extend_from_slice(&pkg);
+    let mut tlv_cursor = tlv_base_off;
+    for (pkg, tlv) in packages.iter().zip(pkg_tlvs.iter()) {
+        let mut rec = [0u8; 0x40];
+        rec[0x00..0x08].copy_from_slice(&pkg.title_id.to_le_bytes());
+        rec[0x08..0x0C].copy_from_slice(&pkg.version.to_le_bytes());
+        rec[0x0C..0x10].copy_from_slice(&pkg.pkg_type.to_le_bytes());
+        rec[0x14..0x18].copy_from_slice(&(tlv_cursor as u32).to_le_bytes());
+        rec[0x18..0x1C].copy_from_slice(&(tlv.len() as u32).to_le_bytes());
+        toc.extend_from_slice(&rec);
+        tlv_cursor += tlv.len();
+    }
 
     for (n_off, n_len, d_off, s_sz, r_sz, codec, sha) in file_recs {
         let mut fe = [0u8; 0x50];
@@ -335,7 +405,9 @@ pub fn pack_directory_to_nup(
         fe[40..72].copy_from_slice(&sha);
         toc.extend_from_slice(&fe);
     }
-    toc.extend_from_slice(&tlv);
+    for tlv in &pkg_tlvs {
+        toc.extend_from_slice(tlv);
+    }
     toc.extend_from_slice(&str_pool);
 
     let toc_sha: [u8; 32] = Sha256::digest(&toc).into();
@@ -351,7 +423,7 @@ pub fn pack_directory_to_nup(
     hdr[24..56].copy_from_slice(&toc_sha);
     hdr[56..64].copy_from_slice(&blob_off.to_le_bytes());
     hdr[64..72].copy_from_slice(&total_sz.to_le_bytes());
-    hdr[72..76].copy_from_slice(&1u32.to_le_bytes()); // pkg_cnt
+    hdr[72..76].copy_from_slice(&(packages.len() as u32).to_le_bytes());
 
     let mut out = File::create(output_path)?;
     out.write_all(&hdr)?;
@@ -367,6 +439,117 @@ pub fn pack_directory_to_nup(
     let _ = fs::remove_file(&tmp_blob);
 
     inspect_nup(output_path)
+}
+
+/// Packs a directory tree into a deduplicated Zstd-compressed Switch 2 NUP v1.0 container.
+/// Automatically detects multi-package Switch dump trees (`base/`, `updates/<ver>/`, `dlc/<tid>/`,
+/// or `basedata/` + `dlcdata/<tid>/`) and packs all packages into one NUP container.
+pub fn pack_directory_to_nup(
+    input_dir: &Path,
+    output_path: &Path,
+    title_id: u64,
+    version: u32,
+    title: &str,
+    publisher: &str,
+    display_version: &str,
+    icon_bytes: Option<&[u8]>,
+    zstd_level: i32,
+) -> Result<NupContainerInfo> {
+    let mut detected: Vec<NupPackageInput> = Vec::new();
+    let base_sub = if input_dir.join("base").is_dir() {
+        Some(("base".to_string(), input_dir.join("base")))
+    } else if input_dir.join("basedata").is_dir()
+        && (input_dir.join("dlcdata").is_dir() || input_dir.join("updates").is_dir())
+    {
+        Some(("basedata".to_string(), input_dir.join("basedata")))
+    } else {
+        None
+    };
+
+    if let Some((b_pref, b_dir)) = base_sub {
+        detected.push(NupPackageInput {
+            root_dir: b_dir,
+            rel_prefix: b_pref,
+            title_id,
+            version,
+            pkg_type: 0,
+            title: title.to_string(),
+            publisher: publisher.to_string(),
+            display_version: display_version.to_string(),
+            icon_bytes: icon_bytes.map(|b| b.to_vec()),
+        });
+        let upd_root = input_dir.join("updates");
+        if upd_root.is_dir() {
+            if let Ok(rd) = fs::read_dir(&upd_root) {
+                let mut subs: Vec<std::path::PathBuf> = rd
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir())
+                    .collect();
+                subs.sort();
+                for sp in subs {
+                    let uname = sp.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    let uver = uname.parse::<u32>().unwrap_or(65536);
+                    let utid = (title_id & 0xFFFF_FFFF_FFFF_E000) | 0x800;
+                    detected.push(NupPackageInput {
+                        root_dir: sp,
+                        rel_prefix: format!("updates/{uname}"),
+                        title_id: utid,
+                        version: uver,
+                        pkg_type: 1,
+                        title: title.to_string(),
+                        publisher: publisher.to_string(),
+                        display_version: uname,
+                        icon_bytes: None,
+                    });
+                }
+            }
+        }
+        for dlc_dir_name in ["dlc", "dlcdata"] {
+            let dlc_root = input_dir.join(dlc_dir_name);
+            if dlc_root.is_dir() {
+                if let Ok(rd) = fs::read_dir(&dlc_root) {
+                    let mut subs: Vec<std::path::PathBuf> = rd
+                        .filter_map(|e| e.ok())
+                        .map(|e| e.path())
+                        .filter(|p| p.is_dir())
+                        .collect();
+                    subs.sort();
+                    for (idx, sp) in subs.into_iter().enumerate() {
+                        let dname = sp.file_name().unwrap_or_default().to_string_lossy().to_string();
+                        let dtid = u64::from_str_radix(dname.trim_start_matches("0x"), 16)
+                            .unwrap_or_else(|_| (title_id & 0xFFFF_FFFF_FFFF_E000) + 0x1001 + idx as u64);
+                        detected.push(NupPackageInput {
+                            root_dir: sp,
+                            rel_prefix: format!("{dlc_dir_name}/{dname}"),
+                            title_id: dtid,
+                            version: 0,
+                            pkg_type: 2,
+                            title: format!("{title} DLC"),
+                            publisher: publisher.to_string(),
+                            display_version: String::new(),
+                            icon_bytes: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if detected.is_empty() {
+        detected.push(NupPackageInput {
+            root_dir: input_dir.to_path_buf(),
+            rel_prefix: String::new(),
+            title_id,
+            version,
+            pkg_type: 0,
+            title: title.to_string(),
+            publisher: publisher.to_string(),
+            display_version: display_version.to_string(),
+            icon_bytes: icon_bytes.map(|b| b.to_vec()),
+        });
+    }
+    pack_multi_packages_to_nup(&detected, output_path, zstd_level)
 }
 
 /// Extracts all files from a NUP v1.0 container to `dest_dir`.
@@ -433,6 +616,43 @@ mod tests {
         assert_eq!(fs::read(dst.join("romfs/a.bin")).unwrap(), data);
         assert_eq!(fs::read(dst.join("romfs/b.bin")).unwrap(), data);
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn nup_multi_package_detects_base_updates_dlc_and_dedups() {
+        let base = std::env::temp_dir().join(format!("storm_nup_multi_{}", rand::random::<u32>()));
+        fs::create_dir_all(base.join("src/base/romfs")).unwrap();
+        fs::create_dir_all(base.join("src/updates/65536/romfs")).unwrap();
+        fs::create_dir_all(base.join("src/dlc/0400486024DED001/romfs")).unwrap();
+        let payload = vec![0x77u8; 2048];
+        fs::write(base.join("src/base/romfs/shared.dat"), &payload).unwrap();
+        fs::write(base.join("src/updates/65536/romfs/shared.dat"), &payload).unwrap();
+        fs::write(base.join("src/dlc/0400486024DED001/romfs/dlc.dat"), b"DLC_DATA").unwrap();
+        let nup = base.join("multi.nup");
+        let info = pack_directory_to_nup(
+            &base.join("src"),
+            &nup,
+            0x0400_4860_24DE_C000,
+            0,
+            "Multi NUP",
+            "STORM",
+            "1.0.0",
+            None,
+            3,
+        ).unwrap();
+        assert!(info.toc_hash_valid);
+        assert_eq!(info.packages.len(), 3);
+        assert_eq!(info.packages[0].pkg_type, 0);
+        assert_eq!(info.packages[1].pkg_type, 1);
+        assert_eq!(info.packages[1].version, 65536);
+        assert_eq!(info.packages[2].pkg_type, 2);
+        assert_eq!(info.packages[2].title_id, 0x0400_4860_24DE_D001);
+        assert_eq!(info.files.len(), 3);
+        // Base & Update shared.dat must share identical blob offset
+        let base_f = info.files.iter().find(|f| f.rel_path.starts_with("base/")).unwrap();
+        let upd_f = info.files.iter().find(|f| f.rel_path.starts_with("updates/")).unwrap();
+        assert_eq!(base_f.data_offset, upd_f.data_offset);
         let _ = fs::remove_dir_all(&base);
     }
 }

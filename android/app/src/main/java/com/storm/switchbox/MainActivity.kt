@@ -130,6 +130,22 @@ class MainActivity : Activity() {
         serverPort = parts.getOrNull(0)?.toIntOrNull() ?: 0
         sessionToken = parts.getOrNull(1) ?: ""
 
+        // Resume persisted BitTorrent seeding automatically on app launch without blocking UI thread
+        ioExecutor.execute {
+            runCatching {
+                val seedFile = File(dataDir, "rutracker_seeding_state.json")
+                val hasSeedState = seedFile.isFile && seedFile.length() > 4L
+                val autoSeed = runCatching {
+                    val sf = File(dataDir, "settings.json")
+                    if (sf.isFile) JSONObject(sf.readText(Charsets.UTF_8)).optBoolean("RuTrackerAutoSeed", false)
+                    else false
+                }.getOrDefault(false)
+                if (hasSeedState || autoSeed) {
+                    AndroidTorrentEngine.ensureStarted(dataDir)
+                }
+            }
+        }
+
         // Start foreground service so background queue processing continues when switching apps
         val fgsIntent = Intent(this, StormBackgroundService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

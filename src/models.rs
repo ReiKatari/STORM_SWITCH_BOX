@@ -508,6 +508,8 @@ pub struct LibraryGame {
     pub version: String,
     pub release_date: String,
     pub language: String,
+    #[serde(default)]
+    pub players: String,
     pub description: String,
     pub cover_url: String,
 }

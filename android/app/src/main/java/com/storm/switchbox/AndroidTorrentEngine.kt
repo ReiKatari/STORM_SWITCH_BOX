@@ -43,6 +43,7 @@ object AndroidTorrentEngine {
     @Volatile private var activeReserveMbps = 0.0
     @Volatile private var lastAppliedDlBps = -1
     @Volatile private var lastAppliedUlBps = -1
+    private val statsTickCount = AtomicLong(0L)
 
     fun ensureStarted(dataDir: File) {
         if (started) return
@@ -384,6 +385,45 @@ object AndroidTorrentEngine {
             }
             if (arr.length() > 0) {
                 RustCore.onAndroidTorrentUpdate(arr.toString())
+            }
+            if (statsTickCount.incrementAndGet() % 20L == 0L) {
+                flushUploadedBytesToSeedingState()
+            }
+        }
+    }
+
+    private fun flushUploadedBytesToSeedingState() {
+        val f = seedingFile ?: return
+        if (!f.isFile || handles.isEmpty()) return
+        runCatching {
+            val arr = readSeedingArray(f)
+            if (arr.length() == 0) return
+            var dirty = false
+            val byHash = HashMap<String, Pair<Long, Boolean>>()
+            handles.values.forEach { th ->
+                if (!th.isValid) return@forEach
+                val ih = runCatching { th.infoHash().toHex().lowercase() }.getOrNull() ?: return@forEach
+                val st = th.status()
+                val up = st.totalPayloadUpload().coerceAtLeast(0L)
+                val paused = st.flags().and_(TorrentFlags.PAUSED).non_zero()
+                byHash[ih] = Pair(up, paused)
+            }
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val ih = obj.optString("InfoHash", obj.optString("infoHash", "")).trim().lowercase()
+                val stats = byHash[ih] ?: continue
+                val prevUp = obj.optLong("TotalUploadedBytes", 0L)
+                if (stats.first > prevUp) {
+                    obj.put("TotalUploadedBytes", stats.first)
+                    dirty = true
+                }
+                if (obj.optBoolean("IsPaused", false) != stats.second) {
+                    obj.put("IsPaused", stats.second)
+                    dirty = true
+                }
+            }
+            if (dirty) {
+                writeSeedingArray(f, arr)
             }
         }
     }

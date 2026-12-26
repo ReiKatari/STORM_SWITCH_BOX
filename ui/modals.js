@@ -566,7 +566,7 @@
                 <button class="btn-3d btn-sm btn-ghost" id="rtSelNone" type="button">${app.esc(app.t("rt_none_files"))}</button>
               </div>
             </div>
-            <div class="rt-pane-body" id="rtFilesBody"><div style="color:var(--muted);padding:16px;text-align:center">${app.esc(app.t("rt_select_topic"))}</div></div>
+            <div class="rt-pane-body" id="rtFilesBody" data-drop-role="rt_local"><div style="color:var(--muted);padding:16px;text-align:center">${app.esc(app.t("rt_select_topic"))}</div></div>
           </div>
 
           <div class="rt-pane" id="rtPaneCloud">
@@ -745,15 +745,16 @@
             ${sl.iconUrl ? `<img class="rt-slot-thumb" src="${app.esc(sl.iconUrl)}" alt=""/>` : ""}
             <span class="badge ${hasCustom ? "ok" : "accent"}">${app.esc(app.t("rt_slot_prefix"))} #${si + 1}${hasCustom ? " *" : ""}</span>
             <input class="storm-input" data-rtslot-title="${si}" value="${app.esc(sl.title || "")}" placeholder="${app.esc(app.t("lbl_title_en"))}" style="flex:1;min-width:120px;height:27px;font-size:11.6px"/>
-            ${!isCol ? `<input class="storm-input mono" data-rtslot-outname="${si}" value="${app.esc(sl.outputFilename || "")}" placeholder="${app.esc(app.t("lbl_out_file") || "Output filename")}" style="flex:1;min-width:120px;height:27px;font-size:11.2px"/>
+            ${!isCol ? `<input class="storm-input mono" data-rtslot-outname="${si}" data-drop-role="filename" value="${app.esc(sl.outputFilename || "")}" placeholder="${app.esc(app.t("lbl_out_file") || "Output filename")}" style="flex:1;min-width:120px;height:27px;font-size:11.2px"/>
             <select class="storm-select compact" data-rtslot-fmt="${si}" style="width:74px">
               ${["NSZ", "NSP", "XCZ", "XCI"].map((f) => `<option value="${f}" ${(sl.format || "NSZ") === f ? "selected" : ""}>${f}</option>`).join("")}
             </select>
             <button class="btn-3d btn-sm btn-ghost" data-rtslot-studio="${si}" type="button" title="${app.esc(app.t("tool_studio"))}">${ico("studio")}</button>
+            ${gameSlots.length > 1 ? `<button class="storm-sq-btn storm-sq-xs danger" data-rtslot-del="${si}" type="button" title="${app.esc(tr("rt_del_slot", "Удалить слот", "Remove slot"))}">${ico("trash")}</button>` : ""}
             <div style="width:100%;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-top:2px">
               <label class="check-row" style="font-size:11.2px"><input class="storm-check" type="checkbox" data-rtslot-dlc="${si}" ${sl.stitchDlcUnlocker ? "checked" : ""}/><span>${app.esc(tr("rt_stitch_dlc_short", "Вшить DLC unlocker", "Stitch DLC unlocker"))}</span></label>
               <label class="check-row" style="font-size:11.2px"><input class="storm-check" type="checkbox" data-rtslot-tags="${si}" ${sl.appendAutoTags !== false ? "checked" : ""}/><span>${app.esc(tr("rt_auto_tags_short", "Авто-теги", "Append auto-tags"))}</span></label>
-            </div>` : ""}
+            </div>` : `${gameSlots.length > 1 ? `<button class="storm-sq-btn storm-sq-xs danger" data-rtslot-del="${si}" type="button" title="${app.esc(tr("rt_del_slot", "Удалить слот", "Remove slot"))}">${ico("trash")}</button>` : ""}`}
             <div class="rt-extra-links">
               <div style="font-size:10.8px;font-weight:700;color:var(--muted)">${app.esc(tr("rt_extra_links_hdr", "Дополнительные ссылки (Mega / облако / HTTP / путь)", "Extra links (Mega / cloud / HTTP / local path)"))}</div>
               <div class="rt-extra-row"><span class="badge info" style="min-width:58px;justify-content:center">Update</span><input class="storm-input grow" data-rtslot-x="${si}:update" value="${app.esc(xm.update || "")}" placeholder="${app.esc(tr("rt_extra_upd_ph", "Ссылка на патч", "Update URL"))}" style="height:26px;font-size:11.2px"/></div>
@@ -887,6 +888,23 @@
       fb.querySelectorAll("[data-rtslot-title]").forEach((inp) => { inp.oninput = () => { const sl = gameSlots[Number(inp.dataset.rtslotTitle)]; sl.title = inp.value; sl.titleEn = inp.value; }; });
       fb.querySelectorAll("[data-rtslot-outname]").forEach((inp) => { inp.oninput = () => { gameSlots[Number(inp.dataset.rtslotOutname)].outputFilename = inp.value; }; });
       fb.querySelectorAll("[data-rtslot-fmt]").forEach((sel) => { sel.onchange = () => { gameSlots[Number(sel.dataset.rtslotFmt)].format = sel.value; }; });
+      fb.querySelectorAll("[data-rtslot-del]").forEach((btn) => {
+        btn.onclick = () => {
+          if (gameSlots.length <= 1) return;
+          const delIdx = Number(btn.dataset.rtslotDel);
+          gameSlots.splice(delIdx, 1);
+          gameSlots.forEach((sl, idx) => { sl.slotIndex = idx + 1; });
+          const nextMap = {};
+          Object.keys(fileSlotMap).forEach((k) => {
+            const v = Number(fileSlotMap[k]);
+            if (v === delIdx) nextMap[k] = 0;
+            else if (v > delIdx) nextMap[k] = v - 1;
+            else nextMap[k] = v;
+          });
+          fileSlotMap = nextMap;
+          renderFiles();
+        };
+      });
       fb.querySelectorAll("[data-rtslot-studio]").forEach((b) => {
         b.onclick = () => {
           const si = Number(b.dataset.rtslotStudio);
@@ -981,6 +999,16 @@
         if (live && r.data.fallbackReason) app.toast("warn", r.data.fallbackReason);
       }
     }
+
+    window.StormModals.handleRuTrackerLocalDrop = (paths) => {
+      if (!Array.isArray(paths) || !paths.length) return false;
+      const bd = document.getElementById("modalBackdrop");
+      if (!bd || bd.classList.contains("hidden") || !document.getElementById("rtFilesBody")) return false;
+      paths.forEach((p) => { if (p && !localFilesAdded.includes(p)) localFilesAdded.push(p); });
+      renderFiles();
+      app.toast("ok", `+${paths.length}`);
+      return true;
+    };
 
     activePickerCallback = async (mode, paths) => {
       if (mode === "torrent" && paths[0]) {
@@ -1736,6 +1764,16 @@
       "sender"
     );
 
+    window.StormModals.handleRuTrackerLocalDrop = (paths) => {
+      if (!Array.isArray(paths) || !paths.length) return false;
+      const bd = document.getElementById("modalBackdrop");
+      if (!bd || bd.classList.contains("hidden") || !document.getElementById("rtFilesBody")) return false;
+      paths.forEach((p) => { if (p && !localFilesAdded.includes(p)) localFilesAdded.push(p); });
+      renderFiles();
+      app.toast("ok", `+${paths.length}`);
+      return true;
+    };
+
     activePickerCallback = async (mode, paths) => {
       if (mode === "sender") {
         const cur = body.querySelector("#sndPaths").value.trim();
@@ -1768,7 +1806,7 @@
       const paths = body.querySelector("#sndPaths").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
       if (!paths.length) return;
       const tgt = (body.querySelector("#sndDbiTarget") && body.querySelector("#sndDbiTarget").value) || "microsd";
-      const r = await app.ipc("dbi_usb_install", { path: paths[0], target: tgt });
+      const r = await app.ipc("dbi_usb_install", { paths, target: tgt });
       app.toast(r.ok ? "ok" : "err", r.ok ? (r.data.device || "OK") : (r.error || "DBI USB error"));
     };
     body.querySelector("#sndScanLan").onclick = async () => {
@@ -1789,14 +1827,18 @@
     body.querySelector("#ftpSend").onclick = async () => {
       const paths = body.querySelector("#sndPaths").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
       if (!paths.length) return;
-      const r = await app.ipc("ftp_upload", {
-        host: body.querySelector("#ftpHost").value.trim(),
-        port: Number(body.querySelector("#ftpPort").value || 5000),
-        remotePath: body.querySelector("#ftpRemote").value.trim(),
-        localPath: paths[0]
-      });
-      if (r.ok) app.toast("ok", app.t("st_completed"));
-      else app.toast("err", r.error || "FTP error");
+      const host = body.querySelector("#ftpHost").value.trim();
+      const port = Number(body.querySelector("#ftpPort").value || 5000);
+      const baseRemote = body.querySelector("#ftpRemote").value.trim();
+      let sent = 0;
+      for (const lp of paths) {
+        const fname = lp.split(/[\\/]/).pop() || "game.nsp";
+        const remotePath = baseRemote.endsWith("/") ? `${baseRemote}${fname}` : (paths.length > 1 ? `${baseRemote}/${fname}` : baseRemote);
+        const r = await app.ipc("ftp_upload", { host, port, remotePath, localPath: lp });
+        if (!r.ok) { app.toast("err", r.error || "FTP error"); return; }
+        sent += 1;
+      }
+      app.toast("ok", `${app.t("st_completed")} (${sent})`);
     };
     document.getElementById("sndClose").onclick = closeModal;
   }

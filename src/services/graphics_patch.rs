@@ -3,6 +3,14 @@ use std::path::Path;
 use std::process::Command;
 
 use anyhow::{anyhow, Result};
+use sha2::{Digest, Sha256};
+
+use crate::hac::read_u32_le;
+
+#[inline]
+fn write_u32_le(buf: &mut [u8], off: usize, v: u32) {
+    buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+}
 
 /// Extracts 32-byte NSO0 BuildID (hex) from offset 0x40..0x60.
 pub fn extract_nso_build_id(nso: &[u8]) -> Option<String> {
@@ -46,31 +54,230 @@ pub fn apply_ips_patch(target: &mut Vec<u8>, patch: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Applies an IPSwitch `.pchtxt` patch text onto a binary buffer (offset shift 0x100 default).
+/// Decompresses any LZ4-compressed `.text` / `.rodata` / `.data` segments inside an NSO0 binary,
+/// updating header offsets/sizes and clearing compression flags (`flags & !0x07`).
+pub fn decompress_nso0_segments(nso: &[u8]) -> Result<Vec<u8>> {
+    if nso.len() < 0x100 || &nso[0..4] != b"NSO0" {
+        return Err(anyhow!("Invalid NSO0 header"));
+    }
+    let flags = read_u32_le(nso, 0x0C);
+    if (flags & 0x07) == 0 {
+        return Ok(nso.to_vec());
+    }
+    let text_file_off = read_u32_le(nso, 0x10) as usize;
+    let text_mem_off = read_u32_le(nso, 0x14) as usize;
+    let text_size = read_u32_le(nso, 0x18) as usize;
+    let mod_name_off = read_u32_le(nso, 0x1C) as usize;
+
+    let ro_file_off = read_u32_le(nso, 0x20) as usize;
+    let ro_mem_off = read_u32_le(nso, 0x24) as usize;
+    let ro_size = read_u32_le(nso, 0x28) as usize;
+    let mod_name_size = read_u32_le(nso, 0x2C) as usize;
+
+    let data_file_off = read_u32_le(nso, 0x30) as usize;
+    let data_mem_off = read_u32_le(nso, 0x34) as usize;
+    let data_size = read_u32_le(nso, 0x38) as usize;
+
+    let text_comp_size = read_u32_le(nso, 0x60) as usize;
+    let ro_comp_size = read_u32_le(nso, 0x64) as usize;
+    let data_comp_size = read_u32_le(nso, 0x68) as usize;
+
+    let read_seg = |off: usize, comp_sz: usize, raw_sz: usize, is_comp: bool| -> Result<Vec<u8>> {
+        if raw_sz == 0 {
+            return Ok(Vec::new());
+        }
+        let src_len = if is_comp { comp_sz } else { raw_sz };
+        if off + src_len > nso.len() {
+            return Err(anyhow!("NSO0 segment out of bounds (off=0x{off:X}, len=0x{src_len:X})"));
+        }
+        let slice = &nso[off..off + src_len];
+        if is_comp {
+            decompress_lz4_block(slice, raw_sz)
+        } else {
+            Ok(slice.to_vec())
+        }
+    };
+
+    let text_raw = read_seg(text_file_off, text_comp_size, text_size, (flags & 0x01) != 0)?;
+    let ro_raw = read_seg(ro_file_off, ro_comp_size, ro_size, (flags & 0x02) != 0)?;
+    let data_raw = read_seg(data_file_off, data_comp_size, data_size, (flags & 0x04) != 0)?;
+
+    let new_mod_name_off = 0x100usize;
+    let new_text_off = (new_mod_name_off + mod_name_size + 0x0F) & !0x0F;
+    let new_text_off = new_text_off.max(0x100);
+    let mut new_ro_off = if ro_mem_off >= text_mem_off {
+        new_text_off + (ro_mem_off - text_mem_off)
+    } else {
+        new_text_off + text_size
+    };
+    if new_ro_off < new_text_off + text_size {
+        new_ro_off = new_text_off + text_size;
+    }
+    let mut new_data_off = if data_mem_off >= ro_mem_off {
+        new_ro_off + (data_mem_off - ro_mem_off)
+    } else {
+        new_ro_off + ro_size
+    };
+    if new_data_off < new_ro_off + ro_size {
+        new_data_off = new_ro_off + ro_size;
+    }
+
+    let total_len = new_data_off + data_size;
+    let mut out = vec![0u8; total_len];
+    out[0..0x100].copy_from_slice(&nso[0..0x100]);
+    if mod_name_size > 0
+        && mod_name_off >= 0x100
+        && mod_name_off + mod_name_size <= nso.len()
+        && new_mod_name_off + mod_name_size <= new_text_off
+    {
+        out[new_mod_name_off..new_mod_name_off + mod_name_size]
+            .copy_from_slice(&nso[mod_name_off..mod_name_off + mod_name_size]);
+        write_u32_le(&mut out, 0x1C, new_mod_name_off as u32);
+    }
+
+    if !text_raw.is_empty() {
+        out[new_text_off..new_text_off + text_raw.len()].copy_from_slice(&text_raw);
+    }
+    if !ro_raw.is_empty() {
+        out[new_ro_off..new_ro_off + ro_raw.len()].copy_from_slice(&ro_raw);
+    }
+    if !data_raw.is_empty() {
+        out[new_data_off..new_data_off + data_raw.len()].copy_from_slice(&data_raw);
+    }
+
+    write_u32_le(&mut out, 0x0C, flags & !0x07u32);
+    write_u32_le(&mut out, 0x10, new_text_off as u32);
+    write_u32_le(&mut out, 0x20, new_ro_off as u32);
+    write_u32_le(&mut out, 0x30, new_data_off as u32);
+    write_u32_le(&mut out, 0x60, text_size as u32);
+    write_u32_le(&mut out, 0x64, ro_size as u32);
+    write_u32_le(&mut out, 0x68, data_size as u32);
+    Ok(out)
+}
+
+/// Recomputes NSO0 header SHA-256 hashes for `.text` (`0xA0`), `.rodata` (`0xC0`), and `.data` (`0xE0`).
+pub fn recalculate_nso0_segment_hashes(nso: &mut [u8]) {
+    if nso.len() < 0x100 || &nso[0..4] != b"NSO0" {
+        return;
+    }
+    for (seg_off, hash_off) in [(0x10usize, 0xA0usize), (0x20, 0xC0), (0x30, 0xE0)] {
+        let file_off = read_u32_le(nso, seg_off) as usize;
+        let size = read_u32_le(nso, seg_off + 8) as usize;
+        if size > 0 && file_off + size <= nso.len() {
+            let digest: [u8; 32] = Sha256::digest(&nso[file_off..file_off + size]).into();
+            nso[hash_off..hash_off + 32].copy_from_slice(&digest);
+        }
+    }
+}
+
+fn pchtxt_matches_nso_build_id(nso: &[u8], pchtxt: &str) -> bool {
+    let Some(module_id) = extract_nso_build_id(nso) else {
+        return true;
+    };
+    let mod_up = module_id.to_ascii_uppercase();
+    let mut saw_nsobid = false;
+    let mut matched = false;
+    for raw in pchtxt.lines() {
+        let line = raw.trim();
+        if line.len() > 8 && line[..8].eq_ignore_ascii_case("@nsobid-") {
+            saw_nsobid = true;
+            let bid = line[8..]
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_uppercase();
+            if !bid.is_empty() && mod_up.starts_with(&bid) {
+                matched = true;
+            }
+        }
+    }
+    !saw_nsobid || matched
+}
+
+/// Applies an IPSwitch `.pchtxt` patch onto a mutable `NSO0` `Vec<u8>`:
+/// verifies `@nsobid-` BuildID, LZ4-decompresses compressed NSO0 segments, applies `@enabled`
+/// patches with `@flag offset_shift` (default `0x100` for NSO0), and recalculates SHA-256 segment hashes.
+pub fn apply_pchtxt_to_nso0(nso: &mut Vec<u8>, pchtxt: &str) -> Result<usize> {
+    if nso.len() >= 0x100 && &nso[0..4] == b"NSO0" {
+        if !pchtxt_matches_nso_build_id(nso, pchtxt) {
+            return Ok(0);
+        }
+        let flags = read_u32_le(nso, 0x0C);
+        if (flags & 0x07) != 0 {
+            let decompressed = decompress_nso0_segments(nso)?;
+            *nso = decompressed;
+        }
+    }
+    apply_pchtxt_patch(nso.as_mut_slice(), pchtxt)
+}
+
+/// Applies an IPSwitch `.pchtxt` patch text onto an uncompressed binary buffer.
+/// For NSO0 binaries, verifies `@nsobid-`, defaults `offset_shift` to `0x100`, and recalculates SHA-256 hashes.
 pub fn apply_pchtxt_patch(target: &mut [u8], pchtxt: &str) -> Result<usize> {
-    let mut shift = 0usize;
+    let is_nso0 = target.len() >= 0x100 && &target[0..4] == b"NSO0";
+    if is_nso0 {
+        if !pchtxt_matches_nso_build_id(target, pchtxt) {
+            return Ok(0);
+        }
+        let flags = read_u32_le(target, 0x0C);
+        if (flags & 0x07) != 0 {
+            return Err(anyhow!(
+                "NSO0 segments are LZ4-compressed; call apply_pchtxt_to_nso0() to decompress first"
+            ));
+        }
+    }
+    let mut shift = if is_nso0 { 0x100usize } else { 0usize };
     let mut enabled = false;
     let mut applied = 0usize;
     for raw in pchtxt.lines() {
         let line = raw.split("//").next().unwrap_or("").trim();
-        if line.is_empty() { continue; }
-        if line.starts_with("@enabled") { enabled = true; continue; }
-        if line.starts_with("@disabled") { enabled = false; continue; }
-        if let Some(rest) = line.strip_prefix("@flag offset_shift ") {
-            let v = rest.trim().trim_start_matches("0x");
-            shift = usize::from_str_radix(v, 16).unwrap_or(0);
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if !enabled || line.starts_with('@') { continue; }
+        if line.eq_ignore_ascii_case("@enabled") {
+            enabled = true;
+            continue;
+        }
+        if line.eq_ignore_ascii_case("@disabled") {
+            enabled = false;
+            continue;
+        }
+        if line.eq_ignore_ascii_case("@stop") {
+            break;
+        }
+        if line.len() >= 5 && line[..5].eq_ignore_ascii_case("@flag") {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() >= 3 && parts[1].eq_ignore_ascii_case("offset_shift") {
+                let v = parts[2].trim().trim_start_matches("0x").trim_start_matches("0X");
+                if let Ok(parsed) = usize::from_str_radix(v, 16) {
+                    shift = parsed;
+                }
+            }
+            continue;
+        }
+        if !enabled || line.starts_with('@') {
+            continue;
+        }
         let mut parts = line.split_whitespace();
-        let (Some(off_hex), Some(bytes_hex)) = (parts.next(), parts.next()) else { continue; };
-        let Ok(off) = usize::from_str_radix(off_hex.trim_start_matches("0x"), 16) else { continue; };
-        let Some(data) = crate::hac::hex_decode(bytes_hex) else { continue; };
-        let abs = off.saturating_sub(shift);
-        if abs + data.len() <= target.len() {
+        let (Some(off_hex), Some(bytes_hex)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let Ok(off) = usize::from_str_radix(off_hex.trim_start_matches("0x").trim_start_matches("0X"), 16) else {
+            continue;
+        };
+        let Some(data) = crate::hac::hex_decode(bytes_hex) else {
+            continue;
+        };
+        let abs = off.saturating_add(shift);
+        let min_off = if is_nso0 { 0x100usize } else { 0usize };
+        if abs >= min_off && abs + data.len() <= target.len() {
             target[abs..abs + data.len()].copy_from_slice(&data);
             applied += 1;
         }
+    }
+    if applied > 0 && is_nso0 {
+        recalculate_nso0_segment_hashes(target);
     }
     Ok(applied)
 }
@@ -315,7 +522,11 @@ pub fn try_inject_graphics_patches(
                 }
             } else if name.ends_with(".pchtxt") {
                 if let Ok(t) = std::fs::read_to_string(e.path()) {
-                    if apply_pchtxt_patch(main_nso, &t).is_ok() { applied += 1; }
+                    if let Ok(cnt) = apply_pchtxt_to_nso0(main_nso, &t) {
+                        if cnt > 0 {
+                            applied += 1;
+                        }
+                    }
                 }
             }
         }
@@ -636,5 +847,59 @@ mod tests {
         let dec = image::load_from_memory(&out).unwrap().to_rgba8();
         assert_eq!(dec.dimensions(), (256, 256));
         assert_ne!(dec.get_pixel(240, 240).0, [20, 24, 38, 255]);
+    }
+
+    #[test]
+    fn pchtxt_nso0_honors_nsobid_decompresses_lz4_and_recomputes_sha256() {
+        let text_raw = vec![0x11u8; 0x80];
+        let ro_raw = vec![0x22u8; 0x40];
+        let data_raw = vec![0x33u8; 0x40];
+        let text_lz4 = lz4_flex::compress(&text_raw);
+        let ro_lz4 = lz4_flex::compress(&ro_raw);
+        let data_lz4 = lz4_flex::compress(&data_raw);
+
+        let text_off = 0x100usize;
+        let ro_off = text_off + text_lz4.len();
+        let data_off = ro_off + ro_lz4.len();
+        let mut nso = vec![0u8; data_off + data_lz4.len()];
+        nso[0..4].copy_from_slice(b"NSO0");
+        write_u32_le(&mut nso, 0x0C, 0x3F); // all 3 LZ4 compressed + all 3 hash checks enabled
+        write_u32_le(&mut nso, 0x10, text_off as u32);
+        write_u32_le(&mut nso, 0x14, 0x0000);
+        write_u32_le(&mut nso, 0x18, text_raw.len() as u32);
+        write_u32_le(&mut nso, 0x20, ro_off as u32);
+        write_u32_le(&mut nso, 0x24, 0x0080);
+        write_u32_le(&mut nso, 0x28, ro_raw.len() as u32);
+        write_u32_le(&mut nso, 0x30, data_off as u32);
+        write_u32_le(&mut nso, 0x34, 0x00C0);
+        write_u32_le(&mut nso, 0x38, data_raw.len() as u32);
+        // ModuleId (BuildID) at 0x40
+        nso[0x40..0x48].copy_from_slice(&[0xAB, 0xCD, 0xEF, 0x01, 0x23, 0x45, 0x67, 0x89]);
+        write_u32_le(&mut nso, 0x60, text_lz4.len() as u32);
+        write_u32_le(&mut nso, 0x64, ro_lz4.len() as u32);
+        write_u32_le(&mut nso, 0x68, data_lz4.len() as u32);
+        nso[text_off..ro_off].copy_from_slice(&text_lz4);
+        nso[ro_off..data_off].copy_from_slice(&ro_lz4);
+        nso[data_off..].copy_from_slice(&data_lz4);
+
+        // Wrong @nsobid- must refuse to touch NSO
+        let wrong_pch = "@nsobid-DEADBEEF\n@flag offset_shift 0x100\n@enabled\n00000004 1F2003D5\n";
+        let mut untouched = nso.clone();
+        assert_eq!(apply_pchtxt_to_nso0(&mut untouched, wrong_pch).unwrap(), 0);
+        assert_eq!(untouched, nso);
+
+        // Matching @nsobid- must decompress LZ4, apply patch at 0x100 + 0x04, clear LZ4 flags, and update SHA-256
+        let ok_pch = "@nsobid-ABCDEF0123456789\n@flag offset_shift 0x100\n@enabled\n00000004 1F2003D5\n@stop\n00000008 FFFFFFFF\n";
+        let applied = apply_pchtxt_to_nso0(&mut nso, ok_pch).unwrap();
+        assert_eq!(applied, 1);
+        assert_eq!(read_u32_le(&nso, 0x0C) & 0x07, 0);
+        assert_eq!(&nso[0x104..0x108], &[0x1F, 0x20, 0x03, 0xD5]);
+        assert_eq!(&nso[0x108..0x10C], &[0x11, 0x11, 0x11, 0x11]); // @stop prevented patching 0x08
+        let expected_text_sha: [u8; 32] = Sha256::digest(&nso[0x100..0x180]).into();
+        assert_eq!(&nso[0xA0..0xC0], &expected_text_sha);
+        let expected_ro_sha: [u8; 32] = Sha256::digest(&nso[0x180..0x1C0]).into();
+        assert_eq!(&nso[0xC0..0xE0], &expected_ro_sha);
+        let expected_data_sha: [u8; 32] = Sha256::digest(&nso[0x1C0..0x200]).into();
+        assert_eq!(&nso[0xE0..0x100], &expected_data_sha);
     }
 }

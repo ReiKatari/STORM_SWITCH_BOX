@@ -102,6 +102,98 @@ pub fn read_z3ds_header(path: &Path) -> Result<Z3dsHeader> {
     })
 }
 
+pub fn build_title_info_bytes(tid: u64, size: u64, version: u16, title_type: u32) -> Vec<u8> {
+    let mut buf = vec![0u8; 0x18];
+    buf[0x00..0x08].copy_from_slice(&tid.to_le_bytes());
+    buf[0x08..0x10].copy_from_slice(&size.to_le_bytes());
+    buf[0x10..0x12].copy_from_slice(&version.to_le_bytes());
+    buf[0x12..0x14].copy_from_slice(&0u16.to_le_bytes());
+    buf[0x14..0x18].copy_from_slice(&title_type.to_le_bytes());
+    buf
+}
+
+/// Extracts Azahar / STORM 3DS Z3DS metadata (`compressor`, `maxframesize`, `date`, `titleinfo`, `smdh`)
+/// from an uncompressed 3DS container (`.3ds`, `.cci`, `.cxi`, `.cia`, `.3dsx`).
+pub fn extract_container_metadata(
+    plain_path: &Path,
+    underlying: &[u8; 4],
+    frame_size: usize,
+) -> BTreeMap<String, Vec<u8>> {
+    let mut meta = BTreeMap::new();
+    meta.insert(
+        "compressor".into(),
+        format!("STORM SWITCH BOX {}", env!("CARGO_PKG_VERSION")).into_bytes(),
+    );
+    meta.insert("maxframesize".into(), frame_size.to_string().into_bytes());
+    meta.insert(
+        "date".into(),
+        chrono::Utc::now()
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string()
+            .into_bytes(),
+    );
+
+    let file_size = fs::metadata(plain_path).map(|m| m.len()).unwrap_or(0);
+    let mut tid = 0u64;
+    let mut ver = 0u16;
+    let mut title_type = 0u32;
+    let mut content_total = file_size;
+
+    if let Ok(info) = crate::n3ds::formats::inspect_3ds_file(plain_path) {
+        tid = info.title_id;
+        ver = info.version;
+        if let Some(smdh) = info.smdh_bytes {
+            if smdh.len() == crate::n3ds::formats::SMDH_SIZE && &smdh[0..4] == b"SMDH" {
+                meta.insert("smdh".into(), smdh);
+            }
+        }
+    }
+
+    // Refine CIA TMD title_type / content size when underlying is CIA
+    if underlying == b"CIA\0" {
+        if let Ok(mut f) = File::open(plain_path) {
+            let mut hdr = [0u8; 0x20];
+            if f.read_exact(&mut hdr).is_ok() {
+                let hdr_sz = read_u32_le(&hdr, 0x00) as u64;
+                let cert_sz = read_u32_le(&hdr, 0x08) as u64;
+                let tik_sz = read_u32_le(&hdr, 0x0C) as u64;
+                let tmd_sz = read_u32_le(&hdr, 0x10) as u64;
+                let content_sz = read_u64_le(&hdr, 0x18);
+                if content_sz > 0 {
+                    content_total = content_sz;
+                }
+                let tmd_off = align_up(hdr_sz, 64) + align_up(cert_sz, 64) + align_up(tik_sz, 64);
+                if tmd_sz >= 0x200 && f.seek(SeekFrom::Start(tmd_off)).is_ok() {
+                    let mut tmd_buf = vec![0u8; (tmd_sz as usize).min(0x400)];
+                    if f.read_exact(&mut tmd_buf).is_ok() {
+                        let sig_type = u32::from_be_bytes([tmd_buf[0], tmd_buf[1], tmd_buf[2], tmd_buf[3]]);
+                        let sig_len: usize = match sig_type {
+                            0x010000 | 0x010003 => 0x200 + 0x3C,
+                            0x010001 | 0x010004 => 0x100 + 0x3C,
+                            0x010002 | 0x010005 => 0x3C + 0x40,
+                            _ => 0x100 + 0x3C,
+                        };
+                        let body = 4 + sig_len;
+                        if body + 0xA0 <= tmd_buf.len() {
+                            let tmd_tid = u64::from_be_bytes(tmd_buf[body + 0x4C..body + 0x54].try_into().unwrap_or([0; 8]));
+                            if tmd_tid != 0 {
+                                tid = tmd_tid;
+                            }
+                            title_type = u32::from_be_bytes(tmd_buf[body + 0x54..body + 0x58].try_into().unwrap_or([0; 4]));
+                            ver = u16::from_be_bytes([tmd_buf[body + 0x9C], tmd_buf[body + 0x9D]]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if tid != 0 || underlying != b"3DSX" {
+        meta.insert("titleinfo".into(), build_title_info_bytes(tid, content_total, ver, title_type));
+    }
+    meta
+}
+
 /// Compresses a raw 3DS file into Z3DS v1 Seekable Zstandard format.
 pub fn compress_to_z3ds(
     input_path: &Path,
@@ -118,10 +210,12 @@ pub fn compress_to_z3ds(
     };
     let frame_size = if ext == "cia" { DEFAULT_CIA_FRAME_SIZE } else { DEFAULT_FRAME_SIZE };
 
-    let mut meta = extra_meta.unwrap_or_default();
-    meta.entry("compressor".into()).or_insert_with(|| format!("STORM SWITCH BOX {}", env!("CARGO_PKG_VERSION")).into_bytes());
-    meta.entry("maxframesize".into()).or_insert_with(|| frame_size.to_string().into_bytes());
-    meta.entry("date".into()).or_insert_with(|| chrono::Utc::now().format("%d.%m.%Y").to_string().into_bytes());
+    let mut meta = extract_container_metadata(input_path, &underlying, frame_size);
+    if let Some(extra) = extra_meta {
+        for (k, v) in extra {
+            meta.insert(k, v);
+        }
+    }
     let meta_bytes = encode_z3ds_metadata(&meta);
 
     let mut src = File::open(input_path)?;
@@ -287,7 +381,33 @@ mod tests {
         let hdr = decompress_z3ds(&z, &out).unwrap();
         assert_eq!(&hdr.underlying_magic, b"NCCH");
         assert_eq!(hdr.metadata.get("smdh").map(|v| v.as_slice()), Some(&b"SMDH_MOCK"[..]));
+        assert!(hdr.metadata.contains_key("titleinfo"));
+        assert!(hdr.metadata.contains_key("maxframesize"));
         assert_eq!(fs::read(&out).unwrap(), raw);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn z3ds_extracts_titleinfo_from_cia_and_cci() {
+        let base = std::env::temp_dir().join(format!("storm_z3ds_meta_{}", rand::random::<u32>()));
+        fs::create_dir_all(&base).unwrap();
+        let mut ncch = vec![0u8; 0x1000];
+        ncch[0x100..0x104].copy_from_slice(b"NCCH");
+        ncch[0x118..0x120].copy_from_slice(&0x0004_0000_0003_0800u64.to_le_bytes());
+        ncch[0x18F] = 0x04;
+        let cci = base.join("zelda.cci");
+        let zcci = base.join("zelda.zcci");
+        crate::n3ds::packer::build_cci_from_ncch(&ncch, &cci).unwrap();
+        compress_to_z3ds(&cci, &zcci, 3, None).unwrap();
+        let zh = read_z3ds_header(&zcci).unwrap();
+        assert_eq!(&zh.underlying_magic, b"NCSD");
+        let ti = zh.metadata.get("titleinfo").expect("titleinfo present");
+        assert_eq!(ti.len(), 0x18);
+        assert_eq!(read_u64_le(ti, 0), 0x0004_0000_0003_0800u64);
+        assert_eq!(
+            std::str::from_utf8(zh.metadata.get("maxframesize").unwrap()).unwrap(),
+            DEFAULT_FRAME_SIZE.to_string()
+        );
         let _ = fs::remove_dir_all(&base);
     }
 }

@@ -20,14 +20,14 @@ use crate::hac::switch2::{compile_switch2_to_container, is_dump_directory, Switc
 use crate::hac::xci::{split_fat32, trim_xci_file, write_xci_to_writer, OpenedXci};
 use crate::hacpack::{pack_nro_forwarder, patch_container_control_in_place_ext};
 use crate::models::{AppSettings, HistoryEntry, ProcessingTask};
-use crate::n3ds::bundle::{create_3ds_bundle, extract_3ds_bundle, is_3ds_bundle_extension};
+use crate::n3ds::bundle::{extract_3ds_bundle, is_3ds_bundle_extension};
 use crate::n3ds::crypto::{decrypt_ncch_in_place, discover_3ds_key_files, ThreeDsKeySet};
 use crate::n3ds::formats::{
     extract_3ds_container, hard_patch_3ds_native, inspect_3ds_file, patch_ncch_banner_audio_in_place,
     patch_ncch_smdh_in_place_ext, run_3ds_cli, trim_3ds_rom,
 };
 use crate::n3ds::packer::convert_3ds_format;
-use crate::n3ds::z3ds::{compress_to_z3ds, decompress_z3ds, is_z3ds_extension};
+use crate::n3ds::z3ds::{compress_to_z3ds, is_z3ds_extension};
 
 pub fn resolve_switch_keys(settings: &AppSettings, is_switch2: bool) -> SwitchKeySet {
     let custom = if is_switch2 && !settings.switch2_keys_path.is_empty() {
@@ -665,6 +665,24 @@ fn execute_3ds_task(
     let tgt = task.target_format.to_ascii_lowercase();
 
     if op == "verify" {
+        if is_3ds_bundle_extension(&in_ext) {
+            let tmp_v = std::env::temp_dir().join(format!("STORM_3DS_VRFY_{}", rand::random::<u32>()));
+            let res = extract_3ds_bundle(in_path, &tmp_v);
+            let _ = fs::remove_dir_all(&tmp_v);
+            let (meta, files) = res?;
+            let main_f = meta
+                .get("mainfile")
+                .map(|b| String::from_utf8_lossy(b).to_string())
+                .unwrap_or_default();
+            log.push_str(&format!(
+                "3DS Bundle OK: format={}, entries={}, mainfile={}, has_titleinfo={}",
+                in_ext.to_ascii_uppercase(),
+                files.len(),
+                main_f,
+                meta.contains_key("titleinfo")
+            ));
+            return Ok(());
+        }
         let info = inspect_3ds_file(in_path)?;
         log.push_str(&format!(
             "3DS OK: format={}, title_id={:016X}, title={}, encrypted={}, untrimmed={}",
@@ -679,24 +697,76 @@ fn execute_3ds_task(
         return Ok(());
     }
 
-    if is_z3ds_extension(&in_ext) && !is_z3ds_extension(&tgt) {
-        on_progress(20.0, "Decompressing Z3DS v1...");
-        decompress_z3ds(in_path, out_path)?;
-        log.push_str("Decompressed Z3DS v1 container.");
-        return Ok(());
-    }
+    let ks = resolve_3ds_keys(settings);
+    let apply_task_3ds_control = |target_file: &Path, log_buf: &mut String| -> Result<()> {
+        if !task_wants_control_patch(task) {
+            return Ok(());
+        }
+        let icon_bytes = (!task.custom_icon_path.trim().is_empty())
+            .then(|| fs::read(task.custom_icon_path.trim()).ok())
+            .flatten();
+        let _ = patch_ncch_smdh_in_place_ext(
+            target_file,
+            (!task.title_en.trim().is_empty()).then_some(task.title_en.trim()),
+            (!task.title_ru.trim().is_empty()).then_some(task.title_ru.trim()),
+            (!task.publisher.trim().is_empty()).then_some(task.publisher.trim()),
+            icon_bytes.as_deref(),
+            (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
+            (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
+        )?;
+        if !task.audio_path.trim().is_empty() {
+            let wav = fs::read(task.audio_path.trim())?;
+            patch_ncch_banner_audio_in_place(target_file, &wav)?;
+        }
+        log_buf.push_str("\nApplied custom 3DS SMDH/icon/audio metadata.");
+        Ok(())
+    };
 
-    if is_z3ds_extension(&tgt) {
-        on_progress(20.0, "Compressing to Z3DS v1 (Seekable Zstandard)...");
-        compress_to_z3ds(in_path, out_path, settings.compression_level.clamp(1, 22), None)?;
-        log.push_str("Compressed to Z3DS v1 container.");
-        return Ok(());
-    }
-
-    if is_3ds_bundle_extension(&tgt) {
-        let fname = in_path.file_name().unwrap_or_default().to_string_lossy().to_string();
-        create_3ds_bundle(out_path, &fname, &[(fname.clone(), in_path)])?;
-        log.push_str("Created 3DS TAR bundle.");
+    // Smart Azahar/STORM 3DS bundle creation (.bcci/.bcxi/.bcia) for both single and multi-input tasks
+    let wants_bundle = is_3ds_bundle_extension(&tgt)
+        || ((op == "multi" || op == "update") && task.input_paths.len() >= 2 && !settings.hard_patch3ds);
+    if wants_bundle && op != "unpack" {
+        let bundle_ext = if is_3ds_bundle_extension(&tgt) { tgt.as_str() } else { "bcci" };
+        on_progress(20.0, &format!("Packing smart 3DS bundle ({})...", bundle_ext.to_ascii_uppercase()));
+        let mut tmp_patched: Option<PathBuf> = None;
+        let effective_main: PathBuf = if task_wants_control_patch(task) && in_path.is_file() {
+            let p = std::env::temp_dir().join(format!(
+                "STORM_3DS_BMAIN_{}.{}",
+                rand::random::<u32>(),
+                if in_ext.is_empty() { "cci" } else { in_ext.as_str() }
+            ));
+            fs::copy(in_path, &p)?;
+            apply_task_3ds_control(&p, log)?;
+            tmp_patched = Some(p.clone());
+            p
+        } else {
+            in_path.to_path_buf()
+        };
+        let dep_bufs: Vec<PathBuf> = task
+            .input_paths
+            .iter()
+            .skip(1)
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+            .collect();
+        let dep_refs: Vec<&Path> = dep_bufs.iter().map(|p| p.as_path()).collect();
+        let bundle_res = crate::n3ds::bundle::create_3ds_bundle_smart(
+            out_path,
+            &effective_main,
+            &dep_refs,
+            bundle_ext,
+            settings.compression_level,
+            &ks,
+        );
+        if let Some(tp) = tmp_patched {
+            let _ = fs::remove_file(tp);
+        }
+        let cnt = bundle_res?;
+        log.push_str(&format!(
+            "Created smart 3DS {} bundle ({} Z3DS entries, titleinfo + maxframesize).",
+            bundle_ext.to_ascii_uppercase(),
+            cnt
+        ));
         return Ok(());
     }
 
@@ -738,6 +808,7 @@ fn execute_3ds_task(
         if saved == 0 && !crate::storage::same_disk_path(in_path, &cci_out) {
             fs::copy(in_path, &cci_out)?;
         }
+        apply_task_3ds_control(&cci_out, log)?;
         if tgt == "3ds + zcci" {
             let z_out = out_path.with_extension("zcci");
             compress_to_z3ds(&cci_out, &z_out, settings.compression_level.clamp(1, 22), None)?;
@@ -759,18 +830,6 @@ fn execute_3ds_task(
                 log.push_str(&format!("3DS + CIA dual output built natively ({} partitions, SMDH Meta): {} and {}", refs.len(), cci_out.display(), cia_out.display()));
             }
         }
-        return Ok(());
-    }
-
-    if (op == "multi" || op == "update") && task.input_paths.len() >= 2 {
-        let main_name = in_path.file_name().unwrap_or_default().to_string_lossy().to_string();
-        let pairs: Vec<(String, PathBuf)> = task.input_paths.iter().map(|p| {
-            let pb = PathBuf::from(p);
-            (pb.file_name().unwrap_or_default().to_string_lossy().to_string(), pb)
-        }).collect();
-        let refs: Vec<(String, &Path)> = pairs.iter().map(|(n, p)| (n.clone(), p.as_path())).collect();
-        create_3ds_bundle(out_path, &main_name, &refs)?;
-        log.push_str(&format!("Created 3DS multi-content bundle ({} files).", refs.len()));
         return Ok(());
     }
 
@@ -901,26 +960,30 @@ fn execute_3ds_task(
         return Ok(());
     }
 
-    let ks = resolve_3ds_keys(settings);
+    on_progress(20.0, &format!("Converting 3DS ({in_ext} -> {tgt})..."));
+    if is_z3ds_extension(&tgt) && task_wants_control_patch(task) {
+        // Convert to intermediate raw container, patch SMDH/icon/audio, then compress to Z3DS so Z3DS metadata matches!
+        let raw_tgt = match tgt.as_str() {
+            "zcci" | "z3ds" => "cci",
+            "zcxi" => "cxi",
+            "zcia" => "cia",
+            "z3dsx" => "3dsx",
+            _ => "cci",
+        };
+        let stage = std::env::temp_dir().join(format!("STORM_3DS_ZSTAGE_{}.{raw_tgt}", rand::random::<u32>()));
+        let stage_res = (|| -> Result<String> {
+            let m1 = convert_3ds_format(in_path, &stage, raw_tgt, settings.compression_level, &ks)?;
+            apply_task_3ds_control(&stage, log)?;
+            compress_to_z3ds(&stage, out_path, settings.compression_level.clamp(1, 22), None)?;
+            Ok(format!("{m1} -> Compressed to {tgt} (Z3DS v1 with patched SMDH)."))
+        })();
+        let _ = fs::remove_file(&stage);
+        log.push_str(&stage_res?);
+        return Ok(());
+    }
     let msg = convert_3ds_format(in_path, out_path, &tgt, settings.compression_level, &ks)?;
     log.push_str(&msg);
-    if task_wants_control_patch(task) {
-        let icon_bytes = (!task.custom_icon_path.trim().is_empty()).then(|| fs::read(task.custom_icon_path.trim()).ok()).flatten();
-        let _ = crate::n3ds::formats::patch_ncch_smdh_in_place_ext(
-            out_path,
-            (!task.title_en.trim().is_empty()).then_some(task.title_en.trim()),
-            (!task.title_ru.trim().is_empty()).then_some(task.title_ru.trim()),
-            (!task.publisher.trim().is_empty()).then_some(task.publisher.trim()),
-            icon_bytes.as_deref(),
-            (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
-            (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
-        )?;
-        if !task.audio_path.trim().is_empty() {
-            let wav = fs::read(task.audio_path.trim())?;
-            crate::n3ds::formats::patch_ncch_banner_audio_in_place(out_path, &wav)?;
-        }
-        log.push_str("\nApplied custom 3DS SMDH/icon/audio metadata.");
-    }
+    apply_task_3ds_control(out_path, log)?;
     Ok(())
 }
 
@@ -1205,8 +1268,65 @@ pub fn unpack_switch_container_with_keys(
 
     // Extract Program NCAs into basedata/exefs and basedata/romfs
     if !patch_progs.is_empty() {
-        let base_ref = base_progs.first().map(|(_, _, n)| n);
         let (pname, pest, pnca) = &patch_progs[patch_progs.len() - 1];
+        // When unpacking a standalone Update NSP/NSZ without embedded Base, search sibling folder for matching Base Program NCA
+        let mut sibling_base: Option<OpenedNca> = None;
+        if base_progs.is_empty() {
+            let want_base_tid = pnca.header.title_id & 0xFFFF_FFFF_FFFF_E000;
+            if let Some(parent_dir) = path.parent() {
+                if let Ok(rd) = fs::read_dir(parent_dir) {
+                    'sib: for entry in rd.filter_map(|e| e.ok()) {
+                        let cand = entry.path();
+                        if !cand.is_file() || crate::storage::same_disk_path(&cand, path) {
+                            continue;
+                        }
+                        let cext = cand.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                        if !matches!(cext.as_str(), "nsp" | "nsz" | "xci" | "xcz") {
+                            continue;
+                        }
+                        let Ok(fst) = FileStorage::open(&cand) else { continue; };
+                        let st_c: Arc<dyn VirtualStorage> = Arc::new(fst);
+                        let c_entries: Vec<(String, Arc<dyn VirtualStorage>)> = if cext == "xci" || cext == "xcz" {
+                            OpenedXci::open(st_c).ok().and_then(|x| {
+                                let sec = x.secure_hfs0.as_ref()?;
+                                Some(sec.entries.iter().map(|e| (e.name.clone(), sec.open_entry(x.storage.clone(), e))).collect())
+                            }).unwrap_or_default()
+                        } else {
+                            Pfs0Header::parse(st_c.as_ref()).ok().map(|pf| {
+                                pf.entries.iter().map(|e| (e.name.clone(), pf.open_entry(st_c.clone(), e))).collect()
+                            }).unwrap_or_default()
+                        };
+                        let c_keys = crate::hac::ticket::harvest_tickets_into_keys(&c_entries, &eff_keys);
+                        for (cn, cest) in c_entries {
+                            let cl = cn.to_ascii_lowercase();
+                            let ns_opt: Option<Arc<dyn VirtualStorage>> = if cl.ends_with(".nca") {
+                                Some(cest)
+                            } else if cl.ends_with(".ncz") {
+                                let _ = fs::create_dir_all(&tmp_guard.0);
+                                let tmp_b = tmp_guard.0.join(format!("sib_base_{}.nca", rand::random::<u32>()));
+                                File::create(&tmp_b).ok()
+                                    .and_then(|mut w| crate::hac::ncz::decompress_ncz_to_writer(cest.as_ref(), &mut w, None).ok())
+                                    .and_then(|_| FileStorage::open(&tmp_b).ok())
+                                    .map(|f| Arc::new(f) as Arc<dyn VirtualStorage>)
+                            } else {
+                                None
+                            };
+                            let Some(ns) = ns_opt else { continue; };
+                            if let Ok(nca) = OpenedNca::open(ns, &c_keys) {
+                                if nca.header.content_type == NcaContentType::Program
+                                    && !nca.header.fs_headers.iter().any(|fh| fh.is_bktr())
+                                    && (nca.header.title_id & 0xFFFF_FFFF_FFFF_E000) == want_base_tid
+                                {
+                                    sibling_base = Some(nca);
+                                    break 'sib;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let base_ref = base_progs.first().map(|(_, _, n)| n).or(sibling_base.as_ref());
         let mut any_section = false;
         for fh in &pnca.header.fs_headers {
             if fh.fs_type == 1 {
@@ -1260,10 +1380,15 @@ pub fn unpack_switch_container_with_keys(
         }
     }
 
-    // Extract Control NCAs into control/
+    // Extract Control NCAs into basedata/control/ (9.0.1 parity) and mirror to control/ for compatibility
     if !controls.is_empty() {
         let (cname, cest, cnca) = &controls[controls.len() - 1];
-        match cnca.open_romfs(0, None).and_then(|rfs| extract_romfs_to_dir(&rfs, &control_dir)) {
+        let basedata_ctrl = base_data_dir.join("control");
+        match cnca.open_romfs(0, None).and_then(|rfs| {
+            let n1 = extract_romfs_to_dir(&rfs, &basedata_ctrl)?;
+            let _ = extract_romfs_to_dir(&rfs, &control_dir);
+            Ok(n1)
+        }) {
             Ok(n) if n > 0 => extracted += n,
             _ => {
                 if let Some(rel) = sanitize_unpack_rel_path(cname) {
@@ -1580,6 +1705,7 @@ mod tests {
         assert!(n_struct >= 4);
         assert_eq!(fs::read(out_struct.join("basedata/exefs/main")).unwrap(), b"MAIN_BIN");
         assert_eq!(fs::read(out_struct.join("basedata/romfs/data/msg.txt")).unwrap(), b"HI");
+        assert!(out_struct.join("basedata/control/control.nacp").is_file());
         assert!(out_struct.join("control/control.nacp").is_file());
         assert!(out_struct.join("control/icon_AmericanEnglish.dat").is_file());
 

@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "10.6.0";
+  const APP_VERSION = "10.6.1";
   const ico = (name, cls) => (window.StormIcons ? window.StormIcons.get(name, cls) : "");
   const fmtBytes = (b) => window.StormUI.fmtBytes(b);
   const fmtSpeed = (b) => window.StormUI.fmtSpeed(b);
@@ -909,8 +909,8 @@
             <option value="Individual" ${t.build_mode === "Individual" ? "selected" : ""}>${this.esc(this.t("build_mode_individual"))}</option>
           </select>
         </div>
-        <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_out_dir"))}</label><input class="storm-input mono" id="tpOutDir" value="${this.esc(outDir)}"/></div>
-        <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_out_file"))}</label><input class="storm-input mono" id="tpOutFile" value="${this.esc(outFile)}"/></div>
+        <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_out_dir"))}</label><input class="storm-input mono" id="tpOutDir" data-drop-role="folder" value="${this.esc(outDir)}"/></div>
+        <div class="field-block"><label class="field-label">${this.esc(this.t("lbl_out_file"))}</label><input class="storm-input mono" id="tpOutFile" data-drop-role="filename" value="${this.esc(outFile)}"/></div>
         <div class="field-block"><label class="field-label">${this.esc(this.t("cs_badge"))}</label><input class="storm-input" id="tpBadge" value="${this.esc(t.badge_text || t.badge_preset || "")}" placeholder="RUS / 60 FPS / MOD"/></div>
         <div class="field-block"><label class="field-label">${this.esc(this.t("cs_icon"))}</label><input class="storm-input mono" id="tpIcon" value="${this.esc(t.custom_icon_path || "")}" placeholder="icon.png / jpg"/></div>
         <div class="field-block span-2" style="flex-direction:row;align-items:center;gap:10px;flex-wrap:wrap">
@@ -982,6 +982,7 @@
           <div class="game-card-sub">${this.esc(g.genre || g.publisher || g.developer || "-")}</div>
           <div class="game-meta-row">
             ${g.release_date ? `<span class="badge tabular">${this.esc(g.release_date)}</span>` : ""}
+            ${g.players ? `<span class="badge tabular">${this.esc(g.players)}P</span>` : ""}
             ${g.version ? `<span class="badge info tabular">${this.esc(g.version)}</span>` : ""}
             ${g.title_id ? `<span class="badge info mono">${this.esc(g.title_id)}</span>` : ""}
           </div>
@@ -1009,6 +1010,7 @@
             ${g.developer ? `<div><strong>${this.esc(this.t("lib_dev"))}:</strong> ${this.esc(g.developer)}</div>` : ""}
             ${g.edition ? `<div><strong>${this.esc(this.t("lib_edition"))}:</strong> ${this.esc(g.edition)}</div>` : ""}
             ${g.version ? `<div><strong>${this.esc(this.t("lib_ver"))}:</strong> ${this.esc(g.version)}</div>` : ""}
+            ${g.players ? `<div><strong>${this.esc(this.t("lib_players"))}:</strong> ${this.esc(g.players)}</div>` : ""}
             <div class="mono"><strong>Title ID:</strong> ${this.esc(g.title_id || "-")}</div>
             <div><strong>${this.esc(this.t("lib_lang"))}:</strong> ${this.esc(g.language || "-")}</div>
             <p style="color:var(--muted);line-height:1.5;margin-top:4px">${this.esc(g.description || "")}</p>
@@ -2186,6 +2188,60 @@
       return false;
     },
 
+    handleDesktopDrop(payload) {
+      const paths = (payload && Array.isArray(payload.paths)) ? payload.paths.filter(Boolean) : [];
+      if (!paths.length) return;
+      const ov = document.getElementById("dragOverlay");
+      if (ov) ov.classList.add("hidden");
+      const dpr = window.devicePixelRatio || 1;
+      const cx = Number(payload.x || 0) / dpr;
+      const cy = Number(payload.y || 0) / dpr;
+      const hit = (Number.isFinite(cx) && Number.isFinite(cy)) ? document.elementFromPoint(cx, cy) : null;
+      const roleEl = hit && hit.closest ? hit.closest("[data-drop-role]") : null;
+      const role = roleEl ? roleEl.dataset.dropRole : "";
+      const first = String(paths[0] || "");
+      if (role === "folder" && roleEl && ("value" in roleEl)) {
+        let dir = first.replace(/[\\/]+$/, "");
+        if (/\.[a-z0-9]{2,5}$/i.test(dir)) {
+          const idx = Math.max(dir.lastIndexOf("\\"), dir.lastIndexOf("/"));
+          if (idx > 0) dir = dir.slice(0, idx);
+        }
+        roleEl.value = dir;
+        roleEl.dispatchEvent(new Event("input", { bubbles: true }));
+        roleEl.dispatchEvent(new Event("change", { bubbles: true }));
+        if (roleEl.id === "tpOutDir") {
+          const saveBtn = document.getElementById("tpSave");
+          if (saveBtn) saveBtn.click();
+        }
+        this.toast("ok", dir);
+        return;
+      }
+      if (role === "filename" && roleEl && ("value" in roleEl)) {
+        const base = first.split(/[\\/]/).pop() || first;
+        const stem = base.replace(/\.[^.]+$/, "");
+        roleEl.value = stem;
+        roleEl.dispatchEvent(new Event("input", { bubbles: true }));
+        roleEl.dispatchEvent(new Event("change", { bubbles: true }));
+        if (roleEl.id === "tpOutFile") {
+          const saveBtn = document.getElementById("tpSave");
+          if (saveBtn) saveBtn.click();
+        }
+        this.toast("ok", stem);
+        return;
+      }
+      if (role === "rt_local" && window.StormModals && window.StormModals.handleRuTrackerLocalDrop) {
+        if (window.StormModals.handleRuTrackerLocalDrop(paths)) return;
+      }
+      const fmtEl = document.getElementById("targetFormat");
+      const platEl = document.getElementById("platformSelect");
+      this.ipc("add_paths_from_drop", {
+        paths,
+        operation: this.activeMode || "convert",
+        format: fmtEl ? fmtEl.value : "",
+        platform: platEl ? platEl.value : "",
+      });
+    },
+
     connectSSE() {
       const es = new EventSource("/api/events");
       es.onmessage = (ev) => {
@@ -2231,6 +2287,8 @@
               this.handleCustomPicked(pk).then((handled) => {
                 if (!handled) window.StormModals.handlePicked(pk);
               });
+            } else if (payload.kind === "__DESKTOP_DROP__") {
+              this.handleDesktopDrop(JSON.parse(payload.text || "{}"));
             } else if (payload.kind === "__SOUND__") {
               if (this.state.settings && this.state.settings.EnableSoundNotifications) window.StormUI.playChime();
             } else {

@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sha2::{Digest, Sha256};
 
 use crate::hac::{align_up, read_u32_le, read_u64_le};
-use crate::n3ds::bundle::{create_3ds_bundle, is_3ds_bundle_extension};
+use crate::n3ds::bundle::is_3ds_bundle_extension;
 use crate::n3ds::crypto::{decrypt_3ds_container, ThreeDsKeySet};
 use crate::n3ds::formats::{run_3ds_cli, trim_3ds_rom};
 use crate::n3ds::z3ds::{compress_to_z3ds, decompress_z3ds, is_z3ds_extension};
@@ -362,11 +362,17 @@ pub fn convert_3ds_format(
             return Ok(format!("Converted {in_ext} -> {tgt} (Z3DS v1)."));
         }
 
-        // B3DS bundle targets
+        // B3DS bundle targets (sub-convert into .zcci/.zcxi/.zcia + embed titleinfo/maxframesize)
         if is_3ds_bundle_extension(&tgt) {
-            let fname = in_path.file_name().unwrap_or_default().to_string_lossy().to_string();
-            create_3ds_bundle(out_path, &fname, &[(fname.clone(), &base_in)])?;
-            return Ok(format!("Packed 3DS bundle {tgt}."));
+            let cnt = crate::n3ds::bundle::create_3ds_bundle_smart(
+                out_path,
+                &base_in,
+                &[],
+                &tgt,
+                compression_level,
+                keys,
+            )?;
+            return Ok(format!("Packed smart 3DS bundle {tgt} ({cnt} Z3DS entry)."));
         }
 
         // 3DSX guard: only real 3DSX can convert to 3DSX
@@ -474,6 +480,22 @@ mod tests {
         let cci_bytes = fs::read(&cci_p).unwrap();
         let extracted_from_cci = extract_primary_ncch_bytes(&cci_bytes).unwrap();
         assert_eq!(&extracted_from_cci[0x100..0x104], b"NCCH");
+
+        // Cross-format Z3DS <-> CIA conversion test (.zcci -> .cia and .cia -> .zcci)
+        let zcci_p = dir.join("game.zcci");
+        let cia_from_zcci = dir.join("from_zcci.cia");
+        let zcci_from_cia = dir.join("from_cia.zcci");
+        let ks = ThreeDsKeySet::default();
+        convert_3ds_format(&cci_p, &zcci_p, "zcci", 3, &ks).unwrap();
+        convert_3ds_format(&zcci_p, &cia_from_zcci, "cia", 3, &ks).unwrap();
+        let cia2_raw = fs::read(&cia_from_zcci).unwrap();
+        assert_eq!(crate::hac::read_u32_le(&cia2_raw, 0), 0x2020); // valid CIA header size, not raw NCSD!
+        assert_eq!(&extract_primary_ncch_bytes(&cia2_raw).unwrap()[0x100..0x104], b"NCCH");
+
+        convert_3ds_format(&cia_p, &zcci_from_cia, "zcci", 3, &ks).unwrap();
+        let zh = crate::n3ds::z3ds::read_z3ds_header(&zcci_from_cia).unwrap();
+        assert_eq!(&zh.underlying_magic, b"NCSD");
+        assert!(zh.metadata.contains_key("titleinfo"));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -511,9 +511,20 @@ fn main() {
     let _webview = WebViewBuilder::new_with_web_context(&mut web_ctx)
         .with_url(&url)
         .with_drag_drop_handler(move |ev| {
-            if let DragDropEvent::Drop { paths, .. } = ev {
+            if let DragDropEvent::Drop { paths, position } = ev {
                 let strs: Vec<String> = paths.into_iter().map(|p| p.to_string_lossy().to_string()).collect();
-                dd_ctrl.add_paths_as_tasks(strs, "convert", "", None);
+                if !strs.is_empty() {
+                    // Route drop with client pixel coordinates to JS so drops over #tpOutDir / #tpOutFile / RuTracker slots target those controls!
+                    let payload = serde_json::json!({
+                        "paths": strs,
+                        "x": position.0,
+                        "y": position.1,
+                    });
+                    dd_ctrl.host.emit_event(UserEvent::Toast {
+                        kind: "__DESKTOP_DROP__".into(),
+                        text: payload.to_string(),
+                    });
+                }
             }
             true
         })
