@@ -1,6 +1,0 @@
-{
-  "design_system_version": "2.0.0",
-  "approved_preset": "STORM HYPER VELVET",
-  "manifest_sha256": "77897f77aa9ca3b1c1e4a56c37b545e95d7693e25fee5460a2302b477a3738ec",
-  "rust_migration_status": "native_rust"
-}
