@@ -28,10 +28,6 @@ installer/StormInstaller/publish/
 *.cer
 
 # Keep bundled tools in STORM SWITCH BOX
-!tools/3ds/*.exe
-!tools/7z.exe
-!tools/7z.dll
-!tools/oxipng.exe
 !tools/forwarder/**
 !tools/db/**
 

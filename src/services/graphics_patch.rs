@@ -1,6 +1,6 @@
-//! IPS / IPSwitch (.pchtxt) / NSO BuildID patcher, LZ4 helper, and mod asset optimizer (oxipng).
+//! IPS / IPSwitch (.pchtxt) / NSO BuildID patcher, LZ4 helper, and native Rust PNG optimizer (oxipng).
 use std::path::Path;
-use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{anyhow, Result};
 use sha2::{Digest, Sha256};
@@ -477,8 +477,11 @@ pub fn apply_bps_patch(source: &[u8], patch: &[u8]) -> Result<Vec<u8>> {
     Ok(target)
 }
 
-/// Strips junk files (`.bak`, `.tmp`, `Thumbs.db`, `.DS_Store`) and optimizes PNGs via `tools/oxipng.exe`.
+/// Strips junk files (`.bak`, `.tmp`, `Thumbs.db`, `.DS_Store`) and optimizes PNGs in-process
+/// using native Rust `oxipng::optimize_from_memory` across bounded worker threads (zero `.exe` spawns).
 pub fn optimize_mod_directory(dir: &Path, run_oxipng: bool) -> (usize, usize) {
+    use rayon::prelude::*;
+
     let junk = [".bak", ".tmp", ".orig", "thumbs.db", ".ds_store", "desktop.ini"];
     let mut removed = 0usize;
     let mut pngs = Vec::new();
@@ -493,43 +496,66 @@ pub fn optimize_mod_directory(dir: &Path, run_oxipng: bool) -> (usize, usize) {
             pngs.push(entry.path().to_path_buf());
         }
     }
-    let mut optimized = 0usize;
+    let optimized = AtomicUsize::new(0);
     if run_oxipng && !pngs.is_empty() {
-        let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("tools/oxipng.exe")));
-        let oxipng = exe.filter(|p| p.is_file()).unwrap_or_else(|| std::path::PathBuf::from("tools/oxipng.exe"));
-        if oxipng.is_file() {
-            for batch in pngs.chunks(30) {
-                let mut cmd = Command::new(&oxipng);
-                cmd.args(["-o", "4", "--strip", "safe", "--quiet"]);
-                for p in batch { cmd.arg(p); }
-                #[cfg(target_os = "windows")]
-                {
-                    use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
-                }
-                if cmd.status().map(|s| s.success()).unwrap_or(false) {
-                    optimized += batch.len();
-                }
+        let num_cpus = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2);
+        let workers = (num_cpus / 2).clamp(1, 4);
+        let mut opts = oxipng::Options::from_preset(4);
+        opts.strip = oxipng::StripChunks::Safe;
+
+        let optimize_one = |p: &Path| {
+            let Ok(raw) = std::fs::read(p) else { return; };
+            if raw.len() < 8 || &raw[..8] != b"\x89PNG\r\n\x1A\n" {
+                return;
             }
-        } else {
-            // Native Rust lossless PNG re-encode fallback (Android / missing oxipng.exe)
-            for p in &pngs {
-                if let Ok(raw_len) = std::fs::metadata(p).map(|m| m.len()) {
-                    if let Ok(img) = image::open(p) {
-                        let mut buf = Vec::new();
-                        if img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png).is_ok()
-                            && !buf.is_empty()
-                            && (buf.len() as u64) < raw_len
-                        {
-                            let _ = std::fs::write(p, &buf);
-                            optimized += 1;
-                        }
-                    }
+            let Ok(out) = oxipng::optimize_from_memory(&raw, &opts) else { return; };
+            if out.len() >= raw.len()
+                || out.len() < 8
+                || &out[..8] != b"\x89PNG\r\n\x1A\n"
+                || image::load_from_memory(&out).is_err()
+            {
+                return;
+            }
+            let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("img.png");
+            let parent = p.parent().unwrap_or_else(|| Path::new("."));
+            let nonce = rand::random::<u32>();
+            let tmp_path = parent.join(format!(".{fname}.oxipng.{nonce}.tmp"));
+            if std::fs::write(&tmp_path, &out).is_err() {
+                let _ = std::fs::remove_file(&tmp_path);
+                return;
+            }
+            let bak_path = parent.join(format!(".{fname}.oxipng.{nonce}.bak"));
+            let replaced = if std::fs::rename(p, &bak_path).is_ok() {
+                if std::fs::rename(&tmp_path, p).is_ok() {
+                    let _ = std::fs::remove_file(&bak_path);
+                    true
+                } else {
+                    let _ = std::fs::rename(&bak_path, p);
+                    let _ = std::fs::remove_file(&tmp_path);
+                    false
                 }
+            } else {
+                let _ = std::fs::remove_file(&tmp_path);
+                false
+            };
+            if replaced {
+                optimized.fetch_add(1, Ordering::Relaxed);
+            }
+        };
+
+        if let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(workers).build() {
+            pool.install(|| {
+                pngs.par_iter().for_each(|p| optimize_one(p));
+            });
+        } else {
+            for p in &pngs {
+                optimize_one(p);
             }
         }
     }
-    (removed, optimized)
+    (removed, optimized.load(Ordering::Relaxed))
 }
 
 /// Resolves the user data `patches/` directory, creating it on demand if missing.
@@ -1071,5 +1097,44 @@ mod tests {
         assert_eq!(&nso_ips[0x108..0x10C], &[0xC0, 0x03, 0x5F, 0xD6]);
         let expected_sha2: [u8; 32] = Sha256::digest(&nso_ips[0x100..0x180]).into();
         assert_eq!(&nso_ips[0xA0..0xC0], &expected_sha2);
+    }
+
+    #[test]
+    fn native_oxipng_optimizes_mod_directory_losslessly() {
+        let dir = std::env::temp_dir().join(format!("ssb_oxipng_{}", rand::random::<u32>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png_path = dir.join("tex.png");
+        let junk_path = dir.join("old.bak");
+        std::fs::write(&junk_path, b"junk").unwrap();
+
+        // Build an uncompressed/fast PNG with a strippable tEXt metadata chunk so oxipng shrinks it
+        let mut img = image::RgbaImage::new(64, 64);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            *px = image::Rgba([((x * 4) & 0xFF) as u8, ((y * 4) & 0xFF) as u8, 128, 255]);
+        }
+        let mut raw_png = Vec::new();
+        {
+            use image::ImageEncoder;
+            let enc = image::codecs::png::PngEncoder::new_with_quality(
+                &mut raw_png,
+                image::codecs::png::CompressionType::Fast,
+                image::codecs::png::FilterType::NoFilter,
+            );
+            enc.write_image(img.as_raw(), 64, 64, image::ExtendedColorType::Rgba8).unwrap();
+        }
+        let orig_len = raw_png.len();
+        std::fs::write(&png_path, &raw_png).unwrap();
+
+        let (removed, optimized) = optimize_mod_directory(&dir, true);
+        assert_eq!(removed, 1);
+        assert!(!junk_path.exists());
+        assert_eq!(optimized, 1);
+
+        let opt_bytes = std::fs::read(&png_path).unwrap();
+        assert!(opt_bytes.len() <= orig_len);
+        let decoded = image::load_from_memory(&opt_bytes).unwrap().to_rgba8();
+        assert_eq!(decoded.as_raw(), img.as_raw());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

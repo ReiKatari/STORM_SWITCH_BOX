@@ -8,10 +8,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <NoWarn>$(NoWarn);WFO1000;SYSLIB0057</NoWarn>
     <ApplicationIcon>..\..\Assets\AppIcon.ico</ApplicationIcon>
-    <AssemblyName>STORM_SWITCH_BOX_10.8.0_Setup</AssemblyName>
-    <Version>10.8.0</Version>
-    <AssemblyVersion>10.8.0.0</AssemblyVersion>
-    <FileVersion>10.8.0.0</FileVersion>
+    <AssemblyName>STORM_SWITCH_BOX_10.9.0_Setup</AssemblyName>
+    <Version>10.9.0</Version>
+    <AssemblyVersion>10.9.0.0</AssemblyVersion>
+    <FileVersion>10.9.0.0</FileVersion>
     <Deterministic>true</Deterministic>
     <AssemblyTitle>STORM SWITCH BOX</AssemblyTitle>
     <Product>STORM SWITCH BOX</Product>
@@ -33,7 +33,8 @@
     <EmbeddedResource Include="..\..\Assets\fonts\ttf\*.ttf" />
     <EmbeddedResource Include="..\..\Assets\AppIcon.ico" Link="app.ico" Condition="Exists('..\..\Assets\AppIcon.ico')" />
     <EmbeddedResource Include="..\..\Assets\icon.png" Link="app_icon.png" Condition="Exists('..\..\Assets\icon.png')" />
-    <EmbeddedResource Include="Payload\STORM_SERTIFICATE.cer" Link="STORM_SERTIFICATE.cer" Condition="Exists('Payload\STORM_SERTIFICATE.cer')" />
+    <EmbeddedResource Include="Payload\STORM_CERTIFICATE.cer" Link="STORM_CERTIFICATE.cer" Condition="Exists('Payload\STORM_CERTIFICATE.cer')" />
+    <EmbeddedResource Include="Payload\STORM_SERTIFICATE.cer" Link="STORM_CERTIFICATE.cer" Condition="!Exists('Payload\STORM_CERTIFICATE.cer') And Exists('Payload\STORM_SERTIFICATE.cer')" />
   </ItemGroup>
 
 </Project>

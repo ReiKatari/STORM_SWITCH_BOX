@@ -4,6 +4,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$env:RUSTC_WRAPPER = ""
+$env:CARGO_BUILD_RUSTC_WRAPPER = ""
+$env:CC_WRAPPER = ""
+$env:SCCACHE_DISABLE = "1"
 $__proc = [System.Diagnostics.Process]::GetCurrentProcess()
 $__proc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
 $__cpus = [Environment]::ProcessorCount
@@ -102,9 +106,11 @@ if (-not $cert) { throw "CRITICAL: CN=STORM TEAM certificate not found in store!
 $certThumb = $cert.Thumbprint
 $payloadDir = Join-Path $installerProjDir "Payload"
 New-Item -ItemType Directory -Path $payloadDir -Force | Out-Null
-$cerPayload = Join-Path $payloadDir "STORM_SERTIFICATE.cer"
+$cerPayload = Join-Path $payloadDir "STORM_CERTIFICATE.cer"
+$legacyCerPayload = Join-Path $payloadDir "STORM_SERTIFICATE.cer"
+if (Test-Path $legacyCerPayload) { Remove-Item $legacyCerPayload -Force -ErrorAction SilentlyContinue }
 [System.IO.File]::WriteAllBytes($cerPayload, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
-$cerInstaller = Join-Path $baseDir "installer\STORM_Certificate.cer"
+$cerInstaller = Join-Path $baseDir "installer\STORM_CERTIFICATE.cer"
 [System.IO.File]::WriteAllBytes($cerInstaller, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
 
 function Invoke-StormSign([string]$FilePath) {
@@ -230,29 +236,44 @@ try {
 
     $stageTools = Join-Path $stageDir "tools"
     New-Item -ItemType Directory -Path $stageTools -Force | Out-Null
-    foreach ($sub in @("3ds", "db", "forwarder")) {
+    foreach ($sub in @("db", "forwarder")) {
         $src = Join-Path $baseDir "tools\$sub"
         if (Test-Path $src) { Copy-Item $src (Join-Path $stageTools $sub) -Recurse -Force }
     }
-    foreach ($f in @("7z.exe", "7z.dll", "oxipng.exe")) {
-        $src = Join-Path $baseDir "tools\$f"
-        if (Test-Path $src) { Copy-Item $src (Join-Path $stageTools $f) -Force }
-    }
 
     Invoke-StormSign $stagedExe
-    Get-ChildItem $stageTools -Recurse -Filter *.exe | ForEach-Object { Invoke-StormSign $_.FullName }
+    Get-ChildItem $stageTools -Recurse -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object { Invoke-StormSign $_.FullName }
+
+    function New-StormZip([string]$SourceDir, [string]$DestZip, [string[]]$ExcludeNames) {
+        Add-Type -AssemblyName System.IO.Compression
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        if (Test-Path $DestZip) { Remove-Item $DestZip -Force }
+        $zip = [System.IO.Compression.ZipFile]::Open($DestZip, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $baseFull = (Resolve-Path $SourceDir).Path.TrimEnd('\', '/')
+            Get-ChildItem -Path $baseFull -Recurse -File | ForEach-Object {
+                $name = $_.Name
+                if ($name -like "*.pdb") { return }
+                if ($ExcludeNames -and ($ExcludeNames -contains $name)) { return }
+                $rel = $_.FullName.Substring($baseFull.Length + 1).Replace('\', '/')
+                [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                    $zip, $_.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal
+                ) | Out-Null
+            }
+        } finally {
+            $zip.Dispose()
+        }
+    }
 
     # Pack CLEAN installer Payload.zip WITHOUT .portable marker (critical: prevents Program Files write error!)
     $payloadZipPath = Join-Path $payloadDir "Payload.zip"
-    if (Test-Path $payloadZipPath) { Remove-Item $payloadZipPath -Force }
-    & (Join-Path $baseDir "tools\7z.exe") a -tzip -mx=7 -mmt=2 "-xr!*.pdb" "-xr!.portable" "-xr!portable.marker" $payloadZipPath "$stageDir\*"
-    if ($LASTEXITCODE -ne 0) { throw "7z Payload.zip packaging failed" }
+    New-StormZip $stageDir $payloadZipPath @(".portable", "portable.marker")
+    if (-not (Test-Path $payloadZipPath)) { throw "Payload.zip packaging failed" }
 
     # Now add .portable marker ONLY for Portable.zip
     New-Item -ItemType File -Path (Join-Path $stageDir ".portable") -Force | Out-Null
-    if (Test-Path $portableZipPath) { Remove-Item $portableZipPath -Force }
-    & (Join-Path $baseDir "tools\7z.exe") a -tzip -mx=7 -mmt=2 "-xr!*.pdb" $portableZipPath "$stageDir\*"
-    if ($LASTEXITCODE -ne 0) { throw "7z Portable.zip packaging failed" }
+    New-StormZip $stageDir $portableZipPath @()
+    if (-not (Test-Path $portableZipPath)) { throw "Portable.zip packaging failed" }
 
     # Step 3: Build & sign StormInstaller (net10.0-windows, 1-to-1 STORM CONNECT)
     Write-Host "[3/5] Building and signing StormInstaller (net10.0-windows)..." -ForegroundColor Yellow
@@ -270,15 +291,19 @@ try {
     $ndkBin = Join-Path $ndkRoot "toolchains\llvm\prebuilt\windows-x86_64\bin"
     $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = "$ndkBin\aarch64-linux-android26-clang.cmd"
     $env:CC_aarch64_linux_android = "$ndkBin\aarch64-linux-android26-clang.cmd"
+    $env:CXX_aarch64_linux_android = "$ndkBin\aarch64-linux-android26-clang++.cmd"
     $env:AR_aarch64_linux_android = "$ndkBin\llvm-ar.exe"
     $env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER = "$ndkBin\x86_64-linux-android26-clang.cmd"
     $env:CC_x86_64_linux_android = "$ndkBin\x86_64-linux-android26-clang.cmd"
+    $env:CXX_x86_64_linux_android = "$ndkBin\x86_64-linux-android26-clang++.cmd"
     $env:AR_x86_64_linux_android = "$ndkBin\llvm-ar.exe"
     $env:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER = "$ndkBin\armv7a-linux-androideabi21-clang.cmd"
     $env:CC_armv7_linux_androideabi = "$ndkBin\armv7a-linux-androideabi21-clang.cmd"
+    $env:CXX_armv7_linux_androideabi = "$ndkBin\armv7a-linux-androideabi21-clang++.cmd"
     $env:AR_armv7_linux_androideabi = "$ndkBin\llvm-ar.exe"
     $env:CARGO_TARGET_I686_LINUX_ANDROID_LINKER = "$ndkBin\i686-linux-android21-clang.cmd"
     $env:CC_i686_linux_android = "$ndkBin\i686-linux-android21-clang.cmd"
+    $env:CXX_i686_linux_android = "$ndkBin\i686-linux-android21-clang++.cmd"
     $env:AR_i686_linux_android = "$ndkBin\llvm-ar.exe"
 
     Push-Location $baseDir
@@ -315,7 +340,7 @@ try {
 
     Push-Location (Join-Path $baseDir "android")
     try {
-        .\gradlew.bat assembleModernRelease assembleLegacyRelease --no-build-cache --max-workers=3 "-Dorg.gradle.priority=low"
+        .\gradlew.bat assembleModernRelease assembleLegacyRelease --no-daemon --no-build-cache --max-workers=3 "-Dorg.gradle.priority=low"
         if ($LASTEXITCODE -ne 0) { throw "Android Gradle build failed" }
     } finally {
         Pop-Location

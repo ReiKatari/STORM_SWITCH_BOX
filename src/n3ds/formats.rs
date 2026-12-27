@@ -1,10 +1,9 @@
-//! 3DS NCSD/NCCH/CIA/3DSX inspector, trimmer, SMDH icon/title editor, CBMD/BCWAV banner patcher,
-//! and optional Windows fallback bridge to `tools/3ds/{makerom,ctrtool,3dstool}.exe`.
+//! 100% Native Rust 3DS NCSD/NCCH/CIA/3DSX inspector, trimmer, SMDH icon/title editor,
+//! CBMD/BCWAV banner patcher, BLZ decompressor, IPS/BPS ExeFS patcher, and streaming RomFS/ExeFS extractor.
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{anyhow, Result};
 use sha2::{Digest, Sha256};
@@ -1477,9 +1476,177 @@ pub struct Extract3dsSummary {
     pub romfs_files: usize,
 }
 
-/// Pure-Rust 3DS extractor (`.3ds`/`.cci`/`.cia`/`.cxi`/`.ncch` and Z3DS/B3DS wrappers)
-/// extracting `exheader.bin`, `exefs/*`, and `romfs/*` without requiring Windows `ctrtool.exe`!
-pub fn extract_3ds_container(path: &Path, out_dir: &Path, keys: Option<&crate::n3ds::crypto::ThreeDsKeySet>) -> Result<Extract3dsSummary> {
+/// Decompresses a Nintendo 3DS ExeFS `.code` BLZ (Backward LZSS) buffer in pure Rust.
+/// Footer layout (last 8 bytes):
+/// - `u32 LE` at `len - 8`: `header_len = (val >> 24)` (`8..=comp_size`),
+///   `comp_size = (val & 0x00FF_FFFF)` (compressed chunk length ending at EOF).
+/// - `u32 LE` at `len - 4`: `original_bottom_diff` (`out_len = data.len() + diff`).
+pub fn decompress_blz(data: &[u8]) -> Result<Vec<u8>> {
+    if data.len() < 8 {
+        return Err(anyhow!("BLZ buffer too small ({} bytes)", data.len()));
+    }
+    let total_len = data.len();
+    let top_and_bottom = read_u32_le(data, total_len - 8);
+    let extra_len = read_u32_le(data, total_len - 4) as usize;
+    if top_and_bottom == 0 && extra_len == 0 {
+        return Ok(data.to_vec());
+    }
+    let header_len = (top_and_bottom >> 24) as usize;
+    let comp_size = (top_and_bottom & 0x00FF_FFFF) as usize;
+    if comp_size == 0 {
+        return Ok(data.to_vec());
+    }
+    if header_len < 8 || header_len > comp_size || comp_size > total_len {
+        return Err(anyhow!(
+            "Invalid BLZ footer (header_len={header_len}, comp_size={comp_size}, total={total_len})"
+        ));
+    }
+    let out_len = total_len
+        .checked_add(extra_len)
+        .ok_or_else(|| anyhow!("BLZ uncompressed size overflow"))?;
+    if out_len > 256 * 1024 * 1024 {
+        return Err(anyhow!("BLZ uncompressed size exceeds safety cap ({out_len} bytes)"));
+    }
+
+    let comp_start = total_len - comp_size;
+    let mut out = vec![0u8; out_len];
+    if comp_start > 0 {
+        out[..comp_start].copy_from_slice(&data[..comp_start]);
+    }
+
+    let mut in_pos = total_len - header_len;
+    let mut out_pos = out_len;
+
+    while in_pos > comp_start && out_pos > comp_start {
+        in_pos -= 1;
+        let mut flags = data[in_pos];
+        for _ in 0..8 {
+            if in_pos <= comp_start || out_pos <= comp_start {
+                break;
+            }
+            if (flags & 0x80) == 0 {
+                in_pos -= 1;
+                out_pos -= 1;
+                out[out_pos] = data[in_pos];
+            } else {
+                if in_pos < comp_start + 2 {
+                    return Err(anyhow!("Truncated BLZ back-reference token"));
+                }
+                in_pos -= 1;
+                let hi = data[in_pos] as usize;
+                in_pos -= 1;
+                let lo = data[in_pos] as usize;
+                let copy_len = (hi >> 4) + 3;
+                let disp = (((hi & 0x0F) << 8) | lo) + 3;
+                if out_pos < comp_start + copy_len {
+                    return Err(anyhow!("BLZ back-reference underflows output buffer"));
+                }
+                for _ in 0..copy_len {
+                    out_pos -= 1;
+                    let src_idx = out_pos + disp;
+                    if src_idx >= out_len {
+                        return Err(anyhow!("BLZ back-reference out of bounds (idx={src_idx}, len={out_len})"));
+                    }
+                    out[out_pos] = out[src_idx];
+                }
+            }
+            flags <<= 1;
+        }
+    }
+    Ok(out)
+}
+
+fn resolve_ncch_ctr_keys(
+    ncch_hdr: &[u8; 0x200],
+    keys: Option<&crate::n3ds::crypto::ThreeDsKeySet>,
+) -> Option<([u8; 16], [u8; 16], u64)> {
+    let flags7 = ncch_hdr[0x18F];
+    if (flags7 & 0x04) != 0 {
+        return None; // Already decrypted (NoCrypto)
+    }
+    let ks = keys?;
+    let is_fixed = (flags7 & 0x01) != 0;
+    let uses_seed = (flags7 & 0x20) != 0;
+    let part_id = read_u64_le(ncch_hdr, 0x108);
+    let prog_id = read_u64_le(ncch_hdr, 0x118);
+    let mut key_y = [0u8; 16];
+    key_y.copy_from_slice(&ncch_hdr[0x00..0x10]);
+
+    let key0 = if is_fixed {
+        [0u8; 16]
+    } else {
+        let &kx = ks.slot_keys_x.get(&0x2C)?;
+        crate::n3ds::crypto::derive_normal_key(kx, u128::from_be_bytes(key_y))
+    };
+    let slot_sec = crate::n3ds::crypto::ThreeDsKeySet::secondary_key_slot(ncch_hdr[0x18B]);
+    let key1 = if is_fixed {
+        [0u8; 16]
+    } else {
+        let key_y_sec = if uses_seed {
+            ks.compute_seed_key_y(prog_id, &key_y)?
+        } else {
+            key_y
+        };
+        if ncch_hdr[0x18B] != 0 {
+            let &kx = ks.slot_keys_x.get(&slot_sec)?;
+            crate::n3ds::crypto::derive_normal_key(kx, u128::from_be_bytes(key_y_sec))
+        } else if uses_seed {
+            let &kx0 = ks.slot_keys_x.get(&0x2C)?;
+            crate::n3ds::crypto::derive_normal_key(kx0, u128::from_be_bytes(key_y_sec))
+        } else {
+            key0
+        }
+    };
+    Some((key0, key1, part_id))
+}
+
+fn read_ncch_section_slice(
+    f: &mut File,
+    section_abs_off: u64,
+    rel_off: u64,
+    dst: &mut [u8],
+    ctr_params: Option<(&[u8; 16], u64, u8)>,
+) -> Result<()> {
+    f.seek(SeekFrom::Start(section_abs_off + rel_off))?;
+    f.read_exact(dst)?;
+    if let Some((key, part_id, sec_type)) = ctr_params {
+        crate::n3ds::crypto::apply_ncch_ctr_at(key, part_id, sec_type, rel_off as usize, dst);
+    }
+    Ok(())
+}
+
+fn stream_ncch_section_to_file(
+    f: &mut File,
+    section_abs_off: u64,
+    rel_off: u64,
+    len: u64,
+    dst_path: &Path,
+    ctr_params: Option<(&[u8; 16], u64, u8)>,
+    buf: &mut [u8],
+) -> Result<()> {
+    if let Some(p) = dst_path.parent() {
+        fs::create_dir_all(p)?;
+    }
+    let mut out = File::create(dst_path)?;
+    let mut cur = 0u64;
+    while cur < len {
+        let want = buf.len().min((len - cur) as usize);
+        read_ncch_section_slice(f, section_abs_off, rel_off + cur, &mut buf[..want], ctr_params)?;
+        out.write_all(&buf[..want])?;
+        cur += want as u64;
+    }
+    out.flush()?;
+    Ok(())
+}
+
+/// Pure-Rust streaming 3DS extractor (`.3ds`/`.cci`/`.cia`/`.cxi`/`.ncch` and Z3DS wrappers)
+/// extracting all present NCSD/CIA partitions (`0=Game`, `1=Manual`, `2=DLP`, `7=Update`, etc.)
+/// using bounded-RAM streaming I/O without any external `.exe` tools.
+pub fn extract_3ds_container(
+    path: &Path,
+    out_dir: &Path,
+    keys: Option<&crate::n3ds::crypto::ThreeDsKeySet>,
+) -> Result<Extract3dsSummary> {
     fs::create_dir_all(out_dir)?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let tmp = std::env::temp_dir().join(format!("STORM_3DS_EX_{}", rand::random::<u32>()));
@@ -1492,61 +1659,141 @@ pub fn extract_3ds_container(path: &Path, out_dir: &Path, keys: Option<&crate::n
         } else {
             path.to_path_buf()
         };
-        let mut raw = fs::read(&src_path)?;
-        let (ncch_off, ncch_len) = locate_primary_ncch_span(&raw)?;
-        if let Some(ks) = keys {
-            let _ = crate::n3ds::crypto::decrypt_ncch_in_place(&mut raw[ncch_off..ncch_off + ncch_len], ks);
-        }
-        let ncch = &raw[ncch_off..ncch_off + ncch_len];
-        let mut summary = Extract3dsSummary { partitions: 1, exefs_files: 0, romfs_files: 0 };
 
-        let exhdr_sz = read_u32_le(ncch, 0x180) as usize;
-        if exhdr_sz > 0 && 0x200 + 0x800 <= ncch.len() {
-            fs::write(out_dir.join("exheader.bin"), &ncch[0x200..0x200 + 0x800])?;
-        }
-        let exefs_off = (read_u32_le(ncch, 0x1A0) as usize) * 0x200;
-        let exefs_sz = (read_u32_le(ncch, 0x1A4) as usize) * 0x200;
-        if exefs_sz >= 0x200 && exefs_off + exefs_sz <= ncch.len() {
-            let edir = out_dir.join("exefs");
-            fs::create_dir_all(&edir)?;
-            for i in 0..10 {
-                let eo = exefs_off + i * 16;
-                let name = std::str::from_utf8(&ncch[eo..eo + 8]).unwrap_or("").trim_end_matches('\0');
-                if name.is_empty() { continue; }
-                let off = read_u32_le(ncch, eo + 8) as usize;
-                let sz = read_u32_le(ncch, eo + 12) as usize;
-                let abs = exefs_off + 0x200 + off;
-                if abs + sz <= ncch.len() {
-                    fs::write(edir.join(name), &ncch[abs..abs + sz])?;
-                    summary.exefs_files += 1;
-                }
+        let (partitions, _) = crate::n3ds::packer::probe_container_partitions(&src_path)?;
+        let mut f = File::open(&src_path)?;
+        let mut buf = vec![0u8; STREAM_BUF_LEN];
+        let mut summary = Extract3dsSummary::default();
+
+        for (p_idx, (slot, _cid, ncch_off, ncch_len)) in partitions.into_iter().enumerate() {
+            let part_dir = if p_idx == 0 {
+                out_dir.to_path_buf()
+            } else {
+                let sub = match slot {
+                    1 => "partition_1_manual".to_string(),
+                    2 => "partition_2_dlp".to_string(),
+                    6 => "partition_6_n3ds_update".to_string(),
+                    7 => "partition_7_update".to_string(),
+                    n => format!("partition_{n}"),
+                };
+                let d = out_dir.join(sub);
+                fs::create_dir_all(&d)?;
+                d
+            };
+
+            let mut ncch_hdr = [0u8; 0x200];
+            f.seek(SeekFrom::Start(ncch_off))?;
+            f.read_exact(&mut ncch_hdr)?;
+            if &ncch_hdr[0x100..0x104] != b"NCCH" {
+                continue;
             }
-        }
-        let romfs_off = (read_u32_le(ncch, 0x1B0) as usize) * 0x200;
-        let romfs_sz = (read_u32_le(ncch, 0x1B4) as usize) * 0x200;
-        if romfs_sz >= 0x1000 && romfs_off + romfs_sz <= ncch.len() {
-            let rfs = &ncch[romfs_off..romfs_off + romfs_sz];
-            // 3DS RomFS IVFC magic at 0x00, level3 starts at 0x1000
-            if &rfs[0..4] == b"IVFC" && rfs.len() > 0x1028 {
-                let l3 = &rfs[0x1000..];
-                let hdr_len = read_u32_le(l3, 0) as usize;
-                if hdr_len == 0x28 {
-                    let dir_meta_off = read_u32_le(l3, 0x0C) as usize;
-                    let dir_meta_len = read_u32_le(l3, 0x10) as usize;
-                    let file_meta_off = read_u32_le(l3, 0x1C) as usize;
-                    let file_meta_len = read_u32_le(l3, 0x20) as usize;
-                    let data_off = read_u32_le(l3, 0x24) as usize;
-                    if dir_meta_off + dir_meta_len <= l3.len() && file_meta_off + file_meta_len <= l3.len() {
-                        let rdir = out_dir.join("romfs");
-                        fs::create_dir_all(&rdir)?;
-                        let dmeta = &l3[dir_meta_off..dir_meta_off + dir_meta_len];
-                        let fmeta = &l3[file_meta_off..file_meta_off + file_meta_len];
-                        extract_3ds_romfs_dir(l3, dmeta, fmeta, data_off, 0, &rdir, &mut summary.romfs_files);
+            let ctr_keys = resolve_ncch_ctr_keys(&ncch_hdr, keys);
+            let is_still_encrypted = (ncch_hdr[0x18F] & 0x04) == 0 && ctr_keys.is_none();
+            summary.partitions += 1;
+
+            let exhdr_sz = read_u32_le(&ncch_hdr, 0x180) as u64;
+            if exhdr_sz > 0 && 0x200 + 0x800 <= ncch_len && !is_still_encrypted {
+                let ctr1 = ctr_keys.as_ref().map(|(k0, _, pid)| (k0, *pid, 1u8));
+                let mut exh = vec![0u8; 0x800];
+                read_ncch_section_slice(&mut f, ncch_off + 0x200, 0, &mut exh, ctr1)?;
+                fs::write(part_dir.join("exheader.bin"), &exh)?;
+            }
+
+            let exefs_off = (read_u32_le(&ncch_hdr, 0x1A0) as u64) * 0x200;
+            let exefs_sz = (read_u32_le(&ncch_hdr, 0x1A4) as u64) * 0x200;
+            if exefs_sz >= 0x200 && exefs_off.saturating_add(exefs_sz) <= ncch_len && !is_still_encrypted {
+                let edir = part_dir.join("exefs");
+                fs::create_dir_all(&edir)?;
+                let ctr_hdr = ctr_keys.as_ref().map(|(k0, _, pid)| (k0, *pid, 2u8));
+                let mut exefs_hdr = [0u8; 0x200];
+                read_ncch_section_slice(&mut f, ncch_off + exefs_off, 0, &mut exefs_hdr, ctr_hdr)?;
+                for i in 0..10 {
+                    let eo = i * 16;
+                    let name = std::str::from_utf8(&exefs_hdr[eo..eo + 8]).unwrap_or("").trim_end_matches('\0');
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let safe_name: String = name.chars().filter(|c| !matches!(c, '/' | '\\' | ':' | '\0')).collect();
+                    if safe_name.is_empty() || safe_name == "." || safe_name == ".." {
+                        continue;
+                    }
+                    let off = read_u32_le(&exefs_hdr, eo + 8) as u64;
+                    let sz = read_u32_le(&exefs_hdr, eo + 12) as u64;
+                    let rel = 0x200u64.saturating_add(off);
+                    if rel.saturating_add(sz) <= exefs_sz {
+                        let entry_ctr = ctr_keys.as_ref().map(|(k0, k1, pid)| {
+                            let k = if name == ".code" { k1 } else { k0 };
+                            (k, *pid, 2u8)
+                        });
+                        stream_ncch_section_to_file(
+                            &mut f,
+                            ncch_off + exefs_off,
+                            rel,
+                            sz,
+                            &edir.join(&safe_name),
+                            entry_ctr,
+                            &mut buf,
+                        )?;
+                        summary.exefs_files += 1;
                     }
                 }
-            } else {
-                fs::write(out_dir.join("romfs.bin"), rfs)?;
-                summary.romfs_files = 1;
+            }
+
+            let romfs_off = (read_u32_le(&ncch_hdr, 0x1B0) as u64) * 0x200;
+            let romfs_sz = (read_u32_le(&ncch_hdr, 0x1B4) as u64) * 0x200;
+            if romfs_sz >= 0x1000 && romfs_off.saturating_add(romfs_sz) <= ncch_len && !is_still_encrypted {
+                let ctr3 = ctr_keys.as_ref().map(|(_, k1, pid)| (k1, *pid, 3u8));
+                let mut magic = [0u8; 4];
+                read_ncch_section_slice(&mut f, ncch_off + romfs_off, 0, &mut magic, ctr3)?;
+                if &magic == b"IVFC" && romfs_sz > 0x1028 {
+                    let mut l3_hdr = [0u8; 0x28];
+                    read_ncch_section_slice(&mut f, ncch_off + romfs_off, 0x1000, &mut l3_hdr, ctr3)?;
+                    let hdr_len = read_u32_le(&l3_hdr, 0) as usize;
+                    if hdr_len == 0x28 {
+                        let dir_meta_off = read_u32_le(&l3_hdr, 0x0C) as u64;
+                        let dir_meta_len = read_u32_le(&l3_hdr, 0x10) as usize;
+                        let file_meta_off = read_u32_le(&l3_hdr, 0x1C) as u64;
+                        let file_meta_len = read_u32_le(&l3_hdr, 0x20) as usize;
+                        let data_off = read_u32_le(&l3_hdr, 0x24) as u64;
+                        let l3_max = romfs_sz.saturating_sub(0x1000);
+                        if dir_meta_off.saturating_add(dir_meta_len as u64) <= l3_max
+                            && file_meta_off.saturating_add(file_meta_len as u64) <= l3_max
+                            && dir_meta_len <= 64 * 1024 * 1024
+                            && file_meta_len <= 64 * 1024 * 1024
+                        {
+                            let mut dmeta = vec![0u8; dir_meta_len];
+                            read_ncch_section_slice(&mut f, ncch_off + romfs_off, 0x1000 + dir_meta_off, &mut dmeta, ctr3)?;
+                            let mut fmeta = vec![0u8; file_meta_len];
+                            read_ncch_section_slice(&mut f, ncch_off + romfs_off, 0x1000 + file_meta_off, &mut fmeta, ctr3)?;
+                            let rdir = part_dir.join("romfs");
+                            fs::create_dir_all(&rdir)?;
+                            extract_3ds_romfs_dir_streaming(
+                                &mut f,
+                                ncch_off + romfs_off,
+                                romfs_sz,
+                                &dmeta,
+                                &fmeta,
+                                data_off,
+                                0,
+                                &rdir,
+                                ctr3,
+                                &mut buf,
+                                &mut summary.romfs_files,
+                            )?;
+                        }
+                    }
+                } else {
+                    stream_ncch_section_to_file(
+                        &mut f,
+                        ncch_off + romfs_off,
+                        0,
+                        romfs_sz,
+                        &part_dir.join("romfs.bin"),
+                        ctr3,
+                        &mut buf,
+                    )?;
+                    summary.romfs_files += 1;
+                }
             }
         }
         Ok(summary)
@@ -1555,39 +1802,46 @@ pub fn extract_3ds_container(path: &Path, out_dir: &Path, keys: Option<&crate::n
     res
 }
 
-fn extract_3ds_romfs_dir(
-    l3: &[u8],
+#[allow(clippy::too_many_arguments)]
+fn extract_3ds_romfs_dir_streaming(
+    f: &mut File,
+    romfs_abs_off: u64,
+    romfs_sz: u64,
     dmeta: &[u8],
     fmeta: &[u8],
-    data_off: usize,
+    data_off: u64,
     dir_off: usize,
     out_path: &Path,
+    ctr3: Option<(&[u8; 16], u64, u8)>,
+    buf: &mut [u8],
     count: &mut usize,
-) {
-    if dir_off + 0x18 > dmeta.len() { return; }
+) -> Result<()> {
+    if dir_off + 0x18 > dmeta.len() {
+        return Ok(());
+    }
     let first_child = read_u32_le(dmeta, dir_off + 0x08);
     let first_file = read_u32_le(dmeta, dir_off + 0x0C);
-    // Extract files in this dir
+
     let mut foff = first_file;
     while foff != 0xFFFF_FFFF && (foff as usize) + 0x20 <= fmeta.len() {
         let fo = foff as usize;
         let next_sib = read_u32_le(fmeta, fo + 0x04);
-        let d_off = read_u64_le_local(fmeta, fo + 0x08) as usize;
-        let d_len = read_u64_le_local(fmeta, fo + 0x10) as usize;
+        let d_off = read_u64_le_local(fmeta, fo + 0x08);
+        let d_len = read_u64_le_local(fmeta, fo + 0x10);
         let n_len = read_u32_le(fmeta, fo + 0x1C) as usize;
         if fo + 0x20 + n_len <= fmeta.len() {
             let name = read_utf16_cstr(&fmeta[fo + 0x20..fo + 0x20 + n_len]);
             let safe: String = name.chars().filter(|c| !matches!(c, '/' | '\\' | ':' | '\0')).collect();
-            let abs = data_off + d_off;
-            if !safe.is_empty() && abs + d_len <= l3.len() {
-                if fs::write(out_path.join(safe), &l3[abs..abs + d_len]).is_ok() {
+            let rel = 0x1000u64.saturating_add(data_off).saturating_add(d_off);
+            if !safe.is_empty() && safe != "." && safe != ".." && rel.saturating_add(d_len) <= romfs_sz {
+                if stream_ncch_section_to_file(f, romfs_abs_off, rel, d_len, &out_path.join(safe), ctr3, buf).is_ok() {
                     *count += 1;
                 }
             }
         }
         foff = next_sib;
     }
-    // Recurse subdirectories
+
     let mut coff = first_child;
     while coff != 0xFFFF_FFFF && (coff as usize) + 0x18 <= dmeta.len() {
         let co = coff as usize;
@@ -1596,14 +1850,27 @@ fn extract_3ds_romfs_dir(
         if co + 0x18 + n_len <= dmeta.len() {
             let name = read_utf16_cstr(&dmeta[co + 0x18..co + 0x18 + n_len]);
             let safe: String = name.chars().filter(|c| !matches!(c, '/' | '\\' | ':' | '\0')).collect();
-            if !safe.is_empty() {
+            if !safe.is_empty() && safe != "." && safe != ".." {
                 let sub = out_path.join(safe);
                 let _ = fs::create_dir_all(&sub);
-                extract_3ds_romfs_dir(l3, dmeta, fmeta, data_off, co, &sub, count);
+                extract_3ds_romfs_dir_streaming(
+                    f,
+                    romfs_abs_off,
+                    romfs_sz,
+                    dmeta,
+                    fmeta,
+                    data_off,
+                    co,
+                    &sub,
+                    ctr3,
+                    buf,
+                    count,
+                )?;
             }
         }
         coff = next_sib;
     }
+    Ok(())
 }
 
 fn read_u64_le_local(buf: &[u8], off: usize) -> u64 {
@@ -2051,16 +2318,29 @@ fn write_romfs_ivfc_streaming(
     Ok((romfs_total_sz, romfs_sb_sz, romfs_sb_sha))
 }
 
-fn detect_3ds_mod_dirs(mod_dir: &Path, title_id: u64) -> (Option<PathBuf>, Option<PathBuf>) {
-    let direct_exefs = mod_dir.join("exefs");
-    let direct_romfs = mod_dir.join("romfs");
-    if direct_exefs.is_dir() || direct_romfs.is_dir() {
-        return (
-            direct_exefs.is_dir().then_some(direct_exefs),
-            direct_romfs.is_dir().then_some(direct_romfs),
-        );
+fn collect_code_patches_in_dir(dir: &Path, out: &mut Vec<PathBuf>) {
+    if let Ok(rd) = fs::read_dir(dir) {
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if !p.is_file() {
+                continue;
+            }
+            let low = ent.file_name().to_string_lossy().to_ascii_lowercase();
+            if low.ends_with(".ips") || low.ends_with(".ips32") || low.ends_with(".bps") {
+                out.push(p);
+            }
+        }
     }
+}
 
+fn dir_has_code_patches(dir: &Path) -> bool {
+    let mut tmp = Vec::new();
+    collect_code_patches_in_dir(dir, &mut tmp);
+    !tmp.is_empty()
+}
+
+fn detect_3ds_mod_dirs(mod_dir: &Path, title_id: u64) -> (Option<PathBuf>, Option<PathBuf>, Vec<PathBuf>) {
+    let mut roots: Vec<PathBuf> = Vec::new();
     let luma_titles = mod_dir.join("luma").join("titles");
     if luma_titles.is_dir() {
         let tid_hex = format!("{title_id:016X}");
@@ -2072,7 +2352,7 @@ fn detect_3ds_mod_dirs(mod_dir: &Path, title_id: u64) -> (Option<PathBuf>, Optio
                 if !p.is_dir() {
                     continue;
                 }
-                if !p.join("exefs").is_dir() && !p.join("romfs").is_dir() {
+                if !p.join("exefs").is_dir() && !p.join("romfs").is_dir() && !dir_has_code_patches(&p) {
                     continue;
                 }
                 let name = ent.file_name().to_string_lossy().to_ascii_uppercase();
@@ -2091,20 +2371,36 @@ fn detect_3ds_mod_dirs(mod_dir: &Path, title_id: u64) -> (Option<PathBuf>, Optio
                 candidates.push(p);
             }
         }
-        let chosen = matched.or_else(|| if candidates.len() == 1 { candidates.pop() } else { None });
-        if let Some(dir) = chosen {
-            let ex = dir.join("exefs");
-            let rm = dir.join("romfs");
-            return (ex.is_dir().then_some(ex), rm.is_dir().then_some(rm));
+        if let Some(dir) = matched.or_else(|| if candidates.len() == 1 { candidates.pop() } else { None }) {
+            roots.push(dir);
         }
     }
-    (None, None)
+    if roots.is_empty() {
+        roots.push(mod_dir.to_path_buf());
+    }
+
+    let root = &roots[0];
+    let ex_dir = root.join("exefs");
+    let rm_dir = root.join("romfs");
+    let mut patches = Vec::new();
+    collect_code_patches_in_dir(root, &mut patches);
+    if ex_dir.is_dir() {
+        collect_code_patches_in_dir(&ex_dir, &mut patches);
+    }
+    patches.sort();
+    patches.dedup();
+    (
+        ex_dir.is_dir().then_some(ex_dir),
+        rm_dir.is_dir().then_some(rm_dir),
+        patches,
+    )
 }
 
 fn map_exefs_override_name(file_name: &str, existing_names: &[String]) -> Option<String> {
     let lower = file_name.to_ascii_lowercase();
     if matches!(lower.as_str(), "thumbs.db" | ".ds_store")
         || lower.ends_with(".ips")
+        || lower.ends_with(".ips32")
         || lower.ends_with(".bps")
         || lower.ends_with(".ups")
         || lower.ends_with(".txt")
@@ -2119,7 +2415,13 @@ fn map_exefs_override_name(file_name: &str, existing_names: &[String]) -> Option
         if let Some(found) = existing_names.iter().find(|n| n.eq_ignore_ascii_case(stem)) {
             return Some(found.clone());
         }
-        if matches!(stem.to_ascii_lowercase().as_str(), "code" | "icon" | "banner" | "logo") {
+        if stem.eq_ignore_ascii_case("code") {
+            if let Some(dot_code) = existing_names.iter().find(|n| n.eq_ignore_ascii_case(".code")) {
+                return Some(dot_code.clone());
+            }
+            return Some("code".to_string());
+        }
+        if matches!(stem.to_ascii_lowercase().as_str(), "icon" | "banner" | "logo") {
             return Some(stem.to_ascii_lowercase());
         }
     }
@@ -2129,10 +2431,12 @@ fn map_exefs_override_name(file_name: &str, existing_names: &[String]) -> Option
     None
 }
 
-/// Pure-Rust 3DS HardPatch (works on Android and Windows without `3dstool.exe`/`makerom.exe`).
+/// 100% Native Rust 3DS HardPatch (works on Windows and Android with zero `.exe` dependencies).
 /// Supports unencrypted `.3ds`/`.cci`/`.cxi`/`.cia` plus transparent Z3DS unwrap/recompress.
-/// Detects `mod_dir/exefs`, `mod_dir/romfs`, and `mod_dir/luma/titles/<TID>/{exefs,romfs}` layouts.
-/// Safely handles `input_path == out_path` via temp file + atomic rename.
+/// Detects `mod_dir/exefs`, `mod_dir/romfs`, `code.ips`/`code.bps` (`exefs/*.ips`/`*.bps`), and
+/// `mod_dir/luma/titles/<TID>/{exefs,romfs,code.ips,code.bps}` layouts.
+/// Automatically BLZ-decompresses ExeFS `.code` when `exh[0x0D] & 1 != 0` before applying IPS/BPS,
+/// clears `exh[0x0D] &= 0xFE` ONLY when `.code` was decompressed, and recomputes all ExHeader/ExeFS/NCCH SHA-256 hashes.
 pub fn hard_patch_3ds_native(input_path: &Path, mod_dir: &Path, out_path: &Path) -> Result<String> {
     let in_ext = input_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let out_ext = out_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -2169,10 +2473,25 @@ pub fn hard_patch_3ds_native(input_path: &Path, mod_dir: &Path, out_path: &Path)
             return Err(anyhow!("Encrypted NCCH must be decrypted before applying HardPatch"));
         }
         let title_id = read_u64_le(&ncch_hdr, 0x118);
-        let (exefs_mod_dir, romfs_mod_dir) = detect_3ds_mod_dirs(mod_dir, title_id);
-        if exefs_mod_dir.is_none() && romfs_mod_dir.is_none() {
-            return Err(anyhow!("No ExeFS or RomFS directories found in mod folder: {}", mod_dir.display()));
+        let (exefs_mod_dir, romfs_mod_dir, code_patch_files) = detect_3ds_mod_dirs(mod_dir, title_id);
+        if exefs_mod_dir.is_none() && romfs_mod_dir.is_none() && code_patch_files.is_empty() {
+            return Err(anyhow!(
+                "No ExeFS, RomFS, or IPS/BPS code patches found in mod folder: {}",
+                mod_dir.display()
+            ));
         }
+
+        // Read ExHeader if present so we can inspect/update CompressExefsCode flag (exh[0x0D] & 1)
+        let exhdr_sz = read_u32_le(&ncch_hdr, 0x180) as usize;
+        let mut exheader_bytes: Option<Vec<u8>> = if exhdr_sz >= 0x10 && 0x200 + (exhdr_sz as u64) <= ncch_len {
+            let read_len = exhdr_sz.max(0x400).min((ncch_len - 0x200) as usize).min(0x800);
+            let mut eb = vec![0u8; read_len];
+            src.seek(SeekFrom::Start(ncch_off + 0x200))?;
+            src.read_exact(&mut eb)?;
+            Some(eb)
+        } else {
+            None
+        };
 
         // Collect ExeFS overrides
         let old_exefs_off = (read_u32_le(&ncch_hdr, 0x1A0) as u64) * 0x200;
@@ -2220,8 +2539,8 @@ pub fn hard_patch_3ds_native(input_path: &Path, mod_dir: &Path, out_path: &Path)
         }
         romfs_overrides.sort_by(|a, b| a.0.cmp(&b.0));
 
-        if exefs_overrides.is_empty() && romfs_overrides.is_empty() {
-            return Err(anyhow!("No ExeFS or RomFS replacement files found in mod folder"));
+        if exefs_overrides.is_empty() && romfs_overrides.is_empty() && code_patch_files.is_empty() {
+            return Err(anyhow!("No ExeFS, RomFS, or IPS/BPS replacement files found in mod folder"));
         }
 
         let old_romfs_off = (read_u32_le(&ncch_hdr, 0x1B0) as u64) * 0x200;
@@ -2264,6 +2583,62 @@ pub fn hard_patch_3ds_native(input_path: &Path, mod_dir: &Path, out_path: &Path)
             replaced_exefs_count += 1;
         }
 
+        // Apply IPS / IPS32 / BPS patches onto ExeFS `.code` (or `code`) with BLZ decompression when compressed
+        let mut code_was_decompressed = false;
+        let mut applied_code_patches = 0usize;
+        if !code_patch_files.is_empty() {
+            let code_idx = exefs_plan
+                .iter()
+                .position(|e| e.name == ".code")
+                .or_else(|| exefs_plan.iter().position(|e| e.name.eq_ignore_ascii_case("code")))
+                .ok_or_else(|| anyhow!("Cannot apply IPS/BPS patch: ExeFS has no '.code' entry"))?;
+
+            let (mut code_bytes, from_existing) = match &exefs_plan[code_idx].source {
+                ExefsEntrySource::Existing { abs_off, size } => {
+                    let mut b = vec![0u8; *size as usize];
+                    src.seek(SeekFrom::Start(*abs_off))?;
+                    src.read_exact(&mut b)?;
+                    (b, true)
+                }
+                ExefsEntrySource::ReplacementBytes(b) => (b.clone(), false),
+                ExefsEntrySource::ReplacementFile { path, .. } => (fs::read(path)?, false),
+            };
+
+            let code_compressed_flag = exheader_bytes
+                .as_ref()
+                .map(|eb| eb.len() > 0x0D && (eb[0x0D] & 0x01) != 0)
+                .unwrap_or(false);
+            if from_existing && code_compressed_flag {
+                code_bytes = decompress_blz(&code_bytes)?;
+                code_was_decompressed = true;
+            }
+
+            for ppath in &code_patch_files {
+                let plow = ppath
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let patch_raw = fs::read(ppath)?;
+                if plow.ends_with(".ips") || plow.ends_with(".ips32") {
+                    crate::services::graphics_patch::apply_ips_patch(&mut code_bytes, &patch_raw)
+                        .map_err(|e| anyhow!("Failed to apply 3DS IPS patch {}: {e}", ppath.display()))?;
+                    applied_code_patches += 1;
+                } else if plow.ends_with(".bps") {
+                    code_bytes = crate::services::graphics_patch::apply_bps_patch(&code_bytes, &patch_raw)
+                        .map_err(|e| anyhow!("Failed to apply 3DS BPS patch {}: {e}", ppath.display()))?;
+                    applied_code_patches += 1;
+                }
+            }
+
+            if applied_code_patches > 0 {
+                exefs_plan[code_idx].source = ExefsEntrySource::ReplacementBytes(code_bytes);
+                if from_existing {
+                    replaced_exefs_count += 1;
+                }
+            }
+        }
+
         if let Some(p) = work_out.parent() {
             if !p.as_os_str().is_empty() {
                 fs::create_dir_all(p)?;
@@ -2287,6 +2662,19 @@ pub fn hard_patch_3ds_native(input_path: &Path, mod_dir: &Path, out_path: &Path)
             copy_exact_streaming(&mut src, ncch_off, &mut out, exefs_anchor.min(ncch_len), &mut buf)?;
             if exefs_anchor > ncch_len {
                 write_zeros_streaming(&mut out, exefs_anchor - ncch_len)?;
+            }
+
+            // Clear ExHeader CompressExefsCode bit (0x0D & 1) ONLY when `.code` was actually decompressed,
+            // and recompute ExHeader SHA-256 into NCCH header 0x160..0x180.
+            if code_was_decompressed {
+                if let Some(ref mut exh) = exheader_bytes {
+                    exh[0x0D] &= 0xFE;
+                    out.seek(SeekFrom::Start(ncch_off + 0x200))?;
+                    out.write_all(exh)?;
+                    let hash_len = exhdr_sz.min(exh.len());
+                    let exh_sha: [u8; 32] = Sha256::digest(&exh[..hash_len]).into();
+                    ncch_hdr[0x160..0x180].copy_from_slice(&exh_sha);
+                }
             }
 
             let mut cur_rel_off = exefs_anchor;
@@ -2409,7 +2797,7 @@ pub fn hard_patch_3ds_native(input_path: &Path, mod_dir: &Path, out_path: &Path)
 
         match write_res {
             Ok(r_cnt) => Ok(format!(
-                "HardPatched 3DS container natively ({replaced_exefs_count} ExeFS, {r_cnt} RomFS file(s))."
+                "HardPatched 3DS container natively ({replaced_exefs_count} ExeFS, {applied_code_patches} IPS/BPS, {r_cnt} RomFS file(s))."
             )),
             Err(e) => {
                 let _ = fs::remove_file(&tmp_path);
@@ -2445,37 +2833,6 @@ pub fn hard_patch_3ds_native(input_path: &Path, mod_dir: &Path, out_path: &Path)
         fs::rename(&tmp_z, out_path)?;
     }
     Ok(msg)
-}
-
-/// Optional Windows CLI helper for complex 3DS rebuilds via bundled `tools/3ds/{makerom,ctrtool,3dstool}.exe`.
-pub fn run_3ds_cli(tool_exe: &str, args: &[&str]) -> Result<String> {
-    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
-    let candidates = [
-        exe_dir.as_ref().map(|d| d.join("tools").join("3ds").join(tool_exe)),
-        Some(std::path::PathBuf::from("tools").join("3ds").join(tool_exe)),
-    ];
-    let path = candidates
-        .into_iter()
-        .flatten()
-        .find(|p| p.is_file())
-        .ok_or_else(|| anyhow!("3DS helper not found: {tool_exe}"))?;
-
-    let mut cmd = Command::new(&path);
-    cmd.args(args);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let out = cmd.output()?;
-    if !out.status.success() {
-        return Err(anyhow!(
-            "{tool_exe} failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 #[cfg(test)]
@@ -2698,6 +3055,122 @@ mod tests {
         let romfs_sb_sz = (read_u32_le(&raw, 0x1B8) as usize) * 0x200;
         let romfs_sb_sha: [u8; 32] = Sha256::digest(&raw[romfs_off..romfs_off + romfs_sb_sz]).into();
         assert_eq!(&raw[0x1E0..0x200], &romfs_sb_sha);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decompress_blz_decodes_known_vector_with_prefix_and_overlap() {
+        // Expected 22-byte output: "HEAD" + "XYZ" * 6 ("HEADXYZXYZXYZXYZXYZXYZ")
+        // Backward encoding: 3 literals ('Z','Y','X') + 1 backref (len=15 => hi=0xC0, disp=3 => lo=0x00)
+        // Flags byte: 0b0001_0000 = 0x10; header_len = 8; comp_size = 14; extra_len = 4
+        let mut blz = Vec::new();
+        blz.extend_from_slice(b"HEAD");
+        blz.extend_from_slice(&[0x00, 0xC0, b'X', b'Y', b'Z', 0x10]);
+        let top_and_bottom: u32 = (8u32 << 24) | 14u32;
+        blz.extend_from_slice(&top_and_bottom.to_le_bytes());
+        blz.extend_from_slice(&4u32.to_le_bytes());
+
+        let decoded = decompress_blz(&blz).unwrap();
+        assert_eq!(&decoded, b"HEADXYZXYZXYZXYZXYZXYZ");
+
+        // Also test 9-byte padded footer (header_len = 9, 1 padding byte before footer)
+        let mut blz_pad = Vec::new();
+        blz_pad.extend_from_slice(b"HEAD");
+        blz_pad.extend_from_slice(&[0x00, 0xC0, b'X', b'Y', b'Z', 0x10, 0xFF]);
+        let top_pad: u32 = (9u32 << 24) | 15u32;
+        blz_pad.extend_from_slice(&top_pad.to_le_bytes());
+        blz_pad.extend_from_slice(&3u32.to_le_bytes());
+        assert_eq!(decompress_blz(&blz_pad).unwrap(), b"HEADXYZXYZXYZXYZXYZXYZ");
+    }
+
+    #[test]
+    fn hard_patch_3ds_native_blz_decompresses_code_and_applies_ips_and_updates_exheader_sha() {
+        let dir = std::env::temp_dir().join(format!("ssb_3ds_blz_ips_{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Construct BLZ-compressed .code that decompresses to "HEADXYZXYZXYZXYZXYZXYZ" (22 bytes)
+        let mut blz_code = Vec::new();
+        blz_code.extend_from_slice(b"HEAD");
+        blz_code.extend_from_slice(&[0x00, 0xC0, b'X', b'Y', b'Z', 0x10]);
+        blz_code.extend_from_slice(&(((8u32 << 24) | 14u32)).to_le_bytes());
+        blz_code.extend_from_slice(&4u32.to_le_bytes());
+
+        let mut exefs = vec![0u8; 0x400];
+        exefs[0..5].copy_from_slice(b".code");
+        exefs[8..12].copy_from_slice(&0u32.to_le_bytes());
+        exefs[12..16].copy_from_slice(&(blz_code.len() as u32).to_le_bytes());
+        let code_sha: [u8; 32] = Sha256::digest(&blz_code).into();
+        exefs[0x1E0..0x200].copy_from_slice(&code_sha);
+        exefs[0x200..0x200 + blz_code.len()].copy_from_slice(&blz_code);
+        let exefs_sb_sha: [u8; 32] = Sha256::digest(&exefs[..0x200]).into();
+
+        // Build NCCH with ExHeader at 0x200 (size 0x400, full 0x800 region), CompressExefsCode bit set
+        let mut ncch = vec![0u8; 0x1400];
+        let ncch_units = (ncch.len() / 0x200) as u32;
+        ncch[0x100..0x104].copy_from_slice(b"NCCH");
+        ncch[0x104..0x108].copy_from_slice(&ncch_units.to_le_bytes());
+        ncch[0x118..0x120].copy_from_slice(&0x0004_0000_0077_8800u64.to_le_bytes());
+        ncch[0x180..0x184].copy_from_slice(&0x400u32.to_le_bytes());
+        ncch[0x18F] = 0x04; // NoCrypto
+        ncch[0x1A0..0x1A4].copy_from_slice(&(0x1000u32 / 0x200).to_le_bytes());
+        ncch[0x1A4..0x1A8].copy_from_slice(&(0x400u32 / 0x200).to_le_bytes());
+        ncch[0x1A8..0x1AC].copy_from_slice(&1u32.to_le_bytes());
+        ncch[0x1C0..0x1E0].copy_from_slice(&exefs_sb_sha);
+        ncch[0x200 + 0x0D] = 0x03; // bit 0 (CompressExefsCode) + bit 1 (SDApplication)
+        let exh_sha: [u8; 32] = Sha256::digest(&ncch[0x200..0x600]).into();
+        ncch[0x160..0x180].copy_from_slice(&exh_sha);
+        ncch[0x1000..0x1400].copy_from_slice(&exefs);
+
+        let cxi = dir.join("blz_game.cxi");
+        fs::write(&cxi, &ncch).unwrap();
+
+        // Create IPS patch overwriting bytes 4..8 ("XYZX" -> "RUST")
+        let mod_dir = dir.join("mod");
+        fs::create_dir_all(&mod_dir).unwrap();
+        let mut ips = b"PATCH".to_vec();
+        ips.extend_from_slice(&[0x00, 0x00, 0x04, 0x00, 0x04]);
+        ips.extend_from_slice(b"RUST");
+        ips.extend_from_slice(b"EOF");
+        fs::write(mod_dir.join("code.ips"), &ips).unwrap();
+
+        let out_cxi = dir.join("patched.cxi");
+        let msg = hard_patch_3ds_native(&cxi, &mod_dir, &out_cxi).unwrap();
+        assert!(msg.contains("1 IPS/BPS"));
+
+        let out_raw = fs::read(&out_cxi).unwrap();
+        // Bit 0 cleared, bit 1 preserved
+        assert_eq!(out_raw[0x200 + 0x0D], 0x02);
+        // ExHeader SHA-256 updated in NCCH header
+        let expected_exh_sha: [u8; 32] = Sha256::digest(&out_raw[0x200..0x600]).into();
+        assert_eq!(&out_raw[0x160..0x180], &expected_exh_sha);
+
+        // Extract patched .code and verify decompressed + IPS-patched bytes
+        let ex_dir = dir.join("extracted");
+        let summary = extract_3ds_container(&out_cxi, &ex_dir, None).unwrap();
+        assert_eq!(summary.exefs_files, 1);
+        assert_eq!(fs::read(ex_dir.join("exefs").join(".code")).unwrap(), b"HEADRUSTYZXYZXYZXYZXYZ");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_3ds_container_extracts_all_ncsd_partitions() {
+        let dir = std::env::temp_dir().join(format!("ssb_3ds_ex_multi_{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+
+        let p0 = build_synthetic_ncch_with_exefs_and_romfs();
+        let p1 = build_synthetic_ncch_with_exefs_and_romfs();
+        let cci = dir.join("multi.cci");
+        crate::n3ds::packer::build_cci_from_slots(&[(0, &p0), (1, &p1)], &cci).unwrap();
+
+        let out_dir = dir.join("extracted");
+        let summary = extract_3ds_container(&cci, &out_dir, None).unwrap();
+        assert_eq!(summary.partitions, 2);
+        assert_eq!(summary.exefs_files, 6);
+        assert_eq!(summary.romfs_files, 2);
+        assert!(out_dir.join("romfs").join("hello.txt").is_file());
+        assert!(out_dir.join("partition_1_manual").join("romfs").join("hello.txt").is_file());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -45,11 +45,18 @@ impl ThreeDsKeySet {
         format!("KeyX: {}, Common: {}, Seeds: {}", self.slot_keys_x.len(), self.common_keys.len(), self.seeds.len())
     }
 
-    /// Parses standard 64 KiB ARM9 boot9.bin retail key slots when present.
+    /// Parses standard 64 KiB ARM9 `boot9.bin` (protected half at `0x8000`) and 32 KiB
+    /// `boot9_prot.bin` (protected half at `0x0000`) retail key slots when present.
     pub fn load_boot9(&mut self, data: &[u8]) {
-        if data.len() < 0x10000 { return; }
-        // Retail boot9 key area sits at 0xD9D0.. (or 0x59D0.. for 32 KiB unprotected dump)
-        let base = if data.len() >= 0x10000 { 0xD9D0usize } else { return; };
+        let prot_off = if data.len() >= 0x10000 {
+            0x8000usize
+        } else if data.len() >= 0x8000 {
+            0x0000usize
+        } else {
+            return;
+        };
+        // Retail boot9 key area sits at protected offset 0x59D0 (0xD9D0 in full 64 KiB boot9.bin)
+        let base = prot_off + 0x59D0usize;
         let try_slot = |map: &mut HashMap<u8, u128>, slot: u8, off: usize| {
             if off + 16 <= data.len() {
                 let mut arr = [0u8; 16];
@@ -460,6 +467,33 @@ mod tests {
         ks.load_boot9(&b9);
         assert!(ks.slot_keys_x.contains_key(&0x2C));
         assert!(ks.is_valid());
+    }
+
+    #[test]
+    fn load_boot9_accepts_32kib_prot_and_64kib_full_identically() {
+        let mut full = vec![0u8; 0x10000];
+        full[0xD9D0..0xD9E0].fill(0x2C);
+        full[0xD9E0..0xD9F0].fill(0x25);
+        full[0xD9F0..0xDA00].fill(0x18);
+        full[0xDA00..0xDA10].fill(0x1B);
+
+        let prot = full[0x8000..0x10000].to_vec();
+        assert_eq!(prot.len(), 0x8000);
+
+        let mut ks_full = ThreeDsKeySet::default();
+        ks_full.load_boot9(&full);
+        let mut ks_prot = ThreeDsKeySet::default();
+        ks_prot.load_boot9(&prot);
+
+        assert_eq!(ks_full.slot_keys_x, ks_prot.slot_keys_x);
+        for slot in [0x2Cu8, 0x25, 0x18, 0x1B] {
+            assert_eq!(ks_prot.slot_keys_x.get(&slot), Some(&u128::from_be_bytes([slot; 16])));
+        }
+
+        // Buffers smaller than 32 KiB must be safely ignored
+        let mut ks_small = ThreeDsKeySet::default();
+        ks_small.load_boot9(&prot[..0x4000]);
+        assert!(!ks_small.is_valid());
     }
 
     #[test]

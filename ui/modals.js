@@ -1,4 +1,4 @@
-/* STORM SWITCH BOX 10.8.0 - Styled Modals, Custom Select Portal, 3-Pane RuTracker (Slots/Files/Login/Limits), Studio, Inspector, Sender, Auditor */
+/* STORM SWITCH BOX 10.9.0 - Styled Modals, Custom Select Portal, 3-Pane RuTracker (Slots/Files/Login/Limits), Studio, Inspector, Sender, Auditor */
 (function () {
   "use strict";
 
@@ -270,12 +270,85 @@
 
   // Shared Modal Host
   let activePickerCallback = null;
-  function openModal(title, html, sizeCls, footHtml, iconName) {
+  function clearModalResize() {
+    const card = document.getElementById("modalCard");
+    if (!card) return;
+    card.querySelectorAll(".m-resize").forEach((el) => el.remove());
+    card.style.width = "";
+    card.style.height = "";
+    card.style.maxWidth = "";
+    card.style.maxHeight = "";
+  }
+
+  function attachModalResize(card, resizableKey) {
+    const app = window.STORM_APP;
+    if (!resizableKey || (app && app.isMobileViewport && app.isMobileViewport())) return;
+    const maxW = Math.max(320, Math.floor(window.innerWidth * 0.98));
+    const maxH = Math.max(300, Math.floor(window.innerHeight * 0.96));
+    const minW = Math.min(860, maxW);
+    const minH = Math.min(540, maxH);
+    const s = (app && app.state && app.state.settings) || {};
+    const savedW = Number(s[resizableKey + "W"]) || 1240;
+    const savedH = Number(s[resizableKey + "H"]) || 800;
+    card.style.maxWidth = "98vw";
+    card.style.maxHeight = "96vh";
+    card.style.width = Math.max(minW, Math.min(maxW, savedW)) + "px";
+    card.style.height = Math.max(minH, Math.min(maxH, savedH)) + "px";
+
+    ["n", "s", "w", "e", "se"].forEach((dir) => {
+      const g = document.createElement("div");
+      g.className = `m-resize mrg-${dir}`;
+      g.dataset.mres = dir;
+      card.appendChild(g);
+      g.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        const sx = e.clientX;
+        const sy = e.clientY;
+        const rect = card.getBoundingClientRect();
+        const curMaxW = Math.max(320, Math.floor(window.innerWidth * 0.98));
+        const curMaxH = Math.max(300, Math.floor(window.innerHeight * 0.96));
+        const curMinW = Math.min(860, curMaxW);
+        const curMinH = Math.min(540, curMaxH);
+        try { g.setPointerCapture(e.pointerId); } catch (_) {}
+        const onMove = (ev) => {
+          if (dir.includes("e")) card.style.width = Math.max(curMinW, Math.min(curMaxW, rect.width + (ev.clientX - sx))) + "px";
+          if (dir.includes("w")) card.style.width = Math.max(curMinW, Math.min(curMaxW, rect.width - (ev.clientX - sx))) + "px";
+          if (dir.includes("s")) card.style.height = Math.max(curMinH, Math.min(curMaxH, rect.height + (ev.clientY - sy))) + "px";
+          if (dir.includes("n")) card.style.height = Math.max(curMinH, Math.min(curMaxH, rect.height - (ev.clientY - sy))) + "px";
+        };
+        const onUp = () => {
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+          const finalRect = card.getBoundingClientRect();
+          if (app && app.state && app.state.settings) {
+            app.state.settings[resizableKey + "W"] = Math.round(finalRect.width);
+            app.state.settings[resizableKey + "H"] = Math.round(finalRect.height);
+            app.ipc("save_settings", app.state.settings);
+          }
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+      });
+    });
+  }
+
+  function openModal(title, html, sizeClsOrOpts, footHtmlArg, iconNameArg) {
+    const app = window.STORM_APP;
+    const isOpts = sizeClsOrOpts && typeof sizeClsOrOpts === "object";
+    const opts = isOpts ? sizeClsOrOpts : {};
+    const sizeCls = isOpts ? (opts.sizeCls || "") : (sizeClsOrOpts || "");
+    const footHtml = isOpts ? (opts.footHtml || "") : (footHtmlArg || "");
+    const iconName = isOpts ? (opts.iconName || "") : (iconNameArg || "");
+    const resizableKey = opts.resizableKey || "";
+
     const bd = document.getElementById("modalBackdrop");
     const card = document.getElementById("modalCard");
     const foot = document.getElementById("modalFoot");
-    card.className = "modal-card " + (sizeCls || "");
-    document.getElementById("modalTitle").innerHTML = (iconName ? ico(iconName) : "") + `<span>${window.STORM_APP.esc(title)}</span>`;
+    clearModalResize();
+    card.className = "modal-card " + sizeCls;
+    document.getElementById("modalTitle").innerHTML = (iconName ? ico(iconName) : "") + `<span>${app.esc(title)}</span>`;
     document.getElementById("modalBody").innerHTML = html;
     document.getElementById("btnModalClose").classList.toggle("hidden", !!footHtml);
     if (footHtml) {
@@ -286,13 +359,16 @@
       foot.classList.add("hidden");
     }
     bd.classList.remove("hidden");
+    attachModalResize(card, resizableKey);
     if (window.StormIcons) window.StormIcons.hydrate(card);
     syncSelects(card);
     syncRanges(card);
+    if (app && app.promoteTooltips) app.promoteTooltips(card);
     return document.getElementById("modalBody");
   }
 
   function closeModal() {
+    clearModalResize();
     document.getElementById("modalBackdrop").classList.add("hidden");
     activePickerCallback = null;
   }
@@ -409,8 +485,11 @@
   }
 
   // ==================== 1. 3-PANE RUTRACKER AND CLOUD DOWNLOADER ====================
-  async function openRuTracker(initialQuery) {
+  async function openRuTracker(arg) {
     const app = window.STORM_APP;
+    const initObj = (arg && typeof arg === "object") ? arg : { query: arg || "", topicId: "" };
+    const initialQuery = String(initObj.query || "");
+    const initialTopicId = String(initObj.topicId || "");
     const s = app.state.settings || {};
     let hits = [];
     let selectedTopic = null;
@@ -432,6 +511,63 @@
     let allSlotsCollapsed = false;
     let defaultStitchDlc = false;
     let defaultAppendTags = true;
+
+    const normalizeAsciiHyphen = (str) => String(str || "").replace(/[\u2012\u2013\u2014\u2015]/g, "-");
+    const cleanDlcName = (rawPath) => {
+      let name = String(rawPath || "").split(/[\\/]/).pop() || "";
+      name = name.replace(/\.(nsp|nsz|xci|xcz|nup|cia|3ds|cci|cxi|zip|rar|7z|tar|gz)$/i, "");
+      name = normalizeAsciiHyphen(name);
+      name = name.replace(/\[[^\]]*\]/g, " ");
+      name = name.replace(/\((?:DLC|UNLOCKER|UPDATE|PATCH|BASE|MOD|USA|EUR|JPN|WW|RF|RUS|ENG|JP|EN|MULTI\d*|NSP|NSZ|XCI|XCZ|NUP|CIA|3DS|ESHOP|NSW|NINTENDO\s*SWITCH|v?\d+(?:\.\d+)*|[0-9a-fA-F]{16}|\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB|TB|KiB|MiB|GiB))\)/gi, " ");
+      name = name.replace(/\b0[0-9a-fA-F]{15}\b/g, " ").replace(/\b[0-9a-fA-F]{16}\b/g, " ");
+      name = name.replace(/\b\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB|TB|KiB|MiB|GiB)\b/gi, " ");
+      name = name.replace(/\bv\d+(?:\.\d+)*\b/gi, " ").replace(/\bver\.?\s*\d+(?:\.\d+)*\b/gi, " ");
+      name = name.replace(/^(?:DLC|UNLOCKER|ADDON|ДОПОЛНЕНИЕ)\s*[-:_]\s*/i, "");
+      name = name.replace(/\s+/g, " ").replace(/^[\s\-_.]+|[\s\-_.]+$/g, "");
+      return name;
+    };
+    const collectDlcNames = (rawList, filesSubset) => {
+      const seen = new Set();
+      const out = [];
+      const pushClean = (val) => {
+        const cleaned = normalizeAsciiHyphen(val).replace(/\s+/g, " ").trim();
+        if (cleaned && !seen.has(cleaned.toLowerCase())) {
+          seen.add(cleaned.toLowerCase());
+          out.push(cleaned);
+        }
+      };
+      if (Array.isArray(rawList) && rawList.length) {
+        rawList.forEach((n) => pushClean(cleanDlcName(n)));
+      } else if (Array.isArray(filesSubset)) {
+        filesSubset
+          .filter((f) => String((f && f.kind) || "").toUpperCase() === "DLC")
+          .forEach((f) => pushClean(cleanDlcName(f.path)));
+      }
+      return out;
+    };
+    const renderMetaBarHtml = (meta, scopeAttr) => {
+      const dispVer = String(meta.displayVersion || "").trim();
+      const intVer = Number(meta.internalVersion || 0);
+      const intVerStr = intVer > 0 ? String(intVer) : "";
+      const tid = String(meta.titleId || "").trim();
+      const dlcs = Array.isArray(meta.dlcNames) ? meta.dlcNames : [];
+      const copyTip = tr("btn_copy", "Копировать", "Copy");
+      return `<div class="rt-meta-bar">
+        <button class="rt-meta-pill" type="button" data-rt-copy="${app.esc(dispVer)}" ${dispVer ? "" : "disabled"} data-tip="${app.esc(copyTip)}">
+          <span class="hv-field-label">${app.esc(tr("rt_disp_ver", "Отображаемая версия", "Display version"))}:</span>
+          <span class="rt-meta-val tabular">${app.esc(dispVer || "-")}</span>
+        </button>
+        <button class="rt-meta-pill" type="button" data-rt-copy="${app.esc(intVerStr)}" ${intVerStr ? "" : "disabled"} data-tip="${app.esc(copyTip)}">
+          <span class="hv-field-label">${app.esc(tr("rt_int_ver", "Внутренняя версия", "Internal version"))}:</span>
+          <span class="rt-meta-val mono tabular">${app.esc(intVerStr || "-")}</span>
+        </button>
+        <button class="rt-meta-pill" type="button" data-rt-copy="${app.esc(tid)}" ${tid ? "" : "disabled"} data-tip="${app.esc(copyTip)}">
+          <span class="hv-field-label">${app.esc(tr("rt_title_id", "Title ID", "Title ID"))}:</span>
+          <span class="rt-meta-val mono">${app.esc(tid || "-")}</span>
+        </button>
+        ${dlcs.length ? `<button class="btn-3d btn-sm btn-ghost rt-copy-dlc-btn" type="button" data-rt-copy-dlc="${app.esc(scopeAttr)}" data-tip="${app.esc(tr("rt_tip_copy_dlc", "Скопировать чистый список названий DLC построчно", "Copy clean DLC names line by line"))}">${ico("copy")}<span>${app.esc(tr("rt_copy_dlc_btn", "Копировать DLC", "Copy DLC"))} (${dlcs.length})</span></button>` : ""}
+      </div>`;
+    };
 
     const RT_CAT_ORDER = ["Base", "Update", "DLC", "Mod", "Other"];
     const fileCategory = (f) => {
@@ -480,6 +616,8 @@
       const title = r.title != null ? r.title : (r.Title != null ? r.Title : (r.titleEn != null ? r.titleEn : (r.TitleEn != null ? r.TitleEn : `Game #${si + 1}`)));
       const stitchRaw = r.stitchDlcUnlocker != null ? r.stitchDlcUnlocker : (r.StitchDlcUnlocker != null ? r.StitchDlcUnlocker : r.stitch_dlc_unlocker);
       const tagsRaw = r.appendAutoTags != null ? r.appendAutoTags : (r.AppendAutoTags != null ? r.AppendAutoTags : r.append_auto_tags);
+      const rawIntVer = r.internalVersion != null ? r.internalVersion : (r.InternalVersion != null ? r.InternalVersion : r.internal_version);
+      const rawDlcNames = r.dlcNames != null ? r.dlcNames : (r.DlcNames != null ? r.DlcNames : r.dlc_names);
       return {
         slotIndex: r.slotIndex != null ? r.slotIndex : (r.index != null ? r.index : (r.Index != null ? r.Index : si + 1)),
         enabled: r.enabled !== undefined ? r.enabled !== false : (r.Enabled !== undefined ? r.Enabled !== false : true),
@@ -489,6 +627,8 @@
         publisher: String(r.publisher != null ? r.publisher : (r.Publisher || "")),
         titleId: String(r.titleId != null ? r.titleId : (r.TitleId != null ? r.TitleId : (r.title_id || ""))),
         displayVersion: String(r.displayVersion != null ? r.displayVersion : (r.DisplayVersion != null ? r.DisplayVersion : (r.display_version || r.version || ""))),
+        internalVersion: Number(rawIntVer || 0),
+        dlcNames: Array.isArray(rawDlcNames) ? rawDlcNames : [],
         outputFilename: String(r.outputFilename != null ? r.outputFilename : (r.OutputFilename != null ? r.OutputFilename : (r.output_filename || ""))),
         format: String(r.format != null ? r.format : (r.Format || "NSZ")).toUpperCase(),
         buildMode: String(r.buildMode != null ? r.buildMode : (r.BuildMode != null ? r.BuildMode : (r.build_mode || ""))),
@@ -590,16 +730,25 @@
 
           <div class="rt-pane" id="rtPaneFiles">
             <div class="rt-pane-head">
-              <span>${ico("multi")} ${app.esc(app.t("rt_files_hdr"))}</span>
-              <div style="display:flex;gap:4px;flex-wrap:wrap">
-                <button class="btn-3d btn-sm btn-ghost" id="rtAddSlot" type="button">+ ${app.esc(app.t("rt_add_slot"))}</button>
-                <button class="btn-3d btn-sm btn-ghost" id="rtAutoSplit" type="button">${ico("bolt")}<span>${app.esc(tr("rt_auto_split", "Авторазделить игры", "Auto-split games"))}</span></button>
-                <button class="btn-3d btn-sm btn-ghost" id="rtToggleSlots" type="button">${ico("collapse")}<span>${app.esc(tr("rt_collapse_slots", "Свернуть слоты", "Collapse slots"))}</span></button>
-                <button class="btn-3d btn-sm btn-ghost" id="rtViewToggle" type="button">${ico("multi")}<span>${app.esc(tr("rt_view_tree", "Дерево категорий", "Category tree"))}</span></button>
-                <button class="btn-3d btn-sm btn-ghost" id="rtAddPc" type="button">${app.esc(app.t("rt_add_pc"))}</button>
-                <button class="btn-3d btn-sm btn-ghost" id="rtSelAll" type="button">${app.esc(app.t("rt_all_files"))}</button>
-                <button class="btn-3d btn-sm btn-ghost" id="rtSelMods" type="button">${app.esc(app.t("rt_mods_only"))}</button>
-                <button class="btn-3d btn-sm btn-ghost" id="rtSelNone" type="button">${app.esc(app.t("rt_none_files"))}</button>
+              <div class="rt-pane-title-row">
+                <span class="rt-pane-title-lbl">${ico("multi")} <span>${app.esc(app.t("rt_files_hdr"))}</span></span>
+                <div class="rt-slot-actions">
+                  <button class="btn-3d btn-sm btn-ghost" id="rtAddSlot" type="button" data-tip="${app.esc(tr("rt_tip_add_slot", "Добавить новый игровой слот для отдельной сборки", "Add a new game slot for separate packaging"))}">+ ${app.esc(app.t("rt_add_slot"))}</button>
+                  <button class="btn-3d btn-sm btn-ghost" id="rtAutoSplit" type="button" data-tip="${app.esc(tr("rt_tip_auto_split", "Автоматически разделить файлы сборника по играм", "Automatically split multi-game pack into game slots"))}">${ico("bolt")}<span>${app.esc(tr("rt_auto_split", "Авторазделить игры", "Auto-split games"))}</span></button>
+                  <button class="btn-3d btn-sm btn-ghost" id="rtToggleSlots" type="button" data-tip="${app.esc(tr("rt_tip_toggle_slots", "Свернуть или развернуть карточки слотов игр", "Collapse or expand all game slot cards"))}">${ico("collapse")}<span>${app.esc(tr("rt_collapse_slots", "Свернуть слоты", "Collapse slots"))}</span></button>
+                </div>
+              </div>
+              <div class="rt-pane-toolbar">
+                <div class="rt-tb-group">
+                  <button class="btn-3d btn-sm btn-ghost" id="rtViewToggle" type="button" data-tip="${app.esc(tr("rt_tip_view_toggle", "Переключить отображение: дерево категорий или плоский список", "Switch view between category tree and flat list"))}">${ico("multi")}<span>${app.esc(tr("rt_view_tree", "Дерево категорий", "Category tree"))}</span></button>
+                  <button class="btn-3d btn-sm btn-ghost" id="rtAddPc" type="button" data-tip="${app.esc(tr("rt_tip_add_pc", "Добавить локальные файлы или патчи с компьютера", "Add local files or patches from your computer"))}">${app.esc(app.t("rt_add_pc"))}</button>
+                </div>
+                <span class="rt-tb-sep"></span>
+                <div class="rt-tb-group">
+                  <button class="btn-3d btn-sm btn-ghost" id="rtSelAll" type="button" data-tip="${app.esc(tr("rt_tip_sel_all", "Выбрать все файлы в раздаче", "Select all files in release"))}">${app.esc(app.t("rt_all_files"))}</button>
+                  <button class="btn-3d btn-sm btn-ghost" id="rtSelMods" type="button" data-tip="${app.esc(tr("rt_tip_sel_mods", "Выбрать только обновления, DLC и моды", "Select only updates, DLC, and mods"))}">${app.esc(app.t("rt_mods_only"))}</button>
+                  <button class="btn-3d btn-sm btn-ghost" id="rtSelNone" type="button" data-tip="${app.esc(tr("rt_tip_sel_none", "Снять выделение со всех файлов", "Clear selection of all files"))}">${app.esc(app.t("rt_none_files"))}</button>
+                </div>
               </div>
             </div>
             <div class="rt-pane-body" id="rtFilesBody" data-drop-role="rt_local"><div style="color:var(--muted);padding:16px;text-align:center">${app.esc(app.t("rt_select_topic"))}</div></div>
@@ -620,7 +769,7 @@
                   <button class="btn-3d btn-sm btn-primary" id="rtDlCloud" type="button">${app.esc(app.t("rt_dl_mods_bind"))}</button>
                 </div>
                 <label class="check-row"><input class="storm-check" type="checkbox" id="rtAutoBuild" ${s.RuTrackerAutoBuildTask ? "checked" : ""}/><span>${app.esc(app.t("rt_auto_build"))}</span></label>
-                <label class="check-row"><input class="storm-check" type="checkbox" id="rtDelSrc" ${s.RuTrackerDeleteSourceOnSuccess !== false ? "checked" : ""}/><span>${app.esc(app.t("lbl_del_src"))}</span></label>
+                <label class="check-row"><input class="storm-check" type="checkbox" id="rtDelSrc" ${s.RuTrackerDeleteSourceOnSuccess ? "checked" : ""}/><span>${app.esc(app.t("lbl_del_src"))}</span></label>
                 <label class="check-row"><input class="storm-check" type="checkbox" id="rtDefaultStitchDlc"/><span>${app.esc(tr("rt_stitch_dlc", "Вшить DLC unlocker по умолчанию", "Stitch DLC unlocker by default"))}</span></label>
                 <label class="check-row"><input class="storm-check" type="checkbox" id="rtDefaultAutoTags" checked/><span>${app.esc(tr("rt_auto_tags", "Добавлять авто-теги по умолчанию", "Append auto-tags by default"))}</span></label>
                 <div id="rtCloudResult" class="mono selectable" style="font-size:11px;color:var(--cyan);word-break:break-all"></div>
@@ -641,12 +790,15 @@
           <div class="rt-dock" id="rtTransfersDock"></div>
         </div>
       </div>`,
-      "modal-xl",
-      `<button class="btn-3d btn-ghost" id="rtFootOpen" type="button">${ico("external")}<span>${app.esc(app.t("rt_open_browser"))}</span></button>
+      {
+        sizeCls: "modal-xl",
+        footHtml: `<button class="btn-3d btn-ghost" id="rtFootOpen" type="button">${ico("external")}<span>${app.esc(app.t("rt_open_browser"))}</span></button>
        <button class="btn-3d btn-amber" id="rtFootMods" type="button">${ico("download")}<span>${app.esc(app.t("rt_dl_mods_bind"))}</span></button>
        <button class="btn-3d btn-primary" id="rtFootBuild" type="button">${ico("multi")}<span>${app.esc(app.t("rt_dl_build_tasks"))}</span></button>
        <button class="btn-3d btn-ghost" id="rtFootClose" type="button">${app.esc(app.t("btn_close"))}</button>`,
-      "rutracker"
+        iconName: "rutracker",
+        resizableKey: "RuTrackerModal"
+      }
     );
 
     const dock = body.querySelector("#rtTransfersDock");
@@ -670,6 +822,61 @@
       bento.classList.toggle("rt-bento-files", activeTab === "files");
       bento.classList.toggle("rt-bento-cloud", activeTab === "cloud");
       renderTransfersDock(dock);
+    }
+
+    async function selectAndInspectTopic(topic) {
+      if (!topic) return;
+      selectedTopic = topic;
+      selectedFileIdxs = new Set((selectedTopic.files || []).map((_, idx) => idx));
+      inspectedCloud = selectedTopic.cloud_links || [];
+      gameSlots = [normalizeSlot({
+        slotIndex: 1,
+        title: selectedTopic.game_name || selectedTopic.title || "Game #1",
+        titleId: selectedTopic.title_id || "",
+        displayVersion: selectedTopic.display_version || "",
+        internalVersion: selectedTopic.internal_version || 0,
+        dlcNames: selectedTopic.dlc_names || [],
+        format: "NSZ",
+        fileIndices: Array.from(selectedFileIdxs),
+        enabled: true
+      }, 0)];
+      fileSlotMap = {};
+      posterUrl = "";
+      loadingFiles = true;
+      renderTopics();
+      renderFiles();
+      renderCloud();
+      const res = await app.ipc("rutracker_inspect_files", {
+        topicId: selectedTopic.topic_id,
+        infoHash: selectedTopic.info_hash || "",
+        title: selectedTopic.title || ""
+      });
+      loadingFiles = false;
+      if (res.ok && res.data) {
+        if (Array.isArray(res.data.files) && res.data.files.length) {
+          selectedTopic.files = res.data.files;
+          selectedFileIdxs = new Set(res.data.files.map((_, idx) => idx));
+        }
+        if (res.data.torrentPath) selectedTopic.torrent_path = res.data.torrentPath;
+        if (res.data.titleId) selectedTopic.title_id = res.data.titleId;
+        if (res.data.displayVersion) selectedTopic.display_version = res.data.displayVersion;
+        if (res.data.internalVersion != null) selectedTopic.internal_version = Number(res.data.internalVersion) || 0;
+        if (Array.isArray(res.data.dlcNames)) selectedTopic.dlc_names = res.data.dlcNames;
+        if (Array.isArray(res.data.cloudLinks)) inspectedCloud = res.data.cloudLinks;
+        if (Array.isArray(res.data.slots) && res.data.slots.length) {
+          gameSlots = res.data.slots.map((sl, si) => normalizeSlot(sl, si));
+          fileSlotMap = buildSlotMapFromSlots(gameSlots, selectedTopic.files || []);
+        } else if (gameSlots[0]) {
+          gameSlots[0].titleId = selectedTopic.title_id || gameSlots[0].titleId;
+          gameSlots[0].displayVersion = selectedTopic.display_version || gameSlots[0].displayVersion;
+          gameSlots[0].internalVersion = selectedTopic.internal_version || gameSlots[0].internalVersion;
+          if (Array.isArray(selectedTopic.dlc_names)) gameSlots[0].dlcNames = selectedTopic.dlc_names;
+        }
+        if (res.data.posterUrl) posterUrl = res.data.posterUrl;
+        if (res.data.cfChallenge) app.toast("warn", app.t("rt_cf_check"));
+      }
+      renderFiles();
+      renderCloud();
     }
 
     function renderTopics() {
@@ -696,49 +903,7 @@
         </button>
       `).join("");
       list.querySelectorAll("[data-rti]").forEach((btn) => {
-        btn.onclick = async () => {
-          selectedTopic = sorted[Number(btn.dataset.rti)];
-          selectedFileIdxs = new Set((selectedTopic.files || []).map((_, idx) => idx));
-          inspectedCloud = selectedTopic.cloud_links || [];
-          gameSlots = [normalizeSlot({
-            slotIndex: 1,
-            title: selectedTopic.game_name || selectedTopic.title || "Game #1",
-            titleId: selectedTopic.title_id || "",
-            displayVersion: selectedTopic.display_version || "",
-            format: "NSZ",
-            fileIndices: Array.from(selectedFileIdxs),
-            enabled: true
-          }, 0)];
-          fileSlotMap = {};
-          posterUrl = "";
-          loadingFiles = true;
-          renderTopics();
-          renderFiles();
-          renderCloud();
-          const res = await app.ipc("rutracker_inspect_files", {
-            topicId: selectedTopic.topic_id,
-            infoHash: selectedTopic.info_hash || "",
-            title: selectedTopic.title || ""
-          });
-          loadingFiles = false;
-          if (res.ok && res.data) {
-            if (Array.isArray(res.data.files) && res.data.files.length) {
-              selectedTopic.files = res.data.files;
-              selectedFileIdxs = new Set(res.data.files.map((_, idx) => idx));
-            }
-            if (res.data.torrentPath) selectedTopic.torrent_path = res.data.torrentPath;
-            if (res.data.displayVersion) selectedTopic.display_version = res.data.displayVersion;
-            if (Array.isArray(res.data.cloudLinks)) inspectedCloud = res.data.cloudLinks;
-            if (Array.isArray(res.data.slots) && res.data.slots.length) {
-              gameSlots = res.data.slots.map((sl, si) => normalizeSlot(sl, si));
-              fileSlotMap = buildSlotMapFromSlots(gameSlots, selectedTopic.files || []);
-            }
-            if (res.data.posterUrl) posterUrl = res.data.posterUrl;
-            if (res.data.cfChallenge) app.toast("warn", app.t("rt_cf_check"));
-          }
-          renderFiles();
-          renderCloud();
-        };
+        btn.onclick = () => selectAndInspectTopic(sorted[Number(btn.dataset.rti)]);
       });
     }
 
@@ -768,6 +933,13 @@
       }
       const files = selectedTopic.files || [];
       const fLow = fileFilterText.toLowerCase();
+      const topicMeta = {
+        displayVersion: selectedTopic.display_version || selectedTopic.displayVersion || "",
+        internalVersion: Number(selectedTopic.internal_version != null ? selectedTopic.internal_version : (selectedTopic.internalVersion || 0)),
+        titleId: selectedTopic.title_id || selectedTopic.titleId || "",
+        dlcNames: collectDlcNames(selectedTopic.dlc_names || selectedTopic.dlcNames, files)
+      };
+      const slotDlcCache = {};
       const slotHtml = gameSlots.length ? `
         <div style="display:flex;flex-direction:column;gap:5px;padding-bottom:6px;border-bottom:1px solid var(--border)">
           <div style="font-size:11.2px;font-weight:800;color:var(--muted)">${app.esc(app.t("rt_slots_hdr"))} (${gameSlots.length})</div>
@@ -775,18 +947,32 @@
             const hasCustom = !!(sl.titleEn || sl.titleRu || sl.publisher || sl.iconPath || sl.badgePreset || sl.audioPath || sl.outputFilename);
             const xm = sl.extraLinksMap || { update: "", dlc: "", mod: "", rus: "" };
             const isCol = !!sl.collapsed;
+            const slotFiles = gameSlots.length === 1
+              ? files
+              : files.filter((_, fIdx) => (fileSlotMap[fIdx] != null ? fileSlotMap[fIdx] : 0) === si);
+            const slotMeta = {
+              displayVersion: sl.displayVersion || (gameSlots.length === 1 ? topicMeta.displayVersion : ""),
+              internalVersion: Number(sl.internalVersion || (gameSlots.length === 1 ? topicMeta.internalVersion : 0)),
+              titleId: sl.titleId || (gameSlots.length === 1 ? topicMeta.titleId : ""),
+              dlcNames: collectDlcNames(sl.dlcNames, slotFiles)
+            };
+            slotDlcCache[String(si)] = slotMeta.dlcNames;
             return `<div class="rt-slot-card${isCol ? " rt-slot-collapsed" : ""}" style="flex-wrap:wrap">
             <button class="storm-sq-btn storm-sq-xs" data-rtslot-col="${si}" type="button" title="${app.esc(isCol ? tr("rt_expand_slots", "Развернуть", "Expand") : tr("rt_collapse_slots", "Свернуть", "Collapse"))}"><span style="display:inline-flex;transform:rotate(${isCol ? "-90deg" : "0deg"})">${ico("chev_down")}</span></button>
             <input class="storm-check" type="checkbox" data-rtslot-en="${si}" ${sl.enabled !== false ? "checked" : ""}/>
             ${sl.iconUrl ? `<img class="rt-slot-thumb" src="${app.esc(sl.iconUrl)}" alt=""/>` : ""}
             <span class="badge ${hasCustom ? "ok" : "accent"}">${app.esc(app.t("rt_slot_prefix"))} #${si + 1}${hasCustom ? " *" : ""}</span>
-            <input class="storm-input" data-rtslot-title="${si}" value="${app.esc(sl.title || "")}" placeholder="${app.esc(app.t("lbl_title_en"))}" style="flex:1;min-width:120px;height:27px;font-size:11.6px"/>
-            ${!isCol ? `<input class="storm-input mono" data-rtslot-outname="${si}" data-drop-role="filename" value="${app.esc(sl.outputFilename || "")}" placeholder="${app.esc(app.t("lbl_out_file") || "Output filename")}" style="flex:1;min-width:120px;height:27px;font-size:11.2px"/>
-            <select class="storm-select compact" data-rtslot-fmt="${si}" style="width:74px">
+            <input class="storm-input" data-rtslot-title="${si}" value="${app.esc(sl.title || "")}" placeholder="${app.esc(app.t("lbl_title_en"))}" style="flex:1;min-width:140px;height:28px;font-size:11.6px"/>
+            ${!isCol ? `<select class="storm-select compact" data-rtslot-fmt="${si}" style="width:74px">
               ${["NSZ", "NSP", "XCZ", "XCI"].map((f) => `<option value="${f}" ${(sl.format || "NSZ") === f ? "selected" : ""}>${f}</option>`).join("")}
             </select>
             <button class="btn-3d btn-sm btn-ghost" data-rtslot-studio="${si}" type="button" title="${app.esc(app.t("tool_studio"))}">${ico("studio")}</button>
             ${gameSlots.length > 1 ? `<button class="storm-sq-btn storm-sq-xs danger" data-rtslot-del="${si}" type="button" title="${app.esc(tr("rt_del_slot", "Удалить слот", "Remove slot"))}">${ico("trash")}</button>` : ""}
+            ${renderMetaBarHtml(slotMeta, String(si))}
+            <div class="rt-slot-outname-row">
+              <label class="field-label hv-field-label">${app.esc(app.t("lbl_out_file") || "Имя файла")}</label>
+              <textarea class="storm-input storm-textarea mono rt-slot-outname" rows="3" data-rtslot-outname="${si}" data-drop-role="filename" placeholder="${app.esc(app.t("lbl_out_file") || "Output filename")}">${app.esc(sl.outputFilename || "")}</textarea>
+            </div>
             <div style="width:100%;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-top:2px">
               <label class="check-row" style="font-size:11.2px"><input class="storm-check" type="checkbox" data-rtslot-dlc="${si}" ${sl.stitchDlcUnlocker ? "checked" : ""}/><span>${app.esc(tr("rt_stitch_dlc_short", "Вшить DLC unlocker", "Stitch DLC unlocker"))}</span></label>
               <label class="check-row" style="font-size:11.2px"><input class="storm-check" type="checkbox" data-rtslot-tags="${si}" ${sl.appendAutoTags !== false ? "checked" : ""}/><span>${app.esc(tr("rt_auto_tags_short", "Авто-теги", "Append auto-tags"))}</span></label>
@@ -807,7 +993,7 @@
       const renderFileRow = (f, idx) => {
         const cls = f.kind === "BASE" ? "accent" : f.kind === "UPDATE" ? "info" : f.kind === "DLC" ? "warn" : f.kind === "MOD" ? "ok" : "";
         const assigned = fileSlotMap[idx] != null ? fileSlotMap[idx] : 0;
-        return `<div class="check-row" style="padding:4px 7px;border-radius:7px;background:var(--surface-2);border:1px solid var(--border);gap:6px">
+        return `<div class="check-row rt-file-row">
           <input class="storm-check" type="checkbox" data-rtf="${idx}" ${selectedFileIdxs.has(idx) ? "checked" : ""}/>
           <span class="badge ${cls}">${app.esc(f.kind || "FILE")}</span>
           <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.4px" title="${app.esc(f.path)}">${app.esc(f.path)}</span>
@@ -856,9 +1042,11 @@
               : filteredEntries.map(({ f, idx }) => renderFileRow(f, idx)).join("");
 
       fb.innerHTML = `
-        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding-bottom:6px;border-bottom:1px solid var(--border)">
-          <div style="flex:1;min-width:140px;font-weight:800;font-size:12.4px">${app.esc(selectedTopic.game_name || selectedTopic.title)}</div>
-          ${selectedTopic.display_version ? `<span class="badge info tabular">${app.esc(selectedTopic.display_version)}</span>` : ""}
+        <div style="display:flex;flex-direction:column;gap:6px;padding-bottom:6px;border-bottom:1px solid var(--border)">
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <div style="flex:1;min-width:140px;font-weight:800;font-size:12.4px">${app.esc(selectedTopic.game_name || selectedTopic.title)}</div>
+          </div>
+          ${renderMetaBarHtml(topicMeta, "topic")}
         </div>
         ${slotHtml}
         ${localHtml}
@@ -873,6 +1061,24 @@
         </div>`;
 
       window.StormUI.syncSelects(fb);
+      if (app.promoteTooltips) app.promoteTooltips(fb);
+      fb.querySelectorAll("[data-rt-copy]").forEach((b) => {
+        b.onclick = () => {
+          const txt = b.dataset.rtCopy || "";
+          if (!txt) return;
+          app.ipc("copy_text", { text: txt });
+          app.toast("ok", `${app.t("btn_copied")}: ${txt}`);
+        };
+      });
+      fb.querySelectorAll("[data-rt-copy-dlc]").forEach((b) => {
+        b.onclick = () => {
+          const scope = b.dataset.rtCopyDlc;
+          const list = scope === "topic" ? topicMeta.dlcNames : (slotDlcCache[scope] || []);
+          if (!list.length) return;
+          app.ipc("copy_text", { text: list.join("\n") });
+          app.toast("ok", `${tr("rt_copied_dlc", "Скопировано DLC", "Copied DLC")}: ${list.length}`);
+        };
+      });
       fb.querySelectorAll("[data-rtrole]").forEach((b) => { b.onclick = () => { roleFilter = b.dataset.rtrole; renderFiles(); }; });
       fb.querySelectorAll("[data-rtcat-toggle]").forEach((hdr) => {
         hdr.onclick = (ev) => {
@@ -922,7 +1128,13 @@
         };
       });
       fb.querySelectorAll("[data-rtslot-title]").forEach((inp) => { inp.oninput = () => { const sl = gameSlots[Number(inp.dataset.rtslotTitle)]; sl.title = inp.value; sl.titleEn = inp.value; }; });
-      fb.querySelectorAll("[data-rtslot-outname]").forEach((inp) => { inp.oninput = () => { gameSlots[Number(inp.dataset.rtslotOutname)].outputFilename = inp.value; }; });
+      fb.querySelectorAll("[data-rtslot-outname]").forEach((inp) => {
+        inp.oninput = () => {
+          const clean = String(inp.value || "").replace(/[\r\n]+/g, " ");
+          if (clean !== inp.value) inp.value = clean;
+          gameSlots[Number(inp.dataset.rtslotOutname)].outputFilename = clean;
+        };
+      });
       fb.querySelectorAll("[data-rtslot-fmt]").forEach((sel) => { sel.onchange = () => { gameSlots[Number(sel.dataset.rtslotFmt)].format = sel.value; }; });
       fb.querySelectorAll("[data-rtslot-del]").forEach((btn) => {
         btn.onclick = () => {
@@ -1285,7 +1497,21 @@
     };
 
     renderCloud();
-    doSearch(false);
+    await doSearch(false);
+    if (initialTopicId) {
+      const match = hits.find((t) => String(t.topic_id) === initialTopicId) || {
+        topic_id: initialTopicId,
+        info_hash: "",
+        title: initialQuery || initialTopicId,
+        game_name: initialQuery || initialTopicId,
+        files: [],
+        cloud_links: []
+      };
+      if (!hits.some((t) => String(t.topic_id) === initialTopicId)) {
+        hits.unshift(match);
+      }
+      await selectAndInspectTopic(match);
+    }
   }
 
   // ==================== 2. VIRTUAL ROMFS AND EXEFS INSPECTOR ====================
@@ -2246,7 +2472,7 @@
     const renderList = (q) => {
       const ql = (q || "").toLowerCase();
       const filtered = (options || []).filter((o) => !ql || String(o).toLowerCase().includes(ql)).slice(0, 200);
-      listEl.innerHTML = filtered.map((o) => `<label class="ms-row"><input class="storm-check" type="checkbox" value="${app.esc(o)}" ${selSet.has(o) ? "checked" : ""}/><span>${app.esc(o)}</span></label>`).join("") || `<div style="padding:12px;color:var(--muted);text-align:center">-</div>`;
+      listEl.innerHTML = filtered.map((o) => `<label class="ms-row check-row"><input class="storm-check" type="checkbox" value="${app.esc(o)}" ${selSet.has(o) ? "checked" : ""}/><span>${app.esc(o)}</span></label>`).join("") || `<div style="padding:12px;color:var(--muted);text-align:center">-</div>`;
       listEl.querySelectorAll("input[type=checkbox]").forEach((cb) => {
         cb.onchange = () => { if (cb.checked) selSet.add(cb.value); else selSet.delete(cb.value); };
       });

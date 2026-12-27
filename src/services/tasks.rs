@@ -10,12 +10,13 @@ use anyhow::{anyhow, Result};
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 
+use crate::hac::cnmt::{CNMT_TYPE_ADD_ON_CONTENT, CNMT_TYPE_APPLICATION, CNMT_TYPE_PATCH};
 use crate::hac::keys::{discover_key_files_ext, SwitchKeySet};
-use crate::hac::nca::OpenedNca;
+use crate::hac::nca::{NcaContentType, OpenedNca};
 use crate::hac::ncz::{compress_container_to_nsz_or_xcz_ext, decompress_nsz_or_xcz_to_container};
 use crate::hac::nup::{extract_nup, inspect_nup, pack_directory_to_nup};
 use crate::hac::pfs0::{write_pfs0_to_writer, Pfs0Header, Pfs0WriteSource};
-use crate::hac::storage::{FileStorage, VirtualStorage};
+use crate::hac::storage::{FileStorage, SubStorage, VirtualStorage};
 use crate::hac::switch2::{compile_switch2_to_container, is_dump_directory, Switch2CompileOptions};
 use crate::hac::xci::{split_fat32, trim_xci_file, write_xci_to_writer, OpenedXci};
 use crate::hacpack::{pack_nro_forwarder, patch_container_control_in_place_ext};
@@ -24,9 +25,11 @@ use crate::n3ds::bundle::{extract_3ds_bundle, is_3ds_bundle_extension};
 use crate::n3ds::crypto::{decrypt_ncch_in_place, discover_3ds_key_files, ThreeDsKeySet};
 use crate::n3ds::formats::{
     extract_3ds_container, hard_patch_3ds_native, inspect_3ds_file, patch_ncch_banner_audio_in_place,
-    patch_ncch_smdh_in_place_ext, run_3ds_cli, trim_3ds_rom,
+    patch_ncch_smdh_in_place_ext, trim_3ds_rom,
 };
-use crate::n3ds::packer::convert_3ds_format;
+use crate::n3ds::packer::{
+    build_cia_streaming, convert_3ds_format, probe_container_partitions, NcchPartitionInput, NcchSource,
+};
 use crate::n3ds::z3ds::{compress_to_z3ds, is_z3ds_extension};
 
 pub fn resolve_switch_keys(settings: &AppSettings, is_switch2: bool) -> SwitchKeySet {
@@ -58,15 +61,189 @@ pub fn resolve_3ds_keys(settings: &AppSettings) -> ThreeDsKeySet {
     ThreeDsKeySet::load(aes_or_b9.as_deref(), seeddb.as_deref())
 }
 
-fn find_3ds_tool(name: &str) -> Option<PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(d) = exe.parent() {
-            let p = d.join("tools").join("3ds").join(name);
-            if p.is_file() { return Some(p); }
+/// Zero-copy streaming `VirtualStorage` overlaying a patched prefix (e.g. `0xC00` NCA header)
+/// onto the untouched tail of an underlying storage so multi-GB NCAs never allocate RAM.
+struct PrefixOverlayStorage {
+    prefix: Vec<u8>,
+    tail: SubStorage,
+}
+
+impl PrefixOverlayStorage {
+    fn new(prefix: Vec<u8>, base: Arc<dyn VirtualStorage>) -> Self {
+        let plen = prefix.len() as u64;
+        let tail_len = base.size().saturating_sub(plen);
+        Self {
+            prefix,
+            tail: SubStorage::new(base, plen, tail_len),
         }
     }
-    let p = PathBuf::from("tools").join("3ds").join(name);
-    p.is_file().then_some(p)
+}
+
+impl VirtualStorage for PrefixOverlayStorage {
+    fn size(&self) -> u64 {
+        (self.prefix.len() as u64).saturating_add(self.tail.size())
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize> {
+        let total = self.size();
+        if offset >= total || buf.is_empty() {
+            return Ok(0);
+        }
+        let plen = self.prefix.len() as u64;
+        let mut written = 0usize;
+        let mut cur = offset;
+        if cur < plen {
+            let start = cur as usize;
+            let take = (self.prefix.len() - start).min(buf.len());
+            buf[..take].copy_from_slice(&self.prefix[start..start + take]);
+            written += take;
+            cur += take as u64;
+        }
+        while written < buf.len() && cur < total {
+            let n = self.tail.read_at(cur - plen, &mut buf[written..])?;
+            if n == 0 {
+                break;
+            }
+            written += n;
+            cur += n as u64;
+        }
+        Ok(written)
+    }
+}
+
+fn is_switch_container_file(p: &Path) -> bool {
+    p.is_file()
+        && p.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| matches!(s.to_ascii_lowercase().as_str(), "nsp" | "nsz" | "xci" | "xcz"))
+            .unwrap_or(false)
+}
+
+/// Scores a Switch container to identify the true Base application container:
+/// higher score = stronger Base match (Application CNMT / non-BKTR Program NCA > heuristic > Update/DLC).
+fn score_switch_base_candidate(path: &Path, keys: &SwitchKeySet) -> (i32, u64) {
+    let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if keys.is_valid() {
+        if let Ok(fst) = FileStorage::open(path) {
+            let st: Arc<dyn VirtualStorage> = Arc::new(fst);
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            let entries: Vec<(String, Arc<dyn VirtualStorage>)> = if ext == "xci" || ext == "xcz" {
+                OpenedXci::open(st)
+                    .ok()
+                    .and_then(|x| {
+                        let sec = x.secure_hfs0.as_ref()?;
+                        Some(sec.entries.iter().map(|e| (e.name.clone(), sec.open_entry(x.storage.clone(), e))).collect())
+                    })
+                    .unwrap_or_default()
+            } else {
+                Pfs0Header::parse(st.as_ref())
+                    .ok()
+                    .map(|p| p.entries.iter().map(|e| (e.name.clone(), p.open_entry(st.clone(), e))).collect())
+                    .unwrap_or_default()
+            };
+            let eff_keys = crate::hac::ticket::harvest_tickets_into_keys(&entries, keys);
+            let mut has_app_cnmt = false;
+            let mut has_patch_cnmt = false;
+            let mut has_dlc_cnmt = false;
+            let mut has_base_prog = false;
+            let mut has_bktr_prog = false;
+            for (name, est) in &entries {
+                let low = name.to_ascii_lowercase();
+                if low.ends_with(".nca") {
+                    if let Ok(nca) = OpenedNca::open(est.clone(), &eff_keys) {
+                        match nca.header.content_type {
+                            NcaContentType::Meta => {
+                                if let Ok(cnmt) = nca.read_cnmt() {
+                                    match cnmt.meta_type {
+                                        CNMT_TYPE_APPLICATION => has_app_cnmt = true,
+                                        CNMT_TYPE_PATCH => has_patch_cnmt = true,
+                                        CNMT_TYPE_ADD_ON_CONTENT => has_dlc_cnmt = true,
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            NcaContentType::Program => {
+                                if nca.header.fs_headers.iter().any(|fh| fh.is_bktr()) {
+                                    has_bktr_prog = true;
+                                } else {
+                                    has_base_prog = true;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                } else if low.ends_with(".ncz") {
+                    if let Ok(hdr_bytes) = est.read_vec(0, 0x4000) {
+                        let mem: Arc<dyn VirtualStorage> = Arc::new(crate::hac::storage::MemoryStorage::new(hdr_bytes));
+                        if let Ok(hdr) = crate::hac::nca::NcaHeader::parse_from_storage(mem.as_ref(), &eff_keys) {
+                            if hdr.content_type == NcaContentType::Program {
+                                if hdr.fs_headers.iter().any(|fh| fh.is_bktr()) {
+                                    has_bktr_prog = true;
+                                } else {
+                                    has_base_prog = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if has_app_cnmt || has_base_prog {
+                return (100, size);
+            }
+            if has_patch_cnmt || has_bktr_prog {
+                return (10, size);
+            }
+            if has_dlc_cnmt {
+                return (0, size);
+            }
+        }
+    }
+    let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+    let score = if fname.contains("[dlc]") || fname.contains("dlc") {
+        5
+    } else if fname.contains("[upd]") || fname.contains("update") || fname.contains("patch") || fname.contains("800]") {
+        20
+    } else {
+        50
+    };
+    (score, size)
+}
+
+/// Scans `input_paths` regardless of order to find `(base_container, other_files, mod_dirs)`.
+fn detect_switch_base_and_extras(
+    input_paths: &[String],
+    keys: &SwitchKeySet,
+) -> Option<(PathBuf, Vec<PathBuf>, Vec<PathBuf>)> {
+    let mut containers = Vec::new();
+    let mut other_files = Vec::new();
+    let mut mod_dirs = Vec::new();
+    for raw in input_paths {
+        let p = PathBuf::from(raw);
+        if p.is_dir() {
+            mod_dirs.push(p);
+        } else if is_switch_container_file(&p) {
+            containers.push(p);
+        } else if p.is_file() {
+            other_files.push(p);
+        }
+    }
+    if containers.is_empty() {
+        return None;
+    }
+    let best_idx = if containers.len() == 1 {
+        0
+    } else {
+        containers
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, p)| score_switch_base_candidate(p, keys))
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    };
+    let base = containers.remove(best_idx);
+    let mut extras = containers;
+    extras.extend(other_files);
+    Some((base, extras, mod_dirs))
 }
 
 #[derive(Clone, Default)]
@@ -297,11 +474,15 @@ pub fn execute_task_with_control(
         on_progress(pct, msg);
     };
 
+    let has_switch_container = task.input_paths.iter().any(|p| is_switch_container_file(Path::new(p)));
     let work_res: Result<()> = (|| {
     ctl.check()?;
     if plat == "3ds" {
         execute_3ds_task(task, settings, ctl, in_path, out_path, &mut log, &on_prog_ctl)?;
-    } else if plat == "switch2" || in_path.extension().and_then(|e| e.to_str()).map(|s| s.eq_ignore_ascii_case("nup")).unwrap_or(false) || is_dump_directory(in_path) {
+    } else if plat == "switch2"
+        || in_path.extension().and_then(|e| e.to_str()).map(|s| s.eq_ignore_ascii_case("nup")).unwrap_or(false)
+        || (!has_switch_container && is_dump_directory(in_path))
+    {
         let keys = resolve_switch_keys(settings, true);
         execute_switch2_task(task, settings, ctl, &keys, in_path, out_path, &mut log, &on_prog_ctl)?;
     } else {
@@ -354,6 +535,7 @@ pub fn execute_task_with_control(
                     (!task.title_ru.is_empty()).then_some(task.title_ru.as_str()),
                     &publisher,
                     nro_icon,
+                    settings.key_generation.clamp(1, 32) as u8,
                     &fwd_dir,
                     out_path,
                     &keys,
@@ -401,7 +583,12 @@ pub fn execute_task_with_control(
             }
             "convert" | "pack" | "update" | "multi" => {
                 let tgt = task.target_format.to_ascii_lowercase();
-                let in_ext = in_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                let resolved_inputs = detect_switch_base_and_extras(&task.input_paths, &keys);
+                let active_in: PathBuf = resolved_inputs
+                    .as_ref()
+                    .map(|(b, _, _)| b.clone())
+                    .unwrap_or_else(|| in_path.to_path_buf());
+                let in_ext = active_in.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
                 let effective_mode = if !task.build_mode.trim().is_empty() {
                     task.build_mode.trim().to_ascii_lowercase()
                 } else {
@@ -412,19 +599,19 @@ pub fn execute_task_with_control(
                 let want_hp_features = settings.auto_inject_60fps_patches || !settings.keep_languages.is_empty();
                 on_progress(10.0, &format!("Processing {in_ext} -> {tgt} (mode={effective_mode}, cores={cores})"));
 
-                let use_hardpatch = effective_mode == "hardpatch"
-                    || (effective_mode == "smart" && ((op == "update" || op == "multi" || op == "pack") && has_mods && task.input_paths.len() >= 2 && in_path.is_file()))
-                    || (effective_mode == "smart" && want_hp_features && in_path.is_file() && matches!(in_ext.as_str(), "nsp" | "nsz" | "xci" | "xcz"));
+                let use_hardpatch = resolved_inputs.is_some()
+                    && (effective_mode == "hardpatch"
+                        || (effective_mode == "smart" && ((op == "update" || op == "multi" || op == "pack") && has_mods && task.input_paths.len() >= 2))
+                        || (effective_mode == "smart" && want_hp_features && matches!(in_ext.as_str(), "nsp" | "nsz" | "xci" | "xcz")));
                 let use_multicontent = !use_hardpatch
                     && (effective_mode == "multicontent" || op == "multi" || op == "update")
                     && task.input_paths.len() >= 2
                     && task.input_paths.iter().all(|p| Path::new(p).is_file());
 
-                if use_hardpatch && in_path.is_file() {
-                    let mod_dirs: Vec<PathBuf> = task.input_paths.iter().skip(1).map(PathBuf::from).filter(|p| p.is_dir()).collect();
-                    let upd_files: Vec<PathBuf> = task.input_paths.iter().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect();
+                if use_hardpatch {
+                    let (base_p, upd_files, mod_dirs) = resolved_inputs.unwrap();
                     crate::hacpack::hard_patch_game_ext(
-                        in_path,
+                        &base_p,
                         &upd_files,
                         &mod_dirs,
                         out_path,
@@ -454,10 +641,10 @@ pub fn execute_task_with_control(
                     let inputs: Vec<PathBuf> = task.input_paths.iter().map(PathBuf::from).collect();
                     let cnt = bundle_multi_content_switch_with_control(&inputs, out_path, &tgt, settings, &keys, Some(task), ctl)?;
                     append(&format!("Bundled {cnt} entries into {} (mode={effective_mode}, delta_strip={}, rsv_cap={}).", tgt.to_ascii_uppercase(), settings.remove_delta_nca, settings.enable_rsv_cap));
-                } else if (tgt == "nsp" || tgt == "xci") && in_ext == tgt && op == "pack" && (task_wants_control_patch(task) || !task.title_en.is_empty() || !task.title_ru.is_empty() || !task.publisher.is_empty()) {
+                } else if matches!(tgt.as_str(), "nsp" | "xci" | "nsz" | "xcz") && in_ext == tgt && op == "pack" && (task_wants_control_patch(task) || !task.title_en.is_empty() || !task.title_ru.is_empty() || !task.publisher.is_empty()) {
                     let icon_bytes = (!task.custom_icon_path.trim().is_empty()).then(|| fs::read(task.custom_icon_path.trim()).ok()).flatten();
                     patch_container_control_in_place_ext(
-                        in_path,
+                        &active_in,
                         out_path,
                         (!task.title_en.is_empty()).then_some(task.title_en.as_str()),
                         (!task.title_ru.is_empty()).then_some(task.title_ru.as_str()),
@@ -467,7 +654,7 @@ pub fn execute_task_with_control(
                         (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
                         &keys,
                     )?;
-                    append("Updated Control NCA (NACP/icon/badge) and Meta CNMT in-place.");
+                    append("Updated Control NCA (NACP/icon/badge) and Meta CNMT in-place without recompressing Program NCA.");
                 } else if tgt == "nsp + nsz" || tgt == "xci + xcz" {
                     let is_xci = tgt.starts_with("xci");
                     let raw_out = out_path.with_extension(if is_xci { "xci" } else { "nsp" });
@@ -475,9 +662,9 @@ pub fn execute_task_with_control(
                     let level = settings.compression_level.clamp(1, 22);
                     ctl.check()?;
                     if in_ext == "nsz" || in_ext == "xcz" {
-                        decompress_nsz_or_xcz_to_container(in_path, &raw_out, is_xci, None)?;
+                        decompress_nsz_or_xcz_to_container(&active_in, &raw_out, is_xci, None)?;
                     } else {
-                        convert_nsp_xci_direct(in_path, &raw_out, is_xci)?;
+                        convert_nsp_xci_direct(&active_in, &raw_out, is_xci, settings, &keys)?;
                     }
                     ctl.check()?;
                     if task_wants_control_patch(task) {
@@ -497,9 +684,9 @@ pub fn execute_task_with_control(
                         stage_guard.track(tmp.clone());
                         ctl.check()?;
                         if in_ext == "nsz" || in_ext == "xcz" {
-                            decompress_nsz_or_xcz_to_container(in_path, &tmp, tgt == "xcz", None)?;
+                            decompress_nsz_or_xcz_to_container(&active_in, &tmp, tgt == "xcz", None)?;
                         } else {
-                            convert_nsp_xci_direct(in_path, &tmp, tgt == "xcz")?;
+                            convert_nsp_xci_direct(&active_in, &tmp, tgt == "xcz", settings, &keys)?;
                         }
                         ctl.check()?;
                         if want_patch {
@@ -510,19 +697,19 @@ pub fn execute_task_with_control(
                         compress_container_to_nsz_or_xcz_ext(&tmp, out_path, &keys, tgt == "xcz", level, block, 1, cores, true, None)?;
                     } else {
                         ctl.check()?;
-                        compress_container_to_nsz_or_xcz_ext(in_path, out_path, &keys, tgt == "xcz", level, block, 1, cores, true, None)?;
+                        compress_container_to_nsz_or_xcz_ext(&active_in, out_path, &keys, tgt == "xcz", level, block, 1, cores, true, None)?;
                     }
                     append(&format!("Compressed to {} (level={level}, block={block}, threads={cores}).", tgt.to_ascii_uppercase()));
                 } else if tgt == "nsp" || tgt == "xci" {
                     ctl.check()?;
                     if in_ext == "nsz" || in_ext == "xcz" {
-                        decompress_nsz_or_xcz_to_container(in_path, out_path, tgt == "xci", None)?;
+                        decompress_nsz_or_xcz_to_container(&active_in, out_path, tgt == "xci", None)?;
                         append(&format!("Decompressed to {}.", tgt.to_ascii_uppercase()));
-                    } else if in_ext == "xci" && tgt == "xci" && settings.trim_xci {
-                        let saved = trim_xci_file(in_path, out_path)?;
+                    } else if in_ext == "xci" && tgt == "xci" && settings.trim_xci && !settings.remove_titlerights && !settings.enable_rsv_cap {
+                        let saved = trim_xci_file(&active_in, out_path)?;
                         append(&format!("Trimmed XCI (saved {saved} bytes)."));
                     } else {
-                        convert_nsp_xci_direct(in_path, out_path, tgt == "xci")?;
+                        convert_nsp_xci_direct(&active_in, out_path, tgt == "xci", settings, &keys)?;
                         append(&format!("Converted {in_ext} -> {tgt}."));
                     }
                     ctl.check()?;
@@ -695,15 +882,15 @@ fn execute_switch2_task(
     }
     on_progress(15.0, "Compiling Switch 2 dump/NUP into NCA3 container...");
     ctl.check()?;
+    let s2_resolved = detect_switch_base_and_extras(&task.input_paths, keys);
     if settings.switch2_auto_stitch_multi_content && task.input_paths.len() >= 2 && task.input_paths.iter().all(|p| Path::new(p).is_file()) {
         let inputs: Vec<PathBuf> = task.input_paths.iter().map(PathBuf::from).collect();
         let cnt = bundle_multi_content_switch_with_control(&inputs, out_path, &task.target_format.to_ascii_lowercase(), settings, keys, Some(task), ctl)?;
         log.push_str(&format!("Switch 2 auto-stitched {cnt} entries into container."));
-    } else if settings.switch2_hard_patch_romfs && in_path.is_file() && matches!(in_ext.as_str(), "nsp" | "nsz" | "xci" | "xcz") {
-        let mod_dirs: Vec<PathBuf> = task.input_paths.iter().skip(1).map(PathBuf::from).filter(|p| p.is_dir()).collect();
-        let upd_files: Vec<PathBuf> = task.input_paths.iter().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect();
+    } else if settings.switch2_hard_patch_romfs && s2_resolved.is_some() {
+        let (base_p, upd_files, mod_dirs) = s2_resolved.unwrap();
         crate::hacpack::hard_patch_game_ext(
-            in_path,
+            &base_p,
             &upd_files,
             &mod_dirs,
             out_path,
@@ -940,20 +1127,26 @@ fn execute_3ds_task(
             log.push_str(&format!("Dual 3DS output: {} and {}", cci_out.display(), z_out.display()));
         } else {
             let cia_out = out_path.with_extension("cia");
-            let cia_s = cia_out.to_string_lossy().to_string();
-            let in_s = format!("{}:0:0", cci_out.display());
-            let ext_ok = find_3ds_tool("makerom.exe").is_some()
-                && run_3ds_cli("makerom.exe", &["-f", "cia", "-ignoresign", "-target", "p", "-o", &cia_s, "-i", &in_s]).is_ok()
-                && cia_out.is_file();
-            if ext_ok {
-                log.push_str(&format!("3DS + CIA dual output (makerom ok=true): {} and {}", cci_out.display(), cia_out.display()));
-            } else {
-                let raw = fs::read(&cci_out)?;
-                let parts = crate::n3ds::packer::extract_all_ncch_partitions(&raw)?;
-                let refs: Vec<&[u8]> = parts.iter().map(|p| p.as_slice()).collect();
-                crate::n3ds::packer::build_cia_from_ncchs(&refs, &cia_out)?;
-                log.push_str(&format!("3DS + CIA dual output built natively ({} partitions, SMDH Meta): {} and {}", refs.len(), cci_out.display(), cia_out.display()));
-            }
+            let (probed, meta) = probe_container_partitions(&cci_out)?;
+            let inputs: Vec<NcchPartitionInput<'_>> = probed
+                .into_iter()
+                .map(|(slot_index, content_id, offset, size)| NcchPartitionInput {
+                    slot_index,
+                    content_id,
+                    source: NcchSource::FileSlice {
+                        path: cci_out.clone(),
+                        offset,
+                        size,
+                    },
+                })
+                .collect();
+            build_cia_streaming(&inputs, &meta, &cia_out)?;
+            log.push_str(&format!(
+                "3DS + CIA dual output built natively ({} partition(s), streaming): {} and {}",
+                inputs.len(),
+                cci_out.display(),
+                cia_out.display()
+            ));
         }
         return Ok(());
     }
@@ -963,15 +1156,18 @@ fn execute_3ds_task(
         let ks = resolve_3ds_keys(settings);
         let summary = extract_3ds_container(in_path, out_path, Some(&ks))?;
         log.push_str(&format!(
-            "Extracted 3DS natively in Rust (exefs={}, romfs={}).",
-            summary.exefs_files, summary.romfs_files
+            "Extracted 3DS natively in Rust (partitions={}, exefs={}, romfs={}).",
+            summary.partitions, summary.exefs_files, summary.romfs_files
         ));
         return Ok(());
     }
 
-    // HardPatch 3DS mod overlay when hard_patch3ds is enabled and mod dir is present
-    let mod_dirs_3ds: Vec<PathBuf> = task.input_paths.iter().skip(1).map(PathBuf::from).filter(|p| p.is_dir()).collect();
-    if settings.hard_patch3ds && !mod_dirs_3ds.is_empty() && in_path.is_file() {
+    // 100% Native Rust HardPatch 3DS mod overlay when hard_patch3ds is enabled and mod dir is present
+    let base_3ds_in = task.input_paths.iter().map(PathBuf::from).find(|p| p.is_file());
+    let mod_dirs_3ds: Vec<PathBuf> = task.input_paths.iter().map(PathBuf::from).filter(|p| p.is_dir()).collect();
+    if settings.hard_patch3ds && !mod_dirs_3ds.is_empty() && base_3ds_in.is_some() {
+        let base_3ds = base_3ds_in.unwrap();
+        let base_ext = base_3ds.extension().and_then(|e| e.to_str()).unwrap_or("cci").to_ascii_lowercase();
         let ks = resolve_3ds_keys(settings);
         struct TempDirGuard(PathBuf);
         impl Drop for TempDirGuard {
@@ -979,95 +1175,26 @@ fn execute_3ds_task(
         }
         let tmp_hp = TempDirGuard(std::env::temp_dir().join(format!("STORM_3DS_HP_{}", rand::random::<u32>())));
         fs::create_dir_all(&tmp_hp.0)?;
-        let ext_hp_res: Result<()> = (|| -> Result<()> {
-            if find_3ds_tool("3dstool.exe").is_none() || find_3ds_tool("makerom.exe").is_none() {
-                return Err(anyhow!("External 3dstool.exe/makerom.exe unavailable"));
-            }
-            let _ = extract_3ds_container(in_path, &tmp_hp.0, Some(&ks))?;
-            for md in &mod_dirs_3ds {
-                ctl.check()?;
-                for sub in ["romfs", "exefs"] {
-                    let sdir = md.join(sub);
-                    if sdir.is_dir() {
-                        let dst_sub = tmp_hp.0.join(sub);
-                        for e in walkdir::WalkDir::new(&sdir).into_iter().filter_map(|x| x.ok()) {
-                            ctl.check()?;
-                            if !e.file_type().is_file() { continue; }
-                            if let Ok(rel) = e.path().strip_prefix(&sdir) {
-                                let target = dst_sub.join(rel);
-                                if let Some(p) = target.parent() { let _ = fs::create_dir_all(p); }
-                                let _ = fs::copy(e.path(), &target);
-                            }
-                        }
-                    }
-                }
-            }
-            let exh_p = tmp_hp.0.join("exheader.bin");
-            if exh_p.is_file() {
-                if let Ok(mut exh) = fs::read(&exh_p) {
-                    if exh.len() > 0x0D { exh[0x0D] &= 0xFE; let _ = fs::write(&exh_p, &exh); }
-                }
-            }
-            let romfs_bin = tmp_hp.0.join("romfs.bin");
-            let rdir_s = tmp_hp.0.join("romfs").to_string_lossy().to_string();
-            let rbin_s = romfs_bin.to_string_lossy().to_string();
-            run_3ds_cli("3dstool.exe", &["-ctf", "romfs", &rbin_s, "--romfs-dir", &rdir_s])?;
-
-            let exefs_bin = tmp_hp.0.join("exefs.bin");
-            let exefs_dir = tmp_hp.0.join("exefs");
-            let has_exefs = if exefs_dir.is_dir() {
-                let edir_s = exefs_dir.to_string_lossy().to_string();
-                let ebin_s = exefs_bin.to_string_lossy().to_string();
-                run_3ds_cli("3dstool.exe", &["-ctf", "exefs", &ebin_s, "--exefs-dir", &edir_s, "--header", &ebin_s]).is_ok()
-                    && exefs_bin.is_file()
-            } else {
-                false
-            };
-
-            let cxi_out = tmp_hp.0.join("rebuilt.cxi");
-            let out_s = cxi_out.to_string_lossy().to_string();
-            let exh_s = exh_p.to_string_lossy().to_string();
-            let ebin_s = exefs_bin.to_string_lossy().to_string();
-            let logo_p = tmp_hp.0.join("logo.bin");
-            let logo_s = logo_p.to_string_lossy().to_string();
-            let plain_p = tmp_hp.0.join("plain.bin");
-            let plain_s = plain_p.to_string_lossy().to_string();
-            let mut mr_args: Vec<&str> = vec!["-f", "ncch", "-o", &out_s, "-exheader", &exh_s, "-romfs", &rbin_s];
-            if has_exefs { mr_args.extend(["-exefs", &ebin_s]); }
-            if logo_p.is_file() { mr_args.extend(["-logo", &logo_s]); }
-            if plain_p.is_file() { mr_args.extend(["-plain", &plain_s]); }
-            run_3ds_cli("makerom.exe", &mr_args)?;
-            if !cxi_out.is_file() {
-                return Err(anyhow!("3DS HardPatch failed: makerom.exe did not produce rebuilt.cxi"));
-            }
-            let _ = convert_3ds_format(&cxi_out, out_path, &tgt, settings.compression_level, &ks)?;
-            Ok(())
-        })();
-        if ext_hp_res.is_ok() {
-            log.push_str("3DS HardPatch rebuilt via 3dstool/makerom.");
+        let dec_tmp = tmp_hp.0.join(format!("dec_in.{base_ext}"));
+        let mut cur_in = if crate::n3ds::crypto::decrypt_3ds_container(&base_3ds, &dec_tmp, &ks)
+            .map(|s| s.decrypted_sections > 0)
+            .unwrap_or(false)
+        {
+            dec_tmp
         } else {
-            // Pure-Rust fallback (works on Android and Windows without external .exe tools)
-            let dec_tmp = tmp_hp.0.join(format!("dec_in.{in_ext}"));
-            let mut cur_in = if crate::n3ds::crypto::decrypt_3ds_container(in_path, &dec_tmp, &ks)
-                .map(|s| s.decrypted_sections > 0)
-                .unwrap_or(false)
-            {
-                dec_tmp
-            } else {
-                in_path.to_path_buf()
-            };
-            let mut native_msgs = Vec::new();
-            for (idx, md) in mod_dirs_3ds.iter().enumerate() {
-                ctl.check()?;
-                let stage_out = tmp_hp.0.join(format!("native_hp_{idx}.{in_ext}"));
-                let msg = hard_patch_3ds_native(&cur_in, md, &stage_out)?;
-                native_msgs.push(msg);
-                cur_in = stage_out;
-            }
+            base_3ds
+        };
+        let mut native_msgs = Vec::new();
+        for (idx, md) in mod_dirs_3ds.iter().enumerate() {
             ctl.check()?;
-            let _ = convert_3ds_format(&cur_in, out_path, &tgt, settings.compression_level, &ks)?;
-            log.push_str(&format!("3DS HardPatch rebuilt natively ({}).", native_msgs.join("; ")));
+            let stage_out = tmp_hp.0.join(format!("native_hp_{idx}.{base_ext}"));
+            let msg = hard_patch_3ds_native(&cur_in, md, &stage_out)?;
+            native_msgs.push(msg);
+            cur_in = stage_out;
         }
+        ctl.check()?;
+        let _ = convert_3ds_format(&cur_in, out_path, &tgt, settings.compression_level, &ks)?;
+        log.push_str(&format!("3DS HardPatch rebuilt 100% natively in Rust ({}).", native_msgs.join("; ")));
         if task_wants_control_patch(task) {
             let icon_bytes = (!task.custom_icon_path.trim().is_empty())
                 .then(|| fs::read(task.custom_icon_path.trim()).ok())
@@ -1596,6 +1723,59 @@ fn bundle_multi_content_switch(
     bundle_multi_content_switch_with_control(inputs, out_path, tgt, settings, keys, task_meta, &TaskControl::default())
 }
 
+fn maybe_transform_switch_entry(
+    name: String,
+    est: Arc<dyn VirtualStorage>,
+    settings: &AppSettings,
+    eff_keys: &SwitchKeySet,
+) -> Option<Pfs0WriteSource> {
+    let low = name.to_ascii_lowercase();
+    if settings.remove_delta_nca && low.contains("delta") {
+        return None;
+    }
+    if settings.enable_rsv_cap && low.ends_with(".cnmt.nca") && eff_keys.is_valid() {
+        if let Ok(nca) = OpenedNca::open(est.clone(), eff_keys) {
+            if let Ok(mut cnmt) = nca.read_cnmt() {
+                cnmt.cap_rsv(settings.rsv_cap as u32);
+                if settings.remove_delta_nca {
+                    cnmt.strip_delta_contents();
+                }
+                if let Ok(rebuilt) = crate::hacpack::pack_meta_nca(&cnmt, nca.header.key_generation().max(1), eff_keys) {
+                    return Some(Pfs0WriteSource::Bytes(rebuilt.file_name, rebuilt.bytes));
+                }
+            }
+        }
+    }
+    if settings.remove_titlerights && low.ends_with(".tik") {
+        return None;
+    }
+    if settings.remove_titlerights && low.ends_with(".nca") && eff_keys.is_valid() {
+        if let Ok(mut nca) = OpenedNca::open(est.clone(), eff_keys) {
+            if nca.header.rights_id.iter().any(|&b| b != 0) {
+                if let Some(ck) = nca.content_key {
+                    if nca
+                        .header
+                        .convert_to_standard_crypto(&ck, eff_keys, Some(settings.key_generation.clamp(1, 32) as u8))
+                        .is_ok()
+                    {
+                        if let Some(hk) = eff_keys.header_key.as_ref() {
+                            if let Ok(enc_hdr) = crate::hac::nca::NcaHeader::encrypt_raw(&nca.header.raw_decrypted, hk) {
+                                if est.size() >= enc_hdr.len() as u64 {
+                                    // Stream patched 0xC00 header + untouched tail without reading whole NCA into RAM!
+                                    let overlaid: Arc<dyn VirtualStorage> =
+                                        Arc::new(PrefixOverlayStorage::new(enc_hdr.to_vec(), est));
+                                    return Some(Pfs0WriteSource::Storage(name, overlaid));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(Pfs0WriteSource::Storage(name, est))
+}
+
 fn bundle_multi_content_switch_with_control(
     inputs: &[PathBuf],
     out_path: &Path,
@@ -1605,6 +1785,11 @@ fn bundle_multi_content_switch_with_control(
     task_meta: Option<&ProcessingTask>,
     ctl: &TaskControl,
 ) -> Result<usize> {
+    let tmp_ncz_dir = std::env::temp_dir().join(format!("STORM_MULTI_NCZ_{}", rand::random::<u32>()));
+    let mut ncz_guard = TempOutputGuard::new();
+    let mut ncz_dir_created = false;
+    let mut ncz_seq = 0usize;
+
     let mut sources: Vec<Pfs0WriteSource> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for ip in inputs {
@@ -1620,49 +1805,40 @@ fn bundle_multi_content_switch_with_control(
             pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
         };
         let eff_keys = crate::hac::ticket::harvest_tickets_into_keys(&entries, keys);
-        for (name, est) in entries {
+        for (raw_name, raw_est) in entries {
             ctl.check()?;
-            let low = name.to_ascii_lowercase();
-            if !seen.insert(low.clone()) { continue; }
-            // Strip Delta fragments when enabled
-            if settings.remove_delta_nca && low.contains("delta") { continue; }
-            if settings.enable_rsv_cap && low.ends_with(".cnmt.nca") && eff_keys.is_valid() {
-                if let Ok(nca) = OpenedNca::open(est.clone(), &eff_keys) {
-                    if let Ok(mut cnmt) = nca.read_cnmt() {
-                        cnmt.cap_rsv(settings.rsv_cap as u32);
-                        if settings.remove_delta_nca { cnmt.strip_delta_contents(); }
-                        if let Ok(rebuilt) = crate::hacpack::pack_meta_nca(&cnmt, nca.header.key_generation().max(1), &eff_keys) {
-                            sources.push(Pfs0WriteSource::Bytes(rebuilt.file_name, rebuilt.bytes));
-                            continue;
-                        }
-                    }
+            let raw_low = raw_name.to_ascii_lowercase();
+            // Always decompress .ncz entries to .nca when bundling into NSP/XCI (or staging raw container for NSZ/XCZ)
+            let (name, est) = if raw_low.ends_with(".ncz") {
+                let nca_name = format!("{}.nca", &raw_name[..raw_name.len() - 4]);
+                let norm_low = nca_name.to_ascii_lowercase();
+                if !seen.insert(norm_low) {
+                    continue;
                 }
-            }
-            if settings.remove_titlerights && low.ends_with(".tik") {
-                continue;
-            }
-            if settings.remove_titlerights && low.ends_with(".nca") && eff_keys.is_valid() {
-                if let Ok(mut nca) = OpenedNca::open(est.clone(), &eff_keys) {
-                    if nca.header.rights_id.iter().any(|&b| b != 0) {
-                        if let Some(ck) = nca.content_key {
-                            if nca.header.convert_to_standard_crypto(&ck, &eff_keys, Some(settings.key_generation.clamp(1, 32) as u8)).is_ok() {
-                                if let Some(hk) = eff_keys.header_key.as_ref() {
-                                    if let Ok(enc_hdr) = crate::hac::nca::NcaHeader::encrypt_raw(&nca.header.raw_decrypted, hk) {
-                                        if let Ok(mut raw_nca) = est.read_vec(0, est.size() as usize) {
-                                            if raw_nca.len() >= enc_hdr.len() {
-                                                raw_nca[..enc_hdr.len()].copy_from_slice(&enc_hdr);
-                                                sources.push(Pfs0WriteSource::Bytes(name, raw_nca));
-                                                continue;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                if !ncz_dir_created {
+                    fs::create_dir_all(&tmp_ncz_dir)?;
+                    ncz_guard.track(tmp_ncz_dir.clone());
+                    ncz_dir_created = true;
                 }
+                ncz_seq += 1;
+                let dec_path = tmp_ncz_dir.join(format!("dec_{ncz_seq}.nca"));
+                {
+                    let mut dec_f = File::create(&dec_path)?;
+                    crate::hac::ncz::decompress_ncz_to_writer(raw_est.as_ref(), &mut dec_f, None)?;
+                    dec_f.flush()?;
+                }
+                let dec_st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(&dec_path)?);
+                (nca_name, dec_st)
+            } else {
+                if !seen.insert(raw_low) {
+                    continue;
+                }
+                (raw_name, raw_est)
+            };
+
+            if let Some(src) = maybe_transform_switch_entry(name, est, settings, &eff_keys) {
+                sources.push(src);
             }
-            sources.push(Pfs0WriteSource::Storage(name, est));
         }
     }
     let count = sources.len();
@@ -1683,6 +1859,7 @@ fn bundle_multi_content_switch_with_control(
                 write_pfs0_to_writer(&mut f, &sources, None)?;
             }
         }
+        drop(sources);
         ctl.check()?;
         if let Some(t) = task_meta.filter(|t| task_wants_control_patch(t)) {
             apply_switch_task_control_patch(&tmp_raw, t, keys)?;
@@ -1699,24 +1876,37 @@ fn bundle_multi_content_switch_with_control(
             write_pfs0_to_writer(&mut f, &sources, None)?;
         }
         drop(f);
+        drop(sources);
         if let Some(t) = task_meta.filter(|t| task_wants_control_patch(t)) {
             apply_switch_task_control_patch(out_path, t, keys)?;
         }
     }
+    drop(ncz_guard);
     Ok(count)
 }
 
-fn convert_nsp_xci_direct(in_path: &Path, out_path: &Path, to_xci: bool) -> Result<()> {
+fn convert_nsp_xci_direct(
+    in_path: &Path,
+    out_path: &Path,
+    to_xci: bool,
+    settings: &AppSettings,
+    keys: &SwitchKeySet,
+) -> Result<()> {
     let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(in_path)?);
     let ext = in_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let entries: Vec<Pfs0WriteSource> = if ext == "xci" || ext == "xcz" {
+    let raw_entries: Vec<(String, Arc<dyn VirtualStorage>)> = if ext == "xci" || ext == "xcz" {
         let xci = OpenedXci::open(st)?;
         let sec = xci.secure_hfs0.as_ref().ok_or_else(|| anyhow!("XCI missing secure partition"))?;
-        sec.entries.iter().map(|e| Pfs0WriteSource::Storage(e.name.clone(), sec.open_entry(xci.storage.clone(), e))).collect()
+        sec.entries.iter().map(|e| (e.name.clone(), sec.open_entry(xci.storage.clone(), e))).collect()
     } else {
         let pfs0 = Pfs0Header::parse(st.as_ref())?;
-        pfs0.entries.iter().map(|e| Pfs0WriteSource::Storage(e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
+        pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
     };
+    let eff_keys = crate::hac::ticket::harvest_tickets_into_keys(&raw_entries, keys);
+    let entries: Vec<Pfs0WriteSource> = raw_entries
+        .into_iter()
+        .filter_map(|(name, est)| maybe_transform_switch_entry(name, est, settings, &eff_keys))
+        .collect();
     let mut f = File::create(out_path)?;
     if to_xci {
         write_xci_to_writer(&mut f, &entries, None)?;
@@ -1921,6 +2111,124 @@ mod tests {
             g.disarm();
         }
         assert!(p_kept.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prefix_overlay_storage_streams_across_header_boundary() {
+        let orig = vec![0xAAu8; 0x1000];
+        let base: Arc<dyn VirtualStorage> = Arc::new(crate::hac::storage::MemoryStorage::new(orig));
+        let prefix = vec![0x55u8; 0xC00];
+        let overlaid = PrefixOverlayStorage::new(prefix, base);
+        assert_eq!(overlaid.size(), 0x1000);
+
+        let span = overlaid.read_vec(0xBF0, 0x20).unwrap();
+        assert_eq!(&span[..0x10], &[0x55u8; 0x10]);
+        assert_eq!(&span[0x10..], &[0xAAu8; 0x10]);
+        assert_eq!(overlaid.read_vec(0x000, 4).unwrap(), vec![0x55u8; 4]);
+        assert_eq!(overlaid.read_vec(0xFF0, 16).unwrap(), vec![0xAAu8; 16]);
+    }
+
+    #[test]
+    fn detect_switch_base_and_extras_picks_base_when_mod_dir_is_first() {
+        let dir = std::env::temp_dir().join(format!("storm_hp_base_{}", rand::random::<u32>()));
+        let mod_dir = dir.join("mod_pack");
+        fs::create_dir_all(mod_dir.join("romfs")).unwrap();
+        let upd = dir.join("game_[UPD].nsp");
+        let base = dir.join("game_base.nsp");
+        fs::write(&upd, vec![0u8; 100]).unwrap();
+        fs::write(&base, vec![0u8; 500]).unwrap();
+
+        let inputs = vec![
+            mod_dir.to_string_lossy().to_string(),
+            upd.to_string_lossy().to_string(),
+            base.to_string_lossy().to_string(),
+        ];
+        let ks = SwitchKeySet::default();
+        let (picked_base, extras, mods) = detect_switch_base_and_extras(&inputs, &ks).unwrap();
+        assert_eq!(picked_base, base);
+        assert_eq!(extras, vec![upd]);
+        assert_eq!(mods, vec![mod_dir]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multi_content_decompresses_ncz_inputs_into_valid_nsp_and_direct_convert_caps_rsv() {
+        let mut ks = SwitchKeySet::default();
+        ks.header_key = Some([0x21u8; 32]);
+        ks.has_kaek_app[0] = true;
+        ks.key_area_key_application[0] = [0x43u8; 16];
+
+        let dir = std::env::temp_dir().join(format!("storm_mc_ncz_{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+        let nsp_in = dir.join("base.nsp");
+        let nsz_in = dir.join("base.nsz");
+        let bundled_nsp = dir.join("bundled.nsp");
+        let xci_capped = dir.join("capped.xci");
+
+        let tid = 0x0100_8888_9999_0000u64;
+        let mut romfs = std::collections::BTreeMap::new();
+        romfs.insert("data/big.bin".into(), crate::hac::romfs::RomFsInputSource::Bytes(b"ABCDE".repeat(4000)));
+        let nacp = crate::hac::nacp::build_nacp("NCZ Bundle", None, "STORM", "1.0.0", tid);
+        crate::hacpack::pack_game_container(
+            &crate::hacpack::PackGameOptions {
+                title_id: tid,
+                version: 0,
+                key_generation: 1,
+                exefs_files: std::collections::BTreeMap::new(),
+                romfs_files: romfs,
+                nacp_bytes: nacp,
+                icon_bytes: None,
+                output_path: nsp_in.clone(),
+                output_format: "nsp".into(),
+                compress_level: 3,
+                rsv_cap: Some(900_000_000),
+                strip_titlerights: true,
+                block_compression: true,
+                block_size_mb: 1,
+                threads: 0,
+            },
+            &ks,
+            None,
+        )
+        .unwrap();
+
+        // Compress to NSZ, then bundle NSZ into uncompressed NSP: must NOT leave raw .ncz inside .nsp!
+        compress_container_to_nsz_or_xcz_ext(&nsp_in, &nsz_in, &ks, false, 3, true, 1, 0, false, None).unwrap();
+        let mut settings = AppSettings::default();
+        settings.enable_rsv_cap = true;
+        settings.rsv_cap = 268_435_656;
+        let cnt = bundle_multi_content_switch_with_control(
+            &[nsz_in.clone()],
+            &bundled_nsp,
+            "nsp",
+            &settings,
+            &ks,
+            None,
+            &TaskControl::default(),
+        )
+        .unwrap();
+        assert_eq!(cnt, 3);
+        let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(&bundled_nsp).unwrap());
+        let pfs = Pfs0Header::parse(st.as_ref()).unwrap();
+        assert!(pfs.entries.iter().all(|e| !e.name.to_ascii_lowercase().ends_with(".ncz")));
+        assert!(pfs.entries.iter().any(|e| e.name.to_ascii_lowercase().ends_with(".nca")));
+
+        // Verify convert_nsp_xci_direct respects enable_rsv_cap
+        convert_nsp_xci_direct(&nsp_in, &xci_capped, true, &settings, &ks).unwrap();
+        let xst: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(&xci_capped).unwrap());
+        let xci = OpenedXci::open(xst).unwrap();
+        let sec = xci.secure_hfs0.as_ref().unwrap();
+        let mut saw_capped = false;
+        for e in &sec.entries {
+            if e.name.ends_with(".cnmt.nca") {
+                let nca = OpenedNca::open(sec.open_entry(xci.storage.clone(), e), &ks).unwrap();
+                let cnmt = nca.read_cnmt().unwrap();
+                assert_eq!(cnmt.required_system_version, 268_435_656);
+                saw_capped = true;
+            }
+        }
+        assert!(saw_capped);
         let _ = fs::remove_dir_all(&dir);
     }
 }

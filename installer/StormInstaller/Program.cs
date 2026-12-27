@@ -1300,7 +1300,7 @@ namespace StormSwitchBox.Installer
     public sealed class InstallerForm : Form
     {
         private const string AppDisplayName = "STORM SWITCH BOX";
-        private const string AppVersion = "10.8.0";
+        private const string AppVersion = "10.9.0";
         private const string AppFolderName = "STORM SWITCH BOX";
         private const string ExeName = "STORM SWITCH BOX.exe";
         private const string UninstallExeName = "Uninstall STORM SWITCH BOX.exe";
@@ -1366,6 +1366,9 @@ namespace StormSwitchBox.Installer
         [DllImport("shell32.dll")]
         private static extern void DragAcceptFiles(IntPtr hwnd, bool fAccept);
 
+        [DllImport("ole32.dll")]
+        private static extern int RevokeDragDrop(IntPtr hwnd);
+
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern uint DragQueryFile(IntPtr hDrop, uint iFile, System.Text.StringBuilder? lpszFile, int cch);
 
@@ -1407,11 +1410,11 @@ namespace StormSwitchBox.Installer
                 $"Desktop-Verknüpfung erstellen ({AppDisplayName}.lnk)",
                 "Im Startmenü registrieren",
                 "Windows-Firewall-Ausnahmen hinzufügen (Inbound & Outbound)",
-                "Zertifikat STORM SERTIFICATE (SIGNATURE) registrieren",
+                "Zertifikat STORM CERTIFICATE (SIGNATURE) registrieren",
                 $"{AppDisplayName} nach der Installation starten",
                 "Abbrechen", "Schließen", "Installieren", "Fertig",
                 "Laufende Prozesse werden beendet...",
-                "Zertifikat STORM SERTIFICATE (SIGNATURE) wird registriert...",
+                "Zertifikat STORM CERTIFICATE (SIGNATURE) wird registriert...",
                 $"Dateien von {AppDisplayName} werden entpackt...",
                 "Verknüpfungen und Windows-Registrierung werden erstellt...",
                 "Windows-Firewall-Regeln werden eingerichtet...",
@@ -1432,11 +1435,11 @@ namespace StormSwitchBox.Installer
                 $"Create Desktop Shortcut ({AppDisplayName}.lnk)",
                 "Add to Windows Start Menu and Apps List",
                 "Add Windows Firewall Inbound & Outbound Exceptions",
-                "Register Unified Certificate STORM SERTIFICATE (SIGNATURE)",
+                "Register Unified Certificate STORM CERTIFICATE (SIGNATURE)",
                 $"Launch {AppDisplayName} after installation",
                 "Cancel", "Close", "Install", "Done",
                 "Stopping running processes...",
-                "Registering STORM SERTIFICATE (SIGNATURE)...",
+                "Registering STORM CERTIFICATE (SIGNATURE)...",
                 $"Extracting {AppDisplayName} files...",
                 "Creating shortcuts and Windows registration...",
                 "Configuring Windows Firewall rules...",
@@ -1457,11 +1460,11 @@ namespace StormSwitchBox.Installer
                 $"Crear acceso directo en el Escritorio ({AppDisplayName}.lnk)",
                 "Añadir al menú Inicio de Windows",
                 "Añadir excepciones al Firewall de Windows (Inbound & Outbound)",
-                "Registrar certificado STORM SERTIFICATE (SIGNATURE)",
+                "Registrar certificado STORM CERTIFICATE (SIGNATURE)",
                 $"Iniciar {AppDisplayName} al finalizar",
                 "Cancelar", "Cerrar", "Instalar", "Listo",
                 "Deteniendo procesos en ejecución...",
-                "Registrando STORM SERTIFICATE (SIGNATURE)...",
+                "Registrando STORM CERTIFICATE (SIGNATURE)...",
                 $"Extrayendo archivos de {AppDisplayName}...",
                 "Creando accesos directos y registro en Windows...",
                 "Configurando reglas del Firewall de Windows...",
@@ -1482,11 +1485,11 @@ namespace StormSwitchBox.Installer
                 $"Créer un raccourci sur le Bureau ({AppDisplayName}.lnk)",
                 "Ajouter au menu Démarrer de Windows",
                 "Ajouter les exceptions du Pare-feu Windows (Inbound & Outbound)",
-                "Enregistrer le certificat STORM SERTIFICATE (SIGNATURE)",
+                "Enregistrer le certificat STORM CERTIFICATE (SIGNATURE)",
                 $"Lancer {AppDisplayName} après l'installation",
                 "Annuler", "Fermer", "Installer", "Terminé",
                 "Arrêt des processus en cours...",
-                "Enregistrement de STORM SERTIFICATE (SIGNATURE)...",
+                "Enregistrement de STORM CERTIFICATE (SIGNATURE)...",
                 $"Extraction des fichiers de {AppDisplayName}...",
                 "Création des raccourcis et inscription Windows...",
                 "Configuration des règles du Pare-feu Windows...",
@@ -1507,11 +1510,11 @@ namespace StormSwitchBox.Installer
                 $"Crea collegamento sul Desktop ({AppDisplayName}.lnk)",
                 "Aggiungi al menu Start di Windows",
                 "Aggiungi eccezioni a Windows Firewall (Inbound & Outbound)",
-                "Registra certificato STORM SERTIFICATE (SIGNATURE)",
+                "Registra certificato STORM CERTIFICATE (SIGNATURE)",
                 $"Avvia {AppDisplayName} dopo l'installazione",
                 "Annulla", "Chiudi", "Installa", "Fatto",
                 "Arresto dei processi in esecuzione...",
-                "Registrazione di STORM SERTIFICATE (SIGNATURE)...",
+                "Registrazione di STORM CERTIFICATE (SIGNATURE)...",
                 $"Estrazione dei file di {AppDisplayName}...",
                 "Creazione dei collegamenti e registrazione in Windows...",
                 "Configurazione delle regole di Windows Firewall...",
@@ -1532,11 +1535,11 @@ namespace StormSwitchBox.Installer
                 $"Criar atalho na Área de Trabalho ({AppDisplayName}.lnk)",
                 "Adicionar ao menu Iniciar do Windows",
                 "Adicionar exceções no Firewall do Windows (Inbound & Outbound)",
-                "Registrar certificado STORM SERTIFICATE (SIGNATURE)",
+                "Registrar certificado STORM CERTIFICATE (SIGNATURE)",
                 $"Iniciar {AppDisplayName} após a instalação",
                 "Cancelar", "Fechar", "Instalar", "Concluído",
                 "Encerrando processos em execução...",
-                "Registrando STORM SERTIFICATE (SIGNATURE)...",
+                "Registrando STORM CERTIFICATE (SIGNATURE)...",
                 $"Extraindo arquivos de {AppDisplayName}...",
                 "Criando atalhos e registro no Windows...",
                 "Configurando regras do Firewall do Windows...",
@@ -1557,11 +1560,11 @@ namespace StormSwitchBox.Installer
                 $"Tạo lối tắt trên Màn hình nền ({AppDisplayName}.lnk)",
                 "Thêm vào menu Start của Windows",
                 "Thêm ngoại lệ Tường lửa Windows (Inbound & Outbound)",
-                "Đăng ký chứng chỉ STORM SERTIFICATE (SIGNATURE)",
+                "Đăng ký chứng chỉ STORM CERTIFICATE (SIGNATURE)",
                 $"Mở {AppDisplayName} sau khi cài đặt",
                 "Hủy", "Đóng", "Cài đặt", "Hoàn tất",
                 "Đang dừng các tiến trình đang chạy...",
-                "Đang đăng ký STORM SERTIFICATE (SIGNATURE)...",
+                "Đang đăng ký STORM CERTIFICATE (SIGNATURE)...",
                 $"Đang giải nén tệp {AppDisplayName}...",
                 "Đang tạo lối tắt và đăng ký Windows...",
                 "Đang cấu hình quy tắc Tường lửa Windows...",
@@ -1582,11 +1585,11 @@ namespace StormSwitchBox.Installer
                 $"Стварыць ярлык на Працоўным стале ({AppDisplayName}.lnk)",
                 "Дадаць у меню Пуск Windows",
                 "Дадаць выключэнні Брандмаўэра Windows (Inbound & Outbound)",
-                "Зарэгістраваць сертыфікат STORM SERTIFICATE (SIGNATURE)",
+                "Зарэгістраваць сертыфікат STORM CERTIFICATE (SIGNATURE)",
                 $"Запусціць {AppDisplayName} пасля ўсталёўкі",
                 "Адмена", "Закрыць", "Усталяваць", "Гатова",
                 "Спыненне запушчаных працэсаў...",
-                "Рэгістрацыя сертыфіката STORM SERTIFICATE (SIGNATURE)...",
+                "Рэгістрацыя сертыфіката STORM CERTIFICATE (SIGNATURE)...",
                 $"Распакоўка файлаў {AppDisplayName}...",
                 "Стварэнне ярлыкоў і рэгістрацыя ў Windows...",
                 "Налада правілаў Брандмаўэра Windows...",
@@ -1607,11 +1610,11 @@ namespace StormSwitchBox.Installer
                 $"Создать ярлык на Рабочем столе ({AppDisplayName}.lnk)",
                 "Добавить в меню Пуск и список приложений Windows",
                 "Добавить в исключения Брандмауэра Windows (Inbound & Outbound)",
-                "Зарегистрировать единый сертификат STORM SERTIFICATE (SIGNATURE)",
+                "Зарегистрировать единый сертификат STORM CERTIFICATE (SIGNATURE)",
                 $"Запустить {AppDisplayName} сразу после завершения установки",
                 "Отмена", "Закрыть", "Установить", "Готово",
                 "Остановка запущенных процессов...",
-                "Регистрация сертификата STORM SERTIFICATE (SIGNATURE)...",
+                "Регистрация сертификата STORM CERTIFICATE (SIGNATURE)...",
                 $"Распаковка файлов {AppDisplayName}...",
                 "Создание ярлыков и регистрация в Windows...",
                 "Настройка правил Брандмауэра Windows...",
@@ -1632,11 +1635,11 @@ namespace StormSwitchBox.Installer
                 $"Створити ярлик на Робочому столі ({AppDisplayName}.lnk)",
                 "Додати в меню Пуск Windows",
                 "Додати виключення Брандмауера Windows (Inbound & Outbound)",
-                "Зареєструвати сертифікат STORM SERTIFICATE (SIGNATURE)",
+                "Зареєструвати сертифікат STORM CERTIFICATE (SIGNATURE)",
                 $"Запустити {AppDisplayName} після встановлення",
                 "Скасувати", "Закрити", "Встановити", "Готово",
                 "Зупинка запущених процесів...",
-                "Реєстрація сертифіката STORM SERTIFICATE (SIGNATURE)...",
+                "Реєстрація сертифіката STORM CERTIFICATE (SIGNATURE)...",
                 $"Розпакування файлів {AppDisplayName}...",
                 "Створення ярликів та реєстрація в Windows...",
                 "Налаштування правил Брандмауера Windows...",
@@ -1657,11 +1660,11 @@ namespace StormSwitchBox.Installer
                 $"ڈیسک ٹاپ شارٹ کٹ بنائیں ({AppDisplayName}.lnk)",
                 "ونڈوز اسٹارٹ مینو میں شامل کریں",
                 "ونڈوز فائر وال استثناء شامل کریں (Inbound & Outbound)",
-                "سرٹیفکیٹ STORM SERTIFICATE (SIGNATURE) رجسٹر کریں",
+                "سرٹیفکیٹ STORM CERTIFICATE (SIGNATURE) رجسٹر کریں",
                 $"تنصیب کے بعد {AppDisplayName} چلائیں",
                 "منسوخ", "بند کریں", "انسٹال کریں", "مکمل",
                 "چلنے والے عمل روکے جا رہے ہیں...",
-                "STORM SERTIFICATE (SIGNATURE) رجسٹر کیا جا رہا ہے...",
+                "STORM CERTIFICATE (SIGNATURE) رجسٹر کیا جا رہا ہے...",
                 $"{AppDisplayName} کی فائلیں نکالی جا رہی ہیں...",
                 "شارٹ کٹس اور ونڈوز اندراج بنایا جا رہا ہے...",
                 "ونڈوز فائر وال اصول ترتیب دیے جا رہے ہیں...",
@@ -1682,11 +1685,11 @@ namespace StormSwitchBox.Installer
                 $"إنشاء اختصار على سطح المكتب ({AppDisplayName}.lnk)",
                 "إضافة إلى قائمة ابدأ في Windows",
                 "إضافة استثناءات جدار حماية Windows (Inbound & Outbound)",
-                "تسجيل شهادة STORM SERTIFICATE (SIGNATURE)",
+                "تسجيل شهادة STORM CERTIFICATE (SIGNATURE)",
                 $"تشغيل {AppDisplayName} بعد التثبيت",
                 "إلغاء", "إغلاق", "تثبيت", "تم",
                 "جارٍ إيقاف العمليات قيد التشغيل...",
-                "جارٍ تسجيل STORM SERTIFICATE (SIGNATURE)...",
+                "جارٍ تسجيل STORM CERTIFICATE (SIGNATURE)...",
                 $"جارٍ استخراج ملفات {AppDisplayName}...",
                 "جارٍ إنشاء الاختصارات والتسجيل في Windows...",
                 "جارٍ إعداد قواعد جدار حماية Windows...",
@@ -1707,11 +1710,11 @@ namespace StormSwitchBox.Installer
                 $"डेस्कटॉप शॉर्टकट बनाएँ ({AppDisplayName}.lnk)",
                 "Windows स्टार्ट मेनू में जोड़ें",
                 "Windows फ़ायरवॉल अपवाद जोड़ें (Inbound & Outbound)",
-                "प्रमाणपत्र STORM SERTIFICATE (SIGNATURE) पंजीकृत करें",
+                "प्रमाणपत्र STORM CERTIFICATE (SIGNATURE) पंजीकृत करें",
                 $"इंस्टॉलेशन के बाद {AppDisplayName} चलाएँ",
                 "रद्द करें", "बंद करें", "इंस्टॉल करें", "पूर्ण",
                 "चल रही प्रक्रियाएँ रोकी जा रही हैं...",
-                "STORM SERTIFICATE (SIGNATURE) पंजीकृत हो रहा है...",
+                "STORM CERTIFICATE (SIGNATURE) पंजीकृत हो रहा है...",
                 $"{AppDisplayName} की फ़ाइलें निकाली जा रही हैं...",
                 "शॉर्टकट और Windows पंजीकरण बनाया जा रहा है...",
                 "Windows फ़ायरवॉल नियम सेट हो रहे हैं...",
@@ -1732,11 +1735,11 @@ namespace StormSwitchBox.Installer
                 $"ডেস্কটপ শর্টকাট তৈরি করুন ({AppDisplayName}.lnk)",
                 "Windows স্টার্ট মেনুতে যোগ করুন",
                 "Windows ফায়ারওয়াল ব্যতিক্রম যোগ করুন (Inbound & Outbound)",
-                "STORM SERTIFICATE (SIGNATURE) সার্টিফিকেট নিবন্ধন করুন",
+                "STORM CERTIFICATE (SIGNATURE) সার্টিফিকেট নিবন্ধন করুন",
                 $"ইনস্টল শেষে {AppDisplayName} চালু করুন",
                 "বাতিল", "বন্ধ করুন", "ইনস্টল করুন", "সম্পন্ন",
                 "চলমান প্রসেস বন্ধ করা হচ্ছে...",
-                "STORM SERTIFICATE (SIGNATURE) নিবন্ধন করা হচ্ছে...",
+                "STORM CERTIFICATE (SIGNATURE) নিবন্ধন করা হচ্ছে...",
                 $"{AppDisplayName} ফাইল এক্সট্রাক্ট করা হচ্ছে...",
                 "শর্টকাট ও Windows নিবন্ধন তৈরি করা হচ্ছে...",
                 "Windows ফায়ারওয়াল নিয়ম কনফিগার করা হচ্ছে...",
@@ -1757,11 +1760,11 @@ namespace StormSwitchBox.Installer
                 $"デスクトップにショートカットを作成 ({AppDisplayName}.lnk)",
                 "Windows スタートメニューに追加",
                 "Windows ファイアウォール例外を追加 (Inbound & Outbound)",
-                "証明書 STORM SERTIFICATE (SIGNATURE) を登録",
+                "証明書 STORM CERTIFICATE (SIGNATURE) を登録",
                 $"完了後に {AppDisplayName} を起動",
                 "キャンセル", "閉じる", "インストール", "完了",
                 "実行中のプロセスを終了しています...",
-                "STORM SERTIFICATE (SIGNATURE) を登録しています...",
+                "STORM CERTIFICATE (SIGNATURE) を登録しています...",
                 $"{AppDisplayName} のファイルを展開しています...",
                 "ショートカットと Windows 登録を作成しています...",
                 "Windows ファイアウォール規則を設定しています...",
@@ -1782,11 +1785,11 @@ namespace StormSwitchBox.Installer
                 $"创建桌面快捷方式 ({AppDisplayName}.lnk)",
                 "添加到 Windows 开始菜单",
                 "添加 Windows 防火墙例外规则 (Inbound & Outbound)",
-                "注册统一证书 STORM SERTIFICATE (SIGNATURE)",
+                "注册统一证书 STORM CERTIFICATE (SIGNATURE)",
                 $"安装完成后启动 {AppDisplayName}",
                 "取消", "关闭", "安装", "完成",
                 "正在停止运行中的进程...",
-                "正在注册 STORM SERTIFICATE (SIGNATURE)...",
+                "正在注册 STORM CERTIFICATE (SIGNATURE)...",
                 $"正在解压 {AppDisplayName} 文件...",
                 "正在创建快捷方式与 Windows 注册项...",
                 "正在配置 Windows 防火墙规则...",
@@ -2016,17 +2019,84 @@ namespace StormSwitchBox.Installer
 
         private static string? DetectExistingInstall()
         {
-            foreach (var sub in new[] { UninstallSubKey, LegacyUninstallSubKey })
+            foreach (var root in new[] { Registry.CurrentUser, Registry.LocalMachine })
             {
-                try
+                foreach (var sub in new[] { UninstallSubKey, LegacyUninstallSubKey })
                 {
-                    using var k = Registry.CurrentUser.OpenSubKey(sub);
-                    var loc = k?.GetValue("InstallLocation") as string;
-                    if (!string.IsNullOrWhiteSpace(loc)) return loc;
+                    try
+                    {
+                        using var k = root.OpenSubKey(sub);
+                        var loc = k?.GetValue("InstallLocation") as string;
+                        if (!string.IsNullOrWhiteSpace(loc)) return loc;
+                    }
+                    catch { }
                 }
-                catch { }
             }
             return null;
+        }
+
+        private static void LogLaunchException(string stage, string exePath, Exception ex)
+        {
+            try
+            {
+                string logDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    AppFolderName);
+                Directory.CreateDirectory(logDir);
+                string logPath = Path.Combine(logDir, "installer_launch.log");
+                string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{stage}] exe=\"{exePath}\" error={ex}{Environment.NewLine}";
+                File.AppendAllText(logPath, line);
+            }
+            catch { }
+        }
+
+        internal static void LaunchAppDeElevated(string exePath, string workingDir)
+        {
+            try
+            {
+                // Law 71: Launch newly installed app via medium-integrity Explorer shell so Explorer -> WebView2 Drag-and-Drop works without UIPI elevation mismatch
+                var shellType = Type.GetTypeFromProgID("Shell.Application");
+                if (shellType != null)
+                {
+                    dynamic? shell = Activator.CreateInstance(shellType);
+                    if (shell != null)
+                    {
+                        shell.ShellExecute(exePath, "", workingDir, "open", 1);
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogLaunchException("Shell.Application", exePath, ex);
+            }
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"\"{exePath}\"",
+                    UseShellExecute = true
+                });
+                return;
+            }
+            catch (Exception ex)
+            {
+                LogLaunchException("explorer.exe", exePath, ex);
+            }
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exePath,
+                    WorkingDirectory = workingDir,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                LogLaunchException("Process.Start", exePath, ex);
+            }
         }
 
         internal static string GetDefaultStandardPath(string? existing)
@@ -2075,6 +2145,9 @@ namespace StormSwitchBox.Installer
             {
                 int dark = isDayTheme ? 0 : 1;
                 DwmSetWindowAttribute(this.Handle, 20, ref dark, sizeof(int));
+                // Law 71: Revoke OLE IDropTarget so elevated WM_DROPFILES delivery succeeds
+                try { _ = RevokeDragDrop(this.Handle); } catch { }
+                this.AllowDrop = false;
                 DragAcceptFiles(this.Handle, true);
                 ChangeWindowMessageFilterEx(this.Handle, WM_DROPFILES, MSGFLT_ALLOW, IntPtr.Zero);
                 ChangeWindowMessageFilterEx(this.Handle, WM_COPYDATA, MSGFLT_ALLOW, IntPtr.Zero);
@@ -2145,7 +2218,7 @@ namespace StormSwitchBox.Installer
             this.StartPosition = FormStartPosition.CenterScreen;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
-            this.AllowDrop = true;
+            this.AllowDrop = false;
             this.BackColor = Color.FromArgb(13, 11, 24);
             this.ForeColor = Color.FromArgb(248, 250, 252);
             this.Font = new Font("Century Gothic", 9.3f, FontStyle.Regular);
@@ -2722,7 +2795,7 @@ namespace StormSwitchBox.Installer
 
                 if (chkRunAfter.Checked && File.Exists(targetExe))
                 {
-                    Process.Start(new ProcessStartInfo { FileName = targetExe, WorkingDirectory = targetDir, UseShellExecute = true });
+                    LaunchAppDeElevated(targetExe, targetDir);
                     await Task.Delay(350);
                 }
                 else
@@ -2928,17 +3001,20 @@ namespace StormSwitchBox.Installer
             {
                 foreach (var p in Process.GetProcessesByName(pName))
                 {
-                    try { p.Kill(); p.WaitForExit(1500); } catch { }
+                    try { p.Kill(); p.WaitForExit(4000); } catch { }
                 }
             }
 
             string targetExe = Path.Combine(opts.TargetDir, ExeName);
-            string targetCer = Path.Combine(opts.TargetDir, "STORM_SERTIFICATE.cer");
+            string targetCer = Path.Combine(opts.TargetDir, "STORM_CERTIFICATE.cer");
 
             if (opts.InstallCert)
             {
                 onProgress?.Invoke(25, "cert");
-                ExtractResource("STORM_SERTIFICATE.cer", targetCer);
+                if (!ExtractResource("STORM_CERTIFICATE.cer", targetCer))
+                {
+                    ExtractResource("STORM_SERTIFICATE.cer", targetCer);
+                }
                 if (File.Exists(targetCer))
                 {
                     try
@@ -2955,13 +3031,16 @@ namespace StormSwitchBox.Installer
             onProgress?.Invoke(40, "extract");
             var asm = Assembly.GetExecutingAssembly();
             string root = Path.GetFullPath(opts.TargetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            bool foundPayload = false;
             foreach (var name in asm.GetManifestResourceNames())
             {
                 if (!name.EndsWith("Payload.zip", StringComparison.OrdinalIgnoreCase)) continue;
                 using var s = asm.GetManifestResourceStream(name);
                 if (s == null) continue;
                 using var zip = new ZipArchive(s, ZipArchiveMode.Read);
-                int total = Math.Max(1, zip.Entries.Count);
+                if (zip.Entries.Count <= 0) continue;
+                foundPayload = true;
+                int total = zip.Entries.Count;
                 int done = 0;
                 foreach (var entry in zip.Entries)
                 {
@@ -2970,15 +3049,24 @@ namespace StormSwitchBox.Installer
                     if (string.IsNullOrEmpty(entry.Name)) { Directory.CreateDirectory(outPath); continue; }
                     string? dir = Path.GetDirectoryName(outPath);
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    try { entry.ExtractToFile(outPath, overwrite: true); }
+                    try
+                    {
+                        entry.ExtractToFile(outPath, overwrite: true);
+                    }
                     catch (IOException)
                     {
-                        try { File.Move(outPath, outPath + ".old_storm", overwrite: true); entry.ExtractToFile(outPath, overwrite: true); } catch { }
+                        if (File.Exists(outPath))
+                        {
+                            File.Move(outPath, outPath + ".old_storm", overwrite: true);
+                        }
+                        entry.ExtractToFile(outPath, overwrite: true);
                     }
                     done++;
                     onProgress?.Invoke(40 + (int)((float)done / total * 45), "extract");
                 }
             }
+            if (!foundPayload) throw new InvalidOperationException("Embedded Payload.zip is missing!");
+            if (!File.Exists(targetExe)) throw new FileNotFoundException("Main executable missing after extraction", targetExe);
 
             string targetIco = Path.Combine(opts.TargetDir, "AppIcon.ico");
             if (!File.Exists(targetIco)) targetIco = Path.Combine(opts.TargetDir, "assets", "AppIcon.ico");
@@ -3090,6 +3178,8 @@ namespace StormSwitchBox.Installer
             {
                 Registry.CurrentUser.DeleteSubKeyTree(UninstallSubKey, throwOnMissingSubKey: false);
                 Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallSubKey, throwOnMissingSubKey: false);
+                Registry.LocalMachine.DeleteSubKeyTree(UninstallSubKey, throwOnMissingSubKey: false);
+                Registry.LocalMachine.DeleteSubKeyTree(LegacyUninstallSubKey, throwOnMissingSubKey: false);
                 string legacyStartLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), $"{AppDisplayName}.lnk");
                 if (File.Exists(legacyStartLnk)) File.Delete(legacyStartLnk);
             }
@@ -3173,7 +3263,7 @@ namespace StormSwitchBox.Installer
             }
         }
 
-        private static void ExtractResource(string resName, string targetPath)
+        private static bool ExtractResource(string resName, string targetPath)
         {
             try
             {
@@ -3187,12 +3277,14 @@ namespace StormSwitchBox.Installer
                         {
                             using var fs = File.Create(targetPath);
                             s.CopyTo(fs);
+                            return true;
                         }
-                        return;
+                        return false;
                     }
                 }
             }
             catch { }
+            return false;
         }
 
         private static void CreateShortcut(string lnkPath, string targetExe, string iconPath, string desc)
@@ -3237,13 +3329,24 @@ namespace StormSwitchBox.Installer
             if (uninstall)
             {
                 string dir = "";
-                try
+                foreach (var root in new[] { Registry.CurrentUser, Registry.LocalMachine })
                 {
-                    using var k = Registry.CurrentUser.OpenSubKey(InstallerForm.UninstallSubKey)
-                                ?? Registry.CurrentUser.OpenSubKey(InstallerForm.LegacyUninstallSubKey);
-                    dir = k?.GetValue("InstallLocation") as string ?? "";
+                    foreach (var sub in new[] { InstallerForm.UninstallSubKey, InstallerForm.LegacyUninstallSubKey })
+                    {
+                        try
+                        {
+                            using var k = root.OpenSubKey(sub);
+                            var loc = k?.GetValue("InstallLocation") as string;
+                            if (!string.IsNullOrWhiteSpace(loc))
+                            {
+                                dir = loc;
+                                break;
+                            }
+                        }
+                        catch { }
+                    }
+                    if (!string.IsNullOrWhiteSpace(dir)) break;
                 }
-                catch { }
                 if (string.IsNullOrWhiteSpace(dir)) dir = AppDomain.CurrentDomain.BaseDirectory;
                 InstallerForm.PerformUninstall(dir, silent);
                 return;
@@ -3264,7 +3367,7 @@ namespace StormSwitchBox.Installer
                     string exePath = Path.Combine(target, "STORM SWITCH BOX.exe");
                     if (File.Exists(exePath))
                     {
-                        try { Process.Start(new ProcessStartInfo { FileName = exePath, WorkingDirectory = target, UseShellExecute = true }); } catch { }
+                        InstallerForm.LaunchAppDeElevated(exePath, target);
                     }
                 }
                 return;

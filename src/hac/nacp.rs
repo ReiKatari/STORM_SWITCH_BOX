@@ -198,6 +198,76 @@ pub fn build_nacp(
     data
 }
 
+fn decompress_nacp_v2_titles(data: &[u8]) -> Option<(Vec<u8>, bool)> {
+    let comp_len = u16::from_le_bytes([data[0], data[1]]) as usize;
+    let comp_end = (2 + comp_len).min(0x3000);
+    if comp_len == 0 || comp_end <= 2 {
+        return None;
+    }
+    let comp_slice = &data[2..comp_end];
+    let mut raw = Vec::new();
+    let mut ddec = flate2::read::DeflateDecoder::new(comp_slice);
+    if std::io::Read::read_to_end(&mut ddec, &mut raw).is_ok() && raw.len() >= 0x3000 {
+        raw.truncate(0x3000);
+        return Some((raw, false));
+    }
+    raw.clear();
+    let mut zdec = flate2::read::ZlibDecoder::new(comp_slice);
+    if std::io::Read::read_to_end(&mut zdec, &mut raw).is_ok() && raw.len() >= 0x3000 {
+        raw.truncate(0x3000);
+        return Some((raw, true));
+    }
+    None
+}
+
+fn compress_nacp_v2_titles(raw_titles: &[u8], use_zlib: bool) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let mut out = Vec::new();
+    if use_zlib {
+        let mut enc = flate2::write::ZlibEncoder::new(&mut out, flate2::Compression::best());
+        enc.write_all(raw_titles)?;
+        enc.finish()?;
+    } else {
+        let mut enc = flate2::write::DeflateEncoder::new(&mut out, flate2::Compression::best());
+        enc.write_all(raw_titles)?;
+        enc.finish()?;
+    }
+    Ok(out)
+}
+
+fn apply_title_publisher_edits(
+    table: &mut [u8],
+    title_en: Option<&str>,
+    title_ru: Option<&str>,
+    publisher: Option<&str>,
+) {
+    if let Some(en) = title_en {
+        if !en.trim().is_empty() {
+            for i in 0..NACP_LANG_COUNT {
+                if i == NACP_LANG_RUSSIAN && title_ru.is_some() {
+                    continue;
+                }
+                let base = i * 0x300;
+                write_cstr(&mut table[base..base + 0x200], en.trim());
+            }
+        }
+    }
+    if let Some(ru) = title_ru {
+        if !ru.trim().is_empty() {
+            let base = NACP_LANG_RUSSIAN * 0x300;
+            write_cstr(&mut table[base..base + 0x200], ru.trim());
+        }
+    }
+    if let Some(pub_name) = publisher {
+        if !pub_name.trim().is_empty() {
+            for i in 0..NACP_LANG_COUNT {
+                let base = i * 0x300;
+                write_cstr(&mut table[base + 0x200..base + 0x300], pub_name.trim());
+            }
+        }
+    }
+}
+
 pub fn patch_nacp_in_place(
     data: &mut [u8],
     title_en: Option<&str>,
@@ -209,29 +279,29 @@ pub fn patch_nacp_in_place(
     if data.len() < NACP_SIZE {
         return Err(anyhow!("NACP buffer smaller than 0x4000"));
     }
-    if let Some(en) = title_en {
-        if !en.trim().is_empty() {
-            for i in 0..NACP_LANG_COUNT {
-                if i == NACP_LANG_RUSSIAN && title_ru.is_some() {
-                    continue;
-                }
-                let base = i * 0x300;
-                write_cstr(&mut data[base..base + 0x200], en.trim());
+    let has_text_edits = title_en.map(|s| !s.trim().is_empty()).unwrap_or(false)
+        || title_ru.map(|s| !s.trim().is_empty()).unwrap_or(false)
+        || publisher.map(|s| !s.trim().is_empty()).unwrap_or(false);
+
+    if has_text_edits {
+        if data[0x302A] == 1 {
+            // NACP v2 (SDK 19+/20+ / Switch 2): decompress 0x3000 title table, patch, and recompress cleanly
+            let (mut table, used_zlib) = decompress_nacp_v2_titles(data)
+                .ok_or_else(|| anyhow!("Failed to decompress NACP v2 title table"))?;
+            apply_title_publisher_edits(&mut table, title_en, title_ru, publisher);
+            let comp = compress_nacp_v2_titles(&table, used_zlib)?;
+            if 2 + comp.len() <= 0x3000 && comp.len() <= u16::MAX as usize {
+                data[0..0x3000].fill(0);
+                data[0..2].copy_from_slice(&(comp.len() as u16).to_le_bytes());
+                data[2..2 + comp.len()].copy_from_slice(&comp);
+                data[0x302A] = 1;
+            } else {
+                // Safe fallback to uncompressed v1 format if compressed payload exceeds 0x2FFE
+                data[0..0x3000].copy_from_slice(&table[..0x3000]);
+                data[0x302A] = 0;
             }
-        }
-    }
-    if let Some(ru) = title_ru {
-        if !ru.trim().is_empty() {
-            let base = NACP_LANG_RUSSIAN * 0x300;
-            write_cstr(&mut data[base..base + 0x200], ru.trim());
-        }
-    }
-    if let Some(pub_name) = publisher {
-        if !pub_name.trim().is_empty() {
-            for i in 0..NACP_LANG_COUNT {
-                let base = i * 0x300;
-                write_cstr(&mut data[base + 0x200..base + 0x300], pub_name.trim());
-            }
+        } else {
+            apply_title_publisher_edits(&mut data[0..0x3000], title_en, title_ru, publisher);
         }
     }
     if let Some(ver) = display_version {
@@ -291,5 +361,31 @@ mod tests {
         raw[0x3035] = 0;
         raw[0x3029] = 1;
         assert!(!NacpInfo::parse(&raw).unwrap().video_capture);
+    }
+
+    #[test]
+    fn nacp_v2_compressed_patch_in_place_preserves_compression_and_other_langs() {
+        let mut raw_v1 = build_nacp("Switch2 Base", Some("База"), "Nintendo", "1.0.0", 0x0400_0000_0001_0000);
+        // Set distinct Japanese title at slot 2 so we verify untouched slots survive v2 re-pack
+        let jp_base = NACP_LANG_JAPANESE * 0x300;
+        write_cstr(&mut raw_v1[jp_base..jp_base + 0x200], "スイッチ2タイトル");
+
+        let comp = compress_nacp_v2_titles(&raw_v1[..0x3000], false).unwrap();
+        let mut v2 = raw_v1.clone();
+        v2[0..0x3000].fill(0);
+        v2[0..2].copy_from_slice(&(comp.len() as u16).to_le_bytes());
+        v2[2..2 + comp.len()].copy_from_slice(&comp);
+        v2[0x302A] = 1; // v2 compressed title format
+
+        // Patch only RU title + publisher + version (EN and JP titles must remain intact!)
+        patch_nacp_in_place(&mut v2, None, Some("Свитч 2 Рус"), Some("STORM TEAM"), Some("2.0.0"), None).unwrap();
+        assert_eq!(v2[0x302A], 1);
+
+        let parsed = NacpInfo::parse(&v2).unwrap();
+        assert_eq!(parsed.primary_title(), "Switch2 Base");
+        assert_eq!(parsed.russian_title(), "Свитч 2 Рус");
+        assert_eq!(parsed.titles[NACP_LANG_JAPANESE], "スイッチ2タイトル");
+        assert_eq!(parsed.primary_publisher(), "STORM TEAM");
+        assert_eq!(parsed.display_version, "2.0.0");
     }
 }

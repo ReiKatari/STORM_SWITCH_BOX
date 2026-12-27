@@ -43,7 +43,7 @@
 
 ## **Происхождение и форки**
 
-**STORM SWITCH BOX** является оригинальной разработкой **STORM TEAM** на базе единого нативного ядра **Rust** (`storm_switch_core`), реализующего форматы и криптографию **LibHac**, **hacPack**, **NCZ**, **Switch 2 NUP** и **Nintendo 3DS**. Приложение использует проверенные открытые компоненты: **Zstandard**, **librqbit**, **axum**, **tao**, **wry**, **7-Zip**, **makerom**, **ctrtool**, **3dstool** и **oxipng**. Архитектура интерфейса, темы, акценты, шрифты, системный трей и единый установщик следуют общим стандартам экосистемы **STORM** (наряду с **STORM READER**, **STORM TORRENT** и **STORM LIMITS**).
+**STORM SWITCH BOX** является оригинальной разработкой **STORM TEAM** на базе единого нативного ядра **Rust** (`storm_switch_core`), полностью реализующего форматы и криптографию **LibHac**, **hacPack**, **NCZ**, **Switch 2 NUP** и **Nintendo 3DS** (включая потоковую сборку CCI/CIA, BLZ/IPS/BPS HardPatch, распаковку архивов `.zip`/`.7z`/`.rar` и оптимизацию PNG) без каких-либо внешних CLI-бинарников `.exe`/`.dll`. Приложение статически линкует проверенные открытые Rust-крейты: **Zstandard**, **librqbit**, **axum**, **tao**, **wry**, **oxipng**, **sevenz-rust2**, **unrar** и **zip**. Архитектура интерфейса, темы, акценты, шрифты, системный трей и единый установщик следуют общим стандартам экосистемы **STORM** (наряду с **STORM READER**, **STORM TORRENT** и **STORM LIMITS**).
 
 ## **Описание технологического стека**
 
@@ -75,15 +75,14 @@
 
 ## **Установка и запуск**
 
-- **Windows (Стандартная установка)**: скачайте файл `STORM_SWITCH_BOX_<версия>_Setup.exe` со страницы релизов GitHub или STORM GAMES WORLD и запустите мастер установки. Каталог по умолчанию: `C:\Program Files\STORM SWITCH BOX` (чистое имя без суффиксов и версий). Включает ярлыки, правила брандмауэра, полный деинсталлятор (`Uninstall STORM SWITCH BOX.exe`) и сертификат `STORM_SERTIFICATE.cer`, `THIRD_PARTY_NOTICES.md` и `PRIVACY.md`.
+- **Windows (Стандартная установка)**: скачайте файл `STORM_SWITCH_BOX_<версия>_Setup.exe` со страницы релизов GitHub или STORM GAMES WORLD и запустите мастер установки. Каталог по умолчанию: `C:\Program Files\STORM SWITCH BOX` (чистое имя без суффиксов и версий). Включает ярлыки, правила брандмауэра, полный деинсталлятор (`Uninstall STORM SWITCH BOX.exe`), деэлевационный запуск приложения и сертификат `STORM_CERTIFICATE.cer`, `THIRD_PARTY_NOTICES.md` и `PRIVACY.md`.
 - **Windows (Портативный режим)**: скачайте архив `STORM_SWITCH_BOX_<версия>_Portable.zip`, распакуйте в любую удобную папку и запустите `STORM SWITCH BOX.exe` (полный функционал без записей в реестр).
 - **Android (APK)**: скачайте файл `STORM_SWITCH_BOX_<версия>.apk` (современные устройства, Android 8.0+, `arm64-v8a`/`x86_64`) или `STORM_SWITCH_BOX_<версия>_LEGACY.apk` (Android 5.0+, `armeabi-v7a`/`x86`) со страницы релизов GitHub или STORM GAMES WORLD и установите на смартфон или планшет (единый ключ подписи обеспечивает бесшовное обновление поверх предыдущей установки).
 - **Первый запуск и трей**: при первом запуске автоматически выбирается язык ОС, доступна встроенная интерактивная инструкция, а сворачивание в трей при закрытии настраивается в разделе параметров.
 
 ## **Благодарности**
 
-- **Программы и утилиты**: 3dstool, ctrtool, makerom, 7-Zip, oxipng.
-- **Нативные Rust-движки и крейты**: storm_switch_core (собственная реализация LibHac, hacPack, NCZ, Switch 2 NUP, 3DS, Z3DS), axum, tokio, tao, wry, librqbit, reqwest, zstd, rayon, image, qrcode.
+- **Нативные Rust-движки и крейты**: storm_switch_core (собственная реализация LibHac, hacPack, NCZ, Switch 2 NUP, 3DS CCI/CIA/BLZ/Z3DS), oxipng, sevenz-rust2, unrar, zip, axum, tokio, tao, wry, librqbit, reqwest, zstd, rayon, image, qrcode.
 - **Технологии и платформы**: Rust, WebView2, Kotlin, Android JNI, Android ForegroundService, .NET Windows Forms.
 - **Эмуляторы и базы данных**: STORM SWITCH, STORM 3DS, Eden, Citron, Eglantine, PokeDinner, Selevet, Sudachi, Yuzu, Ryujinx, Suyu, Torzu, Citra, Lime3DS, Azahar, Switchbrew, 3DBrew, TitleDB, NUTDB.
 - **Дизайн-система и локализация**: STORM READER, STORM TORRENT, STORM LIMITS, единая система оформления STORM HYPER VELVET 2.0.0 от STORM TEAM и тестировщики сообщества.

@@ -17,18 +17,19 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::WindowExtWindows;
 use tao::window::{Icon, ResizeDirection, WindowBuilder};
 use tokio::sync::broadcast;
-use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, POINT, STILL_ACTIVE};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-use windows_sys::Win32::System::Threading::CreateMutexW;
-use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows_sys::Win32::System::Threading::{
+    CreateMutexW, GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2;
-use windows_sys::Win32::UI::WindowsAndMessaging::SetProcessDPIAware;
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, ChangeWindowMessageFilterEx, MSGFLT_ALLOW,
-    SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+    ASFW_ANY, AllowSetForegroundWindow, ChangeWindowMessageFilterEx, FindWindowW, MB_ICONERROR,
+    MB_OK, MSGFLT_ALLOW, MessageBoxW, SetForegroundWindow, SetProcessDPIAware, ShowWindow,
+    SW_RESTORE, SW_SHOW,
 };
 use wry::{DragDropEvent, WebContext, WebViewBuilder};
 
@@ -105,6 +106,91 @@ pub fn parse_cli_args(args: &[String]) -> (String, String, Vec<String>) {
 
 fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+}
+
+fn is_silent_bg() -> bool {
+    std::env::var_os("STORM_QA_SILENT_BG")
+        .map(|v| !v.is_empty() && v != "0")
+        .unwrap_or(false)
+}
+
+fn append_startup_log(msg: &str) {
+    use std::io::Write;
+    let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    let line = format!("[{ts}] {msg}\n");
+    let primary = std::env::var_os("LOCALAPPDATA")
+        .map(|p| PathBuf::from(p).join("STORM SWITCH BOX").join("startup_error.log"));
+    if let Some(p) = primary {
+        if let Some(parent) = p.parent() {
+            if std::fs::create_dir_all(parent).is_ok() {
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+                    if f.write_all(line.as_bytes()).is_ok() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    let fallback = std::env::temp_dir().join("storm_switch_box_startup_error.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&fallback) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+fn show_error_dialog(title: &str, message: &str) {
+    if is_silent_bg() {
+        return;
+    }
+    let title_w = wide(title);
+    let msg_w = wide(message);
+    unsafe {
+        let _ = MessageBoxW(ptr::null_mut(), msg_w.as_ptr(), title_w.as_ptr(), MB_OK | MB_ICONERROR);
+    }
+}
+
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut exit_code: u32 = 0;
+        let ok = GetExitCodeProcess(handle, &mut exit_code);
+        let _ = CloseHandle(handle);
+        ok != 0 && exit_code == STILL_ACTIVE as u32
+    }
+}
+
+fn build_main_webview(
+    web_ctx: &mut WebContext,
+    url: &str,
+    ctrl: AppController,
+    window: &tao::window::Window,
+) -> wry::Result<wry::WebView> {
+    WebViewBuilder::new_with_web_context(web_ctx)
+        .with_url(url)
+        .with_drag_drop_handler(move |ev| {
+            if let DragDropEvent::Drop { paths, position } = ev {
+                let strs: Vec<String> = paths.into_iter().map(|p| p.to_string_lossy().to_string()).collect();
+                if !strs.is_empty() {
+                    // Route drop with client pixel coordinates to JS so drops over #tpOutDir / #tpOutFile / RuTracker slots target those controls!
+                    let payload = serde_json::json!({
+                        "paths": strs,
+                        "x": position.0,
+                        "y": position.1,
+                    });
+                    ctrl.host.emit_event(UserEvent::Toast {
+                        kind: "__DESKTOP_DROP__".into(),
+                        text: payload.to_string(),
+                    });
+                }
+            }
+            true
+        })
+        .build(window)
 }
 
 fn load_window_icon() -> Option<Icon> {
@@ -441,6 +527,26 @@ fn main() {
         }
     }
 
+    std::panic::set_hook(Box::new(|info| {
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "Unknown panic payload".to_string()
+        };
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown location".to_string());
+        let msg = format!("PANIC at {loc}: {payload}");
+        append_startup_log(&msg);
+        show_error_dialog(
+            "STORM SWITCH BOX - Startup Error",
+            &format!("{msg}\n\nDetails were logged to startup_error.log."),
+        );
+    }));
+
     unsafe {
         let h_user32 = GetModuleHandleW(wide("user32.dll").as_ptr());
         let mut dpi_ok = false;
@@ -456,40 +562,100 @@ fn main() {
         let _ = SetCurrentProcessExplicitAppUserModelID(wide("STORM.SWITCH.BOX.App").as_ptr());
         let _mutex = CreateMutexW(ptr::null(), 0, wide("Local\\STORM_SWITCH_BOX_SINGLE_INSTANCE_V1").as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            // Forward CLI arg & focus existing instance via instance.json
+            // Forward CLI arg & focus existing instance via instance.json with retries
+            let mut handoff_ok = false;
+            let mut instance_pid: Option<u32> = None;
             let paths = StoragePaths::resolve(None);
             let inst_file = paths.local_dir.join("instance.json");
             if let Ok(txt) = std::fs::read_to_string(&inst_file) {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                    let pid_opt = v.get("pid").and_then(|x| x.as_u64()).map(|x| x as u32);
+                    instance_pid = pid_opt;
+                    let _ = AllowSetForegroundWindow(pid_opt.unwrap_or(ASFW_ANY));
                     if let (Some(p), Some(t)) = (v.get("port").and_then(|x| x.as_u64()), v.get("token").and_then(|x| x.as_str())) {
-                        let pid = v.get("pid").and_then(|x| x.as_u64()).map(|x| x as u32).unwrap_or(ASFW_ANY);
-                        let _ = AllowSetForegroundWindow(pid);
                         let raw_args: Vec<String> = std::env::args().skip(1).collect();
                         let (cli_action, cli_format, cli_paths) = parse_cli_args(&raw_args);
                         let first = cli_paths.first().cloned().unwrap_or_default();
-                        let rt_tmp = tokio::runtime::Runtime::new().ok();
-                        if let Some(rt) = rt_tmp {
+                        if let Ok(rt) = tokio::runtime::Runtime::new() {
                             let url = format!("http://127.0.0.1:{p}/api/open-arg");
                             let tok = t.to_string();
-                            let _ = rt.block_on(async move {
-                                let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(2)).build().ok()?;
-                                c.post(url)
-                                    .header("x-storm-token", tok)
-                                    .json(&json!({
-                                        "paths": cli_paths,
-                                        "path": first,
-                                        "action": cli_action,
-                                        "format": cli_format,
-                                    }))
-                                    .send()
-                                    .await
-                                    .ok()
+                            handoff_ok = rt.block_on(async move {
+                                let Ok(c) = reqwest::Client::builder()
+                                    .timeout(std::time::Duration::from_secs(2))
+                                    .build()
+                                else {
+                                    return false;
+                                };
+                                for attempt in 0..4 {
+                                    let res = c
+                                        .post(&url)
+                                        .header("x-storm-token", &tok)
+                                        .json(&json!({
+                                            "paths": cli_paths,
+                                            "path": first,
+                                            "action": cli_action,
+                                            "format": cli_format,
+                                        }))
+                                        .send()
+                                        .await;
+                                    match res {
+                                        Ok(resp) => {
+                                            let status = resp.status();
+                                            let body = resp.json::<serde_json::Value>().await.ok();
+                                            if status.is_success() {
+                                                let ok_flag = body
+                                                    .as_ref()
+                                                    .and_then(|b| b.get("ok"))
+                                                    .and_then(|x| x.as_bool())
+                                                    .unwrap_or(true);
+                                                if ok_flag {
+                                                    return true;
+                                                }
+                                            }
+                                            let is_init_503 = status.as_u16() == 503
+                                                && body
+                                                    .as_ref()
+                                                    .and_then(|b| b.get("error"))
+                                                    .and_then(|x| x.as_str())
+                                                    == Some("initializing");
+                                            if is_init_503 && attempt + 1 < 4 {
+                                                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                                                continue;
+                                            }
+                                            return false;
+                                        }
+                                        Err(_) => {
+                                            if attempt + 1 < 4 {
+                                                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                                                continue;
+                                            }
+                                            return false;
+                                        }
+                                    }
+                                }
+                                false
                             });
                         }
                     }
                 }
             }
-            return;
+            if handoff_ok {
+                return;
+            }
+            let existing_hwnd = FindWindowW(ptr::null(), wide("STORM SWITCH BOX").as_ptr());
+            if !existing_hwnd.is_null() {
+                let _ = ShowWindow(existing_hwnd, SW_SHOW);
+                let _ = ShowWindow(existing_hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(existing_hwnd);
+                return;
+            }
+            if instance_pid.map(is_pid_alive).unwrap_or(false) {
+                return;
+            }
+            append_startup_log(&format!(
+                "Single-instance mutex returned ERROR_ALREADY_EXISTS, but handoff failed, FindWindowW returned null, and pid {:?} is not alive; continuing startup.",
+                instance_pid
+            ));
         }
     }
 
@@ -567,29 +733,29 @@ fn main() {
     let mut web_ctx = WebContext::new(Some(wv2_dir));
     let url = format!("http://127.0.0.1:{port}/?token={token}");
 
-    let dd_ctrl = ctrl.clone();
-    let _webview = WebViewBuilder::new_with_web_context(&mut web_ctx)
-        .with_url(&url)
-        .with_drag_drop_handler(move |ev| {
-            if let DragDropEvent::Drop { paths, position } = ev {
-                let strs: Vec<String> = paths.into_iter().map(|p| p.to_string_lossy().to_string()).collect();
-                if !strs.is_empty() {
-                    // Route drop with client pixel coordinates to JS so drops over #tpOutDir / #tpOutFile / RuTracker slots target those controls!
-                    let payload = serde_json::json!({
-                        "paths": strs,
-                        "x": position.0,
-                        "y": position.1,
-                    });
-                    dd_ctrl.host.emit_event(UserEvent::Toast {
-                        kind: "__DESKTOP_DROP__".into(),
-                        text: payload.to_string(),
-                    });
+    let _webview = match build_main_webview(&mut web_ctx, &url, ctrl.clone(), &window) {
+        Ok(wv) => wv,
+        Err(first_err) => {
+            append_startup_log(&format!("Primary WebView2 build failed: {first_err}"));
+            let fallback_dir = std::env::temp_dir().join(format!("STORM_SWITCH_BOX_WebView2_{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&fallback_dir);
+            let mut fallback_ctx = WebContext::new(Some(fallback_dir));
+            match build_main_webview(&mut fallback_ctx, &url, ctrl.clone(), &window) {
+                Ok(wv) => wv,
+                Err(second_err) => {
+                    let msg = format!(
+                        "Failed to initialize Microsoft Edge WebView2 Runtime.\n\nPrimary error: {first_err}\nFallback error: {second_err}\n\nPlease install or repair Microsoft Edge WebView2 Runtime and try again."
+                    );
+                    append_startup_log(&msg);
+                    show_error_dialog("STORM SWITCH BOX - WebView2 Runtime Error", &msg);
+                    tray_handle.shutdown();
+                    ctrl.shutdown();
+                    let _ = std::fs::remove_file(&instance_file);
+                    std::process::exit(1);
                 }
             }
-            true
-        })
-        .build(&window)
-        .expect("Failed to create WebView2");
+        }
+    };
 
     // Process CLI file arguments
     let raw_args: Vec<String> = std::env::args().skip(1).collect();

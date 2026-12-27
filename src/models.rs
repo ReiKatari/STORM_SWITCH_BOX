@@ -22,6 +22,7 @@ pub struct AppSettings {
     pub minimize_to_tray_on_close: bool,
     pub ui_scale: String,
     pub sidebar_collapsed: bool,
+    pub sidebar_width: i32,
     pub settings_modal_w: i32,
     pub settings_modal_h: i32,
     pub skipped_app_update_version: String,
@@ -118,6 +119,7 @@ pub struct AppSettings {
     pub ru_tracker_user_agent: String,
     pub ru_tracker_download_folder: String,
     pub ru_tracker_auto_build_task: bool,
+    #[serde(default = "default_false")]
     pub ru_tracker_delete_source_on_success: bool,
     pub ru_tracker_speed_limit_mode: String,
     pub ru_tracker_reserve_mbps: f32,
@@ -126,7 +128,15 @@ pub struct AppSettings {
     pub ru_tracker_max_concurrent_downloads: i32,
     pub ru_tracker_max_concurrent_builds: i32,
     pub ru_tracker_auto_seed: bool,
+    #[serde(rename = "RuTrackerModalW", default = "default_rt_modal_w")]
+    pub ru_tracker_modal_w: i32,
+    #[serde(rename = "RuTrackerModalH", default = "default_rt_modal_h")]
+    pub ru_tracker_modal_h: i32,
 }
+
+fn default_false() -> bool { false }
+fn default_rt_modal_w() -> i32 { 1240 }
+fn default_rt_modal_h() -> i32 { 800 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -153,6 +163,7 @@ impl Default for AppSettings {
             minimize_to_tray_on_close: true,
             ui_scale: "auto".to_string(),
             sidebar_collapsed: false,
+            sidebar_width: 272,
             settings_modal_w: 920,
             settings_modal_h: 650,
             skipped_app_update_version: String::new(),
@@ -236,7 +247,7 @@ impl Default for AppSettings {
             ru_tracker_user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_string(),
             ru_tracker_download_folder: String::new(),
             ru_tracker_auto_build_task: true,
-            ru_tracker_delete_source_on_success: true,
+            ru_tracker_delete_source_on_success: false,
             ru_tracker_speed_limit_mode: "AutoHeadroom".to_string(),
             ru_tracker_reserve_mbps: 2.0,
             ru_tracker_max_download_mbps: 0,
@@ -244,6 +255,8 @@ impl Default for AppSettings {
             ru_tracker_max_concurrent_downloads: 4,
             ru_tracker_max_concurrent_builds: 2,
             ru_tracker_auto_seed: false,
+            ru_tracker_modal_w: 1240,
+            ru_tracker_modal_h: 800,
         }
     }
 }
@@ -361,11 +374,11 @@ pub struct RuTrackerSlotPlan {
     pub title_en: String,
     #[serde(alias = "titleRu", alias = "title_ru")]
     pub title_ru: String,
-    #[serde(alias = "titleId", alias = "title_id")]
+    #[serde(rename = "titleId", alias = "TitleId", alias = "title_id")]
     pub title_id: String,
-    #[serde(alias = "displayVersion", alias = "display_version")]
+    #[serde(rename = "displayVersion", alias = "DisplayVersion", alias = "display_version", alias = "version")]
     pub display_version: String,
-    #[serde(alias = "internalVersion", alias = "internal_version")]
+    #[serde(rename = "internalVersion", alias = "InternalVersion", alias = "internal_version")]
     pub internal_version: u32,
     #[serde(alias = "publisher")]
     pub publisher: String,
@@ -391,6 +404,8 @@ pub struct RuTrackerSlotPlan {
     pub stitch_dlc_unlocker: bool,
     #[serde(default, alias = "appendAutoTags", alias = "append_auto_tags")]
     pub append_auto_tags: bool,
+    #[serde(default, rename = "dlcNames", alias = "DlcNames", alias = "dlc_names")]
+    pub dlc_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -536,6 +551,8 @@ pub struct RuTrackerTopic {
     pub game_name: String,
     pub title_id: String,
     pub display_version: String,
+    #[serde(default)]
+    pub internal_version: u32,
     pub has_rus: bool,
     pub files: Vec<RuTrackerFile>,
     pub cloud_links: Vec<CloudLink>,

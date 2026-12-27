@@ -152,6 +152,20 @@ pub fn resolve_portable_mode(exe_dir: &Path) -> bool {
     is_dir_writable(&exe_dir.join("data"))
 }
 
+pub fn resolve_webview_dir(local_dir: &Path) -> PathBuf {
+    let wv_primary = local_dir.join("WebView2Rust");
+    let eb_dir = wv_primary.join("EBWebView");
+    // Probe both WebView2Rust and any pre-existing EBWebView subdir to catch Admin-ACL lockouts from elevated runs
+    let primary_ok = is_dir_writable(&wv_primary) && (!eb_dir.exists() || is_dir_writable(&eb_dir));
+    if primary_ok {
+        wv_primary
+    } else {
+        let fallback = std::env::temp_dir().join("STORM_SWITCH_BOX_WebView2");
+        let _ = fs::create_dir_all(&fallback);
+        fallback
+    }
+}
+
 impl StoragePaths {
     pub fn resolve(custom_data_dir: Option<&Path>) -> Self {
         #[allow(unused_mut)]
@@ -191,14 +205,7 @@ impl StoragePaths {
             }
         };
 
-        let wv_primary = local_dir.join("WebView2Rust");
-        let webview_dir = if is_dir_writable(&wv_primary) {
-            wv_primary
-        } else {
-            let fallback = std::env::temp_dir().join("STORM_SWITCH_BOX_WebView2");
-            let _ = fs::create_dir_all(&fallback);
-            fallback
-        };
+        let webview_dir = resolve_webview_dir(&local_dir);
 
         let p = Self {
             is_portable,
@@ -581,11 +588,23 @@ pub fn write_ecosystem_profile_to(settings: &AppSettings, profile_path: &Path) -
     atomic_write_bytes(profile_path, &bytes)
 }
 
+fn version_is_before_10_9(ver: &str) -> bool {
+    let clean = ver.trim().trim_start_matches(['v', 'V']);
+    if clean.is_empty() {
+        return true;
+    }
+    let mut parts = clean.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    let maj = parts.next().unwrap_or(0);
+    let min = parts.next().unwrap_or(0);
+    let pat = parts.next().unwrap_or(0);
+    (maj, min, pat) < (10, 9, 0)
+}
+
 pub fn load_settings(paths: &StoragePaths, fallback_lang: Option<&str>) -> AppSettings {
     #[allow(unused_mut)]
     let mut cands = vec![paths.settings_file.clone(), paths.settings_bak.clone()];
     #[cfg(target_os = "windows")]
-    {
+    if !is_isolated_temp_storage(paths) {
         if let Ok(exe) = std::env::current_exe() {
             if let Some(d) = exe.parent() {
                 let beside = d.join("ssb_native.settings.json");
@@ -605,8 +624,17 @@ pub fn load_settings(paths: &StoragePaths, fallback_lang: Option<&str>) -> AppSe
         if let Ok(text) = fs::read_to_string(&cand) {
             let clean = text.trim_start_matches('\u{feff}');
             if let Ok(raw_val) = serde_json::from_str::<serde_json::Value>(clean) {
+                let raw_ver = raw_val
+                    .get("Version")
+                    .or_else(|| raw_val.get("version"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let norm = normalize_legacy_901_json(raw_val);
                 if let Ok(mut s) = serde_json::from_value::<AppSettings>(norm) {
+                    if version_is_before_10_9(&raw_ver) {
+                        s.ru_tracker_delete_source_on_success = false;
+                    }
                     s.version = crate::models::APP_VERSION.to_string();
                     if s.language.trim().is_empty() || s.language.eq_ignore_ascii_case("auto") {
                         s.language = "auto".to_string();
@@ -926,5 +954,75 @@ mod tests {
         assert_eq!(s2.language, "ru");
         assert_eq!(s2.ui_scale, "110");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_webview_dir_probes_primary_and_ebwebview_with_fallback() {
+        let base = std::env::temp_dir().join(format!("storm_wv_probe_test_{}", rand::random::<u32>()));
+        fs::create_dir_all(&base).unwrap();
+
+        assert!(is_dir_writable(&base));
+        let blocker = base.join("file_blocker");
+        fs::write(&blocker, b"not_a_dir").unwrap();
+        assert!(!is_dir_writable(&blocker));
+
+        let primary_ok = resolve_webview_dir(&base);
+        assert_eq!(primary_ok, base.join("WebView2Rust"));
+
+        // Writable pre-existing EBWebView keeps primary path
+        let eb_dir = base.join("WebView2Rust").join("EBWebView");
+        fs::create_dir_all(&eb_dir).unwrap();
+        assert_eq!(resolve_webview_dir(&base), base.join("WebView2Rust"));
+
+        // Non-writable EBWebView (simulated by file occupying EBWebView) triggers temp fallback
+        fs::remove_dir_all(&eb_dir).unwrap();
+        fs::write(&eb_dir, b"locked").unwrap();
+        let fallback = resolve_webview_dir(&base);
+        assert_eq!(fallback, std::env::temp_dir().join("STORM_SWITCH_BOX_WebView2"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn app_settings_sidebar_width_default_and_roundtrip() {
+        let def = AppSettings::default();
+        assert_eq!(def.sidebar_width, 272);
+        let json = serde_json::to_string(&def).unwrap();
+        assert!(json.contains(r#""SidebarWidth":272"#));
+        let mut custom = def.clone();
+        custom.sidebar_width = 336;
+        let json_custom = serde_json::to_string(&custom).unwrap();
+        let back: AppSettings = serde_json::from_str(&json_custom).unwrap();
+        assert_eq!(back.sidebar_width, 336);
+    }
+
+    #[test]
+    fn load_settings_isolates_temp_data_and_migrates_pre_10_9_delete_source() {
+        let base = std::env::temp_dir().join(format!("storm_ui_test_{}", rand::random::<u32>()));
+        let paths = StoragePaths::resolve(Some(&base));
+        assert!(is_isolated_temp_storage(&paths));
+        // Clean temp dir must NOT inherit host legacy settings
+        let fresh = load_settings(&paths, Some("ru"));
+        assert!(!fresh.ru_tracker_delete_source_on_success);
+
+        // Pre-10.9.0 settings migrate RuTrackerDeleteSourceOnSuccess -> false once
+        fs::write(
+            &paths.settings_file,
+            r#"{"Version":"10.8.0","RuTrackerDeleteSourceOnSuccess":true}"#,
+        )
+        .unwrap();
+        let migrated = load_settings(&paths, Some("ru"));
+        assert!(!migrated.ru_tracker_delete_source_on_success);
+
+        // 10.9.0+ explicit opt-in stays true
+        fs::write(
+            &paths.settings_file,
+            r#"{"Version":"10.9.0","RuTrackerDeleteSourceOnSuccess":true}"#,
+        )
+        .unwrap();
+        let opted_in = load_settings(&paths, Some("ru"));
+        assert!(opted_in.ru_tracker_delete_source_on_success);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

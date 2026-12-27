@@ -9,8 +9,9 @@ use anyhow::{anyhow, Result};
 use sha2::{Digest, Sha256};
 
 use crate::hac::cnmt::{
-    CnmtContentRecord, CnmtFile, CNMT_TYPE_ADD_ON_CONTENT, CNMT_TYPE_APPLICATION,
-    CONTENT_CONTROL, CONTENT_META, CONTENT_PROGRAM, CONTENT_PUBLIC_DATA,
+    CnmtContentRecord, CnmtFile, CNMT_TYPE_ADD_ON_CONTENT, CNMT_TYPE_APPLICATION, CNMT_TYPE_PATCH,
+    CONTENT_CONTROL, CONTENT_HTML_DOC, CONTENT_LEGAL_INFO, CONTENT_META, CONTENT_PROGRAM,
+    CONTENT_PUBLIC_DATA,
 };
 use crate::hac::ivfc::{build_hierarchical_sha256_pfs0, build_ivfc_section_from_bytes};
 use crate::hac::keys::{aes_ecb_encrypt_block, apply_aes_ctr_at, build_section_ctr_iv, SwitchKeySet};
@@ -158,10 +159,41 @@ pub fn pack_control_nca(
     icon_bytes: Option<Vec<u8>>,
     keys: &SwitchKeySet,
 ) -> Result<BuiltNca> {
-    let mut map = BTreeMap::new();
+    pack_control_nca_with_extras(title_id, key_generation, nacp_bytes, icon_bytes, BTreeMap::new(), keys)
+}
+
+/// Rebuilds a Control NCA while preserving ALL localized `icon_*.dat` files and extra Control RomFS files.
+/// When `icon_bytes` is `Some`, replaces existing `icon_*.dat` entries (or creates `icon_AmericanEnglish.dat`
+/// if none existed); when `None`, preserves all existing `icon_*.dat` entries from `extra_files` verbatim.
+pub fn pack_control_nca_with_extras(
+    title_id: u64,
+    key_generation: u8,
+    nacp_bytes: Vec<u8>,
+    icon_bytes: Option<Vec<u8>>,
+    extra_files: BTreeMap<String, Vec<u8>>,
+    keys: &SwitchKeySet,
+) -> Result<BuiltNca> {
+    let mut map: BTreeMap<String, RomFsInputSource> = BTreeMap::new();
+    let mut existing_icon_keys: Vec<String> = Vec::new();
+    for (k, v) in extra_files {
+        if k.eq_ignore_ascii_case("control.nacp") {
+            continue;
+        }
+        let low = k.to_ascii_lowercase();
+        if low.starts_with("icon_") && low.ends_with(".dat") {
+            existing_icon_keys.push(k.clone());
+        }
+        map.insert(k, RomFsInputSource::Bytes(v));
+    }
     map.insert("control.nacp".to_string(), RomFsInputSource::Bytes(nacp_bytes));
     if let Some(icon) = icon_bytes {
-        map.insert("icon_AmericanEnglish.dat".to_string(), RomFsInputSource::Bytes(icon));
+        if existing_icon_keys.is_empty() {
+            map.insert("icon_AmericanEnglish.dat".to_string(), RomFsInputSource::Bytes(icon));
+        } else {
+            for ik in existing_icon_keys {
+                map.insert(ik, RomFsInputSource::Bytes(icon.clone()));
+            }
+        }
     }
     let romfs = build_romfs_bytes(map)?;
     let (sec, ivfc) = build_ivfc_section_from_bytes(&romfs);
@@ -465,6 +497,7 @@ pub fn pack_dlc_unlocker_nsp(
 }
 
 /// Builds an NRO->NSP forwarder using bundled `tools/forwarder/{main, main.npdm}`.
+#[allow(clippy::too_many_arguments)]
 pub fn pack_nro_forwarder(
     nro_sdmc_path: &str,
     title_id: u64,
@@ -472,6 +505,7 @@ pub fn pack_nro_forwarder(
     title_ru: Option<&str>,
     publisher: &str,
     icon_bytes: Option<Vec<u8>>,
+    key_generation: u8,
     forwarder_dir: &Path,
     output_path: &Path,
     keys: &SwitchKeySet,
@@ -497,7 +531,7 @@ pub fn pack_nro_forwarder(
         &PackGameOptions {
             title_id,
             version: 0,
-            key_generation: 1,
+            key_generation: key_generation.clamp(1, 32),
             exefs_files: exefs,
             romfs_files: romfs,
             nacp_bytes: nacp,
@@ -682,29 +716,49 @@ pub fn patch_container_control_in_place_ext(
                 let title_id = nca.header.title_id;
                 let key_gen = nca.header.key_generation().max(1);
                 let mut patched_nacp = None;
-                let mut existing_icon = None;
+                let mut extra_ctrl_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
                 if let Ok(romfs) = nca.open_romfs(0, None) {
                     if let Ok(mut raw_nacp) = romfs.read_file_by_path("control.nacp") {
                         let _ = patch_nacp_in_place(&mut raw_nacp, new_title_en, new_title_ru, new_publisher, None, None);
                         patched_nacp = Some(raw_nacp);
                     }
-                    if new_icon_jpg.is_none() {
-                        if let Ok(list) = romfs.list_files() {
-                            if let Some(ic) = list.iter().find(|f| f.path.to_ascii_lowercase().ends_with(".dat")) {
-                                existing_icon = romfs.open_file(ic).read_vec(0, ic.size as usize).ok();
+                    if let Ok(list) = romfs.list_files() {
+                        for f in list {
+                            if f.path.eq_ignore_ascii_case("control.nacp") {
+                                continue;
+                            }
+                            if let Ok(b) = romfs.open_file(&f).read_vec(0, f.size as usize) {
+                                extra_ctrl_files.insert(f.path, b);
                             }
                         }
                     }
                 }
                 if let Some(nacp) = patched_nacp {
-                    let mut icon = new_icon_jpg.map(|b| b.to_vec()).or(existing_icon);
-                    if let (Some(raw_ic), Some(bp)) = (icon.as_deref(), badge_preset.filter(|s| !s.is_empty())) {
-                        let bt = badge_text.unwrap_or("");
-                        if let Ok(badged) = crate::services::graphics_patch::overlay_badges_on_image_ext(raw_ic, bp, bt, "br", true) {
-                            icon = Some(badged);
+                    let bp_opt = badge_preset.filter(|s| !s.is_empty());
+                    let bt = badge_text.unwrap_or("");
+                    let override_icon = if let Some(custom_ic) = new_icon_jpg {
+                        let mut ic = custom_ic.to_vec();
+                        if let Some(bp) = bp_opt {
+                            if let Ok(badged) = crate::services::graphics_patch::overlay_badges_on_image_ext(&ic, bp, bt, "br", true) {
+                                ic = badged;
+                            }
                         }
-                    }
-                    let new_ctrl = pack_control_nca(title_id, key_gen, nacp, icon, keys)?;
+                        Some(ic)
+                    } else {
+                        // Preserve every localized icon_*.dat individually, overlaying badges onto each if requested
+                        if let Some(bp) = bp_opt {
+                            for (k, v) in extra_ctrl_files.iter_mut() {
+                                let kl = k.to_ascii_lowercase();
+                                if kl.starts_with("icon_") && kl.ends_with(".dat") {
+                                    if let Ok(badged) = crate::services::graphics_patch::overlay_badges_on_image_ext(v, bp, bt, "br", true) {
+                                        *v = badged;
+                                    }
+                                }
+                            }
+                        }
+                        None
+                    };
+                    let new_ctrl = pack_control_nca_with_extras(title_id, key_gen, nacp, override_icon, extra_ctrl_files, keys)?;
                     // Derive old NCA ID from filename hex prefix (first 32 hex chars)
                     let stem = name.split('.').next().unwrap_or("");
                     if stem.len() >= 32 {
@@ -1045,6 +1099,23 @@ pub fn hard_patch_game(
     )
 }
 
+fn sha256_virtual_storage(st: &dyn VirtualStorage) -> Result<[u8; 32]> {
+    let mut h = Sha256::new();
+    let total = st.size();
+    let mut off = 0u64;
+    let mut buf = vec![0u8; 1024 * 1024];
+    while off < total {
+        let want = buf.len().min((total - off) as usize);
+        let n = st.read_at(off, &mut buf[..want])?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+        off += n as u64;
+    }
+    Ok(h.finalize().into())
+}
+
 pub fn hard_patch_game_ext(
     base_path: &Path,
     update_paths: &[PathBuf],
@@ -1063,26 +1134,115 @@ pub fn hard_patch_game_ext(
 
         let mut base_prog: Option<OpenedNca> = None;
         let mut ctrl_nacp = None;
-        let mut ctrl_icon = None;
+        let mut ctrl_extra_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         let mut title_id = 0u64;
         let mut key_gen = 1u8;
+        let mut merged_version = 0u32;
 
+        // Track preserved Manual NCAs (keyed by CNMT content_type: HTML_DOC=4 or LEGAL_INFO=5)
+        // and preserved DLC NCAs (PublicData/Data + AddOnContent Meta CNMT NCAs)
+        let mut manual_type_by_id: std::collections::HashMap<[u8; 16], u8> = std::collections::HashMap::new();
+        let mut preserved_manuals: BTreeMap<u8, (String, Arc<dyn VirtualStorage>, [u8; 16], [u8; 32], u64)> = BTreeMap::new();
+        let mut preserved_dlc_sources: Vec<(String, Arc<dyn VirtualStorage>)> = Vec::new();
+        let mut preserved_dlc_meta: Vec<BuiltNca> = Vec::new();
+        let mut seen_dlc_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+        let record_cnmt_hints = |cnmt: &CnmtFile,
+                                 merged_ver: &mut u32,
+                                 manual_map: &mut std::collections::HashMap<[u8; 16], u8>| {
+            if cnmt.meta_type == CNMT_TYPE_APPLICATION || cnmt.meta_type == CNMT_TYPE_PATCH {
+                *merged_ver = (*merged_ver).max(cnmt.version);
+            }
+            for rec in &cnmt.contents {
+                if rec.content_type == CONTENT_HTML_DOC || rec.content_type == CONTENT_LEGAL_INFO {
+                    manual_map.insert(rec.nca_id, rec.content_type);
+                }
+            }
+        };
+
+        let parse_stem_nca_id = |fname: &str| -> Option<[u8; 16]> {
+            let stem = fname.split('.').next().unwrap_or("");
+            if stem.len() < 32 {
+                return None;
+            }
+            let mut id = [0u8; 16];
+            for bi in 0..16 {
+                id[bi] = u8::from_str_radix(&stem[bi * 2..bi * 2 + 2], 16).ok()?;
+            }
+            Some(id)
+        };
+
+        // First scan Base Meta CNMTs so we know Manual content types & base version
+        let mut base_materialized: Vec<(String, Arc<dyn VirtualStorage>)> = Vec::new();
         for (name, est) in &base_entries {
-            let Some(ns) = materialize_nca_if_ncz(name, est.clone(), &hp_tmp) else { continue; };
-            if let Ok(nca) = OpenedNca::open(ns, &eff_keys) {
-                if nca.header.content_type == NcaContentType::Program && base_prog.is_none() {
-                    title_id = nca.header.title_id;
-                    key_gen = nca.header.key_generation().max(1);
-                    base_prog = Some(nca);
-                } else if nca.header.content_type == NcaContentType::Control && ctrl_nacp.is_none() {
-                    if let Ok(rfs) = nca.open_romfs(0, None) {
-                        ctrl_nacp = rfs.read_file_by_path("control.nacp").ok();
-                        if let Ok(list) = rfs.list_files() {
-                            if let Some(ic) = list.iter().find(|f| f.path.to_ascii_lowercase().ends_with(".dat")) {
-                                ctrl_icon = rfs.open_file(ic).read_vec(0, ic.size as usize).ok();
+            if let Some(ns) = materialize_nca_if_ncz(name, est.clone(), &hp_tmp) {
+                if let Ok(nca) = OpenedNca::open(ns.clone(), &eff_keys) {
+                    if nca.header.content_type == NcaContentType::Meta {
+                        if let Ok(mut cnmt) = nca.read_cnmt() {
+                            record_cnmt_hints(&cnmt, &mut merged_version, &mut manual_type_by_id);
+                            if cnmt.meta_type == CNMT_TYPE_ADD_ON_CONTENT {
+                                if let Some(cap) = opts.rsv_cap {
+                                    cnmt.cap_rsv(cap);
+                                }
+                                if let Ok(rebuilt) = pack_meta_nca(&cnmt, nca.header.key_generation().max(1), &eff_keys) {
+                                    if seen_dlc_names.insert(rebuilt.file_name.to_ascii_lowercase()) {
+                                        preserved_dlc_meta.push(rebuilt);
+                                    }
+                                }
                             }
                         }
                     }
+                }
+                let norm_name = if name.to_ascii_lowercase().ends_with(".ncz") {
+                    format!("{}.nca", &name[..name.len() - 4])
+                } else {
+                    name.clone()
+                };
+                base_materialized.push((norm_name, ns));
+            }
+        }
+
+        for (name, ns) in &base_materialized {
+            if let Ok(nca) = OpenedNca::open(ns.clone(), &eff_keys) {
+                match nca.header.content_type {
+                    NcaContentType::Program if base_prog.is_none() => {
+                        title_id = nca.header.title_id;
+                        key_gen = nca.header.key_generation().max(1);
+                        base_prog = Some(nca);
+                    }
+                    NcaContentType::Control if ctrl_nacp.is_none() => {
+                        if let Ok(rfs) = nca.open_romfs(0, None) {
+                            ctrl_nacp = rfs.read_file_by_path("control.nacp").ok();
+                            if let Ok(list) = rfs.list_files() {
+                                for f in list {
+                                    if f.path.eq_ignore_ascii_case("control.nacp") {
+                                        continue;
+                                    }
+                                    if let Ok(b) = rfs.open_file(&f).read_vec(0, f.size as usize) {
+                                        ctrl_extra_files.insert(f.path, b);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    NcaContentType::Manual => {
+                        let sha = sha256_virtual_storage(ns.as_ref())?;
+                        let mut nid = [0u8; 16];
+                        nid.copy_from_slice(&sha[..16]);
+                        let hint_id = parse_stem_nca_id(name).unwrap_or(nid);
+                        let ctype = manual_type_by_id
+                            .get(&hint_id)
+                            .or_else(|| manual_type_by_id.get(&nid))
+                            .copied()
+                            .unwrap_or(CONTENT_HTML_DOC);
+                        preserved_manuals.insert(ctype, (name.clone(), ns.clone(), nid, sha, ns.size()));
+                    }
+                    NcaContentType::PublicData | NcaContentType::Data => {
+                        if seen_dlc_names.insert(name.to_ascii_lowercase()) {
+                            preserved_dlc_sources.push((name.clone(), ns.clone()));
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1092,16 +1252,80 @@ pub fn hard_patch_game_ext(
         for up in update_paths {
             let up_entries = open_container_entries_for_hp(up)?;
             let up_keys = crate::hac::ticket::harvest_tickets_into_keys(&up_entries, &eff_keys);
+            let mut up_materialized: Vec<(String, Arc<dyn VirtualStorage>)> = Vec::new();
             for (name, est) in &up_entries {
-                let Some(ns) = materialize_nca_if_ncz(name, est.clone(), &hp_tmp) else { continue; };
-                if let Ok(nca) = OpenedNca::open(ns, &up_keys) {
-                    if nca.header.content_type == NcaContentType::Program {
-                        key_gen = key_gen.max(nca.header.key_generation());
-                        upd_holder = Some(nca);
-                    } else if nca.header.content_type == NcaContentType::Control {
-                        if let Ok(rfs) = nca.open_romfs(0, None) {
-                            if let Ok(n) = rfs.read_file_by_path("control.nacp") { ctrl_nacp = Some(n); }
+                if let Some(ns) = materialize_nca_if_ncz(name, est.clone(), &hp_tmp) {
+                    if let Ok(nca) = OpenedNca::open(ns.clone(), &up_keys) {
+                        if nca.header.content_type == NcaContentType::Meta {
+                            if let Ok(mut cnmt) = nca.read_cnmt() {
+                                record_cnmt_hints(&cnmt, &mut merged_version, &mut manual_type_by_id);
+                                if cnmt.meta_type == CNMT_TYPE_ADD_ON_CONTENT {
+                                    if let Some(cap) = opts.rsv_cap {
+                                        cnmt.cap_rsv(cap);
+                                    }
+                                    if let Ok(rebuilt) = pack_meta_nca(&cnmt, nca.header.key_generation().max(1), &up_keys) {
+                                        if seen_dlc_names.insert(rebuilt.file_name.to_ascii_lowercase()) {
+                                            preserved_dlc_meta.push(rebuilt);
+                                        }
+                                    }
+                                }
+                            }
                         }
+                    }
+                    let norm_name = if name.to_ascii_lowercase().ends_with(".ncz") {
+                        format!("{}.nca", &name[..name.len() - 4])
+                    } else {
+                        name.clone()
+                    };
+                    up_materialized.push((norm_name, ns));
+                }
+            }
+            for (name, ns) in up_materialized {
+                if let Ok(nca) = OpenedNca::open(ns.clone(), &up_keys) {
+                    match nca.header.content_type {
+                        NcaContentType::Program => {
+                            key_gen = key_gen.max(nca.header.key_generation());
+                            upd_holder = Some(nca);
+                        }
+                        NcaContentType::Control => {
+                            if let Ok(rfs) = nca.open_romfs(0, None) {
+                                if let Ok(n) = rfs.read_file_by_path("control.nacp") {
+                                    ctrl_nacp = Some(n);
+                                }
+                                if let Ok(list) = rfs.list_files() {
+                                    let mut upd_extras = BTreeMap::new();
+                                    for f in list {
+                                        if f.path.eq_ignore_ascii_case("control.nacp") {
+                                            continue;
+                                        }
+                                        if let Ok(b) = rfs.open_file(&f).read_vec(0, f.size as usize) {
+                                            upd_extras.insert(f.path, b);
+                                        }
+                                    }
+                                    if !upd_extras.is_empty() {
+                                        ctrl_extra_files = upd_extras;
+                                    }
+                                }
+                            }
+                        }
+                        NcaContentType::Manual => {
+                            let sha = sha256_virtual_storage(ns.as_ref())?;
+                            let mut nid = [0u8; 16];
+                            nid.copy_from_slice(&sha[..16]);
+                            let hint_id = parse_stem_nca_id(&name).unwrap_or(nid);
+                            let ctype = manual_type_by_id
+                                .get(&hint_id)
+                                .or_else(|| manual_type_by_id.get(&nid))
+                                .copied()
+                                .unwrap_or(CONTENT_HTML_DOC);
+                            preserved_manuals.insert(ctype, (name, ns, nid, sha, nca.header.content_size));
+                        }
+                        NcaContentType::PublicData | NcaContentType::Data => {
+                            if seen_dlc_names.insert(name.to_ascii_lowercase()) {
+                                preserved_dlc_sources.push((name, ns));
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -1269,14 +1493,25 @@ pub fn hard_patch_game_ext(
 
         if let Some(cb) = on_progress { cb(3, 5); }
         let nacp = ctrl_nacp.unwrap_or_else(|| crate::hac::nacp::build_nacp("Patched Game", None, "STORM", "1.0.0", title_id));
-        let ctrl = pack_control_nca(title_id, key_gen, nacp, ctrl_icon, &eff_keys)?;
-        let records = vec![
+        let ctrl = pack_control_nca_with_extras(title_id, key_gen, nacp, None, ctrl_extra_files, &eff_keys)?;
+        let mut records = vec![
             CnmtContentRecord { hash: prog_sha, nca_id: prog_id, size: prog_size, content_type: CONTENT_PROGRAM, id_offset: 0 },
             CnmtContentRecord { hash: ctrl.sha256, nca_id: ctrl.nca_id, size: ctrl.size, content_type: CONTENT_CONTROL, id_offset: 0 },
         ];
+        let mut manual_sources: Vec<Pfs0WriteSource> = Vec::new();
+        for (ctype, (m_name, m_st, m_id, m_sha, m_sz)) in preserved_manuals {
+            records.push(CnmtContentRecord {
+                hash: m_sha,
+                nca_id: m_id,
+                size: m_sz,
+                content_type: ctype,
+                id_offset: 0,
+            });
+            manual_sources.push(Pfs0WriteSource::Storage(m_name, m_st));
+        }
         let cnmt = CnmtFile {
             title_id,
-            version: 0,
+            version: merged_version,
             meta_type: CNMT_TYPE_APPLICATION,
             attributes: 0,
             patch_or_app_title_id: title_id + 0x800,
@@ -1288,11 +1523,18 @@ pub fn hard_patch_game_ext(
         };
         let meta = pack_meta_nca(&cnmt, key_gen, &eff_keys)?;
 
-        let sources = vec![
+        let mut sources = vec![
             Pfs0WriteSource::Storage(prog_fname, prog_st),
             Pfs0WriteSource::Bytes(ctrl.file_name, ctrl.bytes),
             Pfs0WriteSource::Bytes(meta.file_name, meta.bytes),
         ];
+        sources.extend(manual_sources);
+        for (d_name, d_st) in preserved_dlc_sources {
+            sources.push(Pfs0WriteSource::Storage(d_name, d_st));
+        }
+        for dm in preserved_dlc_meta {
+            sources.push(Pfs0WriteSource::Bytes(dm.file_name, dm.bytes));
+        }
 
         if let Some(cb) = on_progress { cb(4, 5); }
         if let Some(p) = output_path.parent() { fs::create_dir_all(p)?; }
@@ -1444,6 +1686,210 @@ mod tests {
         assert_eq!(info.primary_title(), "New Internal Name");
         assert_eq!(info.russian_title(), "Новое Имя");
         assert_eq!(info.publishers.iter().find(|x| !x.is_empty()).map(|x| x.as_str()), Some("STORM TEAM"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn control_nca_preserves_all_language_icons_and_extra_romfs_files() {
+        let mut ks = SwitchKeySet::default();
+        ks.header_key = Some([0x21u8; 32]);
+        ks.has_kaek_app[0] = true;
+        ks.key_area_key_application[0] = [0x43u8; 16];
+
+        let dir = std::env::temp_dir().join(format!("storm_ctrl_multi_ic_{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+        let nsp = dir.join("multi_icon.nsp");
+        let nsz = dir.join("multi_icon.nsz");
+
+        let tid = 0x0100_7777_8888_0000u64;
+        let nacp = crate::hac::nacp::build_nacp("Original", Some("Оригинал"), "Pub", "1.0.0", tid);
+        let mut extras = BTreeMap::new();
+        extras.insert("icon_AmericanEnglish.dat".into(), b"EN_ICON".to_vec());
+        extras.insert("icon_Russian.dat".into(), b"RU_ICON".to_vec());
+        extras.insert("icon_Japanese.dat".into(), b"JP_ICON".to_vec());
+        extras.insert("extra/meta.bin".into(), b"EXTRA_DATA".to_vec());
+
+        let ctrl = pack_control_nca_with_extras(tid, 1, nacp, None, extras, &ks).unwrap();
+        let mut romfs = BTreeMap::new();
+        romfs.insert("data/a.txt".into(), RomFsInputSource::Bytes(b"payload ".repeat(200)));
+        let prog = pack_program_nca(tid, 1, BTreeMap::new(), romfs, &ks).unwrap();
+        let cnmt = CnmtFile {
+            title_id: tid,
+            version: 0,
+            meta_type: CNMT_TYPE_APPLICATION,
+            attributes: 0,
+            patch_or_app_title_id: tid + 0x800,
+            required_system_version: 0,
+            contents: vec![
+                CnmtContentRecord { hash: prog.sha256, nca_id: prog.nca_id, size: prog.size, content_type: CONTENT_PROGRAM, id_offset: 0 },
+                CnmtContentRecord { hash: ctrl.sha256, nca_id: ctrl.nca_id, size: ctrl.size, content_type: CONTENT_CONTROL, id_offset: 0 },
+            ],
+            raw_ext_extra: Vec::new(),
+            raw_tail: Vec::new(),
+            digest: [0u8; 32],
+        };
+        let meta = pack_meta_nca(&cnmt, 1, &ks).unwrap();
+        let sources = vec![
+            Pfs0WriteSource::Bytes(prog.file_name, prog.bytes),
+            Pfs0WriteSource::Bytes(ctrl.file_name, ctrl.bytes),
+            Pfs0WriteSource::Bytes(meta.file_name, meta.bytes),
+        ];
+        {
+            let mut f = File::create(&nsp).unwrap();
+            write_pfs0_to_writer(&mut f, &sources, None).unwrap();
+        }
+        // Compress to NSZ, then patch Control in-place directly on NSZ without full recompression!
+        crate::hac::ncz::compress_container_to_nsz_or_xcz_ext(&nsp, &nsz, &ks, false, 3, true, 1, 0, false, None).unwrap();
+        patch_container_control_in_place_ext(&nsz, &nsz, Some("Renamed"), Some("Переименовано"), None, None, None, None, &ks).unwrap();
+
+        let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(&nsz).unwrap());
+        let pfs = Pfs0Header::parse(st.as_ref()).unwrap();
+        assert!(pfs.entries.iter().any(|e| e.name.ends_with(".ncz")));
+        let ctrl_entry = pfs
+            .entries
+            .iter()
+            .find(|e| e.name.ends_with(".nca") && !e.name.ends_with(".cnmt.nca"))
+            .unwrap();
+        let ctrl_nca = OpenedNca::open(pfs.open_entry(st.clone(), ctrl_entry), &ks).unwrap();
+        let rfs = ctrl_nca.open_romfs(0, None).unwrap();
+        assert_eq!(rfs.read_file_by_path("icon_AmericanEnglish.dat").unwrap(), b"EN_ICON");
+        assert_eq!(rfs.read_file_by_path("icon_Russian.dat").unwrap(), b"RU_ICON");
+        assert_eq!(rfs.read_file_by_path("icon_Japanese.dat").unwrap(), b"JP_ICON");
+        assert_eq!(rfs.read_file_by_path("extra/meta.bin").unwrap(), b"EXTRA_DATA");
+        let nacp_after = crate::hac::nacp::NacpInfo::parse(&rfs.read_file_by_path("control.nacp").unwrap()).unwrap();
+        assert_eq!(nacp_after.primary_title(), "Renamed");
+        assert_eq!(nacp_after.russian_title(), "Переименовано");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pack_nro_forwarder_respects_key_generation() {
+        let mut ks = SwitchKeySet::default();
+        ks.header_key = Some([0x21u8; 32]);
+        ks.has_kaek_app[2] = true; // key_generation 3 -> index 2
+        ks.key_area_key_application[2] = [0x65u8; 16];
+
+        let dir = std::env::temp_dir().join(format!("storm_fwd_kg_{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("main"), b"MAIN_EXE").unwrap();
+        fs::write(dir.join("main.npdm"), vec![0u8; 0x100]).unwrap();
+        let out_nsp = dir.join("fwd.nsp");
+
+        pack_nro_forwarder("/switch/app.nro", 0x0500_0000_0001_0000, "Fwd", None, "STORM", None, 3, &dir, &out_nsp, &ks).unwrap();
+
+        let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(&out_nsp).unwrap());
+        let pfs = Pfs0Header::parse(st.as_ref()).unwrap();
+        for e in &pfs.entries {
+            let nca = OpenedNca::open(pfs.open_entry(st.clone(), e), &ks).unwrap();
+            assert_eq!(nca.header.key_generation(), 3);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hard_patch_game_ext_preserves_version_manual_and_dlc() {
+        let mut ks = SwitchKeySet::default();
+        ks.header_key = Some([0x21u8; 32]);
+        ks.has_kaek_app[0] = true;
+        ks.key_area_key_application[0] = [0x43u8; 16];
+
+        let dir = std::env::temp_dir().join(format!("storm_hp_ver_dlc_{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+        let tid = 0x0100_9999_1111_0000u64;
+        let dlc_tid = tid + 0x1001;
+
+        // Build Base NSP with Program + Control + Manual (HTML_DOC) + Application CNMT (version 65536)
+        let mut rfs = BTreeMap::new();
+        rfs.insert("data/a.txt".into(), RomFsInputSource::Bytes(b"BASE".to_vec()));
+        let prog = pack_program_nca(tid, 1, BTreeMap::new(), rfs, &ks).unwrap();
+        let nacp = crate::hac::nacp::build_nacp("HP Game", None, "STORM", "1.1.0", tid);
+        let ctrl = pack_control_nca(tid, 1, nacp, Some(b"IC".to_vec()), &ks).unwrap();
+        let mut man_rfs = BTreeMap::new();
+        man_rfs.insert("manual.html".into(), RomFsInputSource::Bytes(b"<html>manual</html>".to_vec()));
+        let man_romfs = build_romfs_bytes(man_rfs).unwrap();
+        let (man_sec, man_ivfc) = build_ivfc_section_from_bytes(&man_romfs);
+        let mut man_hdr = [0u8; 0x200];
+        man_hdr[0..2].copy_from_slice(&2u16.to_le_bytes());
+        man_hdr[2] = 0; man_hdr[3] = 3; man_hdr[4] = 3;
+        man_ivfc.write_into_fs_header(&mut man_hdr);
+        let manual = finalize_nca(NcaContentType::Manual, CONTENT_HTML_DOC, tid, 1, vec![(man_hdr, man_sec)], &ks).unwrap();
+
+        let base_cnmt = CnmtFile {
+            title_id: tid,
+            version: 65536,
+            meta_type: CNMT_TYPE_APPLICATION,
+            attributes: 0,
+            patch_or_app_title_id: tid + 0x800,
+            required_system_version: 0,
+            contents: vec![
+                CnmtContentRecord { hash: prog.sha256, nca_id: prog.nca_id, size: prog.size, content_type: CONTENT_PROGRAM, id_offset: 0 },
+                CnmtContentRecord { hash: ctrl.sha256, nca_id: ctrl.nca_id, size: ctrl.size, content_type: CONTENT_CONTROL, id_offset: 0 },
+                CnmtContentRecord { hash: manual.sha256, nca_id: manual.nca_id, size: manual.size, content_type: CONTENT_HTML_DOC, id_offset: 0 },
+            ],
+            raw_ext_extra: Vec::new(),
+            raw_tail: Vec::new(),
+            digest: [0u8; 32],
+        };
+        let base_meta = pack_meta_nca(&base_cnmt, 1, &ks).unwrap();
+        let base_nsp = dir.join("base.nsp");
+        {
+            let mut f = File::create(&base_nsp).unwrap();
+            write_pfs0_to_writer(&mut f, &[
+                Pfs0WriteSource::Bytes(prog.file_name, prog.bytes),
+                Pfs0WriteSource::Bytes(ctrl.file_name, ctrl.bytes),
+                Pfs0WriteSource::Bytes(manual.file_name, manual.bytes),
+                Pfs0WriteSource::Bytes(base_meta.file_name, base_meta.bytes),
+            ], None).unwrap();
+        }
+
+        // Build a DLC NSP to pass alongside Base
+        let dlc_nsp = dir.join("dlc.nsp");
+        pack_dlc_unlocker_nsp(dlc_tid, tid, 1, &dlc_nsp, &ks).unwrap();
+
+        // Mod dir
+        let mod_dir = dir.join("mod");
+        fs::create_dir_all(mod_dir.join("romfs/data")).unwrap();
+        fs::write(mod_dir.join("romfs/data/a.txt"), b"MODDED").unwrap();
+
+        let out_nsp = dir.join("out.nsp");
+        hard_patch_game_ext(
+            &base_nsp,
+            &[dlc_nsp],
+            &[mod_dir],
+            &out_nsp,
+            "nsp",
+            &HardPatchOptions::default(),
+            &ks,
+            None,
+        ).unwrap();
+
+        let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(&out_nsp).unwrap());
+        let pfs = Pfs0Header::parse(st.as_ref()).unwrap();
+        let mut saw_app_ver = None;
+        let mut saw_manual = false;
+        let mut saw_dlc_data = false;
+        let mut saw_dlc_meta = false;
+        for e in &pfs.entries {
+            let nca = OpenedNca::open(pfs.open_entry(st.clone(), e), &ks).unwrap();
+            match nca.header.content_type {
+                NcaContentType::Meta => {
+                    let c = nca.read_cnmt().unwrap();
+                    if c.meta_type == CNMT_TYPE_APPLICATION {
+                        saw_app_ver = Some(c.version);
+                        assert!(c.contents.iter().any(|r| r.content_type == CONTENT_HTML_DOC));
+                    } else if c.meta_type == CNMT_TYPE_ADD_ON_CONTENT {
+                        saw_dlc_meta = true;
+                    }
+                }
+                NcaContentType::Manual => saw_manual = true,
+                NcaContentType::PublicData => saw_dlc_data = true,
+                _ => {}
+            }
+        }
+        assert_eq!(saw_app_ver, Some(65536));
+        assert!(saw_manual);
+        assert!(saw_dlc_data);
+        assert!(saw_dlc_meta);
         let _ = fs::remove_dir_all(&dir);
     }
 }

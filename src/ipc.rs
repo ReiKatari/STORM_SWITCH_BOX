@@ -718,10 +718,11 @@ impl AppController {
             let p = input_group[0].clone();
             let pb = PathBuf::from(&p);
             let ext = pb.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-            let plat = platform_override.map(|s| s.to_string()).unwrap_or_else(|| {
+            let fn_tid = rutracker::extract_title_id(&p);
+            let mut plat = platform_override.map(|s| s.to_string()).unwrap_or_else(|| {
                 if matches!(ext.as_str(), "3ds" | "cci" | "cxi" | "cia" | "3dsx" | "zcci" | "zcxi" | "zcia" | "z3dsx" | "bcci" | "bcxi" | "bcia") {
                     "3ds".into()
-                } else if ext == "nup" || crate::hac::switch2::is_dump_directory(&pb) {
+                } else if ext == "nup" || crate::hac::switch2::is_dump_directory(&pb) || fn_tid.starts_with("0400") {
                     "switch2".into()
                 } else {
                     "switch".into()
@@ -870,6 +871,13 @@ impl AppController {
                         }
                     }
                 }
+            }
+
+            if title_id.is_empty() && !fn_tid.is_empty() {
+                title_id = fn_tid.clone();
+            }
+            if title_id.to_ascii_uppercase().starts_with("0400") && plat == "switch" {
+                plat = "switch2".to_string();
             }
 
             let id = format!("t_{}_{}", Utc::now().timestamp_millis(), rand::random::<u16>());
@@ -1494,66 +1502,25 @@ fn extract_archive_if_possible(archive_path: &Path) -> Vec<String> {
     let base_parent = archive_path.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(std::env::temp_dir);
     let out_dir = base_parent.join(format!("{stem}_mod"));
 
-    if ext == "zip" {
-        if let Ok(file) = std::fs::File::open(archive_path) {
-            if let Ok(mut arc) = zip::ZipArchive::new(file) {
-                let _ = std::fs::create_dir_all(&out_dir);
-                let mut ok = false;
-                for i in 0..arc.len() {
-                    if let Ok(mut entry) = arc.by_index(i) {
-                        let Some(enclosed) = entry.enclosed_name().map(|p| p.to_path_buf()) else { continue; };
-                        let dest = out_dir.join(enclosed);
-                        if entry.is_dir() {
-                            let _ = std::fs::create_dir_all(&dest);
-                        } else {
-                            if let Some(parent) = dest.parent() { let _ = std::fs::create_dir_all(parent); }
-                            if let Ok(mut out) = std::fs::File::create(&dest) {
-                                if std::io::copy(&mut entry, &mut out).is_ok() { ok = true; }
-                            }
-                        }
-                    }
-                }
-                if ok {
-                    return collect_extracted_targets(&out_dir);
-                }
-            }
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    if matches!(ext.as_str(), "7z" | "rar" | "zip") {
-        use std::os::windows::process::CommandExt;
-        if let Some(seven) = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("tools").join("7z.exe")))
-            .filter(|p| p.is_file())
-        {
-            let _ = std::fs::create_dir_all(&out_dir);
-            let status = std::process::Command::new(&seven)
-                .creation_flags(0x0800_0000 | 0x0000_4000)
-                .args(["x", "-y", "-snl"])
-                .arg(format!("-o{}", out_dir.to_string_lossy()))
-                .arg("--")
-                .arg(archive_path)
-                .status();
-            if status.map(|st| st.success()).unwrap_or(false) {
-                // Remove any symlinks created inside out_dir before collecting targets
-                for e in walkdir::WalkDir::new(&out_dir).follow_links(false).into_iter().filter_map(|x| x.ok()) {
-                    if e.path_is_symlink() {
-                        let _ = std::fs::remove_file(e.path());
-                    }
-                }
-                return collect_extracted_targets(&out_dir);
-            }
-        }
-    }
-
-    #[cfg(target_os = "android")]
     if matches!(ext.as_str(), "7z" | "rar" | "zip") {
         let _ = std::fs::create_dir_all(&out_dir);
-        if let Some(Ok(files)) = crate::android::android_extract_archive(archive_path, &out_dir) {
-            if !files.is_empty() {
+        match crate::services::archive::extract_archive_native(archive_path, &out_dir) {
+            Ok(extracted) if extracted > 0 => {
                 return collect_extracted_targets(&out_dir);
+            }
+            Ok(_) => {
+                let targets = collect_extracted_targets(&out_dir);
+                if !targets.is_empty() {
+                    return targets;
+                }
+            }
+            Err(_) => {
+                #[cfg(target_os = "android")]
+                if let Some(Ok(files)) = crate::android::android_extract_archive(archive_path, &out_dir) {
+                    if !files.is_empty() {
+                        return collect_extracted_targets(&out_dir);
+                    }
+                }
             }
         }
     }
@@ -2550,7 +2517,7 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let flag = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).catalog_cancel.clone();
             flag.store(false, Ordering::Relaxed);
             let bg = ctrl.clone();
-            tokio::spawn(async move {
+            let res = tokio::task::spawn_blocking(move || {
                 let (mut cat_snap, skipped, overrides) = {
                     let g = bg.inner.lock().unwrap_or_else(|e| e.into_inner());
                     (
@@ -2561,23 +2528,40 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 };
                 let topics = rutracker::cached_offline_index();
                 let total = cat_snap.len();
-                let mut found = catalog::check_catalog_against_titledb_with_overrides(&mut cat_snap, &overrides);
-                for (i, item) in cat_snap.iter_mut().enumerate() {
+                let _ = catalog::check_catalog_against_titledb_with_overrides(&mut cat_snap, &overrides);
+                let mut cancelled = false;
+                let mut checked = total;
+                for i in 0..total {
                     if flag.load(Ordering::Relaxed) {
-                        bg.host.emit_event(UserEvent::Toast {
-                            kind: "__CATALOG_PROGRESS__".into(),
-                            text: json!({ "checked": i, "total": total, "found": found, "done": true, "cancelled": true }).to_string(),
-                        });
-                        return;
+                        cancelled = true;
+                        checked = i;
+                        break;
                     }
-                    let slice = std::slice::from_mut(item);
-                    found += rutracker::check_catalog_updates_with_overrides(slice, topics, &skipped, &overrides);
+                    let slice = std::slice::from_mut(&mut cat_snap[i]);
+                    let _ = rutracker::check_catalog_updates_with_overrides(slice, topics, &skipped, &overrides);
                     if i % 8 == 0 || i + 1 == total {
+                        let cur_found = cat_snap
+                            .iter()
+                            .filter(|c| !c.update_skipped && (!c.available_update_version.is_empty() || c.is_outdated || c.available_update_dlc > c.dlc_count))
+                            .count();
                         bg.host.emit_event(UserEvent::Toast {
                             kind: "__CATALOG_PROGRESS__".into(),
-                            text: json!({ "checked": i + 1, "total": total, "found": found, "done": false }).to_string(),
+                            text: json!({ "checked": i + 1, "total": total, "found": cur_found, "done": false }).to_string(),
                         });
                     }
+                }
+                let updated_titles: Vec<String> = cat_snap
+                    .iter()
+                    .filter(|c| !c.update_skipped && (!c.available_update_version.is_empty() || c.is_outdated || c.available_update_dlc > c.dlc_count))
+                    .map(|c| if !c.title_en.is_empty() { c.title_en.clone() } else { c.title_ru.clone() })
+                    .collect();
+                let found = updated_titles.len();
+                if cancelled {
+                    bg.host.emit_event(UserEvent::Toast {
+                        kind: "__CATALOG_PROGRESS__".into(),
+                        text: json!({ "checked": checked, "total": total, "found": found, "updatedTitles": updated_titles, "done": true, "cancelled": true }).to_string(),
+                    });
+                    return json!({ "ok": true, "found": found, "updatedTitles": updated_titles, "cancelled": true });
                 }
                 {
                     let mut g = bg.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -2586,10 +2570,13 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 bg.push_state();
                 bg.host.emit_event(UserEvent::Toast {
                     kind: "__CATALOG_PROGRESS__".into(),
-                    text: json!({ "checked": total, "total": total, "found": found, "done": true }).to_string(),
+                    text: json!({ "checked": total, "total": total, "found": found, "updatedTitles": updated_titles, "done": true }).to_string(),
                 });
-            });
-            IpcResponse { ok: true, data: Some(json!({ "started": true })), error: None }
+                json!({ "ok": true, "found": found, "updatedTitles": updated_titles })
+            })
+            .await
+            .unwrap_or_else(|_| json!({ "ok": true, "found": 0, "updatedTitles": [] }));
+            IpcResponse { ok: true, data: Some(res), error: None }
         }
         "toggle_catalog_recursive" => {
             let folder = s("folder");
@@ -2617,7 +2604,20 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                 if let Err(e) = catalog::validate_safe_https_url(&remote_url) {
                     return IpcResponse { ok: false, data: None, error: Some(e.to_string()) };
                 }
-                let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(12)).build().unwrap_or_default();
+                let policy = reqwest::redirect::Policy::custom(|attempt| {
+                    if attempt.previous().len() >= 5 {
+                        return attempt.error("Too many HTTP redirects");
+                    }
+                    match catalog::validate_safe_https_url(attempt.url().as_str()) {
+                        Ok(()) => attempt.follow(),
+                        Err(e) => attempt.error(e.to_string()),
+                    }
+                });
+                let c = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(12))
+                    .redirect(policy)
+                    .build()
+                    .unwrap_or_default();
                 match c.get(&remote_url).send().await {
                     Ok(r) => r.bytes().await.map(|b| b.to_vec()).map_err(|e| anyhow::anyhow!(e.to_string())),
                     Err(e) => Err(anyhow::anyhow!(e.to_string())),
@@ -2848,7 +2848,20 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
             let out_dir = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner()).paths.downloads_dir.clone();
             let _ = std::fs::create_dir_all(&out_dir);
             let out_p = out_dir.join(if fname.is_empty() { "cover.png".into() } else { fname });
-            let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).build().unwrap_or_default();
+            let policy = reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 5 {
+                    return attempt.error("Too many HTTP redirects");
+                }
+                match catalog::validate_safe_https_url(attempt.url().as_str()) {
+                    Ok(()) => attempt.follow(),
+                    Err(e) => attempt.error(e.to_string()),
+                }
+            });
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .redirect(policy)
+                .build()
+                .unwrap_or_default();
             match client.get(&url).send().await {
                 Ok(r) if r.status().is_success() => match r.bytes().await {
                     Ok(b) => match std::fs::write(&out_p, &b) {
@@ -3070,25 +3083,117 @@ pub async fn handle_ipc(ctrl: AppController, msg: IpcMessage) -> IpcResponse {
                     }
                 }
             }
+            let offline_topic = rutracker::cached_offline_index().iter().find(|x| x.topic_id == tid);
             let topic_title = if !title.is_empty() {
                 title
             } else {
-                rutracker::cached_offline_index().iter().find(|x| x.topic_id == tid).map(|x| x.title.clone()).unwrap_or_default()
+                offline_topic.map(|x| x.title.clone()).unwrap_or_default()
             };
-            let slots = rutracker::build_game_slots(&topic_title, &files);
+            let mut slots = rutracker::build_game_slots(&topic_title, &files);
             let cloud_links = live_meta.get("cloudLinks").cloned().unwrap_or_else(|| json!([]));
             let poster_url = live_meta.get("posterUrl").cloned().unwrap_or_else(|| json!(""));
-            let display_ver = live_meta.get("displayVersion").cloned().unwrap_or_else(|| json!(""));
+            let live_disp_ver = live_meta
+                .get("displayVersion")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
             let cf_challenge = live_meta.get("cfChallenge").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            let normalize_tid = |raw: &str| -> String {
+                let up = raw.trim().to_ascii_uppercase();
+                if up.len() == 16 && (up.starts_with("01") || up.starts_with("04")) {
+                    if let Ok(v) = u64::from_str_radix(&up, 16) {
+                        return format!("{:016X}", v & 0xFFFF_FFFF_FFFF_E000);
+                    }
+                }
+                up
+            };
+            let best_tid = files
+                .iter()
+                .filter(|f| f.kind.eq_ignore_ascii_case("BASE"))
+                .find_map(|f| {
+                    let t = if !f.title_id.is_empty() { f.title_id.clone() } else { rutracker::extract_title_id(&f.path) };
+                    (!t.is_empty()).then(|| normalize_tid(&t))
+                })
+                .or_else(|| {
+                    files.iter().find_map(|f| {
+                        let t = if !f.title_id.is_empty() { f.title_id.clone() } else { rutracker::extract_title_id(&f.path) };
+                        (!t.is_empty()).then(|| normalize_tid(&t))
+                    })
+                })
+                .or_else(|| {
+                    slots.first()
+                        .and_then(|sl| sl.get("titleId"))
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(normalize_tid)
+                })
+                .or_else(|| {
+                    let t = rutracker::extract_title_id(&topic_title);
+                    (!t.is_empty()).then(|| normalize_tid(&t))
+                })
+                .or_else(|| offline_topic.map(|x| normalize_tid(&x.title_id)).filter(|s| !s.is_empty()))
+                .unwrap_or_default();
+
+            let (tdb_ver_code, tdb_disp_ver, tdb_dlcs) = catalog::lookup_titledb_meta_and_dlcs(&best_tid);
+            let file_disp_ver = files
+                .iter()
+                .map(|f| rutracker::extract_display_version(&f.path))
+                .find(|v| !v.is_empty())
+                .unwrap_or_default();
+            let topic_disp_ver = rutracker::extract_display_version(&topic_title);
+            let display_ver = if !live_disp_ver.is_empty() {
+                live_disp_ver.to_string()
+            } else if !topic_disp_ver.is_empty() {
+                topic_disp_ver
+            } else if !file_disp_ver.is_empty() {
+                file_disp_ver
+            } else {
+                tdb_disp_ver.unwrap_or_default()
+            };
+
+            let file_int_ver = files
+                .iter()
+                .filter_map(|f| rutracker::extract_internal_version(&f.path))
+                .max();
+            let internal_ver = file_int_ver
+                .or_else(|| rutracker::extract_internal_version(&topic_title))
+                .or_else(|| rutracker::extract_internal_version(live_disp_ver))
+                .or(tdb_ver_code)
+                .unwrap_or(0);
+
+            let game_title = rutracker::clean_title_to_game(&topic_title);
+            let dlc_names = rutracker::extract_clean_dlc_names(&files, &best_tid, &game_title, &tdb_dlcs);
+            if slots.len() == 1 {
+                if let Some(obj) = slots[0].as_object_mut() {
+                    if obj.get("titleId").and_then(|v| v.as_str()).unwrap_or("").is_empty() && !best_tid.is_empty() {
+                        obj.insert("titleId".into(), json!(best_tid));
+                    }
+                    if obj.get("displayVersion").and_then(|v| v.as_str()).unwrap_or("").is_empty() && !display_ver.is_empty() {
+                        obj.insert("displayVersion".into(), json!(display_ver));
+                        obj.insert("version".into(), json!(display_ver));
+                    }
+                    if obj.get("internalVersion").and_then(|v| v.as_u64()).unwrap_or(0) == 0 && internal_ver > 0 {
+                        obj.insert("internalVersion".into(), json!(internal_ver));
+                    }
+                    if obj.get("dlcNames").and_then(|v| v.as_array()).map(|a| a.is_empty()).unwrap_or(true) && !dlc_names.is_empty() {
+                        obj.insert("dlcNames".into(), json!(dlc_names));
+                    }
+                }
+            }
+
             IpcResponse {
                 ok: true,
                 data: Some(json!({
                     "topicId": tid,
+                    "titleId": best_tid,
                     "files": files,
                     "slots": slots,
                     "cloudLinks": cloud_links,
                     "posterUrl": poster_url,
                     "displayVersion": display_ver,
+                    "internalVersion": internal_ver,
+                    "dlcNames": dlc_names,
                     "cfChallenge": cf_challenge,
                     "torrentPath": torrent_path,
                 })),
@@ -4955,6 +5060,37 @@ mod tests {
         assert!(!r_dbi.ok);
         assert!(r_dbi.error.unwrap_or_default().contains("No valid files"));
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn app_settings_defaults_for_rutracker_delete_and_modal_size() {
+        let def = AppSettings::default();
+        assert!(!def.ru_tracker_delete_source_on_success);
+        assert_eq!(def.ru_tracker_modal_w, 1240);
+        assert_eq!(def.ru_tracker_modal_h, 800);
+
+        let parsed: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(!parsed.ru_tracker_delete_source_on_success);
+        assert_eq!(parsed.ru_tracker_modal_w, 1240);
+        assert_eq!(parsed.ru_tracker_modal_h, 800);
+    }
+
+    #[test]
+    fn switch2_0400_title_id_detected_in_add_paths_as_tasks() {
+        let rt = Arc::new(tokio::runtime::Runtime::new().unwrap());
+        let tmp = std::env::temp_dir().join(format!("storm_ipc_sw2_{}", rand::random::<u32>()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let sw2 = tmp.join("Mario Kart World [0400123456780000][v0].nsp");
+        std::fs::write(&sw2, b"PFS0").unwrap();
+        let paths = StoragePaths::resolve(Some(&tmp.join("data")));
+        let ctrl = AppController::new(paths, Some("en"), Arc::new(DummyBridge), rt.clone());
+        ctrl.add_paths_as_tasks(vec![sw2.to_string_lossy().to_string()], "convert", "", None);
+        let g = ctrl.inner.lock().unwrap();
+        assert_eq!(g.tasks.len(), 1);
+        assert_eq!(g.tasks[0].platform, "switch2");
+        assert_eq!(g.tasks[0].title_id, "0400123456780000");
+        drop(g);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

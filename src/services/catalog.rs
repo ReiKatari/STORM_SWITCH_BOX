@@ -134,6 +134,53 @@ pub fn cached_titledb_rich() -> Arc<HashMap<String, TitleDbRich>> {
     get_titledb_rich_arc()
 }
 
+/// Returns `(latest_version_code, latest_display_version, dlc_tid_to_clean_name_map)`
+/// from cached `TitleDbRich` (`nutdb.json.zst` + `versions.json`) for `base_tid`.
+pub fn lookup_titledb_meta_and_dlcs(
+    base_tid: &str,
+) -> (Option<u32>, Option<String>, HashMap<String, String>) {
+    let clean = base_tid.trim().to_ascii_uppercase();
+    if clean.len() < 13 || !clean.chars().take(13).all(|c| c.is_ascii_hexdigit()) {
+        return (None, None, HashMap::new());
+    }
+    let prefix13 = &clean[..13];
+    let norm_base = if clean.len() == 16 {
+        switch_base_title_id(&clean).unwrap_or_else(|| format!("{prefix13}000"))
+    } else {
+        format!("{prefix13}000")
+    };
+    let rich = get_titledb_rich_arc();
+    let (ver_code, disp_ver) = rich
+        .get(&norm_base)
+        .or_else(|| rich.get(&clean))
+        .map(|info| {
+            let vc = (info.latest_version_code > 0).then_some(info.latest_version_code);
+            let dv = (!info.latest_display_version.trim().is_empty())
+                .then(|| info.latest_display_version.trim().to_string());
+            (vc, dv)
+        })
+        .unwrap_or((None, None));
+
+    let mut dlc_map: HashMap<String, String> = HashMap::new();
+    for (tid, info) in rich.iter() {
+        let tid_up = tid.trim().to_ascii_uppercase();
+        if tid_up.len() != 16 {
+            continue;
+        }
+        let matches_base = switch_base_title_id(&tid_up).as_deref() == Some(norm_base.as_str())
+            || tid_up.starts_with(prefix13);
+        if !matches_base {
+            continue;
+        }
+        if let Ok(num) = u64::from_str_radix(&tid_up, 16) {
+            if (num & 0x1FFF) >= 0x1000 && !info.name.trim().is_empty() {
+                dlc_map.insert(tid_up, normalize_titledb_text(&info.name));
+            }
+        }
+    }
+    (ver_code, disp_ver, dlc_map)
+}
+
 fn switch_base_title_id(tid: &str) -> Option<String> {
     let clean = tid.trim();
     if clean.len() != 16 {
@@ -1347,6 +1394,9 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
             } else if keys.is_valid() {
                 enrich_switch_catalog_item(&fp, keys, icons_dir, &settings.language, &mut item);
             }
+            if item.title_id.to_ascii_uppercase().starts_with("0400") && item.platform == "switch" {
+                item.platform = "switch2".to_string();
+            }
 
             // Enrich missing metadata from local NUTDB (nutdb.json.zst) + online TitleDB overlay
             item.version_code = item.version.parse::<u32>().unwrap_or(0);
@@ -1740,6 +1790,9 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
     }
     item.installed_dlc_ids = installed_dlc_ids.into_iter().collect();
     item.dlc_count = dlc_cnt.max(item.installed_dlc_ids.len() as u32);
+    if item.title_id.to_ascii_uppercase().starts_with("0400") && item.platform == "switch" {
+        item.platform = "switch2".to_string();
+    }
 }
 
 pub async fn sync_titledb_online(cache_dir: &Path) -> Result<usize> {

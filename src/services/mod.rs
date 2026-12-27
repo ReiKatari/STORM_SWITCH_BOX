@@ -1,4 +1,5 @@
 pub mod tasks;
+pub mod archive;
 pub mod catalog;
 pub mod rutracker;
 pub mod console_sender;

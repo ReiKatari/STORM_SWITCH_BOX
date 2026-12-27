@@ -1,8 +1,8 @@
-/* STORM SWITCH BOX 10.8.0 - STORM HYPER VELVET 2.0.0 Unified Frontend Controller (9 Themes, 13 Jewel Accents, 11 Offline Fonts, 16 Langs + Auto) */
+/* STORM SWITCH BOX 10.9.0 - STORM HYPER VELVET 2.0.0 Unified Frontend Controller (9 Themes, 13 Jewel Accents, 11 Offline Fonts, 16 Langs + Auto) */
 (function () {
   "use strict";
 
-  const APP_VERSION = "10.8.0";
+  const APP_VERSION = "10.9.0";
   const ico = (name, cls) => (window.StormIcons ? window.StormIcons.get(name, cls) : "");
   const fmtBytes = (b) => window.StormUI.fmtBytes(b);
   const fmtSpeed = (b) => window.StormUI.fmtSpeed(b);
@@ -314,10 +314,29 @@
       document.documentElement.lang = lang;
       document.documentElement.dir = (lang === "ar" || lang === "ur") ? "rtl" : "ltr";
 
+      const lsSidebarW = (() => {
+        try { return Number(localStorage.getItem("storm_sb_sidebar_width") || 0); } catch (_) { return 0; }
+      })();
+      const sbWidth = (s.SidebarWidth && Number(s.SidebarWidth) > 0)
+        ? s.SidebarWidth
+        : (lsSidebarW > 0 ? lsSidebarW : 272);
+      this.applySidebarWidth(sbWidth);
+
       this.translateDOM();
       this.promoteTooltips(document);
       const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       this.updateCanvasState(theme === "storm" && !reduced && !wasLowRam);
+    },
+
+    applySidebarWidth(widthPx) {
+      const raw = Number(widthPx);
+      const w = (Number.isFinite(raw) && raw > 0)
+        ? Math.max(224, Math.min(420, Math.round(raw)))
+        : 272;
+      document.documentElement.style.setProperty("--sidebar-width", `${w}px`);
+      const resizer = document.getElementById("sidebarResizer");
+      if (resizer) resizer.setAttribute("aria-valuenow", String(w));
+      return w;
     },
 
     persistSettingsSilent() {
@@ -1294,9 +1313,25 @@
     },
 
     // ==================== CATALOG / INFORMATION (DETAILS MODAL + REPLACE COVER + ASYNC CHECK) ====================
+    formatPlatformBadge(c) {
+      if (!c) return "SWITCH";
+      const plat = String(c.platform || "").toLowerCase();
+      const tid = String(c.title_id || "").toUpperCase();
+      if (plat === "switch2" || tid.startsWith("0400")) return "SWITCH 2";
+      if (plat === "3ds") return "3DS";
+      return "SWITCH";
+    },
+
+    hasCatalogUpdate(c) {
+      return !!c && !c.update_skipped && (!!c.available_update_version || !!c.is_outdated || ((c.available_update_dlc || 0) > (c.dlc_count || 0)));
+    },
+
     openCatalogDetails(c) {
       const title = (this.lang() === "ru" && c.title_ru) ? c.title_ru : (c.title_en || c.title_ru);
-      const hasUpd = (c.available_update_version || c.is_outdated || c.available_update_dlc > c.dlc_count);
+      const hasUpd = this.hasCatalogUpdate(c);
+      const hasUpdBanner = hasUpd || (!!c.update_skipped && !!(c.available_update_version || c.is_outdated || ((c.available_update_dlc || 0) > (c.dlc_count || 0))));
+      const platLabel = this.formatPlatformBadge(c);
+      const platCls = platLabel === "SWITCH 2" ? "sw2" : "info";
       const missingDlcs = c.missing_dlcs || [];
       const missingDlcIds = c.missing_dlc_ids || [];
       const installedDlcIds = c.installed_dlc_ids || [];
@@ -1310,7 +1345,7 @@
           </div>
           <div style="flex:1;min-width:240px;display:flex;flex-direction:column;gap:7px">
             <div class="game-meta-row">
-              <span class="badge info">${this.esc(c.platform.toUpperCase())}</span>
+              <span class="badge ${platCls}">${this.esc(platLabel)}</span>
               <span class="badge">${this.esc(c.format)}</span>
               <span class="badge">${this.esc(c.region || "WW")}</span>
               ${c.release_date ? `<span class="badge tabular">${this.esc(c.release_date)}</span>` : ""}
@@ -1321,7 +1356,8 @@
               ${c.is_mod || c.has_mod ? `<span class="badge mod">${this.esc(c.mod_label || "MOD")}</span>` : ""}
               <span class="badge tabular">${fmtBytes(c.size)}</span>
             </div>
-            ${hasUpd ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;border:1px solid var(--emerald);background:rgba(16,185,129,0.12)">
+            ${hasUpdBanner ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;border:1px solid var(--emerald);background:rgba(16,185,129,0.12)">
+              ${hasUpd ? `<span class="badge cat-upd-pill">${this.esc(this.t("cat_upd_badge"))}</span>` : ""}
               <span class="badge ok">${this.esc(c.update_source || "UPDATE")}: ${this.esc(c.display_version || "1.0.0")} -&gt; ${this.esc(c.available_update_version || c.latest_version || "NEW")}</span>
               ${c.available_update_dlc > c.dlc_count ? `<span class="badge warn">DLC: ${c.dlc_count} -&gt; ${c.available_update_dlc}</span>` : ""}
               ${c.update_skipped ? `<span class="badge">${this.esc(this.t("cat_skipped"))}</span>` : ""}
@@ -1343,7 +1379,7 @@
               <button class="btn-3d btn-sm btn-ghost" id="cdCopyTid" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_tid"))}</span></button>
               <button class="btn-3d btn-sm btn-ghost" id="cdCopyName" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_name"))}</span></button>
               <button class="btn-3d btn-sm btn-ghost" id="cdCopyPath" type="button">${ico("copy")}<span>${this.esc(this.t("cat_copy_path"))}</span></button>
-              ${!hasUpd ? `<button class="btn-3d btn-sm btn-ghost" id="cdOverrideVer" type="button">${ico("sliders")}<span>${this.esc(this.t("cat_override_ver"))}</span></button>` : ""}
+              ${!hasUpdBanner ? `<button class="btn-3d btn-sm btn-ghost" id="cdOverrideVer" type="button">${ico("sliders")}<span>${this.esc(this.t("cat_override_ver"))}</span></button>` : ""}
             </div>
           </div>
           ${shots.length ? `<div class="shot-grid" style="width:100%">${shots.map((u, si) => `<img class="shot-thumb" src="${this.esc(u)}" data-csi="${si}" loading="lazy" alt=""/>`).join("")}</div>` : ""}
@@ -1395,7 +1431,7 @@
       document.getElementById("cdQueue").onclick = async () => { await this.ipc("add_tasks", { paths: [c.path], operation: "convert", platform: c.platform, targetFormat: c.platform === "3ds" ? "zcci" : "nsz" }); this.switchPage("tasks"); window.StormModals.closeModal(); };
       document.getElementById("cdSend").onclick = () => window.StormModals.openSender([c.path]);
       document.getElementById("cdRename").onclick = () => this.openCatalogRename(c);
-      document.getElementById("cdRt").onclick = () => window.StormModals.openRuTracker(c.title_en || c.title_ru);
+      document.getElementById("cdRt").onclick = () => window.StormModals.openRuTracker({ query: c.title_en || c.title_ru, topicId: c.update_topic_id || "" });
       document.getElementById("cdFolder").onclick = () => this.ipc("show_in_folder", { path: c.path });
       document.getElementById("cdClose").onclick = window.StormModals.closeModal;
     },
@@ -1432,15 +1468,17 @@
 
     renderCatalog() {
       const all = this.state.catalog || [];
-      const updCount = all.filter((c) => c.available_update_version && !c.update_skipped).length;
+      const updCount = all.filter((c) => this.hasCatalogUpdate(c)).length;
       const skipCount = Object.keys((this.state.settings && this.state.settings.SkippedRuTrackerUpdates) || {}).length;
       document.getElementById("catUpdText").textContent = `${this.t("cat_updates_only")} (${updCount})`;
       document.getElementById("catSkipText").textContent = `${this.t("cat_skipped")} (${skipCount})`;
+      const updBtn = document.getElementById("btnCatOnlyUpd");
+      if (updBtn) updBtn.classList.toggle("has-updates", updCount > 0);
 
       const q = (document.getElementById("catSearch").value || "").toLowerCase();
       const filtered = all.filter((c) => {
         if (this.catPlatform !== "all" && c.platform !== this.catPlatform) return false;
-        if (this.catOnlyUpdates && !(c.available_update_version && !c.update_skipped)) return false;
+        if (this.catOnlyUpdates && !this.hasCatalogUpdate(c)) return false;
         if (q && !(c.title_en + " " + c.title_ru + " " + c.title_id + " " + c.publisher).toLowerCase().includes(q)) return false;
         return true;
       });
@@ -1452,12 +1490,17 @@
       }
       grid.innerHTML = filtered.map((c, idx) => {
         const title = (this.lang() === "ru" && c.title_ru) ? c.title_ru : (c.title_en || c.title_ru);
-        const hasUpd = c.available_update_version && !c.update_skipped;
-        return `<div class="game-card" data-ci="${idx}">
+        const hasUpd = this.hasCatalogUpdate(c);
+        const platLabel = this.formatPlatformBadge(c);
+        const platCls = platLabel === "SWITCH 2" ? "sw2" : "plat";
+        const fmtLower = String(c.format || "").toLowerCase();
+        const fmtCls = (fmtLower === "nsz" || fmtLower === "xcz" || fmtLower.startsWith("z")) ? "nsz" : "";
+        const nextVer = c.available_update_version || c.latest_version || "";
+        return `<div class="game-card${hasUpd ? " has-update" : ""}" data-ci="${idx}">
           <div class="game-cover-wrap">
             ${c.icon_url ? `<img src="${this.esc(c.icon_url)}" loading="lazy" alt="" onerror="this.remove()"/>` : ico("chip")}
-            <div class="game-cover-top">${c.is_mod || c.has_mod ? `<span class="badge mod">${this.esc(c.mod_label || "MOD")}</span>` : (c.has_rus ? `<span class="badge ok">RUS</span>` : "<span></span>")}<span class="badge">${this.esc(c.format)}</span></div>
-            <div class="game-cover-overlay"><span class="badge info">${this.esc(c.platform.toUpperCase())}</span><span class="badge">${this.esc(c.region || "WW")}</span>${c.release_date ? `<span class="badge tabular">${this.esc(c.release_date)}</span>` : ""}</div>
+            <div class="game-cover-top">${c.is_mod || c.has_mod ? `<span class="badge mod">${this.esc(c.mod_label || "MOD")}</span>` : (c.has_rus ? `<span class="badge ok rus">RUS</span>` : "<span></span>")}<span class="badge ${fmtCls}">${this.esc(c.format)}</span></div>
+            <div class="game-cover-overlay"><span class="badge ${platCls}">${this.esc(platLabel)}</span><span class="badge region">${this.esc(c.region || "WW")}</span>${c.release_date ? `<span class="badge tabular">${this.esc(c.release_date)}</span>` : ""}</div>
           </div>
           <div class="game-card-body">
             <div class="game-card-title">${this.esc(title)}</div>
@@ -1468,8 +1511,9 @@
               <span class="badge ${c.dlc_count ? "warn" : ""} tabular">DLC: ${c.dlc_count}${c.dlc_total ? "/" + c.dlc_total : ""}</span>
               <span class="badge tabular">${fmtBytes(c.size)}</span>
             </div>
-            ${(hasUpd || (c.available_update_dlc > c.dlc_count && !c.update_skipped)) ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${c.available_update_version ? `<span class="badge ok">↑ ${this.esc(c.available_update_version)}</span>` : ""}${c.available_update_dlc > c.dlc_count ? `<span class="badge warn">+${c.available_update_dlc - c.dlc_count} DLC</span>` : ""}<button class="btn-3d btn-sm btn-ghost" data-cact="skip" data-ci="${idx}" type="button">${this.esc(this.t("cat_skip"))}</button></div>` : ""}
+            ${hasUpd ? `<div class="cat-upd-bar"><span class="badge cat-upd-pill">${this.esc(this.t("cat_upd_badge"))}</span>${nextVer ? `<span class="badge ok">↑ ${this.esc(nextVer)}</span>` : ""}${(c.available_update_dlc || 0) > (c.dlc_count || 0) ? `<span class="badge warn">+${(c.available_update_dlc || 0) - (c.dlc_count || 0)} DLC</span>` : ""}<button class="btn-3d btn-sm btn-ghost" data-cact="skip" data-ci="${idx}" type="button">${this.esc(this.t("cat_skip"))}</button></div>` : ""}
             <div class="game-card-actions">
+              <button class="storm-sq-btn storm-sq-xs" data-cact="rutracker" data-ci="${idx}" data-tip="${this.esc(this.t("cat_tip_rutracker"))}">${ico("rutracker")}</button>
               <button class="storm-sq-btn storm-sq-xs" data-cact="rename" data-ci="${idx}" data-tip="${this.esc(this.t("cat_rename"))}">${ico("studio")}</button>
               <button class="storm-sq-btn storm-sq-xs" data-cact="cover" data-ci="${idx}" data-tip="${this.esc(this.t("cat_cover_eshop"))}">${ico("image")}</button>
               <button class="storm-sq-btn storm-sq-xs" data-cact="inspect" data-ci="${idx}" data-tip="${this.esc(this.t("tool_inspector"))}">${ico("inspector")}</button>
@@ -1479,6 +1523,7 @@
           </div>
         </div>`;
       }).join("");
+      this.promoteTooltips(grid);
 
       const openCatalogCtx = (c, x, y) => {
         const title = (this.lang() === "ru" && c.title_ru) ? c.title_ru : (c.title_en || c.title_ru);
@@ -1504,7 +1549,7 @@
           { icon: "sliders", label: this.t("cat_override_ver"), onClick: () => this.openVersionOverrideModal(c) },
           { icon: c.update_skipped ? "refresh" : "close", label: c.update_skipped ? this.t("cat_unskip") : this.t("cat_skip"), onClick: async () => { await this.ipc("skip_catalog_update", { titleId: c.title_id, signature: `${c.available_update_version}:${c.available_update_dlc}`, clear: !!c.update_skipped }); } },
           { sep: true },
-          { icon: "rutracker", label: this.t("tool_rutracker"), onClick: () => window.StormModals.openRuTracker(c.title_en || c.title_ru) },
+          { icon: "rutracker", label: this.t("tool_rutracker"), onClick: () => window.StormModals.openRuTracker({ query: c.title_en || c.title_ru, topicId: c.update_topic_id || "" }) },
           { icon: "convert", label: this.t("cat_add_queue"), onClick: async () => { await this.ipc("add_tasks", { paths: [c.path], operation: "convert", platform: c.platform, targetFormat: c.platform === "3ds" ? "zcci" : "nsz" }); this.switchPage("tasks"); } },
           { icon: "sender", label: "DBI / QR", onClick: () => window.StormModals.openSender([c.path]) },
           { icon: "folder", label: this.t("btn_open_folder"), onClick: () => this.ipc("show_in_folder", { path: c.path }) },
@@ -1528,7 +1573,9 @@
           const c = filtered[Number(btn.dataset.ci)];
           if (!c) return;
           const act = btn.dataset.cact;
-          if (act === "skip") {
+          if (act === "rutracker") {
+            window.StormModals.openRuTracker({ query: c.title_en || c.title_ru, topicId: c.update_topic_id || "" });
+          } else if (act === "skip") {
             await this.ipc("skip_catalog_update", { titleId: c.title_id, signature: `${c.available_update_version}:${c.available_update_dlc}` });
           } else if (act === "inspect") {
             window.StormModals.openInspector(c.path);
@@ -2414,7 +2461,7 @@
           if (event === "state" && payload) {
             const ps = (this.state && this.state.settings) || {};
             const ns = payload.settings || {};
-            const themeChanged = ps.AppTheme !== ns.AppTheme || ps.AccentColorTheme !== ns.AccentColorTheme || ps.AppFont !== ns.AppFont || ps.Language !== ns.Language || ps.UiScale !== ns.UiScale || ps.SidebarCollapsed !== ns.SidebarCollapsed;
+            const themeChanged = ps.AppTheme !== ns.AppTheme || ps.AccentColorTheme !== ns.AccentColorTheme || ps.AppFont !== ns.AppFont || ps.Language !== ns.Language || ps.UiScale !== ns.UiScale || ps.SidebarCollapsed !== ns.SidebarCollapsed || ps.SidebarWidth !== ns.SidebarWidth;
             this.state = payload;
             if (themeChanged) this.applyTheme();
             this.refreshStatus();
@@ -2436,7 +2483,22 @@
                 if (bar) bar.classList.add("hidden");
                 if (btnGo) btnGo.classList.remove("hidden");
                 if (btnStop) btnStop.classList.add("hidden");
-                this.toast("ok", `${this.t("cat_upd_found")}: ${pr.found || 0}`);
+                const found = Number(pr.found || 0);
+                let titles = Array.isArray(pr.updatedTitles) ? pr.updatedTitles.filter(Boolean) : [];
+                if (!titles.length && found > 0) {
+                  titles = (this.state.catalog || [])
+                    .filter((c) => this.hasCatalogUpdate(c))
+                    .map((c) => (this.lang() === "ru" && c.title_ru) ? c.title_ru : (c.title_en || c.title_ru))
+                    .filter(Boolean);
+                }
+                if (found > 0 && titles.length) {
+                  const cap = titles.slice(0, 4);
+                  const suffix = titles.length > 4 ? ", ..." : "";
+                  this.toast("ok", `${this.t("cat_upd_found")}: ${found}: ${cap.join(", ")}${suffix}`);
+                } else {
+                  this.toast("ok", `${this.t("cat_upd_found")}: ${found}`);
+                }
+                this.renderCatalog();
               } else {
                 if (bar) bar.classList.remove("hidden");
                 if (btnGo) btnGo.classList.add("hidden");
@@ -2503,6 +2565,77 @@
           this.ipc("save_settings", this.state.settings);
         }
       };
+      const sbResizer = document.getElementById("sidebarResizer");
+      if (sbResizer) {
+        const persistSidebarWidth = (w) => {
+          const clamped = this.applySidebarWidth(w);
+          try { localStorage.setItem("storm_sb_sidebar_width", String(clamped)); } catch (_) {}
+          if (this.state && this.state.settings) {
+            this.state.settings.SidebarWidth = clamped;
+            this.persistSettingsSilent();
+          }
+          return clamped;
+        };
+        let dragState = null;
+        const onPointerMove = (ev) => {
+          if (!dragState || ev.pointerId !== dragState.pointerId) return;
+          const dx = ev.clientX - dragState.startX;
+          const delta = dragState.isRtl ? -dx : dx;
+          dragState.curW = this.applySidebarWidth(dragState.startW + delta);
+        };
+        const finishDrag = (ev) => {
+          if (!dragState || (ev && ev.pointerId !== undefined && ev.pointerId !== dragState.pointerId)) return;
+          const finalW = dragState.curW;
+          const pid = dragState.pointerId;
+          dragState = null;
+          window.removeEventListener("pointermove", onPointerMove);
+          window.removeEventListener("pointerup", finishDrag);
+          window.removeEventListener("pointercancel", finishDrag);
+          sbResizer.removeEventListener("lostpointercapture", finishDrag);
+          sbResizer.classList.remove("dragging");
+          document.body.classList.remove("sidebar-resizing");
+          try {
+            if (sbResizer.hasPointerCapture && sbResizer.hasPointerCapture(pid)) {
+              sbResizer.releasePointerCapture(pid);
+            }
+          } catch (_) {}
+          persistSidebarWidth(finalW);
+        };
+        sbResizer.addEventListener("pointerdown", (e) => {
+          if (dragState) return;
+          if (e.pointerType === "mouse" && e.button !== 0) return;
+          if (this.isMobileViewport() || document.body.classList.contains("sidebar-collapsed") || document.body.classList.contains("compact-mode")) return;
+          const sb = document.getElementById("sidebar");
+          const startW = sb ? sb.getBoundingClientRect().width : this.applySidebarWidth(this.state && this.state.settings && this.state.settings.SidebarWidth);
+          const isRtl = document.documentElement.dir === "rtl";
+          const curW = this.applySidebarWidth(startW);
+          dragState = { pointerId: e.pointerId, startX: e.clientX, startW: curW, curW, isRtl };
+          sbResizer.classList.add("dragging");
+          document.body.classList.add("sidebar-resizing");
+          try { sbResizer.setPointerCapture(e.pointerId); } catch (_) {}
+          window.addEventListener("pointermove", onPointerMove);
+          window.addEventListener("pointerup", finishDrag);
+          window.addEventListener("pointercancel", finishDrag);
+          sbResizer.addEventListener("lostpointercapture", finishDrag);
+          e.preventDefault();
+        });
+        sbResizer.addEventListener("dblclick", (e) => {
+          e.preventDefault();
+          persistSidebarWidth(272);
+        });
+        sbResizer.addEventListener("keydown", (e) => {
+          const isRtl = document.documentElement.dir === "rtl";
+          const cur = Number(sbResizer.getAttribute("aria-valuenow")) || (this.state && this.state.settings && this.state.settings.SidebarWidth) || 272;
+          if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+            e.preventDefault();
+            const step = (e.key === "ArrowRight" ? 1 : -1) * (isRtl ? -16 : 16);
+            persistSidebarWidth(cur + step);
+          } else if (e.key === "Home") {
+            e.preventDefault();
+            persistSidebarWidth(272);
+          }
+        });
+      }
       const scrim = document.getElementById("sidebarScrim");
       if (scrim) {
         scrim.onclick = () => {
@@ -2748,7 +2881,23 @@
         const r = await this.ipc("sync_titledb");
         this.toast(r.ok ? "ok" : "err", r.ok ? `TitleDB: ${r.data.count}` : r.error);
       };
-      document.getElementById("btnCheckCatUpdates").onclick = () => this.ipc("check_catalog_updates");
+      document.getElementById("btnCheckCatUpdates").onclick = async () => {
+        const r = await this.ipc("check_catalog_updates");
+        if (r && r.ok && r.data && typeof r.data.found === "number") {
+          const found = Number(r.data.found || 0);
+          const titles = Array.isArray(r.data.updatedTitles) ? r.data.updatedTitles.filter(Boolean) : [];
+          if (found > 0 && titles.length) {
+            const cap = titles.slice(0, 4);
+            const suffix = titles.length > 4 ? ", ..." : "";
+            this.toast("ok", `${this.t("cat_upd_found")}: ${found}: ${cap.join(", ")}${suffix}`);
+          } else if (found === 0) {
+            this.toast("ok", `${this.t("cat_upd_found")}: 0`);
+          }
+          const st = await this.ipc("get_state");
+          if (st.ok && st.data) { this.state = st.data; this.refreshStatus(); }
+          this.renderCatalog();
+        }
+      };
       document.getElementById("btnStopCatUpdates").onclick = () => this.ipc("cancel_catalog_updates");
       document.getElementById("btnCatOnlyUpd").onclick = (e) => {
         this.catOnlyUpdates = !this.catOnlyUpdates;
@@ -2800,7 +2949,13 @@
         const el = document.getElementById(id);
         let downOnBd = false;
         el.addEventListener("pointerdown", (e) => { downOnBd = (e.target === el); });
-        el.addEventListener("click", (e) => { if (downOnBd && e.target === el) el.classList.add("hidden"); downOnBd = false; });
+        el.addEventListener("click", (e) => {
+          if (downOnBd && e.target === el) {
+            if (id === "modalBackdrop" && window.StormModals && window.StormModals.closeModal) window.StormModals.closeModal();
+            else el.classList.add("hidden");
+          }
+          downOnBd = false;
+        });
       });
 
       const sc = document.getElementById("settingsCard");
@@ -2843,7 +2998,11 @@
           if (cm && !cm.classList.contains("hidden")) { window.StormUI.closeCtxMenu(); return; }
           for (const id of ["exitConfirmModal", "updateModal", "settingsModal", "modalBackdrop"]) {
             const el = document.getElementById(id);
-            if (el && !el.classList.contains("hidden")) { el.classList.add("hidden"); return; }
+            if (el && !el.classList.contains("hidden")) {
+              if (id === "modalBackdrop" && window.StormModals && window.StormModals.closeModal) window.StormModals.closeModal();
+              else el.classList.add("hidden");
+              return;
+            }
           }
         } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
           const map = { tasks: "taskSearch", library: "libSearch", catalog: "catSearch", history: "histSearch" };

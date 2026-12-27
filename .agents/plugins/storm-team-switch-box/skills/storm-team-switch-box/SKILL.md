@@ -1,6 +1,6 @@
 ---
 name: storm-team-switch-box
-description: Проектный AAA-совет STORM TEAM v7.0 для STORM SWITCH BOX (45 Master/Principal/Tier-1 специалистов, Rust-First по подтверждению, утвержденный дизайн STORM HYPER VELVET 2.0.0 + межпроектная сверка audit-design, 3-фазный цикл Audit->Build->Verify).
+description: ALWAYS-ON проектный AAA-совет STORM TEAM v7.0 (G-STORM-TEAM-ALWAYS-ON) для STORM SWITCH BOX (45 Master/Principal/Tier-1 специалистов, Rust-First по подтверждению, утвержденный дизайн STORM HYPER VELVET 2.0.0 + межпроектная сверка audit-design, 3-фазный цикл Audit->Build->Verify).
 ---
 
 # STORM TEAM Project Council: STORM SWITCH BOX (45 специалистов, Tier-1)

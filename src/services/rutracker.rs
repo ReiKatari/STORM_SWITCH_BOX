@@ -162,6 +162,7 @@ pub fn load_offline_index() -> Vec<RuTrackerTopic> {
             let raw_tid = t.get("tid").and_then(|x| x.as_str()).unwrap_or("");
             let title_id = if raw_tid.is_empty() { extract_title_id(&tt) } else { raw_tid.to_ascii_uppercase() };
             let display_version = extract_display_version(&tt);
+            let internal_version = extract_internal_version(&tt).unwrap_or(0);
             let up = tt.to_ascii_uppercase();
             RuTrackerTopic {
                 topic_id: t.get("t").map(|x| x.to_string().trim_matches('"').to_string()).unwrap_or_default(),
@@ -174,6 +175,7 @@ pub fn load_offline_index() -> Vec<RuTrackerTopic> {
                 game_name: g,
                 title_id,
                 display_version,
+                internal_version,
                 files,
                 cloud_links: Vec::new(),
             }
@@ -226,6 +228,211 @@ pub fn extract_display_version(text: &str) -> String {
         }
     }
     String::new()
+}
+
+pub fn extract_internal_version(text: &str) -> Option<u32> {
+    static INT_VER_RE: OnceLock<Regex> = OnceLock::new();
+    let re = INT_VER_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:\[v(\d{5,})\]|\(v(\d{5,})\)|\bv(\d{5,})\b)").expect("valid internal version regex")
+    });
+    let mut best_64k: Option<u32> = None;
+    let mut best_any: Option<u32> = None;
+    for cap in re.captures_iter(text) {
+        let Some(m) = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3)) else {
+            continue;
+        };
+        if text.as_bytes().get(m.end()) == Some(&b'.') {
+            continue;
+        }
+        let Ok(v) = m.as_str().parse::<u32>() else {
+            continue;
+        };
+        if v >= 65536 {
+            best_64k = Some(best_64k.map_or(v, |cur| cur.max(v)));
+        } else {
+            best_any = Some(best_any.map_or(v, |cur| cur.max(v)));
+        }
+    }
+    best_64k.or(best_any)
+}
+
+fn is_generic_dlc_label(s: &str) -> bool {
+    static GEN_RE: OnceLock<Regex> = OnceLock::new();
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let re = GEN_RE.get_or_init(|| {
+        Regex::new(r"(?i)^(?:dlc(?:\s*[#\-:_]?\s*\d+)?|unlocker|\d+|pack\s*\d*|add-?on\s*\d*)$")
+            .expect("generic dlc regex")
+    });
+    re.is_match(trimmed)
+}
+
+fn trim_dlc_punct(s: &str) -> String {
+    s.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | ':' | '|' | '.' | ',' | '+' | '/'))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn clean_dlc_name(raw: &str, game_title: Option<&str>) -> Option<String> {
+    static EXT_RE: OnceLock<Regex> = OnceLock::new();
+    static SQ_RE: OnceLock<Regex> = OnceLock::new();
+    static PAREN_TECH_RE: OnceLock<Regex> = OnceLock::new();
+    static TID_RE: OnceLock<Regex> = OnceLock::new();
+    static VER_RE: OnceLock<Regex> = OnceLock::new();
+    static NOISE_RE: OnceLock<Regex> = OnceLock::new();
+    static TRAIL_DLC_RE: OnceLock<Regex> = OnceLock::new();
+
+    let mut s = sanitize_dashes(raw.trim());
+    if s.is_empty() {
+        return None;
+    }
+
+    let ext_re = EXT_RE.get_or_init(|| {
+        Regex::new(r"(?i)\.(?:nsp|nsz|xci|xcz|cia|3ds|zip|7z|rar|nup)$").expect("ext regex")
+    });
+    while ext_re.is_match(&s) {
+        s = ext_re.replace(&s, "").into_owned();
+    }
+
+    let sq_re = SQ_RE.get_or_init(|| Regex::new(r"\[[^\]]*\]").expect("square bracket regex"));
+    s = sq_re.replace_all(&s, " ").into_owned();
+
+    let paren_re = PAREN_TECH_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\(\s*(?:dlc(?:\s+unlocker)?|unlocker|nsp|nsz|xci|xcz|cia|3ds|nup|rus|eng|usa|eur|jpn|ww|kor|chn|twn|upd|update|base|mod|rus\s*\+\s*eng|0[14][0-9a-f]{14}|v?\d+(?:\.\d+){1,4}|v\d+|\d+(?:[.,]\d+)?\s*(?:b|kb|mb|gb|tb|кб|мб|гб))\s*\)",
+        )
+        .expect("paren tech regex")
+    });
+    s = paren_re.replace_all(&s, " ").into_owned();
+
+    s = s.replace('_', " ");
+
+    let tid_re = TID_RE.get_or_init(|| Regex::new(r"(?i)\b0[14][0-9a-f]{14}\b").expect("tid regex"));
+    s = tid_re.replace_all(&s, " ").into_owned();
+
+    let ver_re = VER_RE.get_or_init(|| Regex::new(r"(?i)\bv\d+(?:\.\d+)*\b").expect("ver regex"));
+    s = ver_re.replace_all(&s, " ").into_owned();
+
+    let noise_re = NOISE_RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:dlc\s+unlocker|unlocker|update|base)\b").expect("noise regex")
+    });
+    s = noise_re.replace_all(&s, " ").into_owned();
+
+    let trail_dlc_re = TRAIL_DLC_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:[\s\-:|,/]+dlc\s*$)").expect("trailing dlc regex")
+    });
+    s = trail_dlc_re.replace(&s, "").into_owned();
+
+    s = trim_dlc_punct(&sanitize_dashes(&s));
+
+    if let Some(gt) = game_title {
+        let gt_clean = trim_dlc_punct(&clean_title_to_game(gt));
+        if !gt_clean.is_empty() {
+            let s_low = s.to_lowercase();
+            let gt_low = gt_clean.to_lowercase();
+            if s_low.starts_with(&gt_low) && s.len() > gt_clean.len() {
+                if let Some(rest) = s.get(gt_clean.len()..) {
+                    let first_ch = rest.chars().next();
+                    if first_ch.map_or(false, |c| c.is_whitespace() || matches!(c, '-' | ':' | '|' | '/' | ',' | '.')) {
+                        let rem = trim_dlc_punct(rest);
+                        if !is_generic_dlc_label(&rem) {
+                            s = rem;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    s = trim_dlc_punct(&sanitize_dashes(&s));
+    if is_generic_dlc_label(&s) {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+fn is_switch_dlc_tid(tid: &str) -> bool {
+    let up = tid.trim().to_ascii_uppercase();
+    if up.len() != 16 || (!up.starts_with("01") && !up.starts_with("04")) {
+        return false;
+    }
+    u64::from_str_radix(&up, 16)
+        .map(|num| (num & 0x1FFF) >= 0x1000)
+        .unwrap_or(false)
+}
+
+fn extract_all_switch_tids(text: &str) -> Vec<String> {
+    static ALL_TID_RE: OnceLock<Regex> = OnceLock::new();
+    let re = ALL_TID_RE.get_or_init(|| Regex::new(r"(?i)(0[14][0-9a-f]{14})").expect("all tid regex"));
+    re.captures_iter(text)
+        .filter_map(|c| c.get(1).map(|m| m.as_str().to_ascii_uppercase()))
+        .collect()
+}
+
+pub fn extract_clean_dlc_names(
+    files: &[RuTrackerFile],
+    base_tid: &str,
+    game_title: &str,
+    titledb_dlcs: &HashMap<String, String>,
+) -> Vec<String> {
+    let norm_base = switch_base_tid(base_tid);
+    let gt_opt = (!game_title.trim().is_empty()).then_some(game_title.trim());
+    let mut out = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for f in files {
+        let mut candidate_tids = Vec::new();
+        if !f.title_id.trim().is_empty() {
+            candidate_tids.push(f.title_id.trim().to_ascii_uppercase());
+        }
+        for t in extract_all_switch_tids(&f.path) {
+            if !candidate_tids.contains(&t) {
+                candidate_tids.push(t);
+            }
+        }
+
+        if !norm_base.is_empty() && !candidate_tids.is_empty() {
+            let belongs_to_base = candidate_tids.iter().any(|t| switch_base_tid(t) == norm_base);
+            if !belongs_to_base {
+                continue;
+            }
+        }
+
+        let matching_dlc_tid = candidate_tids
+            .iter()
+            .find(|t| is_switch_dlc_tid(t) && (norm_base.is_empty() || switch_base_tid(t) == norm_base))
+            .cloned();
+
+        let is_dlc_file = f.kind.eq_ignore_ascii_case("DLC") || matching_dlc_tid.is_some();
+        if !is_dlc_file {
+            continue;
+        }
+
+        let tdb_hit = matching_dlc_tid.as_deref().and_then(|dtid| {
+            titledb_dlcs
+                .get(dtid)
+                .or_else(|| titledb_dlcs.iter().find(|(k, _)| k.eq_ignore_ascii_case(dtid)).map(|(_, v)| v))
+        });
+
+        let cleaned_opt = if let Some(tdb_name) = tdb_hit {
+            clean_dlc_name(tdb_name, gt_opt)
+        } else {
+            let fname = f.path.rsplit(['/', '\\']).next().unwrap_or(&f.path);
+            clean_dlc_name(fname, gt_opt)
+        };
+
+        if let Some(cleaned) = cleaned_opt {
+            let key = cleaned.to_lowercase();
+            if seen.insert(key) {
+                out.push(cleaned);
+            }
+        }
+    }
+    out
 }
 
 pub fn extract_dlc_count(text: &str) -> u32 {
@@ -701,12 +908,8 @@ pub fn check_catalog_updates_with_overrides(
                 && topic_ver != item.display_version
                 && compare_dotted_versions(&topic_ver, &item.display_version) > 0;
             let newer_dlc = dlc_in_topic > item.dlc_count;
-            item.update_topic_id = topic.topic_id.clone();
             if newer_ver || newer_dlc {
                 let sig = format!("{topic_ver}:{dlc_in_topic}");
-                item.available_update_version = if newer_ver { topic_ver } else { item.available_update_version.clone() };
-                item.available_update_dlc = dlc_in_topic;
-                item.update_source = "RuTracker".into();
                 let is_skip = skipped.get(&base_tid)
                     .or_else(|| skipped.get(&tid_up))
                     .map(|s| s == &sig || s.replace('|', ":") == sig)
@@ -714,22 +917,28 @@ pub fn check_catalog_updates_with_overrides(
                 if is_skip {
                     item.update_skipped = true;
                 } else {
-                    found += 1;
+                    item.update_topic_id = topic.topic_id.clone();
+                    item.is_outdated = true;
+                    if newer_ver {
+                        item.available_update_version = topic_ver;
+                    }
+                    item.available_update_dlc = dlc_in_topic;
+                    item.update_source = "RuTracker".into();
+                    if !keep_tdb_ver {
+                        found += 1;
+                    }
                 }
             } else if keep_tdb_ver {
+                item.update_topic_id = topic.topic_id.clone();
                 let sig = format!("{}:{}", item.available_update_version, item.dlc_total);
                 if skipped.get(&base_tid).or_else(|| skipped.get(&tid_up)).map(|s| s == &sig || s.replace('|', ":") == sig).unwrap_or(false) {
                     item.update_skipped = true;
-                } else {
-                    found += 1;
                 }
             }
         } else if keep_tdb_ver {
             let sig = format!("{}:{}", item.available_update_version, item.dlc_total);
             if skipped.get(&base_tid).or_else(|| skipped.get(&tid_up)).map(|s| s == &sig || s.replace('|', ":") == sig).unwrap_or(false) {
                 item.update_skipped = true;
-            } else {
-                found += 1;
             }
         }
     }
@@ -1069,6 +1278,8 @@ pub fn auto_split_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<
         norm_prefix: String,
         label: String,
         version: String,
+        internal_version: u32,
+        file_indices: Vec<usize>,
         has_rus: bool,
         has_mod: bool,
         dlc_count: usize,
@@ -1079,8 +1290,9 @@ pub fn auto_split_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<
         up.contains("RUS") || topic_title.contains("Рус") || topic_title.contains("рус")
     };
     let topic_ver = extract_display_version(topic_title);
+    let topic_int_ver = extract_internal_version(topic_title);
 
-    for f in files {
+    for (fi, f) in files.iter().enumerate() {
         let kind = if f.kind.is_empty() { classify_file_kind(&f.path) } else { f.kind.as_str() };
         let is_aux = matches!(kind, "INFO" | "SAVES" | "OTHER");
         let raw_tid = if !f.title_id.is_empty() { f.title_id.clone() } else { extract_title_id(&f.path) };
@@ -1091,6 +1303,7 @@ pub fn auto_split_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<
         let f_mod = kind == "MOD";
         let f_dlc = matches!(kind, "DLC" | "UNLOCKER");
         let f_ver = extract_display_version(&f.path);
+        let f_int_ver = extract_internal_version(&f.path).unwrap_or(0);
 
         let match_idx = if !base_tid.is_empty() {
             groups.iter().position(|g| g.base_tid == base_tid).or_else(|| {
@@ -1114,6 +1327,7 @@ pub fn auto_split_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<
 
         if let Some(idx) = match_idx {
             let g = &mut groups[idx];
+            g.file_indices.push(fi);
             if g.base_tid.is_empty() && !base_tid.is_empty() {
                 g.base_tid = base_tid.clone();
                 if let Some(tdb) = titledb.get(&base_tid) {
@@ -1127,6 +1341,9 @@ pub fn auto_split_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<
             }
             if !f_ver.is_empty() && (g.version.is_empty() || compare_dotted_versions(&f_ver, &g.version) > 0) {
                 g.version = f_ver;
+            }
+            if f_int_ver > g.internal_version {
+                g.internal_version = f_int_ver;
             }
             g.has_rus |= f_rus;
             g.has_mod |= f_mod;
@@ -1153,6 +1370,8 @@ pub fn auto_split_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<
                 norm_prefix: prefix,
                 label,
                 version: f_ver,
+                internal_version: f_int_ver,
+                file_indices: vec![fi],
                 has_rus: f_rus || (files.len() == 1 && topic_has_rus),
                 has_mod: f_mod,
                 dlc_count: usize::from(f_dlc),
@@ -1176,6 +1395,8 @@ pub fn auto_split_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<
             norm_prefix: normalize_game_key(&label),
             label,
             version: topic_ver.clone(),
+            internal_version: topic_int_ver.unwrap_or(0),
+            file_indices: Vec::new(),
             has_rus: topic_has_rus,
             has_mod: false,
             dlc_count: extract_dlc_count(topic_title) as usize,
@@ -1183,6 +1404,7 @@ pub fn auto_split_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<
     }
 
     groups.sort_by(|a, b| a.norm_prefix.cmp(&b.norm_prefix).then_with(|| a.base_tid.cmp(&b.base_tid)));
+    let single_slot = groups.len() == 1;
 
     groups
         .into_iter()
@@ -1194,11 +1416,30 @@ pub fn auto_split_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<
                 g.label.trim().to_string()
             };
             let publisher = titledb.get(&g.base_tid).map(|x| x.1.clone()).unwrap_or_default();
+            let (tdb_ver_code, tdb_disp_ver, tdb_dlcs) =
+                crate::services::catalog::lookup_titledb_meta_and_dlcs(&g.base_tid);
             let display_version = if !g.version.is_empty() {
                 g.version
+            } else if single_slot && !topic_ver.is_empty() {
+                topic_ver.clone()
+            } else if let Some(dv) = tdb_disp_ver {
+                dv
             } else {
                 topic_ver.clone()
             };
+            let internal_version = if g.internal_version > 0 {
+                g.internal_version
+            } else if single_slot {
+                topic_int_ver.or(tdb_ver_code).unwrap_or(0)
+            } else {
+                tdb_ver_code.or(topic_int_ver).unwrap_or(0)
+            };
+            let slot_files: Vec<RuTrackerFile> = g
+                .file_indices
+                .iter()
+                .filter_map(|&fi| files.get(fi).cloned())
+                .collect();
+            let dlc_names = extract_clean_dlc_names(&slot_files, &g.base_tid, &title, &tdb_dlcs);
             RuTrackerSlotPlan {
                 index: idx,
                 enabled: true,
@@ -1207,9 +1448,11 @@ pub fn auto_split_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<
                 title,
                 title_id: g.base_tid,
                 display_version,
+                internal_version,
                 publisher,
                 format: "NSZ".into(),
                 build_mode: "Smart".into(),
+                dlc_names,
                 ..Default::default()
             }
         })
@@ -1322,22 +1565,59 @@ pub fn build_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<Value
         let base_tid = extract_title_id(topic_title);
         slots.push((base_tid, clean_title_to_game(topic_title), Vec::new()));
     }
+    let single_slot = slots.len() == 1;
+    let topic_disp_ver = extract_display_version(topic_title);
+    let topic_int_ver = extract_internal_version(topic_title);
     slots
         .into_iter()
         .enumerate()
         .map(|(idx, (tid, title, fidxs))| {
-            let ver = extract_display_version(topic_title);
+            let final_title = if title.is_empty() { format!("Game #{}", idx + 1) } else { title };
+            let slot_files: Vec<RuTrackerFile> = fidxs.iter().filter_map(|&fi| files.get(fi).cloned()).collect();
+            let mut file_disp_ver = String::new();
+            let mut file_int_ver = 0u32;
+            for sf in &slot_files {
+                let fv = extract_display_version(&sf.path);
+                if !fv.is_empty() && (file_disp_ver.is_empty() || compare_dotted_versions(&fv, &file_disp_ver) > 0) {
+                    file_disp_ver = fv;
+                }
+                if let Some(iv) = extract_internal_version(&sf.path) {
+                    file_int_ver = file_int_ver.max(iv);
+                }
+            }
+            let (tdb_ver_code, tdb_disp_ver, tdb_dlcs) =
+                crate::services::catalog::lookup_titledb_meta_and_dlcs(&tid);
+            let ver = if !file_disp_ver.is_empty() {
+                file_disp_ver
+            } else if single_slot && !topic_disp_ver.is_empty() {
+                topic_disp_ver.clone()
+            } else if let Some(dv) = tdb_disp_ver {
+                dv
+            } else {
+                topic_disp_ver.clone()
+            };
+            let internal_ver = if file_int_ver > 0 {
+                file_int_ver
+            } else if single_slot {
+                topic_int_ver.or(tdb_ver_code).unwrap_or(0)
+            } else {
+                tdb_ver_code.or(topic_int_ver).unwrap_or(0)
+            };
+            let dlc_names = extract_clean_dlc_names(&slot_files, &tid, &final_title, &tdb_dlcs);
             let pub_name = titledb.get(&tid).map(|x| x.1.clone()).unwrap_or_default();
             let icon_url = titledb.get(&tid).map(|x| x.3.clone()).unwrap_or_default();
             json!({
                 "slotIndex": idx + 1,
-                "title": if title.is_empty() { format!("Game #{}", idx + 1) } else { title },
+                "title": final_title,
                 "titleId": tid,
+                "displayVersion": ver,
                 "version": ver,
+                "internalVersion": internal_ver,
                 "publisher": pub_name,
                 "iconUrl": icon_url,
                 "format": "NSZ",
                 "fileIndices": fidxs,
+                "dlcNames": dlc_names,
                 "enabled": true,
             })
         })
@@ -1378,7 +1658,7 @@ pub async fn search_live(query: &str, category: &str, settings: &AppSettings) ->
                     last_err = "Cloudflare/anti-bot challenge".into();
                     continue;
                 }
-                if html.contains("name=\"login_username\"") || html.contains("login.php") && !html.contains("trs-tr-") {
+                if (html.contains("name=\"login_username\"") || html.contains("login.php")) && !html.contains("trs-tr-") {
                     return Err(anyhow!("RuTracker auth required (sign in or paste bb_session cookie)"));
                 }
                 static TR_RE: OnceLock<Regex> = OnceLock::new();
@@ -1409,6 +1689,7 @@ pub async fn search_live(query: &str, category: &str, settings: &AppSettings) ->
                         game_name: clean_title_to_game(&title),
                         title_id: extract_title_id(&title),
                         display_version: extract_display_version(&title),
+                        internal_version: extract_internal_version(&title).unwrap_or(0),
                         title,
                         files: Vec::new(),
                         cloud_links: Vec::new(),
@@ -1833,5 +2114,145 @@ mod tests {
         assert!(looks_like_html_error_page("text/html; charset=utf-8", b"PFS0"));
         assert!(looks_like_html_error_page("application/octet-stream", b"\n <!DOCTYPE html><html></html>"));
         assert!(!looks_like_html_error_page("application/octet-stream", b"PFS0\x01\x00\x00\x00"));
+    }
+
+    #[test]
+    fn extract_internal_version_parses_brackets_parens_and_prefers_65536_plus() {
+        assert_eq!(extract_internal_version("Game [01007EF00011E000][v65536].nsp"), Some(65536));
+        assert_eq!(extract_internal_version("Game (v262144) [v131072].nsz"), Some(262144));
+        assert_eq!(extract_internal_version("Update v131072 RUS"), Some(131072));
+        assert_eq!(extract_internal_version("Game [v12345] [v65536]"), Some(65536));
+        assert_eq!(extract_internal_version("Game [v0] [1.2.3]"), None);
+    }
+
+    #[test]
+    fn clean_dlc_name_and_extract_clean_dlc_names_sanitize_and_deduplicate() {
+        assert_eq!(
+            clean_dlc_name(
+                "Blasphemous \u{2014} Wounds of Eventide [010018E00D94B001][v0][DLC][RUS].nsz",
+                Some("Blasphemous"),
+            ).as_deref(),
+            Some("Wounds of Eventide")
+        );
+        assert_eq!(
+            clean_dlc_name(
+                "Zelda - The Master Trials (DLC) (12.4 MB) (v65536) (ENG).nsp",
+                Some("Zelda"),
+            ).as_deref(),
+            Some("The Master Trials")
+        );
+        assert_eq!(clean_dlc_name("01007EF00011F001_DLC_Unlocker_v0.nsp", Some("Zelda")), None);
+        assert_eq!(clean_dlc_name("DLC 1", None), None);
+        assert_eq!(clean_dlc_name("Unlocker", None), None);
+        assert_eq!(clean_dlc_name("1", None), None);
+
+        let mut titledb_dlcs = HashMap::new();
+        titledb_dlcs.insert("01007EF00011F001".into(), "The Legend of Zelda: Breath of the Wild \u{2013} The Master Trials".into());
+        titledb_dlcs.insert("01007EF00011F002".into(), "The Legend of Zelda: Breath of the Wild - The Champions' Ballad [DLC]".into());
+
+        let files = vec![
+            RuTrackerFile {
+                path: "Zelda [01007EF00011E000][v0].nsp".into(),
+                size: 1000,
+                title_id: "01007EF00011E000".into(),
+                kind: "BASE".into(),
+            },
+            RuTrackerFile {
+                path: "DLC/01007EF00011F001 [v0].nsp".into(),
+                size: 100,
+                title_id: "01007EF00011F001".into(),
+                kind: "DLC".into(),
+            },
+            RuTrackerFile {
+                path: "DLC/duplicate_01007EF00011F001.nsp".into(),
+                size: 100,
+                title_id: "01007EF00011F001".into(),
+                kind: "DLC".into(),
+            },
+            RuTrackerFile {
+                path: "DLC/Pack_Two_01007EF00011F002.nsz".into(),
+                size: 100,
+                title_id: String::new(),
+                kind: "BASE".into(), // detected via DLC TID in filename
+            },
+            RuTrackerFile {
+                path: "DLC/Shadow_Expansion_[01007EF00011F003][v65536](15.2 MB).nsp".into(),
+                size: 100,
+                title_id: "01007EF00011F003".into(),
+                kind: "DLC".into(),
+            },
+        ];
+        let names = extract_clean_dlc_names(
+            &files,
+            "01007EF00011E000",
+            "The Legend of Zelda: Breath of the Wild",
+            &titledb_dlcs,
+        );
+        assert_eq!(
+            names,
+            vec![
+                "The Master Trials".to_string(),
+                "The Champions' Ballad".to_string(),
+                "Shadow Expansion".to_string(),
+            ]
+        );
+        for n in &names {
+            assert!(!n.contains('[') && !n.contains(']'));
+            assert!(!n.chars().any(|c| matches!(c, '\u{2012}'..='\u{2015}')));
+        }
+    }
+
+    #[test]
+    fn check_catalog_updates_marks_dlc_only_updates_outdated_and_avoids_tdb_double_count() {
+        let mut items = vec![
+            CatalogItem {
+                id: "1".into(),
+                title_id: "0100AAAA00010000".into(),
+                title_en: "Alpha Quest".into(),
+                display_version: "1.2.0".into(),
+                dlc_count: 1,
+                ..Default::default()
+            },
+            CatalogItem {
+                id: "2".into(),
+                title_id: "0100BBBB00020000".into(),
+                title_en: "Beta Quest".into(),
+                display_version: "1.0.0".into(),
+                available_update_version: "1.1.0".into(),
+                update_source: "TitleDB".into(),
+                is_outdated: true,
+                dlc_count: 0,
+                ..Default::default()
+            },
+        ];
+        let topics = vec![
+            RuTrackerTopic {
+                topic_id: "9001".into(),
+                title_id: "0100AAAA00010000".into(),
+                title: "Alpha Quest [1.2.0] + 3 DLC".into(),
+                game_name: "Alpha Quest".into(),
+                display_version: "1.2.0".into(),
+                reg_time: 100,
+                ..Default::default()
+            },
+            RuTrackerTopic {
+                topic_id: "9002".into(),
+                title_id: "0100BBBB00020000".into(),
+                title: "Beta Quest [1.1.0]".into(),
+                game_name: "Beta Quest".into(),
+                display_version: "1.1.0".into(),
+                reg_time: 100,
+                ..Default::default()
+            },
+        ];
+        let skipped = HashMap::new();
+        let overrides = HashMap::new();
+        let newly_found = check_catalog_updates_with_overrides(&mut items, &topics, &skipped, &overrides);
+        // Item 1: DLC-only update (1 -> 3) must mark is_outdated = true and set update_topic_id
+        assert!(items[0].is_outdated);
+        assert_eq!(items[0].available_update_dlc, 3);
+        assert_eq!(items[0].update_topic_id, "9001");
+        // Item 2: already marked outdated by TitleDB (keep_tdb_ver), must NOT be double-counted
+        assert_eq!(newly_found, 1);
     }
 }

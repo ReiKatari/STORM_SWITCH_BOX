@@ -38,6 +38,7 @@ window.StormIcons = (function () {
     timer: svg('<line x1="10" y1="2" x2="14" y2="2"/><line x1="12" y1="14" x2="15" y2="11"/><circle cx="12" cy="14" r="8" fill="currentColor" fill-opacity="0.22"/>', 'ico-amber'),
     download_cloud: svg('<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" fill="currentColor" fill-opacity="0.22"/><path d="M12 12v9"/><path d="m8 17 4 4 4-4"/>', 'ico-cyan'),
     lock: svg('<rect x="3" y="11" width="18" height="11" rx="2" ry="2" fill="currentColor" fill-opacity="0.22"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', 'ico-rose'),
+    unlock: svg('<rect x="3" y="11" width="18" height="11" rx="2" ry="2" fill="currentColor" fill-opacity="0.22"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>', 'ico-emerald'),
     shield_check: svg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" fill="currentColor" fill-opacity="0.22"/><path d="m9 12 2 2 4-4"/>', 'ico-emerald'),
     layers: svg('<polygon points="12 2 2 7 12 12 22 7 12 2" fill="currentColor" fill-opacity="0.22"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>', 'ico-indigo'),
 
@@ -83,10 +84,10 @@ window.StormIcons = (function () {
     qr: svg('<rect x="3" y="3" width="7" height="7" rx="1" fill="currentColor" fill-opacity="0.22"/><rect x="14" y="3" width="7" height="7" rx="1" fill="currentColor" fill-opacity="0.22"/><rect x="3" y="14" width="7" height="7" rx="1" fill="currentColor" fill-opacity="0.22"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 19h2v2M19 14h2v2"/>', 'ico-emerald'),
     watch: svg('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" fill="currentColor" fill-opacity="0.20"/><circle cx="12" cy="12" r="3"/>', 'ico-cyan'),
     chip: svg('<rect x="4" y="4" width="16" height="16" rx="2" fill="currentColor" fill-opacity="0.22"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>', 'ico-emerald'),
-    win_min: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8h10"/></svg>',
-    win_max: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="3.5" width="9" height="9" rx="1.4"/></svg>',
-    win_close: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
-    chev_down: '<svg class="ss-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+    win_min: '<svg class="s-ico mono-white" data-solid-btn-icon="1" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8h10"/></svg>',
+    win_max: '<svg class="s-ico mono-white" data-solid-btn-icon="1" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="3.5" width="9" height="9" rx="1.4"/></svg>',
+    win_close: '<svg class="s-ico mono-white" data-solid-btn-icon="1" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+    chev_down: '<svg class="ss-chev" viewBox="0 0 24 24" fill="none" stroke="var(--ico-cyan)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
   };
 
   // Law 61 1-to-1 PascalCase & Canonical Aliases
