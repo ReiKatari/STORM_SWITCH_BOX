@@ -59,13 +59,15 @@ jobs:
               *root.glob("ui/*.js"),
               *root.glob("ui/*.html"),
               *root.glob("ui/*.css"),
-              *root.glob("android/app/src/**/*.*"),
+              *root.glob("android/app/src/**/*.kt"),
+              *root.glob("android/app/src/**/*.xml"),
               root / "installer/StormInstaller/Program.cs",
               root / "README.md",
               root / "CHANGELOG.md",
               root / "RELEASE_NOTES.md",
               root / "THIRD_PARTY_NOTICES.md",
               root / "SECURITY.md",
+              root / "PRIVACY.md",
               root / "tests/e2e_smoke.py",
           ]
           errors = []
@@ -101,7 +103,7 @@ jobs:
         run: python -m py_compile tests/e2e_smoke.py
 
       - name: Run Rust library tests
-        run: cargo test --lib --jobs 3
+        run: cargo test --lib --locked --jobs 3
 
       - name: Run Rust binary tests
-        run: cargo test --bin StormSwitchBox --jobs 3
+        run: cargo test --bin StormSwitchBox --locked --jobs 3

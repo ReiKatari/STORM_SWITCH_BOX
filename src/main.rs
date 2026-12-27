@@ -20,9 +20,11 @@ use tokio::sync::broadcast;
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::System::Threading::CreateMutexW;
-use windows_sys::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
+use windows_sys::Win32::Foundation::POINT;
+use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2;
+use windows_sys::Win32::UI::WindowsAndMessaging::SetProcessDPIAware;
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, ChangeWindowMessageFilterEx, MSGFLT_ALLOW,
@@ -276,6 +278,12 @@ impl HostBridge for WindowsHostBridge {
     }
 
     fn install_update_file(&self, path: String) {
+        if let Err(e) = open::that(&path) {
+            if let Some(c) = self.ctrl.get() {
+                c.toast("err", &format!("Failed to launch update installer: {e}"));
+            }
+            return;
+        }
         if let Some(c) = self.ctrl.get() {
             c.shutdown();
         }
@@ -283,7 +291,6 @@ impl HostBridge for WindowsHostBridge {
         if let Some(th) = self.tray_handle.get() {
             th.shutdown();
         }
-        let _ = open::that(&path);
         let _ = self.proxy.send_event(UserEvent::TrayExit);
         std::thread::spawn(|| {
             std::thread::sleep(std::time::Duration::from_millis(600));
@@ -435,7 +442,17 @@ fn main() {
     }
 
     unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let h_user32 = GetModuleHandleW(wide("user32.dll").as_ptr());
+        let mut dpi_ok = false;
+        if !h_user32.is_null() {
+            if let Some(func) = GetProcAddress(h_user32, b"SetProcessDpiAwarenessContext\0".as_ptr()) {
+                let set_ctx: unsafe extern "system" fn(isize) -> i32 = std::mem::transmute(func);
+                dpi_ok = set_ctx(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 as isize) != 0;
+            }
+        }
+        if !dpi_ok {
+            let _ = SetProcessDPIAware();
+        }
         let _ = SetCurrentProcessExplicitAppUserModelID(wide("STORM.SWITCH.BOX.App").as_ptr());
         let _mutex = CreateMutexW(ptr::null(), 0, wide("Local\\STORM_SWITCH_BOX_SINGLE_INSTANCE_V1").as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -520,7 +537,9 @@ fn main() {
         .with_min_inner_size(Size::Logical(LogicalSize::new(960.0, 640.0)))
         .with_window_icon(load_window_icon());
     if let (Some(wx), Some(wy)) = (init_settings.window_x, init_settings.window_y) {
-        if wx >= -200 && wy >= -200 && wx < 7680 && wy < 4320 {
+        let pt = POINT { x: wx.saturating_add(40), y: wy.saturating_add(40) };
+        let on_monitor = unsafe { !MonitorFromPoint(pt, MONITOR_DEFAULTTONULL).is_null() };
+        if on_monitor {
             wb = wb.with_position(tao::dpi::PhysicalPosition::new(wx, wy));
         }
     }
@@ -729,8 +748,14 @@ fn main() {
                 ctrl.shutdown();
                 let _ = std::fs::remove_file(&instance_file);
             }
-            Event::UserEvent(UserEvent::TaskProgress { progress, .. }) => {
-                tb.set_progress(hwnd, progress as u64, 100);
+            Event::UserEvent(UserEvent::TaskProgress { progress, status, .. }) => {
+                if status == "failed" {
+                    tb.set_error(hwnd);
+                } else if status == "paused" {
+                    tb.set_paused(hwnd);
+                } else {
+                    tb.set_progress(hwnd, progress as u64, 100);
+                }
             }
             Event::UserEvent(UserEvent::EvalJs(cmd)) => {
                 if let Some(new_lang) = cmd.strip_prefix("__TRAY_LANG__:") {

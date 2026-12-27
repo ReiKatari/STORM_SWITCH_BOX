@@ -268,8 +268,20 @@ pub async fn download_and_verify_asset_strict(
         return Err(anyhow!("Invalid SHA-256 checksum for update asset '{file_name}'"));
     }
 
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Too many redirects during update download");
+        }
+        if is_allowed_https(attempt.url().as_str()) {
+            attempt.follow()
+        } else {
+            let bad_url = attempt.url().to_string();
+            attempt.error(format!("Blocked untrusted redirect host: {bad_url}"))
+        }
+    });
     let client = reqwest::Client::builder()
         .user_agent(format!("STORM_SWITCH_BOX/{APP_VERSION}"))
+        .redirect(policy)
         .timeout(Duration::from_secs(300))
         .build()?;
     let resp = client.get(url).send().await?.error_for_status()?;

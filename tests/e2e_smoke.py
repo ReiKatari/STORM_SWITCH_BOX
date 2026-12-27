@@ -34,7 +34,7 @@ def launch_serve_only(exe_path: pathlib.Path, timeout: float):
         "cwd": str(ROOT_DIR),
     }
     if os.name == "nt":
-        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | 0x00004000  # BELOW_NORMAL_PRIORITY_CLASS
 
     proc = subprocess.Popen([str(exe_path), "--serve-only", "--temp-data"], **kwargs)
     deadline = time.monotonic() + timeout
@@ -251,6 +251,82 @@ def run_smoke(exe_path: pathlib.Path, timeout: float) -> None:
             drawer_closed = page.evaluate("() => document.body.classList.contains('sidebar-collapsed')")
             assert drawer_closed, "Mobile drawer did not close on #sidebarScrim click"
 
+            # 9. STORM HYPER VELVET 2.0.0 contract (11 dark + 11 DAY --ico-*, --f-width=1px, #ffffff buttons, #appearancePreview, auto lang, Century Gothic, 0 DAY overflow)
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.click("#btnQuickSettings")
+            page.wait_for_selector("#appearancePreview", state="visible", timeout=5000)
+            hv_dark = page.evaluate(
+                """() => {
+                    const cs = getComputedStyle(document.documentElement);
+                    const bcs = getComputedStyle(document.body);
+                    const icoNames = ['--ico-violet','--ico-indigo','--ico-sky','--ico-cyan','--ico-teal','--ico-emerald','--ico-lime','--ico-amber','--ico-orange','--ico-rose','--ico-pink'];
+                    const darkIcos = icoNames.map(k => cs.getPropertyValue(k).trim()).filter(Boolean);
+                    const btnColors = ['.btn-primary', '.btn-emerald', '.btn-amber', '.btn-danger'].map(sel => {
+                        const el = document.querySelector(sel);
+                        return el ? getComputedStyle(el).color : null;
+                    });
+                    const firstLang = document.querySelector('#setLang option')?.value || '';
+                    const firstFont = document.querySelector('#fontPills [data-font]')?.dataset?.font || '';
+                    const fontCount = document.querySelectorAll('#fontPills [data-font]').length;
+                    const centBtn = document.querySelector("#fontPills [data-font='century']");
+                    if (centBtn) centBtn.click();
+                    const lbl = document.querySelector('#appearancePreview .hv-field-label');
+                    const lblWeight = lbl ? parseInt(getComputedStyle(lbl).fontWeight || '400', 10) : 0;
+                    const tiles = Array.from(document.querySelectorAll('#themeChips .hv-icon-tile'));
+                    const tileHeights = tiles.map(t => Math.round(t.getBoundingClientRect().height));
+                    const uniformTiles = tiles.length === 9 && (Math.max(...tileHeights) - Math.min(...tileHeights) <= 2);
+                    return {
+                        fWidth: cs.getPropertyValue('--f-width').trim(),
+                        darkIcoCount: darkIcos.length,
+                        btnColors,
+                        firstLang,
+                        firstFont,
+                        fontCount,
+                        fontFamily: getComputedStyle(document.body).fontFamily,
+                        lblWeight,
+                        uniformTiles,
+                        hasPreview: !!document.getElementById('appearancePreview'),
+                        hasSyncEco: !!document.querySelector('[data-sk="SyncEcosystemProfile"]')
+                    };
+                }"""
+            )
+            assert hv_dark["fWidth"] == "1px", f"Expected --f-width 1px, got {hv_dark['fWidth']!r}"
+            assert hv_dark["darkIcoCount"] == 11, f"Expected 11 dark --ico-* tokens, got {hv_dark['darkIcoCount']}"
+            assert all(c == "rgb(255, 255, 255)" for c in hv_dark["btnColors"]), f"Expected #ffffff semantic button text, got {hv_dark['btnColors']}"
+            assert hv_dark["firstLang"] == "auto", f"Expected first language option 'auto', got {hv_dark['firstLang']!r}"
+            assert hv_dark["firstFont"] == "century" and hv_dark["fontCount"] == 11, f"Expected 11 fonts starting with Century Gothic, got {hv_dark}"
+            assert "century gothic" in hv_dark["fontFamily"].lower(), f"Expected Century Gothic active font, got {hv_dark['fontFamily']!r}"
+            assert hv_dark["lblWeight"] >= 700, f"Expected bold .hv-field-label (>=700), got {hv_dark['lblWeight']}"
+            assert hv_dark["uniformTiles"], f"Theme tiles not uniform 9-tile grid: {hv_dark}"
+            assert hv_dark["hasPreview"] and hv_dark["hasSyncEco"], f"Missing #appearancePreview or SyncEcosystemProfile: {hv_dark}"
+
+            # Switch to STORM DAY and verify 11 DAY --ico-* overrides and 0 overflow on 1280 and 390
+            page.click("#themeChips [data-theme='day']")
+            page.wait_for_timeout(120)
+            hv_day = page.evaluate(
+                """() => {
+                    const bcs = getComputedStyle(document.body);
+                    const icoNames = ['--ico-violet','--ico-indigo','--ico-sky','--ico-cyan','--ico-teal','--ico-emerald','--ico-lime','--ico-amber','--ico-orange','--ico-rose','--ico-pink'];
+                    const dayIcos = icoNames.map(k => bcs.getPropertyValue(k).trim());
+                    return {
+                        isDay: document.body.classList.contains('theme-day'),
+                        violet: bcs.getPropertyValue('--ico-violet').trim(),
+                        amber: bcs.getPropertyValue('--ico-amber').trim(),
+                        count: dayIcos.filter(Boolean).length,
+                        overflow1280: document.documentElement.scrollWidth <= window.innerWidth
+                    };
+                }"""
+            )
+            assert hv_day["isDay"] and hv_day["count"] == 11, f"DAY theme --ico-* check failed: {hv_day}"
+            assert hv_day["violet"].lower() == "#6d28d9" and hv_day["amber"].lower() == "#b45309", f"DAY --ico-* contrast mismatch: {hv_day}"
+            assert hv_day["overflow1280"], "DAY theme has horizontal overflow at 1280x800"
+            page.click("#btnSettingsClose")
+            page.wait_for_selector("#settingsModal.hidden", state="attached", timeout=5000)
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_timeout(100)
+            assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth"), "DAY theme has horizontal overflow at 390x844"
+
             browser.close()
     finally:
         if proc.poll() is None:
@@ -262,7 +338,7 @@ def run_smoke(exe_path: pathlib.Path, timeout: float) -> None:
 
     assert not console_errors, f"Console errors detected: {console_errors}"
     assert not page_errors, f"Page errors detected: {page_errors}"
-    print(f"E2E SMOKE PASS ({expected_version}): desktop, 3DS, mobile, drop-wiring, aria-label, error-codes(14), rutracker-slots, rtl")
+    print(f"E2E SMOKE PASS ({expected_version}): desktop, 3DS, mobile, drop-wiring, aria-label, error-codes(14), rutracker-slots, rtl, hyper-velvet-2.0.0")
 
 
 def main() -> int:

@@ -871,6 +871,7 @@ pub async fn inspect_topic_live(topic_id: &str, settings: &AppSettings) -> Resul
     let client = build_rt_client(settings)?;
     let ck = cookie_header_value(settings);
     let mut last_err = String::new();
+    let mut fallback_cf: Option<Value> = None;
     for mirror in mirror_list(settings) {
         let url = format!("{mirror}/forum/viewtopic.php?t={tid}");
         let mut req = client.get(&url);
@@ -879,7 +880,22 @@ pub async fn inspect_topic_live(topic_id: &str, settings: &AppSettings) -> Resul
             Ok(resp) => {
                 let status = resp.status().as_u16();
                 let html = decode_cp1251(&resp.bytes().await.unwrap_or_default());
-                let cf_challenge = status == 403 || status == 503 || html.contains("cf-challenge") || html.contains("Just a moment...");
+                let cf_challenge = status == 403 || status == 503 || status >= 500 || html.contains("cf-challenge") || html.contains("Just a moment...");
+                if cf_challenge {
+                    last_err = format!("HTTP {status} / Cloudflare challenge on {mirror}");
+                    if fallback_cf.is_none() {
+                        fallback_cf = Some(json!({
+                            "topicId": tid,
+                            "url": url,
+                            "httpStatus": status,
+                            "cfChallenge": true,
+                            "displayVersion": "",
+                            "posterUrl": "",
+                            "cloudLinks": [],
+                        }));
+                    }
+                    continue;
+                }
                 let body_head = isolate_post_body_before_spoilers(&html);
                 let poster = extract_poster_url(body_head);
                 let plain_head = strip_html_tags(body_head);
@@ -919,6 +935,9 @@ pub async fn inspect_topic_live(topic_id: &str, settings: &AppSettings) -> Resul
             }
             Err(e) => last_err = e.to_string(),
         }
+    }
+    if let Some(fb) = fallback_cf {
+        return Ok(fb);
     }
     Err(anyhow!("All RuTracker mirrors failed: {last_err}"))
 }

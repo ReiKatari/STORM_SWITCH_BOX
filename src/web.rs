@@ -30,6 +30,7 @@ const SCR_05: &[u8] = include_bytes!("../Assets/Screenshots/05_Settings_Keys.png
 
 const UI_INDEX_HTML: &str = include_str!("../ui/index.html");
 const UI_STYLES_CSS: &str = include_str!("../ui/styles.css");
+const UI_UNIFORM_GRID_JS: &str = include_str!("../ui/storm_uniform_icon_grid.js");
 const UI_ICONS_JS: &str = include_str!("../ui/icons.js");
 const UI_I18N_JS: &str = include_str!("../ui/i18n.js");
 const UI_GUIDE_JS: &str = include_str!("../ui/guide.js");
@@ -146,7 +147,7 @@ async fn security_middleware(
         }
         return r;
     }
-    let is_public_asset = matches!(path, "/styles.css" | "/icons.js" | "/i18n.js" | "/guide.js" | "/app.js" | "/modals.js" | "/assets/icon.png" | "/favicon.ico")
+    let is_public_asset = matches!(path, "/styles.css" | "/storm_uniform_icon_grid.js" | "/icons.js" | "/i18n.js" | "/guide.js" | "/app.js" | "/modals.js" | "/assets/icon.png" | "/favicon.ico")
         || path.starts_with("/assets/guide/")
         || path.starts_with("/api/icon/");
     if !is_public_asset && !has_valid_token(req.headers(), &st.session_token) && !has_valid_query_token(req.uri().query(), &st.session_token) {
@@ -364,6 +365,7 @@ pub fn start_server(
             .route("/", get(serve_index))
             .route("/index.html", get(serve_index))
             .route("/styles.css", get(|| async { resp_bytes(StatusCode::OK, "text/css; charset=utf-8", UI_STYLES_CSS.as_bytes()) }))
+            .route("/storm_uniform_icon_grid.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_UNIFORM_GRID_JS.as_bytes()) }))
             .route("/icons.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_ICONS_JS.as_bytes()) }))
             .route("/i18n.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_I18N_JS.as_bytes()) }))
             .route("/guide.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_GUIDE_JS.as_bytes()) }))

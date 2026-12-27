@@ -4,7 +4,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-[System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
+$__proc = [System.Diagnostics.Process]::GetCurrentProcess()
+$__proc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
+$__cpus = [Environment]::ProcessorCount
+if ($__cpus -gt 1) { $__proc.ProcessorAffinity = [IntPtr](([long]1 -shl ($__cpus - 1)) - 1) }
 
 $baseDir = $PSScriptRoot
 if (-not $baseDir) { $baseDir = "F:\STORM SWITCH BOX" }
@@ -65,6 +68,10 @@ if ($manifestTxt -notmatch 'assemblyIdentity\s+version="([^"]+)"' -or $Matches[1
 $noticesPath = Join-Path $baseDir "THIRD_PARTY_NOTICES.md"
 if (-not (Test-Path $noticesPath)) {
     throw "CRITICAL: THIRD_PARTY_NOTICES.md missing at $noticesPath"
+}
+$privacyPath = Join-Path $baseDir "PRIVACY.md"
+if (-not (Test-Path $privacyPath)) {
+    throw "CRITICAL: PRIVACY.md missing at $privacyPath"
 }
 
 $portableZipPath = Join-Path $outputDir "STORM_SWITCH_BOX_${appVersion}_Portable.zip"
@@ -185,6 +192,14 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "cargo test --lib failed (exit $LASTEXITCODE)" }
             cargo test --bin StormSwitchBox --jobs 3
             if ($LASTEXITCODE -ne 0) { throw "cargo test --bin StormSwitchBox failed (exit $LASTEXITCODE)" }
+            $stormTeamCli = "F:\STORM TEAM\tools\storm_team_cli.py"
+            if (Test-Path $stormTeamCli) {
+                Write-Host "[0/5] Running STORM TEAM plugin validate + audit-design --strict..." -ForegroundColor Yellow
+                python $stormTeamCli validate --target (Join-Path $baseDir ".agents\plugins\storm-team-switch-box")
+                if ($LASTEXITCODE -ne 0) { throw "storm_team_cli validate failed (exit $LASTEXITCODE)" }
+                python $stormTeamCli audit-design --projects $baseDir --strict
+                if ($LASTEXITCODE -ne 0) { throw "storm_team_cli audit-design --strict failed (exit $LASTEXITCODE)" }
+            }
         } finally {
             Pop-Location
         }
@@ -211,6 +226,7 @@ try {
     Copy-Item $winExe $stagedExe -Force
     Copy-Item (Join-Path $baseDir "Assets") (Join-Path $stageDir "Assets") -Recurse -Force
     Copy-Item $noticesPath (Join-Path $stageDir "THIRD_PARTY_NOTICES.md") -Force
+    Copy-Item $privacyPath (Join-Path $stageDir "PRIVACY.md") -Force
 
     $stageTools = Join-Path $stageDir "tools"
     New-Item -ItemType Directory -Path $stageTools -Force | Out-Null

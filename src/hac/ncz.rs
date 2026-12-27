@@ -378,10 +378,20 @@ pub fn decompress_ncz_to_writer<W: Write>(
     if &sectn_hdr[0..8] != b"NCZSECTN" {
         return Err(anyhow!("Missing NCZSECTN magic"));
     }
-    let count = read_u64_le(&sectn_hdr, 8) as usize;
+    const MAX_NCZ_SECTIONS: usize = 65_536;
+    const MAX_NCZ_BLOCKS: usize = 4_000_000;
+    let count_u64 = read_u64_le(&sectn_hdr, 8);
+    if count_u64 > MAX_NCZ_SECTIONS as u64 {
+        return Err(anyhow!("NCZ section count out of bounds: {count_u64}"));
+    }
+    let count = count_u64 as usize;
     let mut pos = (NCZ_UNCOMPRESSED_PREFIX as u64) + 16;
-    let sec_bytes = ncz_st.read_vec(pos, count * 0x40)?;
-    pos += (count * 0x40) as u64;
+    let sec_len = count.checked_mul(0x40).ok_or_else(|| anyhow!("NCZ section table overflow"))?;
+    if pos.saturating_add(sec_len as u64) > ncz_st.size() {
+        return Err(anyhow!("NCZ section table exceeds container size"));
+    }
+    let sec_bytes = ncz_st.read_vec(pos, sec_len)?;
+    pos += sec_len as u64;
     let sections: Vec<NczSection> = (0..count)
         .map(|i| NczSection::from_bytes(&sec_bytes[i * 0x40..(i + 1) * 0x40]))
         .collect();
@@ -395,16 +405,30 @@ pub fn decompress_ncz_to_writer<W: Write>(
         let bhdr = ncz_st.read_vec(pos, 24)?;
         pos += 24;
         let block_exp = bhdr[11];
+        if !(14..=30).contains(&block_exp) {
+            return Err(anyhow!("Invalid NCZBLOCK block exponent: {block_exp}"));
+        }
         let block_size = 1usize << block_exp;
         let num_blocks = read_u32_le(&bhdr, 12) as usize;
+        if num_blocks > MAX_NCZ_BLOCKS {
+            return Err(anyhow!("NCZBLOCK block count out of bounds: {num_blocks}"));
+        }
         let decomp_size = read_u64_le(&bhdr, 16);
-        let sz_tbl_bytes = ncz_st.read_vec(pos, num_blocks * 4)?;
-        pos += (num_blocks * 4) as u64;
+        let sz_tbl_len = num_blocks.checked_mul(4).ok_or_else(|| anyhow!("NCZBLOCK table overflow"))?;
+        if pos.saturating_add(sz_tbl_len as u64) > ncz_st.size() {
+            return Err(anyhow!("NCZBLOCK size table exceeds container size"));
+        }
+        let sz_tbl_bytes = ncz_st.read_vec(pos, sz_tbl_len)?;
+        pos += sz_tbl_len as u64;
 
         let mut remaining = decomp_size;
         for i in 0..num_blocks {
             let comp_sz = read_u32_le(&sz_tbl_bytes, i * 4) as usize;
             let raw_expected = remaining.min(block_size as u64) as usize;
+            let max_comp = raw_expected.saturating_mul(2).max(16 * 1024 * 1024);
+            if comp_sz > max_comp || pos.saturating_add(comp_sz as u64) > ncz_st.size() {
+                return Err(anyhow!("NCZBLOCK #{i} size out of bounds ({comp_sz} bytes)"));
+            }
             let comp_buf = ncz_st.read_vec(pos, comp_sz)?;
             pos += comp_sz as u64;
             let mut plain = if comp_sz == raw_expected {

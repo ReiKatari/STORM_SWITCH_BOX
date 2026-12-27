@@ -16,12 +16,19 @@ pub fn patch_emulator_exe(exe_path: &Path) -> Result<String> {
     if !exe_path.is_file() {
         return Err(anyhow!("Emulator executable not found: {}", exe_path.display()));
     }
+    let mut data = fs::read(exe_path)?;
+    let is_pe = data.len() >= 2 && &data[0..2] == b"MZ";
+    let is_elf = data.len() >= 4 && &data[0..4] == b"\x7FELF";
+    if !is_pe && !is_elf {
+        return Err(anyhow!(
+            "Refusing to patch non-executable file (missing MZ/ELF header): {}",
+            exe_path.display()
+        ));
+    }
     let bak_path = PathBuf::from(format!("{}.bak", exe_path.to_string_lossy()));
     if !bak_path.exists() {
         fs::copy(exe_path, &bak_path)?;
     }
-
-    let mut data = fs::read(exe_path)?;
     let old_bytes = OLD_TIMER_HZ.to_le_bytes();
     let new_bytes = NEW_TIMER_HZ.to_le_bytes();
 
@@ -47,7 +54,7 @@ pub fn patch_emulator_exe(exe_path: &Path) -> Result<String> {
         .unwrap_or_else(|| bak_path.display().to_string());
 
     if replaced > 0 {
-        fs::write(exe_path, &data)?;
+        crate::storage::atomic_write_bytes(exe_path, &data)?;
         Ok(format!(
             "Patched {fname} ({replaced} replacement(s): 19.2 MHz -> 31.25 MHz, backup: {bak_name})"
         ))
@@ -351,9 +358,14 @@ mod tests {
         let bak = dir.join("eden.exe.bak");
 
         let mut original = vec![0x90u8; 32];
+        original[0..2].copy_from_slice(b"MZ");
         original[4..8].copy_from_slice(&OLD_TIMER_HZ.to_le_bytes());
         original[20..24].copy_from_slice(&OLD_TIMER_HZ.to_le_bytes());
         fs::write(&exe, &original).unwrap();
+
+        let non_bin = dir.join("notes.txt");
+        fs::write(&non_bin, b"not an exe").unwrap();
+        assert!(patch_emulator_exe(&non_bin).is_err());
 
         let msg = patch_emulator_exe(&exe).unwrap();
         assert!(msg.contains("2 replacement(s)"), "unexpected message: {msg}");

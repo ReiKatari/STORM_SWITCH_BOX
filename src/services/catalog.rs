@@ -452,6 +452,43 @@ pub fn validate_safe_https_url(raw: &str) -> Result<()> {
     Ok(())
 }
 
+/// Builds a reqwest Client that validates every redirect hop against SSRF/non-HTTPS rules.
+pub fn build_safe_https_client(timeout: std::time::Duration) -> Result<reqwest::Client> {
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Too many HTTP redirects");
+        }
+        match validate_safe_https_url(attempt.url().as_str()) {
+            Ok(()) => attempt.follow(),
+            Err(e) => attempt.error(e.to_string()),
+        }
+    });
+    Ok(reqwest::Client::builder()
+        .timeout(timeout)
+        .redirect(policy)
+        .user_agent("STORM-SWITCH-BOX")
+        .build()?)
+}
+
+async fn read_capped_bytes(resp: reqwest::Response, max_bytes: usize) -> Option<Vec<u8>> {
+    use futures_util::StreamExt;
+    if let Some(cl) = resp.content_length() {
+        if cl as usize > max_bytes {
+            return None;
+        }
+    }
+    let mut out = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let b = chunk.ok()?;
+        if out.len().saturating_add(b.len()) > max_bytes {
+            return None;
+        }
+        out.extend_from_slice(&b);
+    }
+    Some(out)
+}
+
 fn overlay_online_titledb(map: &mut HashMap<String, (String, String, String, String, u32, String)>, cache_dir: &Path) {
     let p = cache_dir.join("titledb.json");
     let Ok(bytes) = fs::read(p) else { return; };
@@ -933,11 +970,8 @@ pub async fn fetch_and_cache_library_cover(
         }
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(7))
-        .user_agent("STORM-SWITCH-BOX")
-        .build()
-        .ok()?;
+    const MAX_COVER_BYTES: usize = 16 * 1024 * 1024;
+    let client = build_safe_https_client(std::time::Duration::from_secs(7)).ok()?;
     let mut urls: Vec<String> = Vec::new();
     let tid_up = tid.trim().to_ascii_uppercase();
     if tid_up.len() == 16 && (tid_up.starts_with("0100") || tid_up.starts_with("0400")) {
@@ -973,12 +1007,12 @@ pub async fn fetch_and_cache_library_cover(
         }
         if let Ok(resp) = client.get(&u).send().await {
             if resp.status().is_success() {
-                if let Ok(bytes) = resp.bytes().await {
+                if let Some(bytes) = read_capped_bytes(resp, MAX_COVER_BYTES).await {
                     if bytes.len() > 256 {
                         let is_png = bytes.starts_with(b"\x89PNG");
                         let (ext, mime) = if is_png { ("png", "image/png") } else { ("jpg", "image/jpeg") };
                         let _ = fs::write(covers_dir.join(format!("{stem}.{ext}")), &bytes);
-                        return Some((bytes.to_vec(), mime));
+                        return Some((bytes, mime));
                     }
                 }
             }
@@ -989,12 +1023,12 @@ pub async fn fetch_and_cache_library_cover(
             if validate_safe_https_url(&eu_url).is_ok() {
                 if let Ok(resp) = client.get(&eu_url).send().await {
                     if resp.status().is_success() {
-                        if let Ok(bytes) = resp.bytes().await {
+                        if let Some(bytes) = read_capped_bytes(resp, MAX_COVER_BYTES).await {
                             if bytes.len() > 256 {
                                 let is_png = bytes.starts_with(b"\x89PNG");
                                 let (ext, mime) = if is_png { ("png", "image/png") } else { ("jpg", "image/jpeg") };
                                 let _ = fs::write(covers_dir.join(format!("{stem}.{ext}")), &bytes);
-                                return Some((bytes.to_vec(), mime));
+                                return Some((bytes, mime));
                             }
                         }
                     }

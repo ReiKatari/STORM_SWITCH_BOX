@@ -1523,19 +1523,26 @@ fn extract_archive_if_possible(archive_path: &Path) -> Vec<String> {
     #[cfg(target_os = "windows")]
     if matches!(ext.as_str(), "7z" | "rar" | "zip") {
         use std::os::windows::process::CommandExt;
-        let seven = std::env::current_exe().ok()
+        if let Some(seven) = std::env::current_exe()
+            .ok()
             .and_then(|p| p.parent().map(|d| d.join("tools").join("7z.exe")))
             .filter(|p| p.is_file())
-            .unwrap_or_else(|| PathBuf::from("tools").join("7z.exe"));
-        if seven.is_file() {
+        {
             let _ = std::fs::create_dir_all(&out_dir);
-            let status = std::process::Command::new(seven)
-                .creation_flags(0x0800_0000)
-                .args(["x", "-y"])
+            let status = std::process::Command::new(&seven)
+                .creation_flags(0x0800_0000 | 0x0000_4000)
+                .args(["x", "-y", "-snl"])
                 .arg(format!("-o{}", out_dir.to_string_lossy()))
+                .arg("--")
                 .arg(archive_path)
                 .status();
             if status.map(|st| st.success()).unwrap_or(false) {
+                // Remove any symlinks created inside out_dir before collecting targets
+                for e in walkdir::WalkDir::new(&out_dir).follow_links(false).into_iter().filter_map(|x| x.ok()) {
+                    if e.path_is_symlink() {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
                 return collect_extracted_targets(&out_dir);
             }
         }

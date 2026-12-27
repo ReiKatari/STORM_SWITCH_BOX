@@ -5,7 +5,7 @@ use std::ptr;
 use windows_sys::core::{GUID, HRESULT, PCWSTR};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
 
 const CLSID_TASKBAR_LIST: GUID = GUID {
@@ -28,24 +28,26 @@ struct ComObject {
 
 pub struct TaskbarController {
     ptr: *mut ComObject,
+    com_initialized: bool,
 }
 
 impl TaskbarController {
     pub fn new() -> Self {
         unsafe {
-            let _ = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32);
+            let hr_co = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32);
+            let com_initialized = hr_co >= 0;
             let mut raw: *mut c_void = ptr::null_mut();
             let hr = CoCreateInstance(&CLSID_TASKBAR_LIST, ptr::null_mut(), CLSCTX_INPROC_SERVER, &IID_ITASKBAR_LIST3, &mut raw);
             if hr >= 0 && !raw.is_null() {
                 let obj = raw as *mut ComObject;
                 let hr_init: unsafe extern "system" fn(*mut c_void) -> HRESULT = std::mem::transmute(*(*obj).vtbl.add(3));
                 if hr_init(raw) >= 0 {
-                    return Self { ptr: obj };
+                    return Self { ptr: obj, com_initialized };
                 }
                 let release: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(*(*obj).vtbl.add(2));
                 release(raw);
             }
-            Self { ptr: ptr::null_mut() }
+            Self { ptr: ptr::null_mut(), com_initialized }
         }
     }
 
@@ -60,6 +62,22 @@ impl TaskbarController {
                 let _ = set_state(self.ptr as *mut c_void, hwnd as HWND, 2);
                 let _ = set_value(self.ptr as *mut c_void, hwnd as HWND, done, total);
             }
+        }
+    }
+
+    pub fn set_error(&self, hwnd: isize) {
+        if self.ptr.is_null() || hwnd == 0 { return; }
+        unsafe {
+            let set_state: unsafe extern "system" fn(*mut c_void, HWND, i32) -> HRESULT = std::mem::transmute(*(*self.ptr).vtbl.add(10));
+            let _ = set_state(self.ptr as *mut c_void, hwnd as HWND, 4); // TBPF_ERROR
+        }
+    }
+
+    pub fn set_paused(&self, hwnd: isize) {
+        if self.ptr.is_null() || hwnd == 0 { return; }
+        unsafe {
+            let set_state: unsafe extern "system" fn(*mut c_void, HWND, i32) -> HRESULT = std::mem::transmute(*(*self.ptr).vtbl.add(10));
+            let _ = set_state(self.ptr as *mut c_void, hwnd as HWND, 8); // TBPF_PAUSED
         }
     }
 
@@ -81,6 +99,10 @@ impl Drop for TaskbarController {
                 release(self.ptr as *mut c_void);
             }
             self.ptr = ptr::null_mut();
+        }
+        if self.com_initialized {
+            unsafe { CoUninitialize(); }
+            self.com_initialized = false;
         }
     }
 }

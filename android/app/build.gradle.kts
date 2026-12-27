@@ -30,27 +30,31 @@ android {
         applicationId = "com.storm.switchbox"
         targetSdk = 36
         minSdk = 21
-        versionCode = 10700
-        versionName = "10.7.0"
+        versionCode = 10800
+        versionName = "10.8.0"
     }
 
     signingConfigs {
         create("stormUnifiedRelease") {
             val certPath = stormSigningProps.getProperty("STORM_CERT_FILE") ?: System.getenv("STORM_CERT_FILE")
+            val storePass = stormSigningProps.getProperty("STORM_CERT_PASSWORD") ?: System.getenv("STORM_CERT_PASSWORD")
+            val alias = stormSigningProps.getProperty("STORM_KEY_ALIAS") ?: System.getenv("STORM_KEY_ALIAS")
+            val keyPass = stormSigningProps.getProperty("STORM_KEY_PASSWORD") ?: System.getenv("STORM_KEY_PASSWORD")
             val isReleaseRequested = gradle.startParameter.taskNames.any {
                 it.contains("Release", ignoreCase = true) || it.equals("build", ignoreCase = true)
             }
             val certFile = certPath?.takeIf { it.isNotBlank() }?.let { file(it) }
-            if (certFile != null && certFile.exists()) {
+            val hasCreds = !storePass.isNullOrBlank() && !alias.isNullOrBlank() && !keyPass.isNullOrBlank()
+            if (certFile != null && certFile.exists() && hasCreds) {
                 storeFile = certFile
-                storePassword = stormSigningProps.getProperty("STORM_CERT_PASSWORD") ?: System.getenv("STORM_CERT_PASSWORD")
-                keyAlias = stormSigningProps.getProperty("STORM_KEY_ALIAS") ?: System.getenv("STORM_KEY_ALIAS")
-                keyPassword = stormSigningProps.getProperty("STORM_KEY_PASSWORD") ?: System.getenv("STORM_KEY_PASSWORD")
+                storePassword = storePass
+                keyAlias = alias
+                keyPassword = keyPass
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
             } else if (isReleaseRequested) {
-                throw GradleException("Release keystore missing: ${certPath ?: "<unset>"}")
+                throw GradleException("Release keystore or signing credentials missing: ${certPath ?: "<unset>"}")
             }
         }
     }

@@ -3,6 +3,7 @@ package com.storm.switchbox
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -14,11 +15,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -49,9 +53,12 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
 
     companion object {
+        private const val TAG = "MainActivity"
+        private const val REQ_STORAGE = 1001
+        private const val REQ_NOTIFY = 1002
         private const val REQ_PICK_FILES = 2001
         private const val REQ_PICK_FOLDER = 2002
-        private const val REQ_NOTIFY = 1002
+        private const val COPY_HEADROOM_BYTES = 64L * 1024L * 1024L
         private val SINGLE_PICK_MODES = setOf(
             "keys", "keys_switch2", "keys_s2_title", "keys_3ds",
             "icon", "audio", "torrent", "inspector", "control_in",
@@ -67,13 +74,14 @@ class MainActivity : Activity() {
     private external fun nativeRegisterExtractor()
 
     private lateinit var webView: WebView
-    private var serverPort: Int = 0
-    private var sessionToken: String = ""
+    @Volatile private var serverPort: Int = 0
+    @Volatile private var sessionToken: String = ""
     private var pendingPickMode: String = "convert"
     private var pendingFolderTarget: String = "output"
     private val ioExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var currentDataDirPath: String = ""
     @Volatile private var webPageLoaded: Boolean = false
+    private var pendingIncomingIntent: Intent? = null
     private var lastImeInsetCss: String = ""
     private var lastCutoutTopCss: String = ""
     private var lastCutoutBottomCss: String = ""
@@ -81,15 +89,27 @@ class MainActivity : Activity() {
     private val stormRoot: File
         get() = File(Environment.getExternalStorageDirectory(), "STORM SWITCH BOX")
 
+    private fun hasLegacyStoragePermissions(): Boolean {
+        if (Build.VERSION.SDK_INT !in Build.VERSION_CODES.M..Build.VERSION_CODES.Q) return true
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
+
     private fun hasAllFilesAccess(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+            hasLegacyStoragePermissions()
         } else {
             // API 21-22 grants WRITE_EXTERNAL_STORAGE at install time
             true
         }
+    }
+
+    private fun isLowRamOrLegacyDevice(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+        return am.isLowRamDevice || am.memoryClass <= 128
     }
 
     private fun isDirWritable(dir: File): Boolean {
@@ -194,41 +214,23 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
+        } else if (Build.VERSION.SDK_INT in Build.VERSION_CODES.M..Build.VERSION_CODES.Q) {
+            val missing = mutableListOf<String>()
+            if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                missing.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                missing.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+            if (missing.isNotEmpty()) {
+                requestPermissions(missing.toTypedArray(), REQ_STORAGE)
+            }
         }
 
         AndroidSecretStore.init(applicationContext)
-        RustCore.setSecretsDir(AndroidSecretStore.getSecretsDir())
-
-        val dataDir = activeDataDir()
-        if (hasAllFilesAccess()) {
-            migrateMissingDataDir(File(filesDir, "storm_switch_box"), dataDir)
-        }
-        currentDataDirPath = dataDir.absolutePath
-        extractForwarderAssets(dataDir)
-        val endpoint = RustCore.startServer(dataDir.absolutePath, detectOsLanguage())
-        nativeRegisterExtractor()
-        val parts = endpoint.split(":", limit = 2)
-        serverPort = parts.getOrNull(0)?.toIntOrNull() ?: 0
-        sessionToken = parts.getOrNull(1) ?: ""
-
         AndroidTorrentEngine.setOnActiveWorkListener { ensureBackgroundServiceRunning() }
-
-        // Resume persisted BitTorrent seeding automatically on app launch without blocking UI thread
-        ioExecutor.execute {
-            runCatching {
-                val seedFile = File(dataDir, "rutracker_seeding_state.json")
-                val hasSeedState = seedFile.isFile && seedFile.length() > 4L
-                val autoSeed = runCatching {
-                    val sf = File(dataDir, "ssb_native.settings.json")
-                    val legacySf = File(dataDir, "settings.json")
-                    val targetSf = if (sf.isFile) sf else legacySf
-                    if (targetSf.isFile) JSONObject(targetSf.readText(Charsets.UTF_8)).optBoolean("RuTrackerAutoSeed", false)
-                    else false
-                }.getOrDefault(false)
-                if (hasSeedState || autoSeed) {
-                    AndroidTorrentEngine.ensureStarted(dataDir)
-                }
-            }
+        if (extractIntentUris(intent).isNotEmpty()) {
+            pendingIncomingIntent = intent
         }
 
         webView = WebView(this)
@@ -247,12 +249,16 @@ class MainActivity : Activity() {
         ws.textZoom = 100
 
         CookieManager.getInstance().setAcceptCookie(true)
-        val originPrefix = "http://127.0.0.1:$serverPort/"
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = object : WebViewClient() {
+            private fun isAllowedOrigin(u: String): Boolean {
+                val port = serverPort
+                if (u == "about:blank") return true
+                return port > 0 && u.startsWith("http://127.0.0.1:$port/")
+            }
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val u = request?.url?.toString() ?: return false
-                if (u.startsWith(originPrefix) || u == "about:blank") return false
+                if (isAllowedOrigin(u)) return false
                 if (u.startsWith("https://") || u.startsWith("http://")) {
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
                 }
@@ -261,7 +267,7 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                 val u = url ?: return false
-                if (u.startsWith(originPrefix) || u == "about:blank") return false
+                if (isAllowedOrigin(u)) return false
                 if (u.startsWith("https://") || u.startsWith("http://")) {
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
                 }
@@ -269,8 +275,19 @@ class MainActivity : Activity() {
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                if (url.isNullOrBlank() || url == "about:blank") return
                 webPageLoaded = true
+                if (isLowRamOrLegacyDevice()) {
+                    view?.evaluateJavascript(
+                        "(function(){if(document.body)document.body.classList.add('low-ram');})();",
+                        null
+                    )
+                }
                 injectViewportInsetsJs(force = true)
+                pendingIncomingIntent?.let { inc ->
+                    pendingIncomingIntent = null
+                    handleIncomingIntent(inc)
+                }
             }
         }
         webView.addJavascriptInterface(AndroidBridge(), "StormAndroid")
@@ -278,11 +295,130 @@ class MainActivity : Activity() {
         setContentView(webView)
         applyImmersiveFullscreen()
         window.decorView.post { if (!isFinishing && !isDestroyed) applyImmersiveFullscreen() }
-        webView.loadUrl("http://127.0.0.1:$serverPort/?token=$sessionToken")
+
+        // Move data migration, forwarder asset extraction, and Rust server startup off the UI thread
+        ioExecutor.execute {
+            runCatching {
+                RustCore.setSecretsDir(AndroidSecretStore.getSecretsDir())
+                val dataDir = activeDataDir()
+                if (hasAllFilesAccess()) {
+                    migrateMissingDataDir(File(filesDir, "storm_switch_box"), dataDir)
+                }
+                currentDataDirPath = dataDir.absolutePath
+                extractForwarderAssets(dataDir)
+                val endpoint = RustCore.startServer(dataDir.absolutePath, detectOsLanguage())
+                nativeRegisterExtractor()
+                val parts = endpoint.split(":", limit = 2)
+                val port = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                val token = parts.getOrNull(1) ?: ""
+                serverPort = port
+                sessionToken = token
+
+                // Resume persisted BitTorrent seeding automatically on app launch without blocking UI thread
+                runCatching {
+                    val seedFile = File(dataDir, "rutracker_seeding_state.json")
+                    val hasSeedState = seedFile.isFile && seedFile.length() > 4L
+                    val autoSeed = runCatching {
+                        val sf = File(dataDir, "ssb_native.settings.json")
+                        val legacySf = File(dataDir, "settings.json")
+                        val targetSf = if (sf.isFile) sf else legacySf
+                        if (targetSf.isFile) JSONObject(targetSf.readText(Charsets.UTF_8)).optBoolean("RuTrackerAutoSeed", false)
+                        else false
+                    }.getOrDefault(false)
+                    if (hasSeedState || autoSeed) {
+                        AndroidTorrentEngine.ensureStarted(dataDir)
+                    }
+                }
+
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && ::webView.isInitialized && port > 0) {
+                        webView.loadUrl("http://127.0.0.1:$port/?token=$token")
+                    }
+                }
+            }.onFailure { err ->
+                Log.e(TAG, "Background startup failed", err)
+            }
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess()) {
             runCatching {
                 startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_STORAGE) {
+            syncActiveDataDirIfChanged()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (extractIntentUris(intent).isEmpty()) return
+        if (serverPort > 0 && webPageLoaded) {
+            handleIncomingIntent(intent)
+        } else {
+            pendingIncomingIntent = intent
+        }
+    }
+
+    private fun extractIntentUris(incoming: Intent?): List<Uri> {
+        if (incoming == null) return emptyList()
+        val action = incoming.action ?: return emptyList()
+        if (action != Intent.ACTION_VIEW && action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) {
+            return emptyList()
+        }
+        val uris = linkedSetOf<Uri>()
+        incoming.data?.let { uris.add(it) }
+        incoming.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { uris.add(it) }
+            }
+        }
+        if (action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val single = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                incoming.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+            }
+            single?.let { uris.add(it) }
+        } else if (action == Intent.ACTION_SEND_MULTIPLE) {
+            @Suppress("DEPRECATION")
+            val multi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                incoming.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                incoming.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            multi?.forEach { uris.add(it) }
+        }
+        return uris.toList()
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        val uris = extractIntentUris(incoming)
+        if (uris.isEmpty()) return
+        Toast.makeText(this, StormAndroidL10n.importing(), Toast.LENGTH_SHORT).show()
+        ioExecutor.execute {
+            val out = JSONArray()
+            for (u in uris) {
+                val direct = resolveDocumentUriToFile(u)
+                val resolvedPath = direct?.absolutePath ?: copyUriToCache(u)
+                if (!resolvedPath.isNullOrBlank()) out.put(resolvedPath)
+            }
+            if (out.length() > 0) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        RustCore.onFilesPicked(out.toString(), "convert")
+                    }
+                }
             }
         }
     }
@@ -734,22 +870,61 @@ class MainActivity : Activity() {
 
     private fun copyUriToCache(uri: Uri): String? {
         var name = "imported_${System.currentTimeMillis()}"
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        var sourceSize = -1L
+        contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { c ->
             if (c.moveToFirst()) {
-                val raw = c.getString(0) ?: ""
-                val safe = File(raw.replace('\\', '/')).name.trim()
-                if (safe.isNotEmpty() && safe != "." && safe != "..") {
-                    name = safe
+                val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0 && !c.isNull(nameIdx)) {
+                    val raw = c.getString(nameIdx) ?: ""
+                    val safe = File(raw.replace('\\', '/')).name.trim()
+                    if (safe.isNotEmpty() && safe != "." && safe != "..") {
+                        name = safe
+                    }
+                }
+                val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !c.isNull(sizeIdx)) {
+                    sourceSize = c.getLong(sizeIdx)
                 }
             }
         }
-        val dest = File(activeDataDir(), "imports/$name")
-        dest.parentFile?.mkdirs()
+        if (sourceSize <= 0L) {
+            sourceSize = runCatching {
+                contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            }.getOrDefault(-1L)
+        }
+        val importsDir = File(activeDataDir(), "imports").apply { mkdirs() }
+        if (sourceSize > 0L) {
+            val cacheAvail = StatFs(cacheDir.absolutePath).availableBytes
+            val destAvail = runCatching { StatFs(importsDir.absolutePath).availableBytes }.getOrDefault(cacheAvail)
+            val avail = minOf(cacheAvail, destAvail)
+            val required = sourceSize + COPY_HEADROOM_BYTES
+            if (avail <= required) {
+                val needMb = (required / (1024L * 1024L)) + 1L
+                val availMb = avail / (1024L * 1024L)
+                val errMsg = "Insufficient free space for $name (need ${needMb} MiB, available ${availMb} MiB)"
+                Log.e(TAG, errMsg)
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, errMsg, Toast.LENGTH_LONG).show()
+                    }
+                }
+                return null
+            }
+        }
+        val dest = File(importsDir, name)
         return runCatching {
             contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(dest).use { output -> input.copyTo(output) }
-            }
+            } ?: return null
             dest.absolutePath
+        }.onFailure {
+            runCatching { if (dest.exists()) dest.delete() }
         }.getOrNull()
     }
 
@@ -868,8 +1043,38 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!::webView.isInitialized) return
+        @Suppress("DEPRECATION")
+        val underPressure = level >= TRIM_MEMORY_MODERATE ||
+            level == TRIM_MEMORY_RUNNING_MODERATE ||
+            level == TRIM_MEMORY_RUNNING_LOW ||
+            level == TRIM_MEMORY_RUNNING_CRITICAL
+        if (underPressure) {
+            webView.clearCache(false)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (::webView.isInitialized) {
+            webView.clearCache(false)
+        }
+    }
+
     override fun onDestroy() {
         ioExecutor.shutdownNow()
+        if (::webView.isInitialized) {
+            runCatching {
+                webView.stopLoading()
+                webView.removeJavascriptInterface("StormAndroid")
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.removeAllViews()
+                webView.destroy()
+            }
+        }
         super.onDestroy()
     }
 }

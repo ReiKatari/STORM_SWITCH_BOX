@@ -1,8 +1,8 @@
-/* STORM SWITCH BOX 10.7.0 - Unified Frontend Controller (ALL-CAPS Themes, 11 Offline Fonts, Tooltips, Full Parity) */
+/* STORM SWITCH BOX 10.8.0 - STORM HYPER VELVET 2.0.0 Unified Frontend Controller (9 Themes, 13 Jewel Accents, 11 Offline Fonts, 16 Langs + Auto) */
 (function () {
   "use strict";
 
-  const APP_VERSION = "10.7.0";
+  const APP_VERSION = "10.8.0";
   const ico = (name, cls) => (window.StormIcons ? window.StormIcons.get(name, cls) : "");
   const fmtBytes = (b) => window.StormUI.fmtBytes(b);
   const fmtSpeed = (b) => window.StormUI.fmtSpeed(b);
@@ -18,6 +18,7 @@
   }
 
   const LANG_OPTIONS = [
+    ["auto", "Auto (OS)"],
     ["de", "Deutsch"],
     ["en", "English"],
     ["es", "Español"],
@@ -49,21 +50,21 @@
     ["storm", "STORM", "#182342"],
   ];
 
-  // Canonical 13 STORM Accents
+  // Canonical 13 STORM HYPER VELVET 2.0.0 Accents (Harmonized WCAG AA >= 4.5:1 Jewel Gradients, #ffffff fg)
   const ACCENTS = [
-    ["violet", "#8b5cf6", "139, 92, 246", "#ffffff", "Violet"],
-    ["cyan", "#06b6d4", "6, 182, 212", "#0f172a", "Cyan"],
-    ["blue", "#3b82f6", "59, 130, 246", "#ffffff", "Electric Blue"],
-    ["indigo", "#6366f1", "99, 102, 241", "#ffffff", "Royal Indigo"],
-    ["teal", "#14b8a6", "20, 184, 166", "#042f2e", "Teal Mint"],
-    ["emerald", "#10b981", "16, 185, 129", "#06281d", "Emerald Green"],
-    ["lime", "#84cc16", "132, 204, 22", "#1a2e05", "Neon Lime"],
-    ["amber", "#f59e0b", "245, 158, 11", "#111827", "Amber Gold"],
-    ["orange", "#f97316", "249, 115, 22", "#111827", "Solar Orange"],
-    ["crimson", "#ef4444", "239, 68, 68", "#ffffff", "Crimson Red"],
-    ["rose", "#f43f5e", "244, 63, 94", "#ffffff", "Rose Pink"],
-    ["pink", "#ec4899", "236, 72, 153", "#ffffff", "Magenta Fuchsia"],
-    ["platinum", "#e2e8f0", "226, 232, 240", "#0f172a", "Platinum Silver"],
+    ["violet", "#8b5cf6", "139, 92, 246", "#ffffff", "Violet", "#7c3aed", "#6d28d9"],
+    ["cyan", "#06b6d4", "6, 182, 212", "#ffffff", "Cyan", "#0e7490", "#155e75"],
+    ["blue", "#3b82f6", "59, 130, 246", "#ffffff", "Electric Blue", "#2563eb", "#1d4ed8"],
+    ["indigo", "#6366f1", "99, 102, 241", "#ffffff", "Royal Indigo", "#4f46e5", "#4338ca"],
+    ["teal", "#14b8a6", "20, 184, 166", "#ffffff", "Teal Mint", "#0f766e", "#115e59"],
+    ["emerald", "#10b981", "16, 185, 129", "#ffffff", "Emerald Green", "#047857", "#065f46"],
+    ["lime", "#84cc16", "132, 204, 22", "#ffffff", "Neon Lime", "#4d7c0f", "#3f6212"],
+    ["amber", "#f59e0b", "245, 158, 11", "#ffffff", "Amber Gold", "#b45309", "#92400e"],
+    ["orange", "#f97316", "249, 115, 22", "#ffffff", "Solar Orange", "#c2410c", "#9a3412"],
+    ["crimson", "#ef4444", "239, 68, 68", "#ffffff", "Crimson Red", "#dc2626", "#b91c1c"],
+    ["rose", "#f43f5e", "244, 63, 94", "#ffffff", "Rose Pink", "#e11d48", "#be123c"],
+    ["pink", "#ec4899", "236, 72, 153", "#ffffff", "Magenta Fuchsia", "#db2777", "#be185d"],
+    ["platinum", "#e2e8f0", "226, 232, 240", "#ffffff", "Platinum Silver", "#475569", "#334155"],
   ];
 
   // 11 Distinct Offline Font Stacks (Century Gothic + 9 bundled .woff2 @font-face families + System UI)
@@ -218,7 +219,12 @@
     },
 
     lang() {
-      return (this.state.settings && this.state.settings.Language) || "en";
+      const raw = (this.state.settings && this.state.settings.Language) || "auto";
+      if (!raw || raw === "auto") {
+        const det = detectOsLangFromState();
+        return (window.STORM_I18N && window.STORM_I18N[det]) ? det : "en";
+      }
+      return raw;
     },
 
     t(key) {
@@ -280,10 +286,12 @@
       const accentKey = s.AccentColorTheme || "violet";
       const rawFontKey = s.AppFont || "century";
       const fontKey = FONT_ALIASES[rawFontKey] || rawFontKey;
-      const lang = s.Language || "en";
+      const lang = this.lang();
       const scale = s.UiScale || "auto";
+      const wasLowRam = document.body.classList.contains("low-ram");
 
       document.body.className = `theme-${theme} font-${fontKey}`;
+      if (wasLowRam) document.body.classList.add("low-ram");
       const isMob = this.isMobileViewport();
       const collapsed = isMob ? !this.mobileDrawerOpen : !!s.SidebarCollapsed;
       if (collapsed) document.body.classList.add("sidebar-collapsed");
@@ -296,7 +304,9 @@
       const acc = ACCENTS.find((a) => a[0] === accentKey) || ACCENTS[0];
       document.documentElement.style.setProperty("--accent", acc[1]);
       document.documentElement.style.setProperty("--accent-rgb", acc[2]);
-      document.documentElement.style.setProperty("--accent-fg", acc[3]);
+      document.documentElement.style.setProperty("--accent-fg", "#ffffff");
+      document.documentElement.style.setProperty("--s-btn-top", acc[5] || "#7c3aed");
+      document.documentElement.style.setProperty("--s-btn-bot", acc[6] || "#6d28d9");
 
       const scaleMap = { auto: "1", "90": "0.9", "100": "1", "110": "1.1", "125": "1.25" };
       document.documentElement.style.setProperty("--ui-scale", scaleMap[scale] || "1");
@@ -306,7 +316,8 @@
 
       this.translateDOM();
       this.promoteTooltips(document);
-      this.updateCanvasState(theme === "storm");
+      const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      this.updateCanvasState(theme === "storm" && !reduced && !wasLowRam);
     },
 
     persistSettingsSilent() {
@@ -1638,13 +1649,13 @@
 
     renderSettingsTabs() {
       const tabs = [
-        ["appearance", "stab_appearance", "studio"],
-        ["general", "stab_general", "settings"],
-        ["switch", "stab_switch", "chip"],
+        ["appearance", "stab_appearance", "Palette"],
+        ["general", "stab_general", "SlidersHorizontal"],
+        ["switch", "stab_switch", "Cpu"],
         ["switch2", "stab_switch2", "bolt"],
-        ["3ds", "stab_3ds", "multi"],
-        ["net", "stab_net", "rutracker"],
-        ["about", "stab_about", "catalog"],
+        ["3ds", "stab_3ds", "Layers"],
+        ["net", "stab_net", "DownloadCloud"],
+        ["about", "stab_about", "Info"],
       ];
       const bar = document.getElementById("settingsTabs");
       bar.innerHTML = tabs.map(([id, k, ic]) => `<button class="modal-tab ${this.settingsTab === id ? "active" : ""}" data-stab="${id}" type="button">${ico(ic)}<span>${this.esc(this.t(k))}</span></button>`).join("");
@@ -1671,35 +1682,68 @@
       const pathRow = (k, lbl, target, isFile) => `<div class="field-block"><label class="field-label">${this.esc(lbl)}</label><div class="field-row"><input class="storm-input" data-sk="${k}" value="${this.esc(s[k] || "")}"/><button class="btn-3d btn-sm btn-ghost" data-pick="${target}" data-ptype="${isFile ? "file" : "dir"}" type="button">${ico("folder")}</button></div></div>`;
 
       if (tab === "appearance") {
+        const curLang = s.Language || "auto";
+        const curThemeObj = THEMES.find((x) => x[0] === (s.AppTheme || "midnight")) || THEMES[0];
+        const curFontKey = FONT_ALIASES[s.AppFont || "century"] || s.AppFont || "century";
+        const curFontObj = FONTS.find((x) => x[0] === curFontKey) || FONTS[0];
         body.innerHTML = `
           <div class="setting-section">
             <div class="settings-grid">
-              <div class="setting-row"><label>${this.esc(this.t("set_language"))}</label>
+              <div class="setting-row"><label class="hv-field-label">${ico("Languages")} <span>${this.esc(this.t("set_language"))}</span></label>
                 <select class="storm-select" id="setLang" style="width:190px">
-                  ${LANG_OPTIONS.map(([c, n]) => `<option value="${c}" ${s.Language === c ? "selected" : ""}>${this.esc(n)}</option>`).join("")}
+                  ${LANG_OPTIONS.map(([c, n]) => `<option value="${c}" ${curLang === c ? "selected" : ""}>${this.esc(c === "auto" ? this.t("lang_auto") : n)}</option>`).join("")}
                 </select>
               </div>
-              <div class="setting-row"><label>${this.esc(this.t("set_scale"))}</label>
+              <div class="setting-row"><label class="hv-field-label">${ico("ZoomIn")} <span>${this.esc(this.t("set_scale"))}</span></label>
                 <select class="storm-select" id="setScale" style="width:130px">
                   ${[["auto", this.t("set_scale_auto")], ["90", "90%"], ["100", "100%"], ["110", "110%"], ["125", "125%"]].map(([v, n]) => `<option value="${v}" ${(s.UiScale || "auto") === v ? "selected" : ""}>${this.esc(n)}</option>`).join("")}
                 </select>
               </div>
             </div>
+            <div style="margin-top:4px">${chk("SyncEcosystemProfile", "set_sync_eco")}</div>
           </div>
-          <div class="setting-section"><h4>${ico("studio")}<span>${this.esc(this.t("set_themes"))}</span></h4>
-            <div class="theme-chips" id="themeChips">${THEMES.map(([k, n, c]) => `<button class="theme-chip ${s.AppTheme === k ? "active" : ""}" data-theme="${k}" type="button"><span class="swatch-sq" style="background:${c}"></span><span>${n}</span></button>`).join("")}</div>
+          <div class="setting-section"><h4>${ico("MoonStar")}<span>${this.esc(this.t("set_themes"))}</span></h4>
+            <div class="hv-icon-grid" id="themeChips">${THEMES.map(([k, n, c]) => `<button class="hv-facet-field hv-icon-tile ${(s.AppTheme || "midnight") === k ? "selected active" : ""}" data-theme="${k}" type="button"><span class="hv-icon-well" style="background:${c};border-color:rgba(255,255,255,0.28)"></span><span class="hv-icon-label-slot"><span class="hv-icon-label">${n}</span></span></button>`).join("")}</div>
           </div>
-          <div class="setting-section"><h4>${ico("image")}<span>${this.esc(this.t("set_accents"))}</span></h4>
-            <div class="accent-dots" id="accentDots">${ACCENTS.map(([k, c, , , lbl]) => `<button class="accent-dot ${s.AccentColorTheme === k ? "active" : ""}" data-accent="${k}" style="background:${c}" data-tip="${this.esc(lbl)}" type="button"></button>`).join("")}</div>
+          <div class="setting-section"><h4>${ico("Droplet")}<span>${this.esc(this.t("set_accents"))}</span></h4>
+            <div class="accent-dots" id="accentDots">${ACCENTS.map(([k, c, , , lbl]) => `<button class="accent-dot ${(s.AccentColorTheme || "violet") === k ? "active" : ""}" data-accent="${k}" style="background:${c}" data-tip="${this.esc(lbl)}" type="button" aria-label="${this.esc(lbl)}"></button>`).join("")}</div>
           </div>
-          <div class="setting-section"><h4>${ico("logs")}<span>${this.esc(this.t("set_fonts"))}</span></h4>
-            <div class="font-pills" id="fontPills">${(() => { const curFont = FONT_ALIASES[s.AppFont || "century"] || s.AppFont || "century"; return FONTS.map(([k, n, fam]) => `<button class="font-pill ${curFont === k ? "active" : ""}" data-font="${k}" style="font-family:${this.esc(fam)}" type="button">${n}</button>`).join(""); })()}</div>
+          <div class="setting-section"><h4>${ico("Type")}<span>${this.esc(this.t("set_fonts"))}</span></h4>
+            <div class="font-pills" id="fontPills">${FONTS.map(([k, n, fam]) => `<button class="font-pill ${curFontKey === k ? "active" : ""}" data-font="${k}" style="font-family:${this.esc(fam)}" type="button">${n}</button>`).join("")}</div>
+          </div>
+          <div class="setting-section"><h4>${ico("Monitor")}<span>${this.esc(this.t("set_appearance_preview"))}</span></h4>
+            <div id="appearancePreview" class="hv-facet-field appearance-preview-card">
+              <div class="appearance-preview-head">
+                <span class="hv-field-label">${this.esc(this.t("set_preview_sample"))}: <strong id="apThemeMeta">${this.esc(curThemeObj[1])} / ${this.esc(curFontObj[1])}</strong></span>
+                <span class="badge ok">${this.esc(this.t("set_preview_ready"))}</span>
+              </div>
+              <div class="appearance-preview-row">
+                <span class="hv-btn hv-btn-primary">${ico("play")}<span>${this.esc(this.t("btn_start_all"))}</span></span>
+                <span class="hv-btn hv-btn-emerald">${ico("add_file")}<span>${this.esc(this.t("btn_add_files"))}</span></span>
+                <span class="hv-btn hv-btn-amber">${ico("pause")}<span>${this.esc(this.t("btn_pause_all"))}</span></span>
+                <span class="hv-btn hv-btn-danger">${ico("stop")}<span>${this.esc(this.t("btn_stop_all"))}</span></span>
+                <span class="hv-icon-well">${ico("Palette")}</span>
+                <span class="hv-icon-well">${ico("ShieldCheck")}</span>
+                <span class="hv-icon-well">${ico("DownloadCloud")}</span>
+              </div>
+            </div>
           </div>`;
+        const syncPreviewMeta = () => {
+          const tObj = THEMES.find((x) => x[0] === (s.AppTheme || "midnight")) || THEMES[0];
+          const fk = FONT_ALIASES[s.AppFont || "century"] || s.AppFont || "century";
+          const fObj = FONTS.find((x) => x[0] === fk) || FONTS[0];
+          const m = body.querySelector("#apThemeMeta");
+          if (m) m.textContent = `${tObj[1]} / ${fObj[1]}`;
+        };
         body.querySelector("#setLang").onchange = (e) => { s.Language = e.target.value; this.applyTheme(); this.renderSettingsTabs(); this.renderSettingsTab(); };
         body.querySelector("#setScale").onchange = (e) => { s.UiScale = e.target.value; this.applyTheme(); };
-        body.querySelectorAll("[data-theme]").forEach((b) => { b.onclick = () => { s.AppTheme = b.dataset.theme; this.applyTheme(); body.querySelectorAll("[data-theme]").forEach((x) => x.classList.toggle("active", x === b)); }; });
+        body.querySelectorAll("[data-theme]").forEach((b) => { b.onclick = () => { s.AppTheme = b.dataset.theme; this.applyTheme(); syncPreviewMeta(); body.querySelectorAll("[data-theme]").forEach((x) => { x.classList.toggle("active", x === b); x.classList.toggle("selected", x === b); }); }; });
         body.querySelectorAll("[data-accent]").forEach((b) => { b.onclick = () => { s.AccentColorTheme = b.dataset.accent; this.applyTheme(); body.querySelectorAll("[data-accent]").forEach((x) => x.classList.toggle("active", x === b)); }; });
-        body.querySelectorAll("[data-font]").forEach((b) => { b.onclick = () => { s.AppFont = b.dataset.font; this.applyTheme(); body.querySelectorAll("[data-font]").forEach((x) => x.classList.toggle("active", x === b)); }; });
+        body.querySelectorAll("[data-font]").forEach((b) => { b.onclick = () => { s.AppFont = b.dataset.font; this.applyTheme(); syncPreviewMeta(); body.querySelectorAll("[data-font]").forEach((x) => x.classList.toggle("active", x === b)); if (window.StormUniformIconGrid) { const g = body.querySelector("#themeChips"); if (g) window.StormUniformIconGrid.sync(g, { maxLines: 3, minContentWidth: 74 }); } }; });
+        const themeGrid = body.querySelector("#themeChips");
+        if (themeGrid && window.StormUniformIconGrid) {
+          window.StormUniformIconGrid.observe(themeGrid, { maxLines: 3, minContentWidth: 74 });
+        }
       } else if (tab === "general") {
         body.innerHTML = `
           <div class="setting-section">
@@ -2006,12 +2050,12 @@
           const liveGrid = document.getElementById("aboutSysCard");
           if (liveGrid) {
             document.getElementById("aboutSysCard").innerHTML = `
-              <div class="about-sys-tile"><span>${this.esc(this.t("about_ver"))}</span><strong>${this.esc(this.state.version || APP_VERSION)}</strong></div>
-              <div class="about-sys-tile"><span>${this.esc(this.t("about_os"))}</span><strong>${this.esc((tel.os || "windows") + " / " + (tel.arch || "x86_64"))}</strong></div>
-              <div class="about-sys-tile"><span>${this.esc(this.t("about_core"))}</span><strong>${this.esc(this.t("about_core_val"))}</strong></div>
-              <div class="about-sys-tile"><span>${this.esc(this.t("about_mode"))}</span><strong>${this.esc(tel.isPortable ? this.t("mode_portable") : this.t("mode_installed"))}</strong></div>
-              <div class="about-sys-tile"><span>${this.esc(this.t("about_hw"))}</span><strong>${this.esc((tel.rssMb ? tel.rssMb.toFixed(1) + " MB" : "-") + " / " + (tel.threads || 4))}</strong></div>
-              <div class="about-sys-tile"><span>${this.esc(this.t("about_keys"))}</span><strong>${this.esc(keyTxt)}</strong></div>
+              <div class="about-sys-tile hv-facet-field"><span class="hv-field-label">${this.esc(this.t("about_ver"))}</span><strong>${this.esc(this.state.version || APP_VERSION)}</strong></div>
+              <div class="about-sys-tile hv-facet-field"><span class="hv-field-label">${this.esc(this.t("about_os"))}</span><strong>${this.esc((tel.os || "windows") + " / " + (tel.arch || "x86_64"))}</strong></div>
+              <div class="about-sys-tile hv-facet-field"><span class="hv-field-label">${this.esc(this.t("about_core"))}</span><strong>${this.esc(this.t("about_core_val"))}</strong></div>
+              <div class="about-sys-tile hv-facet-field"><span class="hv-field-label">${this.esc(this.t("about_mode"))}</span><strong>${this.esc(tel.isPortable ? this.t("mode_portable") : this.t("mode_installed"))}</strong></div>
+              <div class="about-sys-tile hv-facet-field"><span class="hv-field-label">${this.esc(this.t("about_hw"))}</span><strong>${this.esc((tel.rssMb ? tel.rssMb.toFixed(1) + " MB" : "-") + " / " + (tel.threads || 4))}</strong></div>
+              <div class="about-sys-tile hv-facet-field"><span class="hv-field-label">${this.esc(this.t("about_keys"))}</span><strong>${this.esc(keyTxt)}</strong></div>
             `;
             liveGrid.id = "aboutSysCardActive";
           }
@@ -2168,11 +2212,16 @@
         vx: -0.25 + Math.random() * 0.5,
         vy: -0.15 + Math.random() * 0.3,
       }));
-      let cw = 0, ch = 0;
+      let cw = 0, ch = 0, cdpr = 1;
       const syncSize = () => {
-        if (cw !== window.innerWidth || ch !== window.innerHeight) {
-          cw = cv.width = window.innerWidth;
-          ch = cv.height = window.innerHeight;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        if (cw !== window.innerWidth || ch !== window.innerHeight || cdpr !== dpr) {
+          cw = window.innerWidth;
+          ch = window.innerHeight;
+          cdpr = dpr;
+          cv.width = Math.round(cw * dpr);
+          cv.height = Math.round(ch * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         }
       };
       this._canvasSyncSize = syncSize;
@@ -2182,14 +2231,14 @@
         window.addEventListener("resize", () => { if (this._canvasSyncSize) this._canvasSyncSize(); }, { passive: true });
       }
       const tick = () => {
-        if (document.hidden) { this._canvasRaf = 0; return; }
+        if (document.hidden || document.body.classList.contains("low-ram")) { this._canvasRaf = 0; return; }
         ctx.clearRect(0, 0, cw, ch);
         const rawRgb = getComputedStyle(document.documentElement).getPropertyValue("--accent-rgb").trim();
         const rgb = /^\d+\s*,\s*\d+\s*,\s*\d+$/.test(rawRgb) ? rawRgb : "139, 92, 246";
         ctx.fillStyle = `rgba(${rgb}, 0.25)`;
         pts.forEach((p) => {
-          p.x = (p.x + p.vx + cv.width) % cv.width;
-          p.y = (p.y + p.vy + cv.height) % cv.height;
+          p.x = (p.x + p.vx + cw) % Math.max(1, cw);
+          p.y = (p.y + p.vy + ch) % Math.max(1, ch);
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
           ctx.fill();

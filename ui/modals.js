@@ -1,4 +1,4 @@
-/* STORM SWITCH BOX 10.3.0 - Styled Modals, Custom Select Portal, 3-Pane RuTracker (Slots/Files/Login/Limits), Studio, Inspector, Sender, Auditor */
+/* STORM SWITCH BOX 10.8.0 - Styled Modals, Custom Select Portal, 3-Pane RuTracker (Slots/Files/Login/Limits), Studio, Inspector, Sender, Auditor */
 (function () {
   "use strict";
 
@@ -40,10 +40,18 @@
   }
 
   // Custom Centered Modal Select Portal (Laws #50 and #55)
+  let _lastSelectTrigger = null;
   function closeSelectMenu() {
     const old = document.getElementById("stormSelectPortal");
     if (old) old.remove();
-    document.querySelectorAll(".storm-select-trigger.open").forEach((t) => t.classList.remove("open"));
+    document.querySelectorAll(".storm-select-trigger.open").forEach((t) => {
+      t.classList.remove("open");
+      t.setAttribute("aria-expanded", "false");
+    });
+    if (_lastSelectTrigger && document.contains(_lastSelectTrigger)) {
+      try { _lastSelectTrigger.focus(); } catch (_) {}
+    }
+    _lastSelectTrigger = null;
   }
 
   function openSelectMenu(sel, trigger) {
@@ -125,10 +133,38 @@
       if (downOnPortal && ev.target === portal) closeSelectMenu();
       downOnPortal = false;
     });
+    _lastSelectTrigger = trigger;
+    trigger.setAttribute("aria-expanded", "true");
+    card.addEventListener("keydown", (ev) => {
+      const items = Array.from(listWrap.querySelectorAll(".ss-item:not(:disabled)"));
+      if (!items.length) return;
+      const curIdx = items.indexOf(document.activeElement);
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        items[(curIdx + 1 + items.length) % items.length].focus();
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        items[(curIdx - 1 + items.length) % items.length].focus();
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        items[0].focus();
+      } else if (ev.key === "End") {
+        ev.preventDefault();
+        items[items.length - 1].focus();
+      } else if (ev.key === "Tab") {
+        const focusables = [hClose, ...items];
+        const fi = focusables.indexOf(document.activeElement);
+        if (ev.shiftKey && fi <= 0) { ev.preventDefault(); focusables[focusables.length - 1].focus(); }
+        else if (!ev.shiftKey && fi === focusables.length - 1) { ev.preventDefault(); focusables[0].focus(); }
+      }
+    });
     document.body.appendChild(portal);
 
-    const activeEl = listWrap.querySelector(".ss-item.active");
-    if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+    const activeEl = listWrap.querySelector(".ss-item.active") || listWrap.querySelector(".ss-item:not(:disabled)");
+    if (activeEl) {
+      activeEl.scrollIntoView({ block: "nearest" });
+      try { activeEl.focus(); } catch (_) {}
+    }
   }
 
   function syncSelects(root) {

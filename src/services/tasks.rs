@@ -248,18 +248,20 @@ pub fn execute_task_with_control(
         "3ds + zcci" => Some(("3ds", "zcci")),
         _ => None,
     };
-    let needs_temp_swap = in_path.is_file()
-        && op != "verify"
+    let needs_temp_swap = op != "verify"
         && op != "unpack"
-        && if let Some((ext1, ext2)) = dual_exts {
-            let p1 = final_out_path.with_extension(ext1);
-            let p2 = final_out_path.with_extension(ext2);
-            crate::storage::same_disk_path(in_path, &p1)
-                || crate::storage::same_disk_path(in_path, &p2)
-                || crate::storage::same_disk_path(in_path, final_out_path)
-        } else {
-            crate::storage::same_disk_path(in_path, final_out_path)
-        };
+        && task.input_paths.iter().map(Path::new).any(|cand| {
+            cand.is_file()
+                && if let Some((ext1, ext2)) = dual_exts {
+                    let p1 = final_out_path.with_extension(ext1);
+                    let p2 = final_out_path.with_extension(ext2);
+                    crate::storage::same_disk_path(cand, &p1)
+                        || crate::storage::same_disk_path(cand, &p2)
+                        || crate::storage::same_disk_path(cand, final_out_path)
+                } else {
+                    crate::storage::same_disk_path(cand, final_out_path)
+                }
+        });
     let nonce = rand::random::<u32>();
     let temp_swap_path = needs_temp_swap.then(|| {
         let stem = final_out_path

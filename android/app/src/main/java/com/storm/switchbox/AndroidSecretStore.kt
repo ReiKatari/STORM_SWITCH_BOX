@@ -5,6 +5,7 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import androidx.annotation.RequiresApi
 import java.io.File
 import java.security.KeyStore
@@ -23,6 +24,7 @@ import javax.crypto.spec.SecretKeySpec
  * legacy API 21-22 ("lks:" / "lkc:"). Never writes secrets to external storage.
  */
 object AndroidSecretStore {
+    private const val TAG = "AndroidSecretStore"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val KEY_ALIAS = "storm_switchbox_secret_v1"
     private const val PREFS_NAME = "storm_secret_store"
@@ -64,10 +66,17 @@ object AndroidSecretStore {
             return plain
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val aks = runCatching { encryptWithKeystore(plain) }.getOrNull()
-            if (!aks.isNullOrEmpty()) return aks
+            return runCatching { encryptWithKeystore(plain) }
+                .onFailure { err ->
+                    Log.e(TAG, "AndroidKeyStore encryption failed (fail-closed)", err)
+                }
+                .getOrDefault("")
         }
-        return runCatching { encryptWithLegacyKey(plain) }.getOrElse { plain }
+        return runCatching { encryptWithLegacyKey(plain) }
+            .onFailure { err ->
+                Log.e(TAG, "Legacy secret encryption failed (fail-closed)", err)
+            }
+            .getOrDefault("")
     }
 
     @JvmStatic
@@ -103,10 +112,16 @@ object AndroidSecretStore {
         return runCatching {
             if (plain.isEmpty()) {
                 if (target.exists()) target.delete()
+                true
             } else {
-                target.writeText(protectSecret(plain), Charsets.UTF_8)
+                val protectedValue = protectSecret(plain)
+                if (protectedValue.isEmpty()) {
+                    false
+                } else {
+                    target.writeText(protectedValue, Charsets.UTF_8)
+                    true
+                }
             }
-            true
         }.getOrDefault(false)
     }
 
@@ -174,26 +189,29 @@ object AndroidSecretStore {
         val ctx = appContext ?: throw IllegalStateException("AndroidSecretStore not initialized")
         synchronized(keyLock) {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val keyFile = File(File(ctx.filesDir, "secrets"), "legacy_master.key")
             val existingB64 = prefs.getString(PREF_LEGACY_KEY, null)
             if (!existingB64.isNullOrBlank()) {
                 val decoded = runCatching { Base64.decode(existingB64, Base64.NO_WRAP) }.getOrNull()
                 if (decoded != null && decoded.size == 32) {
+                    if (keyFile.exists()) runCatching { keyFile.delete() }
                     return SecretKeySpec(decoded, "AES")
                 }
             }
-            val keyFile = File(File(ctx.filesDir, "secrets").apply { mkdirs() }, "legacy_master.key")
+            // One-time migration from legacy on-disk key file into MODE_PRIVATE SharedPreferences, then delete file
             if (keyFile.isFile) {
                 val fileBytes = runCatching { Base64.decode(keyFile.readText(Charsets.UTF_8).trim(), Base64.NO_WRAP) }.getOrNull()
                 if (fileBytes != null && fileBytes.size == 32) {
-                    prefs.edit().putString(PREF_LEGACY_KEY, Base64.encodeToString(fileBytes, Base64.NO_WRAP)).apply()
+                    prefs.edit().putString(PREF_LEGACY_KEY, Base64.encodeToString(fileBytes, Base64.NO_WRAP)).commit()
+                    runCatching { keyFile.delete() }
                     return SecretKeySpec(fileBytes, "AES")
                 }
+                runCatching { keyFile.delete() }
             }
             val rawKey = ByteArray(32)
             rng.nextBytes(rawKey)
             val b64 = Base64.encodeToString(rawKey, Base64.NO_WRAP)
-            prefs.edit().putString(PREF_LEGACY_KEY, b64).apply()
-            runCatching { keyFile.writeText(b64, Charsets.UTF_8) }
+            prefs.edit().putString(PREF_LEGACY_KEY, b64).commit()
             return SecretKeySpec(rawKey, "AES")
         }
     }

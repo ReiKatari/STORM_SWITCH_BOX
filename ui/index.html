@@ -24,7 +24,7 @@
         <button class="storm-sq-btn storm-sq-sm" id="btnToggleSidebar" type="button" data-i18n-title="tip_toggle_sidebar" aria-label="Toggle sidebar" data-icon="burger"></button>
         <img src="/assets/icon.png" alt="STORM" class="title-icon"/>
         <span class="title-text">STORM SWITCH BOX</span>
-        <span class="title-ver tabular" id="titleVer">10.7.0</span>
+        <span class="title-ver tabular" id="titleVer">10.8.0</span>
         <span class="live-pill"><span class="pulse-dot" id="liveDot"></span><span id="liveText" data-i18n="live_ready">READY</span></span>
       </div>
       <div class="tb-drag" data-drag="1"></div>
@@ -252,7 +252,7 @@
       <div class="sb-left">
         <span class="pulse-dot" id="sbDot"></span>
         <span>STORM SWITCH BOX</span>
-        <span class="tabular" id="sbVer">10.7.0</span>
+        <span class="tabular" id="sbVer">10.8.0</span>
         <span id="sbStateText" data-i18n="live_ready">READY</span>
       </div>
       <div class="sb-center tabular" id="sbCenter"></div>
@@ -262,7 +262,7 @@
 
   <!-- Shared Modal Host -->
   <div class="modal-backdrop hidden" id="modalBackdrop">
-    <div class="modal-card" id="modalCard">
+    <div class="modal-card" id="modalCard" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-head">
         <h3 id="modalTitle"></h3>
         <button class="storm-sq-btn storm-sq-sm storm-sq-close" id="btnModalClose" type="button" aria-label="Close" data-icon="close"></button>
@@ -274,7 +274,7 @@
 
   <!-- Resizable Settings Modal (7 Tabs) -->
   <div class="modal-backdrop hidden" id="settingsModal">
-    <div class="modal-card modal-settings" id="settingsCard">
+    <div class="modal-card modal-settings" id="settingsCard" role="dialog" aria-modal="true">
       <div class="m-resize mrg-n" data-mres="n"></div>
       <div class="m-resize mrg-s" data-mres="s"></div>
       <div class="m-resize mrg-w" data-mres="w"></div>
@@ -294,7 +294,7 @@
 
   <!-- Canonical 560px Update Modal -->
   <div class="modal-backdrop hidden" id="updateModal">
-    <div class="modal-card storm-upd-modal">
+    <div class="modal-card storm-upd-modal" role="dialog" aria-modal="true">
       <div class="modal-head">
         <h3><span data-icon="download"></span><span data-i18n="upd_title">Update available</span></h3>
       </div>
@@ -305,7 +305,7 @@
 
   <!-- Styled Exit Confirmation Modal -->
   <div class="modal-backdrop hidden" id="exitConfirmModal">
-    <div class="modal-card modal-sm">
+    <div class="modal-card modal-sm" role="dialog" aria-modal="true">
       <div class="modal-head">
         <h3><span data-icon="errors"></span><span data-i18n="exit_confirm_title">Exit STORM SWITCH BOX?</span></h3>
       </div>
@@ -324,7 +324,7 @@
       <img class="about-icon" src="/assets/icon.png" alt="STORM SWITCH BOX"/>
       <div class="about-header-body">
         <div class="about-title"><span class="brand-storm">STORM</span> SWITCH BOX</div>
-        <div id="aboutVersion" class="about-ver">10.7.0</div>
+        <div id="aboutVersion" class="about-ver">10.8.0</div>
         <div id="aboutDesc" class="about-desc" data-i18n="about_desc">Universal native Rust suite for Nintendo Switch, Switch 2, and 3DS.</div>
         <div class="about-actions">
           <button class="btn-3d btn-primary" id="btnCheckUpdatesAbout" type="button" data-i18n="upd_check">Check updates</button>
@@ -336,7 +336,7 @@
     <div id="aboutSysCard" class="about-sys-grid"></div>
     <div class="about-ack-card">
       <strong data-i18n="about_ack_hdr">Acknowledgments and ecosystem</strong>
-      <p data-i18n="about_credits">Built on native Rust, WebView2, Android JNI, libtorrent4j, 7-Zip-JBinding, Zstandard, and STORM AURORA FLUID interface technology.</p>
+      <p data-i18n="about_credits">Built on native Rust, WebView2, Android JNI, libtorrent4j, 7-Zip-JBinding, Zstandard, and STORM HYPER VELVET 2.0.0 interface technology.</p>
     </div>
   </div>
 
@@ -361,6 +361,7 @@
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
   <div id="stormTooltip" class="storm-tooltip hidden" role="tooltip"></div>
 
+  <script src="/storm_uniform_icon_grid.js"></script>
   <script src="/icons.js"></script>
   <script src="/i18n.js"></script>
   <script src="/guide.js"></script>

@@ -455,6 +455,132 @@ fn normalize_legacy_901_json(mut val: serde_json::Value) -> serde_json::Value {
     val
 }
 
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct EcosystemProfile {
+    #[serde(default)]
+    pub theme: String,
+    #[serde(default)]
+    pub accent: String,
+    #[serde(default)]
+    pub font: String,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub ui_scale: String,
+    #[serde(default)]
+    pub design_system_version: String,
+    #[serde(default)]
+    pub updated_by: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+pub fn ecosystem_profile_path() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("STORM").join("ecosystem_profile.json"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(|p| PathBuf::from(p).join("STORM").join("ecosystem_profile.json"))
+            .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config").join("STORM").join("ecosystem_profile.json")))
+    }
+}
+
+fn is_isolated_temp_storage(paths: &StoragePaths) -> bool {
+    let tmp = std::env::temp_dir();
+    paths.local_dir.starts_with(&tmp)
+}
+
+pub fn normalize_font_id(raw: &str) -> String {
+    let low = raw.trim().to_ascii_lowercase();
+    match low.as_str() {
+        "century gothic" | "century" => "century",
+        "inter" | "inter variable" => "inter",
+        "plus jakarta sans" | "jakarta" | "segoe" | "segoe ui" => "jakarta",
+        "geist" | "geist sans" | "roboto" => "geist",
+        "manrope" => "manrope",
+        "outfit" | "fira code" | "firacode" => "outfit",
+        "montserrat" | "geologica" => "montserrat",
+        "rubik" | "comfortaa" => "rubik",
+        "rajdhani" | "orbitron" => "rajdhani",
+        "jetbrains mono" | "jetbrains" => "jetbrains",
+        "system ui" | "system" => "system",
+        _ => "century",
+    }
+    .to_string()
+}
+
+fn font_id_to_display(id: &str) -> &'static str {
+    match id {
+        "century" => "Century Gothic",
+        "inter" => "Inter Variable",
+        "jakarta" => "Plus Jakarta Sans",
+        "geist" => "Geist Sans",
+        "manrope" => "Manrope",
+        "outfit" => "Outfit",
+        "montserrat" => "Montserrat",
+        "rubik" => "Rubik",
+        "rajdhani" => "Orbitron",
+        "jetbrains" => "JetBrains Mono",
+        "system" => "System UI",
+        _ => "Century Gothic",
+    }
+}
+
+pub fn apply_ecosystem_profile_from(settings: &mut AppSettings, profile_path: &Path) -> bool {
+    if !settings.sync_ecosystem_profile || !profile_path.is_file() {
+        return false;
+    }
+    let Ok(txt) = fs::read_to_string(profile_path) else { return false; };
+    let Ok(prof) = serde_json::from_str::<EcosystemProfile>(txt.trim_start_matches('\u{feff}')) else {
+        return false;
+    };
+    if !prof.theme.trim().is_empty() {
+        settings.app_theme = normalize_theme_id(&prof.theme);
+    }
+    if !prof.accent.trim().is_empty() {
+        settings.accent_color_theme = normalize_accent_id(&prof.accent);
+    }
+    if !prof.font.trim().is_empty() {
+        settings.app_font = normalize_font_id(&prof.font);
+    }
+    if !prof.language.trim().is_empty() {
+        settings.language = if prof.language.eq_ignore_ascii_case("auto") {
+            "auto".to_string()
+        } else {
+            normalize_os_lang(&prof.language)
+        };
+    }
+    if matches!(prof.ui_scale.trim(), "auto" | "90" | "100" | "110" | "125") {
+        settings.ui_scale = prof.ui_scale.trim().to_string();
+    }
+    true
+}
+
+pub fn write_ecosystem_profile_to(settings: &AppSettings, profile_path: &Path) -> Result<()> {
+    if !settings.sync_ecosystem_profile {
+        return Ok(());
+    }
+    let prof = EcosystemProfile {
+        theme: normalize_theme_id(&settings.app_theme),
+        accent: normalize_accent_id(&settings.accent_color_theme),
+        font: font_id_to_display(&normalize_font_id(&settings.app_font)).to_string(),
+        language: if settings.language.eq_ignore_ascii_case("auto") || settings.language.trim().is_empty() {
+            "auto".to_string()
+        } else {
+            normalize_os_lang(&settings.language)
+        },
+        ui_scale: settings.ui_scale.clone(),
+        design_system_version: "2.0.0".to_string(),
+        updated_by: "STORM SWITCH BOX".to_string(),
+        updated_at: chrono::Utc::now().to_rfc3339(),
+    };
+    let bytes = serde_json::to_vec_pretty(&prof)?;
+    atomic_write_bytes(profile_path, &bytes)
+}
+
 pub fn load_settings(paths: &StoragePaths, fallback_lang: Option<&str>) -> AppSettings {
     #[allow(unused_mut)]
     let mut cands = vec![paths.settings_file.clone(), paths.settings_bak.clone()];
@@ -490,6 +616,11 @@ pub fn load_settings(paths: &StoragePaths, fallback_lang: Option<&str>) -> AppSe
                     if s.ru_tracker_download_folder.is_empty() {
                         s.ru_tracker_download_folder = paths.downloads_dir.to_string_lossy().to_string();
                     }
+                    if !is_isolated_temp_storage(paths) {
+                        if let Some(ep) = ecosystem_profile_path() {
+                            let _ = apply_ecosystem_profile_from(&mut s, &ep);
+                        }
+                    }
                     return s;
                 }
             }
@@ -498,6 +629,11 @@ pub fn load_settings(paths: &StoragePaths, fallback_lang: Option<&str>) -> AppSe
     let mut def = AppSettings::default();
     def.language = fallback_lang.map(normalize_os_lang).unwrap_or_else(|| "auto".to_string());
     def.ru_tracker_download_folder = paths.downloads_dir.to_string_lossy().to_string();
+    if !is_isolated_temp_storage(paths) {
+        if let Some(ep) = ecosystem_profile_path() {
+            let _ = apply_ecosystem_profile_from(&mut def, &ep);
+        }
+    }
     def
 }
 
@@ -526,6 +662,11 @@ pub fn save_settings(paths: &StoragePaths, settings: &AppSettings) -> Result<()>
     atomic_write_bytes(&paths.settings_file, &json)?;
     if !paths.settings_bak.exists() {
         let _ = atomic_write_bytes(&paths.settings_bak, &json);
+    }
+    if cloned.sync_ecosystem_profile && !is_isolated_temp_storage(paths) {
+        if let Some(ep) = ecosystem_profile_path() {
+            let _ = write_ecosystem_profile_to(&cloned, &ep);
+        }
     }
     Ok(())
 }
@@ -565,7 +706,8 @@ pub fn save_tasks(paths: &StoragePaths, tasks: &[ProcessingTask]) -> Result<()> 
     atomic_write_bytes(&paths.tasks_file, &data)
 }
 
-/// DPAPI secret encryption (Windows) or AndroidKeyStore AES-GCM (Android); passthrough fallback.
+/// Fail-closed DPAPI secret encryption (Windows) or AndroidKeyStore AES-GCM (Android).
+/// Never silently persists plaintext secrets if platform encryption fails.
 pub fn protect_secret(plain: &str) -> String {
     if plain.is_empty() { return String::new(); }
     #[cfg(target_os = "windows")]
@@ -582,6 +724,7 @@ pub fn protect_secret(plain: &str) -> String {
             unsafe { windows_sys::Win32::Foundation::LocalFree(out_blob.pbData as *mut _); }
             return encoded;
         }
+        return String::new();
     }
     #[cfg(target_os = "android")]
     {
@@ -590,8 +733,13 @@ pub fn protect_secret(plain: &str) -> String {
                 return enc;
             }
         }
+        return String::new();
     }
-    plain.to_string()
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
+    {
+        let _ = plain;
+        String::new()
+    }
 }
 
 pub fn unprotect_secret(stored: &str) -> String {
@@ -748,6 +896,35 @@ mod tests {
         assert_eq!(loaded[1].status, "completed");
         assert_eq!(loaded[1].progress, 100.0);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ecosystem_profile_roundtrip_contains_zero_secrets() {
+        let dir = std::env::temp_dir().join(format!("storm_eco_prof_{}", rand::random::<u32>()));
+        let prof_path = dir.join("ecosystem_profile.json");
+        let mut s = AppSettings::default();
+        s.app_theme = "day".into();
+        s.accent_color_theme = "cyan".into();
+        s.app_font = "century".into();
+        s.language = "ru".into();
+        s.ui_scale = "110".into();
+        s.ru_tracker_cookie = "bb_session=SUPER_SECRET_TOKEN".into();
+        s.ru_tracker_cf_clearance = "cf_clearance=SECRET_CF".into();
+        write_ecosystem_profile_to(&s, &prof_path).unwrap();
+        let raw = fs::read_to_string(&prof_path).unwrap();
+        assert!(!raw.contains("SUPER_SECRET_TOKEN"));
+        assert!(!raw.contains("SECRET_CF"));
+        assert!(raw.contains(r#""design_system_version": "2.0.0""#));
+        assert!(raw.contains("Century Gothic"));
+
+        let mut s2 = AppSettings::default();
+        assert!(apply_ecosystem_profile_from(&mut s2, &prof_path));
+        assert_eq!(s2.app_theme, "day");
+        assert_eq!(s2.accent_color_theme, "cyan");
+        assert_eq!(s2.app_font, "century");
+        assert_eq!(s2.language, "ru");
+        assert_eq!(s2.ui_scale, "110");
         let _ = fs::remove_dir_all(&dir);
     }
 }

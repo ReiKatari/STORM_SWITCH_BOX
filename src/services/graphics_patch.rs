@@ -382,6 +382,22 @@ pub fn apply_bps_patch(source: &[u8], patch: &[u8]) -> Result<Vec<u8>> {
     };
     let source = decomp_holder.as_deref().unwrap_or(source);
     let body_end = patch.len() - 12; // 3 trailing CRC32s (source, target, patch)
+    let crc32_ieee = |bytes: &[u8]| -> u32 {
+        let mut h = flate2::Crc::new();
+        h.update(bytes);
+        h.sum()
+    };
+    let expected_src_crc = read_u32_le(patch, body_end);
+    let expected_dst_crc = read_u32_le(patch, body_end + 4);
+    let expected_patch_crc = read_u32_le(patch, body_end + 8);
+    let actual_patch_crc = crc32_ieee(&patch[..patch.len() - 4]);
+    if actual_patch_crc != expected_patch_crc {
+        return Err(anyhow!("BPS patch CRC32 mismatch (expected 0x{expected_patch_crc:08X}, got 0x{actual_patch_crc:08X})"));
+    }
+    let actual_src_crc = crc32_ieee(source);
+    if actual_src_crc != expected_src_crc {
+        return Err(anyhow!("BPS source CRC32 mismatch (expected 0x{expected_src_crc:08X}, got 0x{actual_src_crc:08X})"));
+    }
     let mut pos = 4usize;
     let _src_size = read_bps_vlq(patch, &mut pos)? as usize;
     let dst_size = read_bps_vlq(patch, &mut pos)? as usize;
@@ -449,7 +465,11 @@ pub fn apply_bps_patch(source: &[u8], patch: &[u8]) -> Result<Vec<u8>> {
         }
     }
     if target.len() != dst_size {
-        target.resize(dst_size, 0);
+        return Err(anyhow!("BPS output size mismatch: expected {dst_size}, got {}", target.len()));
+    }
+    let actual_dst_crc = crc32_ieee(&target);
+    if actual_dst_crc != expected_dst_crc {
+        return Err(anyhow!("BPS target CRC32 mismatch (expected 0x{expected_dst_crc:08X}, got 0x{actual_dst_crc:08X})"));
     }
     if target.len() >= 0x100 && &target[0..4] == b"NSO0" {
         recalculate_nso0_segment_hashes(&mut target);
@@ -888,7 +908,12 @@ mod tests {
     #[test]
     fn bps_patch_roundtrip() {
         let src = b"ABCDEFGH".to_vec();
-        // Build minimal BPS1: src=8, dst=8, meta=0, SourceRead(4), TargetRead("WXYZ"), 12B CRC pad
+        let expected_out = b"ABCDWXYZ";
+        let crc = |b: &[u8]| {
+            let mut h = flate2::Crc::new();
+            h.update(b);
+            h.sum()
+        };
         let mut patch = b"BPS1".to_vec();
         patch.push(0x88); // src_size = 8
         patch.push(0x88); // dst_size = 8
@@ -896,9 +921,18 @@ mod tests {
         patch.push(0x80 | ((3 << 2) | 0)); // SourceRead len=4 ("ABCD")
         patch.push(0x80 | ((3 << 2) | 1)); // TargetRead len=4 ("WXYZ")
         patch.extend_from_slice(b"WXYZ");
-        patch.extend_from_slice(&[0u8; 12]);
+        patch.extend_from_slice(&crc(&src).to_le_bytes());
+        patch.extend_from_slice(&crc(expected_out).to_le_bytes());
+        let patch_crc = crc(&patch);
+        patch.extend_from_slice(&patch_crc.to_le_bytes());
         let out = apply_bps_patch(&src, &patch).unwrap();
-        assert_eq!(&out, b"ABCDWXYZ");
+        assert_eq!(&out, expected_out);
+
+        // Tampered CRC must fail closed
+        let mut bad = patch.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 0xFF;
+        assert!(apply_bps_patch(&src, &bad).is_err());
     }
 
     #[test]

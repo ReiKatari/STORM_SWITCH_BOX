@@ -9,6 +9,8 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -62,13 +64,15 @@ namespace StormSwitchBox.Installer
             Color borderCol;
             if (IsPrimary)
             {
-                c1 = PrimaryColor;
-                c2 = Color.FromArgb(
-                    Math.Max(0, (int)(PrimaryColor.R * 0.78)),
-                    Math.Max(0, (int)(PrimaryColor.G * 0.78)),
-                    Math.Max(0, (int)(PrimaryColor.B * 0.85)));
-                double lum = 0.299 * PrimaryColor.R + 0.587 * PrimaryColor.G + 0.114 * PrimaryColor.B;
-                textFg = lum > 175 ? Color.FromArgb(15, 23, 42) : Color.White;
+                (c1, c2) = InstallerForm.ResolvePrimaryButtonGradient(PrimaryColor);
+                if (_hover)
+                {
+                    c1 = Color.FromArgb(
+                        Math.Min(255, c1.R + 14),
+                        Math.Min(255, c1.G + 14),
+                        Math.Min(255, c1.B + 14));
+                }
+                textFg = Color.White;
                 borderCol = Color.FromArgb(_hover ? 175 : 105, 255, 255, 255);
             }
             else if (IsDayTheme)
@@ -1296,7 +1300,7 @@ namespace StormSwitchBox.Installer
     public sealed class InstallerForm : Form
     {
         private const string AppDisplayName = "STORM SWITCH BOX";
-        private const string AppVersion = "10.7.0";
+        private const string AppVersion = "10.8.0";
         private const string AppFolderName = "STORM SWITCH BOX";
         private const string ExeName = "STORM SWITCH BOX.exe";
         private const string UninstallExeName = "Uninstall STORM SWITCH BOX.exe";
@@ -1347,6 +1351,8 @@ namespace StormSwitchBox.Installer
         private bool isInstalling = false;
         private bool isCompleted = false;
         private bool isDayTheme = false;
+        private bool _langExplicitlyChosen = false;
+        private bool _webView2Missing = false;
         private Color currentAccent = Color.FromArgb(139, 92, 246);
         private LangPack currentPack = Languages[1]; // en fallback
         private string? detectedInstallLocation;
@@ -1800,6 +1806,42 @@ namespace StormSwitchBox.Installer
             ApplyFont("Century Gothic", isPreview: false);
             ApplyTheme("MIDNIGHT", isPreview: false);
             ApplyAccent(0, isPreview: false);
+            LoadEcosystemProfile();
+            CheckWebView2Preflight();
+        }
+
+        private static readonly string[] AccentHexes =
+        {
+            "#8b5cf6", "#06b6d4", "#3b82f6", "#6366f1", "#14b8a6", "#10b981",
+            "#84cc16", "#f59e0b", "#f97316", "#ef4444", "#f43f5e", "#ec4899", "#e2e8f0"
+        };
+
+        private static readonly string[] AccentKeys =
+        {
+            "violet", "cyan", "blue", "indigo", "teal", "emerald",
+            "lime", "amber", "orange", "crimson", "rose", "pink", "platinum"
+        };
+
+        internal static (Color Top, Color Bot) ResolvePrimaryButtonGradient(Color accent)
+        {
+            int argb = accent.ToArgb();
+            if (argb == Color.FromArgb(139, 92, 246).ToArgb()) return (Color.FromArgb(124, 58, 237), Color.FromArgb(109, 40, 217));
+            if (argb == Color.FromArgb(6, 182, 212).ToArgb()) return (Color.FromArgb(14, 116, 144), Color.FromArgb(21, 94, 117));
+            if (argb == Color.FromArgb(59, 130, 246).ToArgb()) return (Color.FromArgb(37, 99, 235), Color.FromArgb(29, 78, 216));
+            if (argb == Color.FromArgb(99, 102, 241).ToArgb()) return (Color.FromArgb(79, 70, 229), Color.FromArgb(67, 56, 202));
+            if (argb == Color.FromArgb(20, 184, 166).ToArgb()) return (Color.FromArgb(15, 118, 110), Color.FromArgb(17, 94, 89));
+            if (argb == Color.FromArgb(16, 185, 129).ToArgb()) return (Color.FromArgb(4, 120, 87), Color.FromArgb(6, 95, 70));
+            if (argb == Color.FromArgb(132, 204, 22).ToArgb()) return (Color.FromArgb(77, 124, 15), Color.FromArgb(63, 98, 18));
+            if (argb == Color.FromArgb(245, 158, 11).ToArgb()) return (Color.FromArgb(180, 83, 9), Color.FromArgb(146, 64, 14));
+            if (argb == Color.FromArgb(249, 115, 22).ToArgb()) return (Color.FromArgb(194, 65, 12), Color.FromArgb(154, 52, 18));
+            if (argb == Color.FromArgb(239, 68, 68).ToArgb()) return (Color.FromArgb(220, 38, 38), Color.FromArgb(185, 28, 28));
+            if (argb == Color.FromArgb(244, 63, 94).ToArgb()) return (Color.FromArgb(225, 29, 72), Color.FromArgb(190, 18, 60));
+            if (argb == Color.FromArgb(236, 72, 153).ToArgb()) return (Color.FromArgb(219, 39, 119), Color.FromArgb(190, 24, 93));
+            if (argb == Color.FromArgb(226, 232, 240).ToArgb()) return (Color.FromArgb(71, 85, 105), Color.FromArgb(51, 65, 85));
+            return (
+                Color.FromArgb(Math.Max(0, (int)(accent.R * 0.65)), Math.Max(0, (int)(accent.G * 0.65)), Math.Max(0, (int)(accent.B * 0.65))),
+                Color.FromArgb(Math.Max(0, (int)(accent.R * 0.50)), Math.Max(0, (int)(accent.G * 0.50)), Math.Max(0, (int)(accent.B * 0.50)))
+            );
         }
 
         private static readonly Color[] AccentPalette =
@@ -2161,6 +2203,7 @@ namespace StormSwitchBox.Installer
             cmbLang.CommittedIndexChanged += idx =>
             {
                 _committedLangIndex = Math.Clamp(idx, 0, Languages.Length - 1);
+                _langExplicitlyChosen = true;
                 ApplyLanguage(Languages[_committedLangIndex], isPreview: false);
             };
             cmbLang.PreviewReverted += _ =>
@@ -2461,6 +2504,11 @@ namespace StormSwitchBox.Installer
                 lblStatus.ForeColor = isDayTheme ? Color.FromArgb(4, 120, 87) : Color.FromArgb(52, 211, 153);
                 lblPercent.ForeColor = lblStatus.ForeColor;
             }
+            else if (_webView2Missing && !isInstalling)
+            {
+                lblStatus.ForeColor = isDayTheme ? Color.FromArgb(180, 83, 9) : Color.FromArgb(251, 191, 36);
+                lblPercent.ForeColor = isDayTheme ? Color.FromArgb(71, 85, 105) : currentAccent;
+            }
             else
             {
                 lblStatus.ForeColor = isDayTheme ? Color.FromArgb(15, 23, 42) : Color.FromArgb(226, 232, 240);
@@ -2657,6 +2705,7 @@ namespace StormSwitchBox.Installer
                 }));
 
                 string targetExe = Path.Combine(targetDir, ExeName);
+                SaveEcosystemProfile();
                 progressBar.IsCompleted = true;
                 await progressBar.WaitForSmoothReachAsync(100, 360);
                 lblPercent.Text = "100%";
@@ -2691,6 +2740,172 @@ namespace StormSwitchBox.Installer
             }
         }
 
+        private static string GetEcosystemProfilePath()
+            => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "STORM", "ecosystem_profile.json");
+
+        private void LoadEcosystemProfile()
+        {
+            try
+            {
+                string path = GetEcosystemProfilePath();
+                if (!File.Exists(path)) return;
+                var node = JsonNode.Parse(File.ReadAllText(path));
+                if (node is not JsonObject obj) return;
+
+                string? themeRaw = obj["theme"]?.GetValue<string>();
+                if (!string.IsNullOrWhiteSpace(themeRaw))
+                {
+                    string cleanTheme = themeRaw.Trim();
+                    if (cleanTheme.StartsWith("STORM ", StringComparison.OrdinalIgnoreCase))
+                        cleanTheme = cleanTheme.Substring(6).Trim();
+                    for (int i = 0; i < cmbTheme.Items.Count; i++)
+                    {
+                        string item = cmbTheme.Items[i]?.ToString() ?? "";
+                        if (item.Equals(cleanTheme, StringComparison.OrdinalIgnoreCase))
+                        {
+                            cmbTheme.SetCommittedIndex(i);
+                            ApplyTheme(item, isPreview: false);
+                            break;
+                        }
+                    }
+                }
+
+                string? accentRaw = obj["accent"]?.GetValue<string>();
+                if (!string.IsNullOrWhiteSpace(accentRaw))
+                {
+                    string cleanAccent = accentRaw.Trim();
+                    int aIdx = Array.FindIndex(AccentHexes, h => h.Equals(cleanAccent, StringComparison.OrdinalIgnoreCase));
+                    if (aIdx < 0)
+                        aIdx = Array.FindIndex(AccentKeys, k => k.Equals(cleanAccent, StringComparison.OrdinalIgnoreCase));
+                    if (aIdx >= 0)
+                    {
+                        _committedAccentIndex = aIdx;
+                        cmbAccent.SetCommittedIndex(aIdx);
+                        ApplyAccent(aIdx, isPreview: false);
+                    }
+                }
+
+                string? fontRaw = obj["font"]?.GetValue<string>();
+                if (!string.IsNullOrWhiteSpace(fontRaw))
+                {
+                    string mappedFont = fontRaw.Trim() switch
+                    {
+                        var s when s.Equals("Inter", StringComparison.OrdinalIgnoreCase) => "Inter Variable",
+                        var s when s.Equals("Geist", StringComparison.OrdinalIgnoreCase) => "Geist Sans",
+                        var s when s.Equals("Orbitron", StringComparison.OrdinalIgnoreCase) => "Rajdhani",
+                        var s when s.Equals("Fira Code", StringComparison.OrdinalIgnoreCase) => "Cascadia Code",
+                        var s => s
+                    };
+                    int fIdx = Array.FindIndex(CanonicalFonts, f => f.Equals(mappedFont, StringComparison.OrdinalIgnoreCase));
+                    if (fIdx >= 0)
+                    {
+                        cmbFont.SetCommittedIndex(fIdx);
+                        ApplyFont(CanonicalFonts[fIdx], isPreview: false);
+                    }
+                }
+
+                string? langRaw = obj["language"]?.GetValue<string>();
+                if (!string.IsNullOrWhiteSpace(langRaw) && !langRaw.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    int lIdx = Array.FindIndex(Languages, l => l.Code.Equals(langRaw.Trim(), StringComparison.OrdinalIgnoreCase));
+                    if (lIdx >= 0)
+                    {
+                        _committedLangIndex = lIdx;
+                        _langExplicitlyChosen = true;
+                        cmbLang.SetCommittedIndex(lIdx);
+                        ApplyLanguage(Languages[lIdx], isPreview: false);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"[StormInstaller] Failed to load ecosystem_profile.json: {ex.Message}");
+            }
+        }
+
+        private void SaveEcosystemProfile()
+        {
+            try
+            {
+                string path = GetEcosystemProfilePath();
+                string? dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+                JsonObject obj = new();
+                if (File.Exists(path))
+                {
+                    try
+                    {
+                        if (JsonNode.Parse(File.ReadAllText(path)) is JsonObject existing)
+                            obj = existing;
+                    }
+                    catch { }
+                }
+
+                obj["theme"] = _committedTheme;
+                obj["accent"] = AccentHexes[Math.Clamp(_committedAccentIndex, 0, AccentHexes.Length - 1)];
+                obj["font"] = _committedFont;
+                obj["language"] = _langExplicitlyChosen ? Languages[Math.Clamp(_committedLangIndex, 0, Languages.Length - 1)].Code : "auto";
+
+                string tmp = path + ".tmp";
+                File.WriteAllText(tmp, obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                File.Move(tmp, path, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"[StormInstaller] Failed to save ecosystem_profile.json: {ex.Message}");
+            }
+        }
+
+        internal static bool IsWebView2RuntimeInstalled()
+        {
+            const string clientGuid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+            var probes = new (RegistryHive Hive, RegistryView View, string SubKey)[]
+            {
+                (RegistryHive.LocalMachine, RegistryView.Registry32, $@"SOFTWARE\Microsoft\EdgeUpdate\Clients\{clientGuid}"),
+                (RegistryHive.LocalMachine, RegistryView.Registry64, $@"SOFTWARE\Microsoft\EdgeUpdate\Clients\{clientGuid}"),
+                (RegistryHive.CurrentUser, RegistryView.Default, $@"Software\Microsoft\EdgeUpdate\Clients\{clientGuid}"),
+            };
+            foreach (var (hive, view, subKey) in probes)
+            {
+                try
+                {
+                    using var baseKey = RegistryKey.OpenBaseKey(hive, view);
+                    using var k = baseKey.OpenSubKey(subKey);
+                    var pv = k?.GetValue("pv") as string;
+                    if (!string.IsNullOrWhiteSpace(pv) && !pv.Trim().Equals("0.0.0.0", StringComparison.Ordinal))
+                        return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        private void CheckWebView2Preflight()
+        {
+            _webView2Missing = !IsWebView2RuntimeInstalled();
+            if (_webView2Missing)
+            {
+                Trace.WriteLine("[StormInstaller] Pre-flight check: Microsoft Edge WebView2 Runtime not detected in registry.");
+                lblStatus.ForeColor = isDayTheme ? Color.FromArgb(180, 83, 9) : Color.FromArgb(251, 191, 36);
+                lblStatus.Text = "Notice: Microsoft Edge WebView2 Runtime not detected (required for desktop UI).";
+                lblStatus.Visible = true;
+            }
+        }
+
+        internal static void CleanupOldStormFiles(string targetDir)
+        {
+            if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir)) return;
+            try
+            {
+                foreach (var oldFile in Directory.EnumerateFiles(targetDir, "*.old_storm", SearchOption.AllDirectories))
+                {
+                    try { File.Delete(oldFile); } catch { }
+                }
+            }
+            catch { }
+        }
+
         internal sealed record InstallOptions(
             string TargetDir,
             bool Portable,
@@ -2702,6 +2917,11 @@ namespace StormSwitchBox.Installer
         internal static void PerformInstall(InstallOptions opts, Action<int, string>? onProgress = null)
         {
             Directory.CreateDirectory(opts.TargetDir);
+            CleanupOldStormFiles(opts.TargetDir);
+            if (!IsWebView2RuntimeInstalled())
+            {
+                Trace.WriteLine("[StormInstaller] Pre-flight notice: Microsoft Edge WebView2 Runtime not detected in registry.");
+            }
             onProgress?.Invoke(10, "stop");
 
             foreach (var pName in new[] { AppDisplayName, "StormSwitchBox" })
@@ -2838,11 +3058,13 @@ namespace StormSwitchBox.Installer
             }
 
             SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
+            CleanupOldStormFiles(opts.TargetDir);
         }
 
         internal static void PerformUninstall(string installDir, bool silent)
         {
             var lp = FindPack(DetectOsLanguageCode());
+            CleanupOldStormFiles(installDir);
             foreach (var pName in new[] { AppDisplayName, "StormSwitchBox" })
             {
                 foreach (var p in Process.GetProcessesByName(pName))
