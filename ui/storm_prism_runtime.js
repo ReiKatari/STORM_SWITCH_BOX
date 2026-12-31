@@ -60,7 +60,14 @@ const PROGRAM_ICON_CATALOG = [
   { key: "trash",     label: "Корзина",         program: "Очистка",              anim: "lid" },
   { key: "sync",      label: "Синхрон",         program: "Синхронизация",        anim: "orbit" },
   { key: "download",  label: "Скачать",         program: "Загрузка файлов",      anim: "dip" },
-  { key: "sparkles",  label: "Оптимум",         program: "STORM OPTIMIZER",      anim: "twinkle" }
+  { key: "sparkles",  label: "Оптимум",         program: "STORM OPTIMIZER",      anim: "twinkle" },
+  { key: "add_file",  label: "Добавить файл",   program: "Добавление файла",     anim: "hover-lift" },
+  { key: "convert",   label: "Конвертация",     program: "Двунаправленный обмен",anim: "nudge" },
+  { key: "catalog",   label: "Каталог игр",     program: "Витрина 2x2",          anim: "hover-lift" },
+  { key: "pause",     label: "Пауза",           program: "Приостановка задачи",  anim: "pulse" },
+  { key: "stop",      label: "Стоп",            program: "Остановка очереди",    anim: "pulse" },
+  { key: "columns",   label: "Столбцы",         program: "Настройка таблицы",    anim: "hover-lift" },
+  { key: "collapse",  label: "Свернуть",        program: "Нижняя панель",        anim: "dip" }
 ];
 
 const StormPrismIcons = (function () {
@@ -102,7 +109,14 @@ const StormPrismIcons = (function () {
     trash:     ["#fb7185", "#475569", "#dc2626"],
     sync:      ["#34d399", "#0284c7", "#6366f1"],
     download:  ["#22d3ee", "#059669", "#38bdf8"],
-    sparkles:  ["#f472b6", "#6366f1", "#fde047"]
+    sparkles:  ["#f472b6", "#6366f1", "#fde047"],
+    add_file:  ["#34d399", "#047857", "#fde047"],
+    convert:   ["#f59e0b", "#0284c7", "#22d3ee"],
+    catalog:   ["#38bdf8", "#6d28d9", "#fbbf24"],
+    pause:     ["#fbbf24", "#d97706", "#fef08a"],
+    stop:      ["#fb7185", "#be123c", "#fde047"],
+    columns:   ["#818cf8", "#3730a3", "#22d3ee"],
+    collapse:  ["#38bdf8", "#4f46e5", "#c4b5fd"]
   };
 
   const APPROVED_PACK_IDS = [
@@ -121,47 +135,49 @@ const StormPrismIcons = (function () {
     return APPROVED_PACK_IDS.indexOf(raw) >= 0 ? raw : "prism_crystal_3d";
   }
 
-  function stripGradientUrls(svgStr, colorMap) {
-    return String(svgStr || "").replace(/url\(#([^)]+)\)/g, function (_, id) {
-      return colorMap[id] || "#38bdf8";
-    });
-  }
-
-  function lg(id, c1) {
-    if (lg._map) lg._map[id] = c1;
-    return "";
+  function lg(id, c1, c2, x1, y1, x2, y2) {
+    const tag = "linearGradient";
+    const attrs = [
+      `id="${id}"`,
+      `x1="${x1 || 0}"`,
+      `y1="${y1 || 0}"`,
+      `x2="${x2 !== undefined ? x2 : 1}"`,
+      `y2="${y2 !== undefined ? y2 : 1}"`
+    ].join(" ");
+    return `<${tag} ${attrs}><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></${tag}>`;
   }
 
   function renderPackShell(pack, p, key, c1, c2, c3, glyphInner, extraDefs) {
-    const _cmap = lg._map || {};
-    glyphInner = stripGradientUrls(glyphInner, _cmap);
-    extraDefs = "";
-    const defsBase = extraDefs ? `<defs>${extraDefs}</defs>` : "";
+    const defsBase = extraDefs || "";
     if (pack === "prism_crystal_3d") {
       return (
-        defsBase +
-        `<rect x="1.2" y="1.2" width="21.6" height="21.6" rx="4.6" fill="#090f20"/>` +
-        `<rect x="1.2" y="1.2" width="21.6" height="21.6" rx="4.6" fill="${c1}" fill-opacity="0.48"/>` +
-        `<polygon points="1.4,5.6 5.6,1.4 15.2,1.4 1.4,15.2" fill="${c1}" fill-opacity="0.42"/>` +
-        `<polygon points="22.6,8.4 22.6,18.4 18.4,22.6 8.4,22.6" fill="${c3}" fill-opacity="0.34"/>` +
-        `<polygon points="6.2,1.4 16.0,1.4 4.2,22.6 1.6,20.2" fill="#ffffff" fill-opacity="0.14"/>` +
-        `<circle cx="18.2" cy="18.4" r="5.2" fill="${c3}" fill-opacity="0.22"/>` +
+        `<defs>${defsBase}` +
+        lg(p + "pb", c1, "#090f20", 0, 0, 1, 1) +
+        lg(p + "pr", "#ffffff", c3, 0, 0, 1, 1) +
+        `<clipPath id="${p}cp"><rect x="1.2" y="1.2" width="21.6" height="21.6" rx="4.6"/></clipPath></defs>` +
+        `<g clip-path="url(#${p}cp)">` +
+        `<rect x="1.2" y="1.2" width="21.6" height="21.6" fill="url(#${p}pb)"/>` +
+        `<polygon points="1,1 14.5,1 1,14.5" fill="${c1}" fill-opacity="0.30"/>` +
+        `<polygon points="23,8 23,23 7,23" fill="${c3}" fill-opacity="0.24"/>` +
+        `<polygon points="6,1 16,1 3,23 1,23" fill="#ffffff" fill-opacity="0.14"/>` +
+        `<circle cx="19" cy="19.5" r="7.5" fill="${c3}" fill-opacity="0.22"/>` +
         `<g transform="translate(12,12) scale(0.92) translate(-12,-12)">${glyphInner}</g>` +
-        `<path d="M2.6 2.2h18.8l-8.6 6.8L2.6 6.8V2.2Z" fill="#ffffff" fill-opacity="0.14" class="si-sheen"/>` +
-        `<rect x="1.3" y="1.3" width="21.4" height="21.4" rx="4.5" fill="none" stroke="${c3}" stroke-opacity="0.78" stroke-width="0.95"/>` +
-        `<path d="M4.2 2.1h8.8" stroke="#ffffff" stroke-width="0.75" stroke-linecap="round" stroke-opacity="0.88"/>`
+        `<path d="M2 2h20l-9 7.5L2 7V2Z" fill="#ffffff" fill-opacity="0.14" class="si-sheen"/></g>` +
+        `<rect x="1.3" y="1.3" width="21.4" height="21.4" rx="4.5" fill="none" stroke="url(#${p}pr)" stroke-width="0.95"/>` +
+        `<path d="M4.2 2.1h8" stroke="#ffffff" stroke-width="0.65" stroke-linecap="round" stroke-opacity="0.86"/>`
       );
     }
     if (pack === "isometric_diorama_3d") {
       return (
-        defsBase +
+        `<defs>${defsBase}` +
+        lg(p + "pt", "#334155", "#172033", 0, 0, 1, 1) +
+        lg(p + "pl", c1, c2, 0, 0, 0, 1) +
+        lg(p + "pr", c2, "#090d16", 0, 0, 1, 1) +
+        `</defs>` +
         `<polygon points="12,17.2 22.4,20.2 12,23.2 1.6,20.2" fill="#020617" fill-opacity="0.55"/>` +
-        `<polygon points="12,10.8 22.4,15.6 12,20.4 1.6,15.6" fill="#273449" stroke="${c1}" stroke-width="0.65"/>` +
-        `<polygon points="12,11.2 21.4,15.6 12,19.8 2.6,15.6" fill="${c1}" fill-opacity="0.20"/>` +
-        `<polygon points="1.6,15.6 12,20.4 12,22.8 1.6,18" fill="${c1}"/>` +
-        `<polygon points="1.6,15.6 12,20.4 12,22.8 1.6,18" fill="${c2}" fill-opacity="0.45"/>` +
-        `<polygon points="22.4,15.6 12,20.4 12,22.8 22.4,18" fill="#090d16"/>` +
-        `<polygon points="22.4,15.6 12,20.4 12,22.8 22.4,18" fill="${c2}" fill-opacity="0.42"/>` +
+        `<polygon points="12,10.8 22.4,15.6 12,20.4 1.6,15.6" fill="url(#${p}pt)" stroke="${c1}" stroke-width="0.6"/>` +
+        `<polygon points="1.6,15.6 12,20.4 12,22.8 1.6,18" fill="url(#${p}pl)"/>` +
+        `<polygon points="22.4,15.6 12,20.4 12,22.8 22.4,18" fill="url(#${p}pr)"/>` +
         `<polyline points="2,16.2 12,20.9 22,16.2" fill="none" stroke="${c3}" stroke-width="0.65" stroke-opacity="0.9"/>` +
         `<ellipse cx="12" cy="15.8" rx="6.2" ry="2.4" fill="#020617" fill-opacity="0.46"/>` +
         `<g transform="translate(12,9.2) scale(0.76) translate(-12,-12)">${glyphInner}</g>`
@@ -169,22 +185,25 @@ const StormPrismIcons = (function () {
     }
     if (pack === "candy_lacquer_studio") {
       return (
-        `<defs>${extraDefs || ""}<filter id="${p}sh" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="1.35" stdDeviation="1.0" flood-color="#020617" flood-opacity="0.82"/></filter></defs>` +
+        `<defs>${defsBase}` +
+        lg(p + "body", c1, c2, 0, 0, 0.3, 1) +
+        `<filter id="${p}sh" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="1.35" stdDeviation="1.0" flood-color="#020617" flood-opacity="0.82"/></filter>` +
+        `<clipPath id="${p}cp"><rect x="1.5" y="1.0" width="21" height="19.6" rx="4.8"/></clipPath></defs>` +
         `<rect x="1.5" y="4.2" width="21" height="18.8" rx="4.8" fill="#020617" fill-opacity="0.62"/>` +
         `<rect x="1.5" y="3.0" width="21" height="19.2" rx="4.8" fill="${c2}" stroke="#020617" stroke-opacity="0.45" stroke-width="0.5"/>` +
-        `<rect x="1.5" y="1.0" width="21" height="19.6" rx="4.8" fill="${c1}"/>` +
-        `<rect x="1.5" y="10.4" width="21" height="10.2" rx="4.4" fill="${c2}" fill-opacity="0.55"/>` +
-        `<rect x="1.5" y="1.0" width="21" height="19.6" rx="4.8" fill="#020617" fill-opacity="0.24"/>` +
-        `<ellipse cx="12" cy="17.8" rx="9.0" ry="2.6" fill="${c3}" fill-opacity="0.34"/>` +
-        `<ellipse cx="12" cy="4.2" rx="9.4" ry="2.8" fill="#ffffff" fill-opacity="0.30" class="si-sheen"/>` +
+        `<g clip-path="url(#${p}cp)">` +
+        `<rect x="1.5" y="1.0" width="21" height="19.6" fill="url(#${p}body)"/>` +
+        `<rect x="1.5" y="1.0" width="21" height="19.6" fill="#020617" fill-opacity="0.28"/>` +
+        `<ellipse cx="12" cy="19.8" rx="10.5" ry="5.2" fill="${c3}" fill-opacity="0.32"/>` +
+        `<ellipse cx="12" cy="2.6" rx="11.5" ry="5.4" fill="#ffffff" fill-opacity="0.32" class="si-sheen"/>` +
         `<circle cx="12" cy="10.9" r="7.4" fill="#020617" fill-opacity="0.38"/>` +
-        `<g filter="url(#${p}sh)" transform="translate(12,10.6) scale(0.88) translate(-12,-12)">${glyphInner}</g>` +
+        `<g filter="url(#${p}sh)" transform="translate(12,10.6) scale(0.88) translate(-12,-12)">${glyphInner}</g></g>` +
         `<rect x="1.8" y="1.3" width="20.4" height="19.0" rx="4.5" fill="none" stroke="#ffffff" stroke-opacity="0.66" stroke-width="0.72"/>`
       );
     }
     if (pack === "stained_glass_facets") {
       return (
-        `<defs>${extraDefs || ""}<filter id="${p}sh" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="1.0" stdDeviation="0.9" flood-color="#020617" flood-opacity="0.88"/></filter><clipPath id="${p}cp"><rect x="2.2" y="2.2" width="19.6" height="19.6" rx="3.4"/></clipPath></defs>` +
+        `<defs>${defsBase}<filter id="${p}sh" x="-25%" y="-25%" width="150%" height="150%"><feDropShadow dx="0" dy="1.0" stdDeviation="0.9" flood-color="#020617" flood-opacity="0.88"/></filter><clipPath id="${p}cp"><rect x="2.2" y="2.2" width="19.6" height="19.6" rx="3.4"/></clipPath></defs>` +
         `<rect x="1.1" y="1.1" width="21.8" height="21.8" rx="4.2" fill="#0b101e" stroke="#64748b" stroke-width="0.8"/>` +
         `<g clip-path="url(#${p}cp)">` +
         `<polygon points="2,2 12,2 7,8 2,9" fill="${c1}"/>` +
@@ -204,9 +223,11 @@ const StormPrismIcons = (function () {
     }
     if (pack === "cyber_hologram_tube") {
       return (
-        `<defs>${extraDefs || ""}<filter id="${p}bl" x="-35%" y="-35%" width="170%" height="170%"><feGaussianBlur stdDeviation="1.35"/></filter></defs>` +
-        `<rect x="1.3" y="1.3" width="21.4" height="21.4" rx="3.4" fill="#070b18" stroke="${c1}" stroke-opacity="0.72" stroke-width="0.8"/>` +
-        `<polygon points="1.8,14 22.2,8 22.2,22.2 1.8,22.2" fill="#03050c" fill-opacity="0.55"/>` +
+        `<defs>${defsBase}` +
+        `<filter id="${p}bl" x="-35%" y="-35%" width="170%" height="170%"><feGaussianBlur stdDeviation="1.35"/></filter>` +
+        lg(p + "bg", "#0b1122", "#03050c", 0, 0, 1, 1) +
+        `</defs>` +
+        `<rect x="1.3" y="1.3" width="21.4" height="21.4" rx="3.4" fill="url(#${p}bg)" stroke="${c1}" stroke-opacity="0.72" stroke-width="0.8"/>` +
         `<path d="M1.5 6.8h3.4l1.5 1.5m16.1 8.9h-3.4l-1.5-1.5M6.8 22.5v-3l1.5-1.5m8.9-16.5v2.6l-1.5 1.5" fill="none" stroke="${c1}" stroke-width="0.5" stroke-opacity="0.42"/>` +
         `<path d="M3.1 6V3.1H6M18 3.1h2.9V6m0 12v2.9H18M6 20.9H3.1V18" fill="none" stroke="${c3}" stroke-width="1.05" stroke-linecap="square"/>` +
         `<circle cx="12" cy="12" r="7.2" fill="${c1}" fill-opacity="0.24" filter="url(#${p}bl)"/>` +
@@ -216,12 +237,12 @@ const StormPrismIcons = (function () {
     }
     if (pack === "tactile_clay_soft3d") {
       return (
-        defsBase +
+        `<defs>${defsBase}` +
+        `<radialGradient id="${p}cl" cx="28%" cy="22%" r="86%"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/><stop offset="28%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></radialGradient>` +
+        `<radialGradient id="${p}bn" cx="72%" cy="86%" r="58%"><stop offset="0%" stop-color="${c3}" stop-opacity="0.5"/><stop offset="100%" stop-color="${c3}" stop-opacity="0"/></radialGradient></defs>` +
         `<rect x="1.8" y="3.0" width="20.4" height="20.0" rx="6.2" fill="#020617" fill-opacity="0.42"/>` +
-        `<rect x="1.3" y="1.3" width="21.4" height="21.0" rx="6.2" fill="${c2}"/>` +
-        `<ellipse cx="9.2" cy="7.4" rx="8.6" ry="7.2" fill="${c1}" fill-opacity="0.82"/>` +
-        `<ellipse cx="7.4" cy="5.6" rx="4.2" ry="2.6" fill="#ffffff" fill-opacity="0.45"/>` +
-        `<ellipse cx="16.4" cy="18.2" rx="6.2" ry="4.0" fill="${c3}" fill-opacity="0.34"/>` +
+        `<rect x="1.3" y="1.3" width="21.4" height="21.0" rx="6.2" fill="url(#${p}cl)"/>` +
+        `<rect x="1.3" y="1.3" width="21.4" height="21.0" rx="6.2" fill="url(#${p}bn)"/>` +
         `<rect x="2.2" y="2.2" width="19.6" height="19.2" rx="5.3" fill="none" stroke="#ffffff" stroke-opacity="0.34" stroke-width="0.85"/>` +
         `<circle cx="12" cy="12.2" r="7.4" fill="#020617" fill-opacity="0.34"/><g transform="translate(12,12.0) scale(0.86) translate(-12,-12)">${glyphInner}</g>`
       );
@@ -235,11 +256,12 @@ const StormPrismIcons = (function () {
         ticks += `<line x1="12" y1="2.8" x2="12" y2="${2.8 + ln}" stroke="${col}" stroke-width="${i % 3 === 0 ? 0.85 : 0.45}" transform="rotate(${ang} 12 12)"/>`;
       }
       return (
-        defsBase +
+        `<defs>${defsBase}` +
+        lg(p + "rg", "#fde6c4", "#7c3f21", 0, 0, 1, 1) +
+        `<radialGradient id="${p}dl" cx="50%" cy="38%" r="58%"><stop offset="0%" stop-color="${c2}"/><stop offset="68%" stop-color="#0d1426"/><stop offset="100%" stop-color="#04070f"/></radialGradient></defs>` +
         `<circle cx="12" cy="12.7" r="10.6" fill="#020617" fill-opacity="0.62"/>` +
-        `<circle cx="12" cy="12" r="10.6" fill="#b8764f" stroke="#fde6c4" stroke-width="0.6"/>` +
-        `<circle cx="12" cy="12" r="9.2" fill="#080e1c" stroke="#fef08a" stroke-width="0.35"/>` +
-        `<circle cx="12" cy="10.4" r="7.0" fill="${c2}" fill-opacity="0.48"/>` +
+        `<circle cx="12" cy="12" r="10.6" fill="url(#${p}rg)" stroke="#1e293b" stroke-width="0.5"/>` +
+        `<circle cx="12" cy="12" r="9.2" fill="url(#${p}dl)" stroke="#fef08a" stroke-width="0.35"/>` +
         `<circle cx="12" cy="12" r="7.4" fill="none" stroke="#94a3b8" stroke-width="0.25" stroke-dasharray="1 1" stroke-opacity="0.55"/>` +
         ticks +
         `<circle cx="12" cy="5.5" r="0.65" fill="#fb7185"/>` +
@@ -250,13 +272,13 @@ const StormPrismIcons = (function () {
     }
     // obsidian_plasma_core
     return (
-      defsBase +
-      `<polygon points="5.6,1.4 18.4,1.4 22.6,5.6 22.6,18.4 18.4,22.6 5.6,22.6 1.4,18.4 1.4,5.6" fill="#181e2c" stroke="${c1}" stroke-width="0.85"/>` +
+      `<defs>${defsBase}` +
+      lg(p + "ob", "#272e40", "#05070c", 0, 0, 1, 1) +
+      `<radialGradient id="${p}pl" cx="50%" cy="50%" r="54%"><stop offset="0%" stop-color="#ffffff"/><stop offset="26%" stop-color="${c1}"/><stop offset="60%" stop-color="${c3}" stop-opacity="0.7"/><stop offset="100%" stop-color="${c2}" stop-opacity="0"/></radialGradient></defs>` +
+      `<polygon points="5.6,1.4 18.4,1.4 22.6,5.6 22.6,18.4 18.4,22.6 5.6,22.6 1.4,18.4 1.4,5.6" fill="url(#${p}ob)" stroke="${c1}" stroke-width="0.85"/>` +
       `<polygon points="6.8,3.4 17.2,3.4 20.6,6.8 20.6,17.2 17.2,20.6 6.8,20.6 3.4,17.2 3.4,6.8" fill="#070a12" stroke="#475569" stroke-width="0.5"/>` +
       `<path d="M4 4l4.5 4.5M20 4l-4.5 4.5M4 20l4.5-4.5M20 20l-4.5-4.5" stroke="${c1}" stroke-width="0.75" stroke-opacity="0.72"/>` +
-      `<circle cx="12" cy="12" r="7.8" fill="${c3}" fill-opacity="0.34"/>` +
-      `<circle cx="12" cy="12" r="5.6" fill="${c1}" fill-opacity="0.52"/>` +
-      `<circle cx="12" cy="12" r="3.1" fill="#ffffff" fill-opacity="0.28"/>` +
+      `<circle cx="12" cy="12" r="8.2" fill="url(#${p}pl)" fill-opacity="0.9"/>` +
       `<g transform="translate(12,12) scale(0.84) translate(-12,-12)">${glyphInner}</g>`
     );
   }
@@ -265,10 +287,7 @@ const StormPrismIcons = (function () {
     const pk = normalizePackId(packId);
     const p = "sg-" + pk + "-" + key + "-" + uid;
     const pal = ICON_PAL[key] || ICON_PAL.home;
-    const _prevMap = lg._map;
-    lg._map = {};
-    try {
-      switch (key) {
+    switch (key) {
       case "home": return renderPackShell(pk, p, "home", pal[0], pal[1], pal[2], `<g class="si-flap"><path d="M5.2 11.4 12 5.8l6.8 5.6V19a1.2 1.2 0 0 1-1.2 1.2H6.4A1.2 1.2 0 0 1 5.2 19v-7.6Z" fill="url(#${p}w)"/><path d="M12 5.8l6.8 5.6V19a1.2 1.2 0 0 1-1.2 1.2H12V5.8Z" fill="#0f172a" fill-opacity="0.22"/><path d="M3.4 11.4 12 4.2l8.6 7.2-1.4 1.6L12 7.2 4.8 13l-1.4-1.6Z" fill="url(#${p}r)"/><rect x="9.8" y="13.4" width="4.4" height="6.8" rx="1" fill="#fde68a"/><circle cx="12" cy="10.1" r="1.5" fill="#e0f2fe" stroke="#ffffff" stroke-width="0.6"/></g>`, `${lg(p+"b","#1e3a8a","#0f172a")}${lg(p+"w","#60a5fa","#1d4ed8")}${lg(p+"r","#fde047","#ea580c")}`);
       case "folder": return renderPackShell(pk, p, "folder", pal[0], pal[1], pal[2], `<path d="M4.2 7.2A1.6 1.6 0 0 1 5.8 5.6h3.8l1.6 1.8h7a1.6 1.6 0 0 1 1.6 1.6v8.8a1.6 1.6 0 0 1-1.6 1.6H5.8a1.6 1.6 0 0 1-1.6-1.6V7.2Z" fill="url(#${p}t)"/><rect x="6.4" y="8.2" width="11.2" height="4.8" rx="1" fill="#f8fafc"/><path d="M8 9.9h5.6" stroke="#0284c7" stroke-width="1.1" stroke-linecap="round"/><g class="si-flap"><path d="M4.2 10.6h15.6v7.2a1.6 1.6 0 0 1-1.6 1.6H5.8a1.6 1.6 0 0 1-1.6-1.6v-7.2Z" fill="url(#${p}f)"/><rect x="8.8" y="13.8" width="6.4" height="2" rx="1" fill="#1d4ed8"/></g>`, `${lg(p+"b","#451a03","#1c1917")}${lg(p+"f","#fbbf24","#b45309")}${lg(p+"t","#fde68a","#d97706")}`);
       case "layers": return renderPackShell(pk, p, "layers", pal[0], pal[1], pal[2], `<path d="m12 19.6 7.8-3.8-7.8-3.4-7.8 3.4 7.8 3.8Z" fill="url(#${p}3)"/><g class="si-flap"><path d="m12 15.6 7.8-3.8-7.8-3.4-7.8 3.4 7.8 3.8Z" fill="url(#${p}2)"/></g><path d="m12 11.4 7.8-3.8L12 4.2 4.2 7.6l7.8 3.8Z" fill="url(#${p}1)"/><path d="m7.6 7.6 4.4-2 4.4 2-4.4 2-4.4-2Z" fill="#ffffff" fill-opacity="0.35"/>`, `${lg(p+"b","#2e1065","#0f172a")}${lg(p+"1","#c4b5fd","#6d28d9")}${lg(p+"2","#38bdf8","#0369a1")}${lg(p+"3","#34d399","#047857")}`);
@@ -301,10 +320,14 @@ const StormPrismIcons = (function () {
       case "sync": return renderPackShell(pk, p, "sync", pal[0], pal[1], pal[2], `<g class="si-orbit"><path d="M6.4 11A5.8 5.8 0 0 1 16.8 7.8" stroke="url(#${p}1)" stroke-width="2.2" stroke-linecap="round"/><path d="M14.4 7.8h2.9V4.9" stroke="#34d399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M17.6 13A5.8 5.8 0 0 1 7.2 16.2" stroke="url(#${p}2)" stroke-width="2.2" stroke-linecap="round"/><path d="M9.6 16.2H6.7v2.9" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>`, `${lg(p+"b","#064e3b","#082f49")}${lg(p+"1","#34d399","#06b6d4")}${lg(p+"2","#38bdf8","#6366f1")}`);
       case "download": return renderPackShell(pk, p, "download", pal[0], pal[1], pal[2], `<g class="si-dip"><path d="M12 5.2v9m0 0-3.4-3.4M12 14.2l3.4-3.4" stroke="url(#${p}a)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M5.6 16.4v1.8a1.4 1.4 0 0 0 1.4 1.4h10a1.4 1.4 0 0 0 1.4-1.4v-1.8" stroke="#e0f2fe" stroke-width="1.8" stroke-linecap="round"/>`, `${lg(p+"b","#082f49","#064e3b")}${lg(p+"a","#34d399","#22d3ee")}`);
       case "sparkles": return renderPackShell(pk, p, "sparkles", pal[0], pal[1], pal[2], `<g class="si-twinkle"><path d="M12 4.2l1.6 4.8L18.4 10.6l-4.8 1.6L12 17l-1.6-4.8-4.8-1.6 4.8-1.6L12 4.2Z" fill="url(#${p}s)"/><path d="M17.8 14.2l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" fill="url(#${p}c)"/></g>`, `${lg(p+"b","#3b0764","#1e1b4b")}${lg(p+"s","#fde047","#f472b6")}${lg(p+"c","#38bdf8","#818cf8")}`);
+      case "add_file": return renderPackShell(pk, p, "add_file", pal[0], pal[1], pal[2], `<path d="M6.2 4.2h7.6l4 4v10a1.6 1.6 0 0 1-1.6 1.6H6.2a1.6 1.6 0 0 1-1.6-1.6V5.8a1.6 1.6 0 0 1 1.6-1.6Z" fill="url(#${p}f)" stroke="#ffffff" stroke-opacity="0.55" stroke-width="0.7"/><path d="M13.8 4.2v4h4Z" fill="#e2e8f0"/><g class="si-dip"><circle cx="15.4" cy="15.8" r="4.2" fill="url(#${p}b)" stroke="#ffffff" stroke-width="0.9"/><path d="M15.4 13.7v4.2M13.3 15.8h4.2" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/></g>`, `${lg(p+"f","#f8fafc","#cbd5e1")}${lg(p+"b","#34d399","#059669")}`);
+      case "convert": return renderPackShell(pk, p, "convert", pal[0], pal[1], pal[2], `<g class="si-nudge"><path d="M4.8 9h12.2" stroke="url(#${p}a)" stroke-width="2.2" stroke-linecap="round"/><path d="m14.2 5.8 3.6 3.2-3.6 3.2" stroke="#fde047" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.2 15H7" stroke="url(#${p}c)" stroke-width="2.2" stroke-linecap="round"/><path d="m9.8 11.8-3.6 3.2 3.6 3.2" stroke="#67e8f9" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/></g>`, `${lg(p+"a","#fde047","#ea580c")}${lg(p+"c","#38bdf8","#2563eb")}`);
+      case "catalog": return renderPackShell(pk, p, "catalog", pal[0], pal[1], pal[2], `<rect x="4.6" y="4.6" width="6.6" height="6.6" rx="1.6" fill="url(#${p}1)" stroke="#ffffff" stroke-opacity="0.45" stroke-width="0.6"/><rect x="12.8" y="4.6" width="6.6" height="6.6" rx="1.6" fill="url(#${p}2)" stroke="#ffffff" stroke-opacity="0.45" stroke-width="0.6"/><rect x="4.6" y="12.8" width="6.6" height="6.6" rx="1.6" fill="url(#${p}3)" stroke="#ffffff" stroke-opacity="0.45" stroke-width="0.6"/><rect x="12.8" y="12.8" width="6.6" height="6.6" rx="1.6" fill="url(#${p}4)" stroke="#ffffff" stroke-opacity="0.45" stroke-width="0.6"/>`, `${lg(p+"1","#38bdf8","#0284c7")}${lg(p+"2","#c4b5fd","#6d28d9")}${lg(p+"3","#fde047","#d97706")}${lg(p+"4","#34d399","#047857")}`);
+      case "pause": return renderPackShell(pk, p, "pause", pal[0], pal[1], pal[2], `<g class="si-pulse"><rect x="6.6" y="5.2" width="4.2" height="13.6" rx="1.4" fill="url(#${p}a)" stroke="#ffffff" stroke-width="0.8"/><rect x="13.2" y="5.2" width="4.2" height="13.6" rx="1.4" fill="url(#${p}a)" stroke="#ffffff" stroke-width="0.8"/></g>`, `${lg(p+"a","#fef08a","#f59e0b")}`);
+      case "stop": return renderPackShell(pk, p, "stop", pal[0], pal[1], pal[2], `<g class="si-pulse"><rect x="6.2" y="6.2" width="11.6" height="11.6" rx="2.4" fill="url(#${p}s)" stroke="#ffffff" stroke-width="0.9"/><rect x="9.2" y="9.2" width="5.6" height="5.6" rx="1.0" fill="#ffffff" fill-opacity="0.42"/></g>`, `${lg(p+"s","#fecdd3","#f43f5e")}`);
+      case "columns": return renderPackShell(pk, p, "columns", pal[0], pal[1], pal[2], `<rect x="4.4" y="5.0" width="15.2" height="14.0" rx="2.0" fill="#0f172a" fill-opacity="0.55" stroke="url(#${p}c)" stroke-width="1.2"/><rect x="6.2" y="6.8" width="3.0" height="10.4" rx="0.8" fill="url(#${p}1)"/><rect x="10.5" y="6.8" width="3.0" height="10.4" rx="0.8" fill="url(#${p}2)"/><rect x="14.8" y="6.8" width="3.0" height="10.4" rx="0.8" fill="url(#${p}3)"/>`, `${lg(p+"c","#a5b4fc","#22d3ee")}${lg(p+"1","#38bdf8","#2563eb")}${lg(p+"2","#c4b5fd","#7c3aed")}${lg(p+"3","#34d399","#059669")}`);
+      case "collapse": return renderPackShell(pk, p, "collapse", pal[0], pal[1], pal[2], `<g class="si-flap"><path d="m7.2 11.4 4.8-4.4 4.8 4.4" stroke="url(#${p}a)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="m7.2 16.8 4.8-4.4 4.8 4.4" stroke="url(#${p}b)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>`, `${lg(p+"a","#e0f2fe","#38bdf8")}${lg(p+"b","#c4b5fd","#6366f1")}`);
       default: return buildVolumetric("home", uid, pk);
-    }
-   } finally {
-      lg._map = _prevMap;
     }
   }
 

@@ -32,10 +32,10 @@
 
 | Файл | Размер | SHA-256 |
 | --- | --- | --- |
-| `STORM_SWITCH_BOX_11.0.0_Setup.exe` | 78.92 MB | `c4026b443b3fc0b23421cfab35848d80e79e271d90ea0197d57064859f8931c7` |
-| `STORM_SWITCH_BOX_11.0.0_Portable.zip` | 27.06 MB | `1cdb738822b930a4f7d72a1f39601581c8511c8d596ecacf1e1831463581d0cf` |
-| `STORM_SWITCH_BOX_11.0.0.apk` | 31.51 MB | `dca5f7ddf73b8c55aa5ce4967433cc3570ae1b6172e26672c7f400a3f51ec9d8` |
-| `STORM_SWITCH_BOX_11.0.0_LEGACY.apk` | 31.00 MB | `021021924740e428f9426e6e485def64d639cee7293ca800d54d73f5146f061d` |
+| `STORM_SWITCH_BOX_11.0.0_Setup.exe` | 78.88 MB | `df5a7ef31c6489c3ed05543b1ab8ab09d709485f0da3e055c5330fdff6cceac4` |
+| `STORM_SWITCH_BOX_11.0.0_Portable.zip` | 27.03 MB | `8dc9bb39a6cef85d9db7ce7cebe470db88a8a9a555ef42746eab6ab2b06140e3` |
+| `STORM_SWITCH_BOX_11.0.0.apk` | 31.49 MB | `fd0ab3d864e8f3f2f69a6108f029e92d4615213a2d8e4cb4bbffa8f8bb41e952` |
+| `STORM_SWITCH_BOX_11.0.0_LEGACY.apk` | 30.98 MB | `a1e9f1491d43607523d4e3f20a91317861485e33beb5e84251b4c718834ecf80` |
 | `SHA256SUMS.txt` | 402 B | Контрольные суммы всех артефактов |
 
 - 💻 **Windows (Установка)**: скачайте `STORM_SWITCH_BOX_11.0.0_Setup.exe` и запустите мастер установки (подписан `CN=STORM TEAM`).

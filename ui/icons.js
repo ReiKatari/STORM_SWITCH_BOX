@@ -18,14 +18,14 @@ window.StormIcons = (function () {
   const PRISM_KEY_MAP = {
     update: "sync",
     unpack: "archive",
-    pack: "layers",
-    convert: "sync",
+    pack: "installer",
+    convert: "convert",
     multi: "layers",
     homebrew: "emulator",
     verify: "shield",
     guide: "reader",
     library: "database",
-    catalog: "database",
+    catalog: "catalog",
     history: "chart",
     settings: "settings",
     tools: "sparkles",
@@ -51,9 +51,13 @@ window.StormIcons = (function () {
     command: "terminal",
     spark: "sparkles",
     eye: "search",
-    add_file: "folder",
+    add_file: "add_file",
     add_folder: "folder",
     play: "play",
+    pause: "pause",
+    stop: "stop",
+    columns: "columns",
+    collapse: "collapse",
     search: "search",
     trash: "trash",
     folder: "folder",
@@ -221,7 +225,7 @@ window.StormIcons = (function () {
 
   function get(name, extraCls) {
     const key = LAW61_ALIASES[name] || name;
-    const isExempt = key.startsWith("plat_") || key.startsWith("flag_") || key.startsWith("win_") || key === "chev_down" || key === "burger" || key === "close" || key === "check" || key === "plus" || key === "minus" || key === "pause" || key === "stop" || key === "columns" || key === "tray" || key === "collapse" || key === "copy" || key === "external";
+    const isExempt = key.startsWith("plat_") || key.startsWith("flag_") || key.startsWith("win_") || key === "chev_down" || key === "burger" || key === "close" || key === "check" || key === "plus" || key === "minus" || key === "tray" || key === "copy" || key === "external";
     if (!isExempt && window.StormPrismIcons && typeof window.StormPrismIcons.render === "function" && PRISM_KEY_MAP[key]) {
       const svg = window.StormPrismIcons.render(PRISM_KEY_MAP[key], 18, _activePack);
       if (svg) {

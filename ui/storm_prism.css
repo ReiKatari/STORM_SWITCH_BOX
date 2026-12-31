@@ -33,6 +33,7 @@ html[data-theme="t13"], .app-win[data-theme="t13"] { --st-specular-rim: rgba(255
 .storm-ico {
   display: inline-block;
   flex-shrink: 0;
+  vertical-align: middle;
   overflow: visible;
   transform-origin: 50% 50%;
   transition: transform 0.22s var(--st-ease-spring), opacity 0.18s ease;
