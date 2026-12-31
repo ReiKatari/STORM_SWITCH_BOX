@@ -55,59 +55,151 @@ pub fn sanitize_keys_version(raw: &str) -> Result<String> {
     Ok(v.to_string())
 }
 
+const MAX_KEYS_ZIP_BYTES: usize = 10 * 1024 * 1024;
+const MAX_KEYS_ENTRY_BYTES: u64 = 2 * 1024 * 1024;
+
+pub fn is_allowed_keys_url(raw: &str) -> bool {
+    let Ok(u) = url::Url::parse(raw) else { return false; };
+    if u.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = u.host_str() else { return false; };
+    let hl = host.to_ascii_lowercase();
+    if hl == "github.com" {
+        return u
+            .path()
+            .to_ascii_lowercase()
+            .starts_with("/reikatari/storm_switch_tools/");
+    }
+    matches!(
+        hl.as_str(),
+        "objects.githubusercontent.com" | "release-assets.githubusercontent.com"
+    )
+}
+
+fn read_zip_entry_capped<R: Read>(entry: &mut R, limit: u64) -> Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    entry.take(limit + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > limit {
+        return Err(anyhow!("ZIP keys entry exceeds {} byte safety cap", limit));
+    }
+    Ok(buf)
+}
+
+fn write_keys_to_targets(
+    data_keys_dir: &Path,
+    prod_str: &str,
+    title_data: Option<&[u8]>,
+    mirror_home_switch: bool,
+) -> Result<(PathBuf, Option<String>)> {
+    fs::create_dir_all(data_keys_dir)?;
+    let local_prod = data_keys_dir.join("prod.keys");
+    crate::storage::atomic_write_bytes(&local_prod, prod_str.as_bytes())?;
+
+    let mut local_title_opt = None;
+    if let Some(td) = title_data {
+        let lp = data_keys_dir.join("title.keys");
+        crate::storage::atomic_write_bytes(&lp, td)?;
+        local_title_opt = Some(lp.to_string_lossy().to_string());
+    }
+
+    // Mirror into ~/.switch/ ONLY when not running in isolated Portable / temp mode (P0-012)
+    if mirror_home_switch {
+        if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+            let sw_dir = PathBuf::from(home).join(".switch");
+            if fs::create_dir_all(&sw_dir).is_ok() {
+                if let Err(e) = crate::storage::atomic_write_bytes(&sw_dir.join("prod.keys"), prod_str.as_bytes()) {
+                    eprintln!("[keys] warn: failed mirroring prod.keys: {e}");
+                }
+                if let Some(td) = title_data {
+                    if let Err(e) = crate::storage::atomic_write_bytes(&sw_dir.join("title.keys"), td) {
+                        eprintln!("[keys] warn: failed mirroring title.keys: {e}");
+                    }
+                }
+            }
+        }
+    }
+    Ok((local_prod, local_title_opt))
+}
+
 pub async fn download_online_switch_keys(version: &str, data_keys_dir: &Path) -> Result<KeysDownloadResult> {
+    download_online_switch_keys_ext(version, data_keys_dir, false).await
+}
+
+pub async fn download_online_switch_keys_ext(
+    version: &str,
+    data_keys_dir: &Path,
+    is_portable: bool,
+) -> Result<KeysDownloadResult> {
     let ver = sanitize_keys_version(version)?;
-    let base_url = format!(
+    let url = format!(
         "https://github.com/ReiKatari/STORM_SWITCH_TOOLS/releases/download/STORM_SWITCH_TOOLS_KEYS/{ver}.zip"
     );
-    let mirrors = [
-        base_url.clone(),
-        format!("https://gh.con.sh/{base_url}"),
-        format!("https://gh.llkk.cc/{base_url}"),
-        format!("https://ghfast.top/{base_url}"),
-    ];
+    crate::services::catalog::validate_safe_https_url(&url)?;
+    if !is_allowed_keys_url(&url) {
+        return Err(anyhow!("Untrusted keys source URL: {url}"));
+    }
+
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Too many redirects during keys download");
+        }
+        let target = attempt.url().as_str().to_string();
+        if !is_allowed_keys_url(&target) {
+            return attempt.error(format!("Blocked untrusted keys redirect host: {target}"));
+        }
+        match crate::services::catalog::validate_safe_https_url(&target) {
+            Ok(()) => attempt.follow(),
+            Err(e) => attempt.error(e.to_string()),
+        }
+    });
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
+        .redirect(policy)
         .user_agent("STORM_SWITCH_BOX_KeysDownloader")
         .build()?;
 
-    let mut zip_bytes = None;
-    let mut mirror_used = String::new();
-    let mut last_err = String::new();
-
-    for url in &mirrors {
-        match client.get(url).send().await {
-            Ok(resp) if resp.status().is_success() => match resp.bytes().await {
-                Ok(b) if b.len() > 200 && b[0] == 0x50 && b[1] == 0x4B => {
-                    zip_bytes = Some(b.to_vec());
-                    mirror_used = url.clone();
-                    break;
-                }
-                Ok(b) => last_err = format!("Invalid ZIP payload ({} bytes) from {url}", b.len()),
-                Err(e) => last_err = format!("{url}: {e}"),
-            },
-            Ok(resp) => last_err = format!("HTTP {} from {url}", resp.status()),
-            Err(e) => last_err = format!("{url}: {e}"),
+    let mut resp = client.get(&url).send().await?.error_for_status()?;
+    if let Some(cl) = resp.content_length() {
+        if cl as usize > MAX_KEYS_ZIP_BYTES {
+            return Err(anyhow!("Keys archive exceeds {} byte limit", MAX_KEYS_ZIP_BYTES));
         }
     }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_KEYS_ZIP_BYTES {
+            return Err(anyhow!("Keys archive stream exceeds {} byte limit", MAX_KEYS_ZIP_BYTES));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.len() <= 200 || bytes[0] != 0x50 || bytes[1] != 0x4B {
+        return Err(anyhow!("Invalid or oversized ZIP payload ({} bytes) from {url}", bytes.len()));
+    }
+    let mirror_used = url;
 
-    let bytes = zip_bytes.ok_or_else(|| anyhow!("Failed to download keys {ver} from all mirrors: {last_err}"))?;
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let mut prod_data: Option<Vec<u8>> = None;
     let mut title_data: Option<Vec<u8>> = None;
 
     for i in 0..archive.len() {
         let Ok(mut entry) = archive.by_index(i) else { continue; };
+        if entry.is_symlink() {
+            return Err(anyhow!("Symlink entry rejected in keys ZIP archive"));
+        }
+        if let Some(mode) = entry.unix_mode() {
+            if (mode & 0o170000) == 0o120000 {
+                return Err(anyhow!("POSIX symlink entry rejected in keys ZIP archive"));
+            }
+        }
+        if entry.size() > MAX_KEYS_ENTRY_BYTES {
+            return Err(anyhow!("Keys ZIP entry '{}' exceeds {} byte safety cap", entry.name(), MAX_KEYS_ENTRY_BYTES));
+        }
         let name = entry.name().to_ascii_lowercase();
         if name.ends_with("prod.keys") {
-            let mut buf = Vec::new();
-            entry.read_to_end(&mut buf)?;
-            prod_data = Some(buf);
+            prod_data = Some(read_zip_entry_capped(&mut entry, MAX_KEYS_ENTRY_BYTES)?);
         } else if name.ends_with("title.keys") {
-            let mut buf = Vec::new();
-            entry.read_to_end(&mut buf)?;
-            title_data = Some(buf);
+            title_data = Some(read_zip_entry_capped(&mut entry, MAX_KEYS_ENTRY_BYTES)?);
         }
     }
 
@@ -118,27 +210,12 @@ pub async fn download_online_switch_keys(version: &str, data_keys_dir: &Path) ->
     }
     let key_count = prod_str.lines().filter(|l| l.contains('=') && !l.trim_start().starts_with('#')).count();
 
-    fs::create_dir_all(data_keys_dir)?;
-    let local_prod = data_keys_dir.join("prod.keys");
-    fs::write(&local_prod, prod_str.as_bytes())?;
-
-    let mut local_title_opt = None;
-    if let Some(ref td) = title_data {
-        let lp = data_keys_dir.join("title.keys");
-        fs::write(&lp, td)?;
-        local_title_opt = Some(lp.to_string_lossy().to_string());
-    }
-
-    // Mirror into ~/.switch/ for emulator discovery (non-fatal if read-only)
-    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-        let sw_dir = PathBuf::from(home).join(".switch");
-        if fs::create_dir_all(&sw_dir).is_ok() {
-            let _ = fs::write(sw_dir.join("prod.keys"), prod_str.as_bytes());
-            if let Some(ref td) = title_data {
-                let _ = fs::write(sw_dir.join("title.keys"), td);
-            }
-        }
-    }
+    let (local_prod, local_title_opt) = write_keys_to_targets(
+        data_keys_dir,
+        &prod_str,
+        title_data.as_deref(),
+        !is_portable,
+    )?;
 
     Ok(KeysDownloadResult {
         version: ver,
@@ -159,5 +236,15 @@ mod tests {
         assert!(sanitize_keys_version("../bad").is_err());
         assert_eq!(firmware_by_master_key_rev(0x16), "23.0.0 - 23.0.1");
         assert_eq!(firmware_by_master_key_rev(0x12), "19.0.0 - 19.0.1");
+        assert!(is_allowed_keys_url("https://github.com/ReiKatari/STORM_SWITCH_TOOLS/releases/download/STORM_SWITCH_TOOLS_KEYS/23.0.0.zip"));
+        assert!(!is_allowed_keys_url("https://gh.con.sh/https://github.com/ReiKatari/STORM_SWITCH_TOOLS/releases/download/STORM_SWITCH_TOOLS_KEYS/23.0.0.zip"));
+        assert!(!is_allowed_keys_url("https://ghfast.top/anything"));
+
+        // Portable mode key writer isolates keys inside data_keys_dir only
+        let tmp = std::env::temp_dir().join(format!("storm_keys_port_{}", rand::random::<u32>()));
+        let (lp, lt) = write_keys_to_targets(&tmp, "header_key = 00\n", Some(b"title = 11\n"), false).unwrap();
+        assert!(lp.is_file());
+        assert!(lt.as_deref().map(Path::new).map(Path::is_file).unwrap_or(false));
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

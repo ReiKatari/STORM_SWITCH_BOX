@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use crate::models::{AppSettings, CatalogItem, CloudLink, RuTrackerFile, RuTrackerSlotPlan, RuTrackerTopic};
 
 const EMBEDDED_INDEX_GZ: &[u8] = include_bytes!("../../Assets/rutracker_switch_index.json.gz");
-const MIRRORS: [&str; 3] = ["https://rutracker.org", "https://rutracker.net", "https://rutracker.nl"];
+const MIRRORS: [&str; 2] = ["https://rutracker.org", "https://rutracker.net"];
 
 static OFFLINE_INDEX: OnceLock<Vec<RuTrackerTopic>> = OnceLock::new();
 static DOH_CACHE: OnceLock<RwLock<HashMap<String, Vec<IpAddr>>>> = OnceLock::new();
@@ -44,7 +44,16 @@ impl Resolve for StormDohResolver {
                     }
                 }
             }
-            if let Ok(c) = reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
+            static DOH_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+            let c_opt = DOH_CLIENT.get_or_init(|| {
+                reqwest::Client::builder()
+                    .connect_timeout(Duration::from_secs(3))
+                    .timeout(Duration::from_secs(5))
+                    .pool_max_idle_per_host(2)
+                    .build()
+                    .ok()
+            });
+            if let Some(c) = c_opt {
                 let urls = [
                     format!("https://cloudflare-dns.com/dns-query?name={host}&type=A"),
                     format!("https://dns.google/resolve?name={host}&type=A"),
@@ -93,6 +102,85 @@ fn sanitize_dashes(s: &str) -> String {
         .collect()
 }
 
+pub fn strip_trademarks_and_quotes(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\u{2122}' | '\u{00AE}' | '\u{00A9}' => {}
+            '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{02BC}' | '\u{2032}' => out.push('\''),
+            '\u{201C}' | '\u{201D}' => out.push('"'),
+            '\u{2012}'..='\u{2015}' => out.push('-'),
+            '\u{00A0}' => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn strip_dlc_and_release_tails(s: &str) -> String {
+    static TAIL_RE: OnceLock<Regex> = OnceLock::new();
+    static VER_TAIL_RE: OnceLock<Regex> = OnceLock::new();
+    let tail_re = TAIL_RE.get_or_init(|| {
+        Regex::new(r"(?i)\s*\+\s*(?:(?:all|\d+|wave\s*\d+|the\s+[^+]+?)?\s*dlc\b.*|the\s+master\s+trials.*|update\b.*|обновлен.*|патч.*|русск.*|мод.*|rus\b.*|ost\b.*|soundtrack.*|bonus.*)").expect("tail regex")
+    });
+    let ver_tail_re = VER_TAIL_RE.get_or_init(|| {
+        Regex::new(r"(?i)\s+(?:v|ver\.?)\s*\d+(?:\.\d+){1,4}[a-zA-Z]?\s*$").expect("ver tail regex")
+    });
+    let t1 = tail_re.replace(s, "");
+    let t2 = ver_tail_re.replace(&t1, "");
+    t2.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn fold_diacritic(ch: char) -> char {
+    match ch {
+        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ā' | 'Á' | 'À' | 'Â' | 'Ä' | 'Ã' | 'Å' | 'Ā' => 'a',
+        'é' | 'è' | 'ê' | 'ë' | 'ē' | 'É' | 'È' | 'Ê' | 'Ë' | 'Ē' => 'e',
+        'í' | 'ì' | 'î' | 'ï' | 'ī' | 'Í' | 'Ì' | 'Î' | 'Ï' | 'Ī' => 'i',
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ō' | 'Ó' | 'Ò' | 'Ô' | 'Ö' | 'Õ' | 'Ø' | 'Ō' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' | 'ū' | 'Ú' | 'Ù' | 'Û' | 'Ü' | 'Ū' => 'u',
+        'ñ' | 'Ñ' => 'n',
+        'ç' | 'Ç' => 'c',
+        'ý' | 'ÿ' | 'Ý' | 'Ÿ' => 'y',
+        'ž' | 'Ž' => 'z',
+        'š' | 'Š' => 's',
+        'č' | 'Č' => 'c',
+        'ł' | 'Ł' => 'l',
+        'ё' | 'Ё' => 'е',
+        'й' | 'Й' => 'и',
+        _ => ch,
+    }
+}
+
+fn is_likely_date_token(tok: &str) -> bool {
+    let clean = tok.trim().trim_start_matches(['v', 'V']);
+    let parts: Vec<&str> = clean.split('.').collect();
+    if parts.len() < 2 {
+        return false;
+    }
+    for p in &parts {
+        let digits: String = p.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.len() == 4 {
+            if let Ok(year) = digits.parse::<u32>() {
+                if (1990..=2099).contains(&year) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn floor_utf8_boundary(s: &str, max_bytes: usize) -> usize {
+    if s.len() <= max_bytes {
+        return s.len();
+    }
+    let mut idx = max_bytes;
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
 pub fn clean_title_to_game(raw: &str) -> String {
     static BRACKET_RE: OnceLock<Regex> = OnceLock::new();
     let re = BRACKET_RE.get_or_init(|| Regex::new(r"\[[^\]]*\]|\([^)]*\)").expect("bracket regex"));
@@ -104,7 +192,7 @@ pub fn clean_title_to_game(raw: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    sanitize_dashes(if cleaned.is_empty() { raw } else { &cleaned })
+    strip_trademarks_and_quotes(if cleaned.is_empty() { raw } else { &cleaned })
 }
 
 pub fn extract_title_id(text: &str) -> String {
@@ -206,25 +294,63 @@ pub fn search_topics(topics: &[RuTrackerTopic], query: &str, limit: usize) -> Ve
     hits
 }
 
+pub fn is_valid_display_version(raw: &str, internal_version: u32) -> bool {
+    let clean = raw.trim().trim_start_matches(['v', 'V']).trim();
+    if clean.is_empty() || !clean.contains('.') || is_likely_date_token(clean) {
+        return false;
+    }
+    if !clean.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+        return false;
+    }
+    let first_seg: String = clean.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let Ok(major) = first_seg.parse::<u32>() else {
+        return false;
+    };
+    // Reject bogus internal-version-as-semver tokens like "196608.7" or years like "2025.1"
+    if major >= 1000 {
+        return false;
+    }
+    // Reject clearly bogus "0.x.y" versions on high internal build codes (e.g., ACNH 2228224 -> "0.6.3")
+    if major == 0 && internal_version >= 655360 {
+        return false;
+    }
+    true
+}
+
 pub fn extract_display_version(text: &str) -> String {
     static VER_RE: OnceLock<Regex> = OnceLock::new();
     static BRACKET_VER_RE: OnceLock<Regex> = OnceLock::new();
+    static BAD_TAIL_RE: OnceLock<Regex> = OnceLock::new();
     let re = VER_RE.get_or_init(|| {
         Regex::new(r"(?i)\b(?:v|ver\.?|version|upd\.?|update|версия)\s*[:.]?\s*(\d+(?:\.\d+){1,5})").expect("valid version regex")
     });
     let bre = BRACKET_VER_RE.get_or_init(|| {
         Regex::new(r"[\[(]\s*(\d+\.\d+(?:\.\d+){0,3})\s*[\])]").expect("valid bracket version regex")
     });
+    let bad_tail = BAD_TAIL_RE.get_or_init(|| {
+        Regex::new(r"(?i)^(?:z\b|gb\b|mb\b|kb\b|tb\b|rar\b|zip\b|7z\b|гб|мб|кб)").expect("valid bad tail regex")
+    });
     for line in text.lines() {
-        let low = line.to_ascii_lowercase();
-        if low.contains("hos ") || low.contains("atmosphere") || low.contains("yuzu") || low.contains("ryujinx") || low.contains("eden") || low.contains("citron") {
+        let low = line.to_lowercase();
+        if low.contains("hos ") || low.contains("atmosphere") || low.contains("прошив") || low.contains("yuzu") || low.contains("ryujinx") || low.contains("eden") || low.contains("citron") {
             continue;
         }
-        if let Some(m) = re.captures(line).and_then(|c| c.get(1)) {
-            return m.as_str().to_string();
+        for cap in re.captures_iter(line) {
+            if let Some(m) = cap.get(1) {
+                let after = &line[m.end()..];
+                let cand = m.as_str();
+                if !bad_tail.is_match(after.trim_start()) && is_valid_display_version(cand, 0) {
+                    return cand.to_string();
+                }
+            }
         }
-        if let Some(m) = bre.captures(line).and_then(|c| c.get(1)) {
-            return m.as_str().to_string();
+        for cap in bre.captures_iter(line) {
+            if let Some(m) = cap.get(1) {
+                let cand = m.as_str();
+                if is_valid_display_version(cand, 0) {
+                    return cand.to_string();
+                }
+            }
         }
     }
     String::new()
@@ -445,14 +571,18 @@ pub fn extract_dlc_count(text: &str) -> u32 {
 }
 
 pub fn normalize_game_key(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        if matches!(ch, '™' | '®' | '©' | ':' | '-' | '_' | '\'' | '"' | ',' | '.' | '!' | '?' | '/') {
+    let cleaned = strip_dlc_and_release_tails(&strip_trademarks_and_quotes(s));
+    let mut out = String::with_capacity(cleaned.len());
+    for ch in cleaned.chars() {
+        if matches!(ch, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{02BC}' | '\u{2032}' | '`') {
+            continue;
+        } else if matches!(ch, '\u{2122}' | '\u{00AE}' | '\u{00A9}' | ':' | '-' | '_' | '"' | ',' | '.' | '!' | '?' | '/' | '&' | '+') {
             out.push(' ');
         } else if ch == '(' || ch == '[' {
             break;
         } else if ch.is_alphanumeric() || ch == ' ' {
-            for lc in ch.to_lowercase() { out.push(lc); }
+            let folded = fold_diacritic(ch);
+            for lc in folded.to_lowercase() { out.push(lc); }
         }
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -491,42 +621,109 @@ pub fn extract_cloud_links(text: &str) -> Vec<CloudLink> {
     out
 }
 
+fn host_matches(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+fn is_yandex_disk_host(host: &str) -> bool {
+    host == "yadi.sk"
+        || host
+            .strip_prefix("disk.yandex.")
+            .map(|tld| !tld.is_empty() && tld.chars().all(|c| c.is_ascii_lowercase()))
+            .unwrap_or(false)
+}
+
+pub fn is_allowed_cloud_host(host: &str) -> bool {
+    let hl = host.trim_end_matches('.').to_ascii_lowercase();
+    is_yandex_disk_host(&hl)
+        || host_matches(&hl, "pixeldrain.com")
+        || hl == "files.catbox.moe"
+        || host_matches(&hl, "gofile.io")
+        || host_matches(&hl, "modsfire.com")
+        || host_matches(&hl, "send.cm")
+        || host_matches(&hl, "1fichier.com")
+        || hl == "drive.google.com"
+        || host_matches(&hl, "dropbox.com")
+        || host_matches(&hl, "mediafire.com")
+        || host_matches(&hl, "workupload.com")
+        || host_matches(&hl, "wdfiles.ru")
+        || hl == "cloud.mail.ru"
+        || hl == "github.com"
+        || hl == "mega.nz"
+        || hl == "mega.co.nz"
+}
+
+fn validate_resolved_cloud_url(direct: String) -> Result<String> {
+    if direct.starts_with("mega-resolved://") {
+        let inner = direct
+            .strip_prefix("mega-resolved://")
+            .unwrap_or("")
+            .split('#')
+            .next()
+            .unwrap_or("");
+        crate::services::catalog::validate_safe_https_url(inner)?;
+        return Ok(direct);
+    }
+    crate::services::catalog::validate_safe_https_url(&direct)?;
+    Ok(direct)
+}
+
 pub async fn resolve_cloud_direct_url(client: &reqwest::Client, url: &str) -> Result<String> {
-    let low = url.to_ascii_lowercase();
-    if low.contains("pixeldrain.com/u/") {
-        let id = url.split("/u/").nth(1).unwrap_or("").split(['?', '#']).next().unwrap_or("");
-        return Ok(format!("https://pixeldrain.com/api/file/{id}?download"));
+    let trimmed = url.trim();
+    crate::services::catalog::validate_safe_https_url(trimmed)?;
+    let parsed = url::Url::parse(trimmed)?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| anyhow!("Cloud URL missing host"))?
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if !is_allowed_cloud_host(&host) {
+        return Err(anyhow!("Unsupported or untrusted cloud host: {host}"));
     }
-    if low.contains("pixeldrain.com/l/") {
-        let id = url.split("/l/").nth(1).unwrap_or("").split(['?', '#', '/']).next().unwrap_or("");
-        return Ok(format!("https://pixeldrain.com/api/list/{id}/zip"));
+    let path = parsed.path();
+
+    if host_matches(&host, "pixeldrain.com") {
+        if let Some(rest) = path.strip_prefix("/u/") {
+            let id = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if !id.is_empty() {
+                return validate_resolved_cloud_url(format!("https://pixeldrain.com/api/file/{id}?download"));
+            }
+        }
+        if let Some(rest) = path.strip_prefix("/l/") {
+            let id = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if !id.is_empty() {
+                return validate_resolved_cloud_url(format!("https://pixeldrain.com/api/list/{id}/zip"));
+            }
+        }
     }
-    if low.contains("disk.yandex.") || low.contains("yadi.sk/") {
+    if is_yandex_disk_host(&host) {
         let api = format!(
             "https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key={}",
-            url::form_urlencoded::byte_serialize(url.as_bytes()).collect::<String>()
+            url::form_urlencoded::byte_serialize(trimmed.as_bytes()).collect::<String>()
         );
         let val: Value = client.get(api).send().await?.json().await?;
         if let Some(href) = val.get("href").and_then(|v| v.as_str()) {
-            return Ok(href.to_string());
+            return validate_resolved_cloud_url(href.to_string());
         }
     }
-    if low.contains("files.catbox.moe/") {
-        return Ok(url.to_string());
+    if host == "files.catbox.moe" {
+        return validate_resolved_cloud_url(trimmed.to_string());
     }
-    if low.contains("gofile.io/d/") {
-        let id = url.split("/d/").nth(1).unwrap_or("").split(['?', '#', '/']).next().unwrap_or("");
-        if !id.is_empty() {
-            if let Ok(acc) = client.post("https://api.gofile.io/accounts").send().await {
-                if let Ok(av) = acc.json::<Value>().await {
-                    if let Some(tok) = av.pointer("/data/token").and_then(|v| v.as_str()) {
-                        let content_url = format!("https://api.gofile.io/contents/{id}?wt=4fd6sg89d7s6");
-                        if let Ok(cv) = client.get(&content_url).bearer_auth(tok).send().await {
-                            if let Ok(cvj) = cv.json::<Value>().await {
-                                if let Some(children) = cvj.pointer("/data/children").and_then(|v| v.as_object()) {
-                                    if let Some(first) = children.values().next() {
-                                        if let Some(link) = first.get("link").and_then(|v| v.as_str()) {
-                                            return Ok(link.to_string());
+    if host_matches(&host, "gofile.io") {
+        if let Some(rest) = path.strip_prefix("/d/") {
+            let id = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if !id.is_empty() {
+                if let Ok(acc) = client.post("https://api.gofile.io/accounts").send().await {
+                    if let Ok(av) = acc.json::<Value>().await {
+                        if let Some(tok) = av.pointer("/data/token").and_then(|v| v.as_str()) {
+                            let content_url = format!("https://api.gofile.io/contents/{id}?wt=4fd6sg89d7s6");
+                            if let Ok(cv) = client.get(&content_url).bearer_auth(tok).send().await {
+                                if let Ok(cvj) = cv.json::<Value>().await {
+                                    if let Some(children) = cvj.pointer("/data/children").and_then(|v| v.as_object()) {
+                                        if let Some(first) = children.values().next() {
+                                            if let Some(link) = first.get("link").and_then(|v| v.as_str()) {
+                                                return validate_resolved_cloud_url(link.to_string());
+                                            }
                                         }
                                     }
                                 }
@@ -537,103 +734,115 @@ pub async fn resolve_cloud_direct_url(client: &reqwest::Client, url: &str) -> Re
             }
         }
     }
-    if low.contains("modsfire.com/") {
-        if let Ok(html) = client.get(url).send().await.and_then(|r| Ok(r)).map(|r| r) {
-            if let Ok(text) = html.text().await {
-                let re = Regex::new(r#"https?://[^"'\s<>]*modsfire\.com/d/[^"'\s<>]+"#)?;
+    if host_matches(&host, "modsfire.com") {
+        if let Ok(resp) = client.get(trimmed).send().await {
+            if let Some(text) = read_capped_text(resp, MAX_HTTP_BODY_BYTES).await {
+                let re = Regex::new(r#"https://[^"'\s<>]*modsfire\.com/d/[^"'\s<>]+"#)?;
                 if let Some(m) = re.find(&text) {
-                    return Ok(m.as_str().to_string());
+                    return validate_resolved_cloud_url(m.as_str().to_string());
                 }
             }
         }
     }
-    if low.contains("send.cm/") {
-        if let Ok(resp) = client.get(url).send().await {
-            if let Ok(text) = resp.text().await {
-                let re = Regex::new(r#"https?://[^"'\s<>]*send\.cm/[^"'\s<>]*\.(?:zip|7z|rar|nsp|nsz|xci|xcz)"#)?;
+    if host_matches(&host, "send.cm") {
+        if let Ok(resp) = client.get(trimmed).send().await {
+            if let Some(text) = read_capped_text(resp, MAX_HTTP_BODY_BYTES).await {
+                let re = Regex::new(r#"https://[^"'\s<>]*send\.cm/[^"'\s<>]*\.(?:zip|7z|rar|nsp|nsz|xci|xcz)"#)?;
                 if let Some(m) = re.find(&text) {
-                    return Ok(m.as_str().to_string());
+                    return validate_resolved_cloud_url(m.as_str().to_string());
                 }
             }
         }
     }
-    if low.contains("1fichier.com/") {
-        if let Ok(resp) = client.get(url).send().await {
-            if let Ok(text) = resp.text().await {
-                let re = Regex::new(r#"https?://[a-z0-9\-]+\.1fichier\.com/[A-Za-z0-9]+"#)?;
+    if host_matches(&host, "1fichier.com") {
+        if let Ok(resp) = client.get(trimmed).send().await {
+            if let Some(text) = read_capped_text(resp, MAX_HTTP_BODY_BYTES).await {
+                let re = Regex::new(r#"https://[a-z0-9\-]+\.1fichier\.com/[A-Za-z0-9]+"#)?;
                 if let Some(m) = re.find(&text) {
-                    return Ok(m.as_str().to_string());
+                    return validate_resolved_cloud_url(m.as_str().to_string());
                 }
             }
         }
     }
-    if low.contains("drive.google.com/file/d/") {
-        let id = url.split("/file/d/").nth(1).unwrap_or("").split(['/', '?']).next().unwrap_or("");
-        return Ok(format!("https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t"));
+    if host == "drive.google.com" {
+        if let Some(rest) = path.strip_prefix("/file/d/") {
+            let id = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if !id.is_empty() {
+                return validate_resolved_cloud_url(format!(
+                    "https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t"
+                ));
+            }
+        }
     }
-    if low.contains("dropbox.com") {
-        let sep = if url.contains('?') { "&" } else { "?" };
-        return Ok(format!("{}{sep}dl=1", url.replace("dl=0", "dl=1")));
+    if host_matches(&host, "dropbox.com") {
+        let sep = if trimmed.contains('?') { "&" } else { "?" };
+        return validate_resolved_cloud_url(format!("{}{sep}dl=1", trimmed.replace("dl=0", "dl=1")));
     }
-    if low.contains("mediafire.com") {
-        let html = client.get(url).send().await?.text().await?;
+    if host_matches(&host, "mediafire.com") {
+        let html = read_capped_text(client.get(trimmed).send().await?, MAX_HTTP_BODY_BYTES).await.ok_or_else(|| anyhow!("Response exceeded safety cap"))?;
         let re = Regex::new(r#"https://download\d*\.mediafire\.com/[^"'\s<>]+"#)?;
         if let Some(m) = re.find(&html) {
-            return Ok(m.as_str().to_string());
+            return validate_resolved_cloud_url(m.as_str().to_string());
         }
     }
-    if low.contains("workupload.com/file/") {
-        let id = url.split("/file/").nth(1).unwrap_or("").split(['?', '#']).next().unwrap_or("");
-        let api = format!("https://workupload.com/api/file/getDownloadServer/{id}");
-        if let Ok(val) = client.get(api).send().await?.json::<Value>().await {
-            if let Some(u) = val.pointer("/data/url").and_then(|v| v.as_str()) {
-                return Ok(u.to_string());
-            }
-        }
-    }
-    if low.contains("wdfiles.ru") {
-        let html = client.get(url).send().await?.text().await?;
-        let re = Regex::new(r#"https?://wdfiles\.ru/[^\s"'<>]*/download/[^\s"'<>]+"#)?;
-        if let Some(m) = re.find(&html) {
-            return Ok(m.as_str().to_string());
-        }
-    }
-    if low.contains("cloud.mail.ru/public/") {
-        let weblink = url.split("/public/").nth(1).unwrap_or("").trim_end_matches('/').split('?').next().unwrap_or("");
-        if !weblink.is_empty() {
-            let disp: Value = client.get("https://cloud.mail.ru/api/v2/dispatcher?api=2").send().await?.json().await?;
-            let base = disp.pointer("/body/weblink_get/0/url").and_then(|v| v.as_str()).unwrap_or("");
-            if !base.is_empty() {
-                let info_url = format!("https://cloud.mail.ru/api/v2/file?weblink={weblink}&api=2");
-                if let Ok(info) = client.get(&info_url).send().await?.json::<Value>().await {
-                    if info.pointer("/body/kind").and_then(|v| v.as_str()) == Some("folder") {
-                        let f_url = format!("https://cloud.mail.ru/api/v2/folder?weblink={weblink}&api=2");
-                        if let Ok(fv) = client.get(&f_url).send().await?.json::<Value>().await {
-                            if let Some(list) = fv.pointer("/body/list").and_then(|v| v.as_array()) {
-                                let picked = list
-                                    .iter()
-                                    .filter(|it| {
-                                        let n = it.get("name").and_then(|x| x.as_str()).unwrap_or("").to_ascii_lowercase();
-                                        n.ends_with(".zip") || n.ends_with(".7z") || n.ends_with(".rar")
-                                            || n.ends_with(".nsp") || n.ends_with(".nsz") || n.ends_with(".xci")
-                                    })
-                                    .max_by_key(|it| it.get("name").and_then(|x| x.as_str()).unwrap_or(""));
-                                if let Some(item) = picked {
-                                    if let Some(wl) = item.get("weblink").and_then(|x| x.as_str()) {
-                                        return Ok(format!("{base}/{wl}"));
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        return Ok(format!("{base}/{weblink}"));
+    if host_matches(&host, "workupload.com") {
+        if let Some(rest) = path.strip_prefix("/file/") {
+            let id = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if !id.is_empty() {
+                let api = format!("https://workupload.com/api/file/getDownloadServer/{id}");
+                if let Ok(val) = client.get(api).send().await?.json::<Value>().await {
+                    if let Some(u) = val.pointer("/data/url").and_then(|v| v.as_str()) {
+                        return validate_resolved_cloud_url(u.to_string());
                     }
                 }
             }
         }
     }
-    if low.contains("github.com/") && low.contains("/releases") {
-        if let Some((owner, repo, tag)) = parse_github_release_url(url) {
+    if host_matches(&host, "wdfiles.ru") {
+        let html = read_capped_text(client.get(trimmed).send().await?, MAX_HTTP_BODY_BYTES).await.ok_or_else(|| anyhow!("Response exceeded safety cap"))?;
+        let re = Regex::new(r#"https://wdfiles\.ru/[^\s"'<>]*/download/[^\s"'<>]+"#)?;
+        if let Some(m) = re.find(&html) {
+            return validate_resolved_cloud_url(m.as_str().to_string());
+        }
+    }
+    if host == "cloud.mail.ru" {
+        if let Some(rest) = path.strip_prefix("/public/") {
+            let weblink = rest.trim_end_matches('/').split('?').next().unwrap_or("");
+            if !weblink.is_empty() {
+                let disp: Value = client.get("https://cloud.mail.ru/api/v2/dispatcher?api=2").send().await?.json().await?;
+                let base = disp.pointer("/body/weblink_get/0/url").and_then(|v| v.as_str()).unwrap_or("");
+                if !base.is_empty() {
+                    let info_url = format!("https://cloud.mail.ru/api/v2/file?weblink={weblink}&api=2");
+                    if let Ok(info) = client.get(&info_url).send().await?.json::<Value>().await {
+                        if info.pointer("/body/kind").and_then(|v| v.as_str()) == Some("folder") {
+                            let f_url = format!("https://cloud.mail.ru/api/v2/folder?weblink={weblink}&api=2");
+                            if let Ok(fv) = client.get(&f_url).send().await?.json::<Value>().await {
+                                if let Some(list) = fv.pointer("/body/list").and_then(|v| v.as_array()) {
+                                    let picked = list
+                                        .iter()
+                                        .filter(|it| {
+                                            let n = it.get("name").and_then(|x| x.as_str()).unwrap_or("").to_ascii_lowercase();
+                                            n.ends_with(".zip") || n.ends_with(".7z") || n.ends_with(".rar")
+                                                || n.ends_with(".nsp") || n.ends_with(".nsz") || n.ends_with(".xci")
+                                        })
+                                        .max_by_key(|it| it.get("name").and_then(|x| x.as_str()).unwrap_or(""));
+                                    if let Some(item) = picked {
+                                        if let Some(wl) = item.get("weblink").and_then(|x| x.as_str()) {
+                                            return validate_resolved_cloud_url(format!("{base}/{wl}"));
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            return validate_resolved_cloud_url(format!("{base}/{weblink}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if host == "github.com" && path.contains("/releases") {
+        if let Some((owner, repo, tag)) = parse_github_release_url(trimmed) {
             let api = match tag {
                 Some(t) => format!("https://api.github.com/repos/{owner}/{repo}/releases/tags/{t}"),
                 None => format!("https://api.github.com/repos/{owner}/{repo}/releases/latest"),
@@ -653,20 +862,20 @@ pub async fn resolve_cloud_direct_url(client: &reqwest::Client, url: &str) -> Re
                         || name.ends_with(".nsp") || name.ends_with(".nsz") || name.ends_with(".xci")
                     {
                         if let Some(dl) = a.get("browser_download_url").and_then(|v| v.as_str()) {
-                            return Ok(dl.to_string());
+                            return validate_resolved_cloud_url(dl.to_string());
                         }
                     }
                 }
             }
         }
     }
-    if low.contains("mega.nz/") || low.contains("mega.co.nz/") {
-        if let Some((id, key_b64)) = parse_mega_file_url(url) {
-            let info = resolve_mega_download(&client, &id, &key_b64).await?;
-            return Ok(format!("mega-resolved://{}#{}|{}", info.url, key_b64, info.filename));
+    if host == "mega.nz" || host == "mega.co.nz" {
+        if let Some((id, key_b64)) = parse_mega_file_url(trimmed) {
+            let info = resolve_mega_download(client, &id, &key_b64).await?;
+            return validate_resolved_cloud_url(format!("mega-resolved://{}#{}|{}", info.url, key_b64, info.filename));
         }
     }
-    Err(anyhow!("Could not resolve direct URL for cloud link: {url}"))
+    Err(anyhow!("Could not resolve direct URL for cloud link: {trimmed}"))
 }
 
 #[derive(Debug, Clone)]
@@ -750,6 +959,20 @@ pub fn decrypt_mega_attributes(at_b64url: &str, aes_key: &[u8; 16]) -> Option<St
     v.get("n").and_then(|x| x.as_str()).map(|s| s.to_string())
 }
 
+pub fn is_mega_url(raw: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(raw.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let h = host.to_ascii_lowercase();
+    h == "mega.nz" || h == "mega.co.nz" || h.ends_with(".mega.nz") || h.ends_with(".mega.co.nz")
+}
+
 pub async fn resolve_mega_download(client: &reqwest::Client, id: &str, key_b64url: &str) -> Result<MegaFileInfo> {
     let (aes_key, iv_prefix) = derive_mega_key(key_b64url)?;
     let req_id: u32 = rand::random::<u32>() % 9_000_000 + 1_000_000;
@@ -766,6 +989,7 @@ pub async fn resolve_mega_download(client: &reqwest::Client, id: &str, key_b64ur
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow!("MEGA API did not return download URL"))?
         .to_string();
+    crate::services::catalog::validate_safe_https_url(&url)?;
     let filename = resp
         .pointer("/0/at")
         .and_then(|v| v.as_str())
@@ -783,6 +1007,7 @@ pub async fn download_mega_stream_to_file(
     use aes::cipher::{KeyIvInit, StreamCipher};
     use futures_util::StreamExt;
     use tokio::io::AsyncWriteExt;
+    crate::services::catalog::validate_safe_https_url(&info.url)?;
     let resp = client.get(&info.url).send().await?;
     if !resp.status().is_success() {
         return Err(anyhow!("MEGA CDN HTTP {}", resp.status()));
@@ -834,7 +1059,7 @@ pub fn check_catalog_updates_with_overrides(
     let mut found = 0usize;
     for item in catalog.iter_mut() {
         let tid_up = item.title_id.to_ascii_uppercase();
-        let base_tid = if tid_up.len() == 16 { format!("{}000", &tid_up[..13]) } else { tid_up.clone() };
+        let base_tid = crate::hac::normalize_base_title_id_hex(&tid_up);
         let override_str = version_overrides
             .get(&tid_up)
             .or_else(|| version_overrides.get(&base_tid))
@@ -957,19 +1182,108 @@ fn compare_dotted_versions(a: &str, b: &str) -> i32 {
     0
 }
 
+static RT_CLIENT_POOL: OnceLock<std::sync::Mutex<HashMap<(String, bool, String), reqwest::Client>>> = OnceLock::new();
+static LAST_GOOD_MIRROR: OnceLock<std::sync::Mutex<Option<String>>> = OnceLock::new();
+static TOPIC_INSPECT_CACHE: OnceLock<std::sync::Mutex<HashMap<String, (std::time::Instant, Value)>>> = OnceLock::new();
+
+const TOPIC_CACHE_TTL: Duration = Duration::from_secs(600);
+const TOPIC_CACHE_MAX_ENTRIES: usize = 200;
+
+pub fn get_cached_topic_inspect(topic_id: &str) -> Option<Value> {
+    let tid = topic_id.trim().trim_start_matches('t');
+    let map = TOPIC_INSPECT_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut g = map.lock().ok()?;
+    if let Some((ts, val)) = g.get(tid) {
+        if ts.elapsed() < TOPIC_CACHE_TTL {
+            return Some(val.clone());
+        }
+        g.remove(tid);
+    }
+    None
+}
+
+pub fn put_cached_topic_inspect(topic_id: &str, val: Value) {
+    let tid = topic_id.trim().trim_start_matches('t');
+    if tid.is_empty() {
+        return;
+    }
+    let map = TOPIC_INSPECT_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(mut g) = map.lock() {
+        if g.len() >= TOPIC_CACHE_MAX_ENTRIES {
+            let expired: Vec<String> = g
+                .iter()
+                .filter(|(_, (ts, _))| ts.elapsed() >= TOPIC_CACHE_TTL)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in expired {
+                g.remove(&k);
+            }
+            if g.len() >= TOPIC_CACHE_MAX_ENTRIES {
+                if let Some(oldest_k) = g
+                    .iter()
+                    .min_by_key(|(_, (ts, _))| *ts)
+                    .map(|(k, _)| k.clone())
+                {
+                    g.remove(&oldest_k);
+                }
+            }
+        }
+        g.insert(tid.to_string(), (std::time::Instant::now(), val));
+    }
+}
+
 pub fn build_rt_client(settings: &AppSettings) -> Result<reqwest::Client> {
+    let key = (
+        settings.ru_tracker_proxy.trim().to_string(),
+        settings.ru_tracker_use_doh,
+        settings.ru_tracker_user_agent.trim().to_string(),
+    );
+    let pool = RT_CLIENT_POOL.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(g) = pool.lock() {
+        if let Some(c) = g.get(&key) {
+            return Ok(c.clone());
+        }
+    }
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Too many HTTP redirects");
+        }
+        match crate::services::catalog::validate_safe_https_url(attempt.url().as_str()) {
+            Ok(()) => attempt.follow(),
+            Err(e) => attempt.error(e.to_string()),
+        }
+    });
     let mut b = reqwest::Client::builder()
-        .timeout(Duration::from_secs(18))
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(14))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(8)
+        .tcp_nodelay(true)
+        .redirect(policy)
         .user_agent(&settings.ru_tracker_user_agent);
     if settings.ru_tracker_use_doh && settings.ru_tracker_proxy.trim().is_empty() {
         b = b.dns_resolver(Arc::new(StormDohResolver));
     }
     if !settings.ru_tracker_proxy.trim().is_empty() {
-        if let Ok(p) = reqwest::Proxy::all(settings.ru_tracker_proxy.trim()) {
-            b = b.proxy(p);
-        }
+        let p = reqwest::Proxy::all(settings.ru_tracker_proxy.trim())
+            .map_err(|e| anyhow!("Invalid RuTracker proxy URL (refusing direct connection): {e}"))?;
+        b = b.proxy(p);
     }
-    Ok(b.build()?)
+    let client = b.build()?;
+    if let Ok(mut g) = pool.lock() {
+        if g.len() > 8 {
+            g.clear();
+        }
+        g.insert(key, client.clone());
+    }
+    Ok(client)
+}
+
+fn note_good_mirror(mirror: &str) {
+    let slot = LAST_GOOD_MIRROR.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut g) = slot.lock() {
+        *g = Some(mirror.trim_end_matches('/').to_string());
+    }
 }
 
 fn cookie_header_value(settings: &AppSettings) -> String {
@@ -987,10 +1301,28 @@ fn cookie_header_value(settings: &AppSettings) -> String {
     parts.join("; ")
 }
 
+pub fn is_valid_https_mirror(raw: &str) -> bool {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if !trimmed.starts_with("https://") {
+        return false;
+    }
+    crate::services::catalog::validate_safe_https_url(trimmed).is_ok()
+}
+
 fn mirror_list(settings: &AppSettings) -> Vec<String> {
     let mut list = Vec::new();
+    let slot = LAST_GOOD_MIRROR.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(g) = slot.lock() {
+        if let Some(ref good) = *g {
+            if is_valid_https_mirror(good) {
+                list.push(good.clone());
+            }
+        }
+    }
     let pref = settings.ru_tracker_mirror.trim().trim_end_matches('/');
-    if !pref.is_empty() { list.push(pref.to_string()); }
+    if !pref.is_empty() && is_valid_https_mirror(pref) && !list.iter().any(|x| x.eq_ignore_ascii_case(pref)) {
+        list.push(pref.to_string());
+    }
     for m in MIRRORS {
         if !list.iter().any(|x| x.eq_ignore_ascii_case(m)) {
             list.push(m.to_string());
@@ -1049,14 +1381,620 @@ pub async fn login_rutracker(username: &str, password: &str, settings: &AppSetti
 fn isolate_post_body_before_spoilers(html: &str) -> &str {
     let start = html.find(r#"class="post_body""#).or_else(|| html.find("class='post_body'")).unwrap_or(0);
     let slice = &html[start..];
-    let end = slice.find(r#"class="sp-wrap""#).or_else(|| slice.find("class=\"post-align")).unwrap_or(slice.len().min(32_000));
-    &slice[..end]
+    let body_end = slice.find("<!--/post_body-->").unwrap_or_else(|| floor_utf8_boundary(slice, 60_000));
+    let sp_end = slice.find(r#"class="sp-wrap""#).filter(|&pos| pos > 80);
+    let end = match sp_end {
+        Some(pos) => pos.min(body_end),
+        None => body_end,
+    };
+    &slice[..floor_utf8_boundary(slice, end.min(60_000))]
 }
 
-fn strip_html_tags(s: &str) -> String {
+fn isolate_post_body_full(html: &str) -> &str {
+    let start = html.find(r#"class="post_body""#).or_else(|| html.find("class='post_body'")).unwrap_or(0);
+    let slice = &html[start..];
+    let end = slice.find("<!--/post_body-->").unwrap_or_else(|| floor_utf8_boundary(slice, 60_000));
+    &slice[..floor_utf8_boundary(slice, end.min(60_000))]
+}
+
+fn html_to_lines(s: &str) -> String {
+    static BR_RE: OnceLock<Regex> = OnceLock::new();
     static TAG_RE: OnceLock<Regex> = OnceLock::new();
-    let re = TAG_RE.get_or_init(|| Regex::new(r"<[^>]+>").expect("tag regex"));
-    re.replace_all(s, " ").replace("&nbsp;", " ").replace("&amp;", "&")
+    let br_re = BR_RE.get_or_init(|| {
+        Regex::new(r"(?i)<br\s*/?>|</(?:p|li|tr|div|h[1-6])>").expect("br regex")
+    });
+    let tag_re = TAG_RE.get_or_init(|| Regex::new(r"<[^>]+>").expect("tag regex"));
+    let with_nl = br_re.replace_all(s, "\n");
+    tag_re
+        .replace_all(&with_nl, " ")
+        .replace("&nbsp;", " ")
+        .replace("&#160;", " ")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#039;", "'")
+        .replace("&#39;", "'")
+        .replace("&rsquo;", "'")
+        .replace("&#8217;", "'")
+        .replace("&lsquo;", "'")
+        .replace("&#8216;", "'")
+        .replace("&trade;", "")
+        .replace("&#8482;", "")
+        .replace("&reg;", "")
+        .replace("&#174;", "")
+        .replace("&copy;", "")
+        .replace("&#169;", "")
+        .replace("&ndash;", "-")
+        .replace("&#8211;", "-")
+        .replace("&mdash;", "-")
+        .replace("&#8212;", "-")
+        .replace("&#151;", "-")
+        .replace("&laquo;", "\"")
+        .replace("&raquo;", "\"")
+        .replace("&hellip;", "...")
+}
+
+fn scan_post_html_for_display_version(body_html: &str) -> String {
+    static HDR_RE: OnceLock<Regex> = OnceLock::new();
+    static FW_TAIL_RE: OnceLock<Regex> = OnceLock::new();
+    static SEMVER_RE: OnceLock<Regex> = OnceLock::new();
+    static UNIT_TAIL_RE: OnceLock<Regex> = OnceLock::new();
+    static SPLIT_LABEL_RE: OnceLock<Regex> = OnceLock::new();
+    static DATE_PREFIX_RE: OnceLock<Regex> = OnceLock::new();
+
+    let hdr_re = HDR_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:актуальная|текущая)?\s*(?:версия(?:\s*\([^)]{1,30}\)|\s+(?:игры|обновления|патча|файла|сборки|релиза|образа))?|(?:game|current|latest|update)?\s*ver(?:sion|\.)?|update(?:\s+version)?|обновление|патч|билд|build|установлено?\s+(?:обновление|патч))\s*[:\-=\s]+(.+)").expect("hdr regex")
+    });
+    let fw_tail_re = FW_TAIL_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:прошивк|firmware|\bhos\b|\bcfw\b|atmosphere|\bams\b|yuzu|ryujinx|eden|citron|suyu|требуем|мин\.?\s*по|версия\s+(?:по|перевод|русификатор|мод|эмулятор))").expect("fw tail regex")
+    });
+    let semver_re = SEMVER_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:^|[\s(\[/]|[vV]\.?\s*)(\d{1,3}(?:\.\d{1,6}){1,4}[a-zA-Z]?)").expect("semver regex")
+    });
+    let unit_tail_re = UNIT_TAIL_RE.get_or_init(|| {
+        Regex::new(r"(?i)^\s*(?:GB|MB|KB|TB|GiB|MiB|KiB|ГБ|МБ|КБ|ТБ|Hz|FPS)\b").expect("unit tail regex")
+    });
+    let split_re = SPLIT_LABEL_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:версия|version|обновление|update|патч|patch|билд|build)\s*:$").expect("split label regex")
+    });
+    let date_prefix_re = DATE_PREFIX_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:от|дата|date)\s*$").expect("date prefix regex")
+    });
+
+    let raw_lines: Vec<String> = html_to_lines(body_html)
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    let mut lines: Vec<String> = Vec::with_capacity(raw_lines.len());
+    let mut i = 0;
+    while i < raw_lines.len() {
+        let cur = &raw_lines[i];
+        if cur.ends_with(':')
+            && split_re.is_match(cur)
+            && !cur.chars().any(|c| c.is_ascii_digit())
+            && i + 1 < raw_lines.len()
+            && raw_lines[i + 1].len() <= 120
+        {
+            lines.push(format!("{cur} {}", raw_lines[i + 1]));
+            i += 2;
+        } else {
+            lines.push(cur.clone());
+            i += 1;
+        }
+    }
+
+    let mut best = String::new();
+    let consider = |cand: &str, best: &mut String| {
+        let clean = cand.trim().trim_start_matches(['v', 'V']).trim();
+        if clean.is_empty() || !clean.contains('.') || is_likely_date_token(clean) {
+            return;
+        }
+        if best.is_empty() || compare_dotted_versions(clean, best) > 0 {
+            *best = clean.to_string();
+        }
+    };
+
+    for line in &lines {
+        if line.len() > 400 {
+            continue;
+        }
+        if let Some(cap) = hdr_re.captures(line) {
+            let full_match = cap.get(0).map(|m| m.as_str()).unwrap_or("");
+            let prefix_low = full_match.to_lowercase();
+            if prefix_low.contains("версия прошив")
+                || prefix_low.contains("версия по")
+                || prefix_low.contains("мин. версия")
+                || prefix_low.contains("минимальная версия")
+                || prefix_low.contains("версия систем")
+                || prefix_low.contains("версия перевод")
+                || prefix_low.contains("версия русификатор")
+                || prefix_low.contains("версия мод")
+                || prefix_low.contains("версия эмулятор")
+                || prefix_low.contains("версия hos")
+                || prefix_low.contains("версия atmosphere")
+            {
+                continue;
+            }
+            let mut val = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+            if let Some(fm) = fw_tail_re.find(val) {
+                if fm.start() > 0 {
+                    val = &val[..fm.start()];
+                } else {
+                    continue;
+                }
+            }
+            for vc in semver_re.captures_iter(val) {
+                if let Some(vm) = vc.get(1) {
+                    let before = &val[..vm.start()];
+                    let after = &val[vm.end()..];
+                    if (after.starts_with('.') && after.as_bytes().get(1).map(|b| b.is_ascii_digit()).unwrap_or(false))
+                        || unit_tail_re.is_match(after)
+                        || is_likely_date_token(vm.as_str())
+                    {
+                        continue;
+                    }
+                    let dparts: Vec<u32> = vm.as_str().split('.').filter_map(|p| p.parse().ok()).collect();
+                    if dparts.len() == 3
+                        && (1..=31).contains(&dparts[0])
+                        && (1..=12).contains(&dparts[1])
+                        && (19..=35).contains(&dparts[2])
+                        && date_prefix_re.is_match(before)
+                    {
+                        continue;
+                    }
+                    consider(vm.as_str(), &mut best);
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Extracts game display version from RuTracker topic HTML (title `<h1>` + structured post body lines),
+/// properly isolating firmware/HOS/emulator tails instead of discarding the whole post.
+pub fn extract_display_version_from_post(html: &str) -> String {
+    static H1_RE: OnceLock<Regex> = OnceLock::new();
+    let h1_re = H1_RE.get_or_init(|| {
+        Regex::new(r#"(?is)<h1[^>]*id=["']topic-title["'][^>]*>(.*?)</h1>"#).expect("h1 regex")
+    });
+
+    let body_pre = isolate_post_body_before_spoilers(html);
+    let best = scan_post_html_for_display_version(body_pre);
+    if !best.is_empty() {
+        return best;
+    }
+    let body_full = isolate_post_body_full(html);
+    if body_full.len() > body_pre.len() {
+        let best_full = scan_post_html_for_display_version(body_full);
+        if !best_full.is_empty() {
+            return best_full;
+        }
+    }
+    if let Some(h1) = h1_re.captures(html).and_then(|c| c.get(1)) {
+        let title_plain = html_to_lines(h1.as_str());
+        let from_title = extract_display_version(&title_plain);
+        if !from_title.is_empty() {
+            return from_title;
+        }
+    }
+    String::new()
+}
+
+/// Strict allowlist for RuTracker numeric topic IDs (prevents path traversal and query/POST injection).
+pub fn sanitize_topic_id(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix('t')
+        .or_else(|| trimmed.strip_prefix('T'))
+        .unwrap_or(trimmed);
+    if !stripped.is_empty() && stripped.len() <= 16 && stripped.bytes().all(|b| b.is_ascii_digit()) {
+        Some(stripped)
+    } else {
+        None
+    }
+}
+
+/// Strict allowlist for BitTorrent info-hashes (40-char hex or 32-char base32).
+pub fn sanitize_info_hash(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    let is_hex40 = s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let is_b32_32 = s.len() == 32 && s.bytes().all(|b| matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'2'..=b'7'));
+    if is_hex40 || is_b32_32 {
+        Some(s.to_ascii_uppercase())
+    } else {
+        None
+    }
+}
+
+/// Fast local lookup of cached torrent file lists from legacy `cache/filetrees/<tid>.json`
+/// (supports both 9.0.1 `[{"P":..., "S":...}]` and `RuTrackerFile` schemas).
+pub fn load_cached_filetree_json(cache_dir: &Path, topic_id: &str) -> Vec<RuTrackerFile> {
+    let Some(tid) = sanitize_topic_id(topic_id) else {
+        return Vec::new();
+    };
+    let fp = cache_dir.join("filetrees").join(format!("{tid}.json"));
+    let Ok(bytes) = std::fs::read(&fp) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_slice::<Value>(&bytes) else {
+        return Vec::new();
+    };
+    let Some(arr) = val.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let path = item
+            .get("P")
+            .or_else(|| item.get("p"))
+            .or_else(|| item.get("path"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if path.is_empty() {
+            continue;
+        }
+        let size = item
+            .get("S")
+            .or_else(|| item.get("s"))
+            .or_else(|| item.get("size"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let kind = item
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| classify_file_kind(&path).into());
+        let title_id = item
+            .get("title_id")
+            .or_else(|| item.get("titleId"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_uppercase())
+            .unwrap_or_else(|| extract_title_id(&path));
+        out.push(RuTrackerFile {
+            path,
+            size,
+            title_id,
+            kind,
+        });
+    }
+    out
+}
+
+pub fn save_cached_filetree_json(cache_dir: &Path, topic_id: &str, files: &[RuTrackerFile]) {
+    let Some(tid) = sanitize_topic_id(topic_id) else {
+        return;
+    };
+    if files.is_empty() {
+        return;
+    }
+    let dir = cache_dir.join("filetrees");
+    let _ = std::fs::create_dir_all(&dir);
+    let compact: Vec<Value> = files
+        .iter()
+        .map(|f| json!({ "P": f.path, "S": f.size, "kind": f.kind, "title_id": f.title_id }))
+        .collect();
+    if let Ok(bytes) = serde_json::to_vec(&compact) {
+        let _ = crate::storage::atomic_write_bytes(&dir.join(format!("{tid}.json")), &bytes);
+    }
+}
+
+/// Fast instant lookup of local cached torrent files without hitting the network.
+pub fn try_load_cached_topic_files_local(
+    topic_id: &str,
+    info_hash: &str,
+    cache_dir: &Path,
+) -> (Vec<RuTrackerFile>, String) {
+    let tid_opt = sanitize_topic_id(topic_id);
+    let ih_opt = sanitize_info_hash(info_hash);
+    let cache_key = if let Some(ih) = ih_opt {
+        ih
+    } else if let Some(tid) = tid_opt {
+        format!("t_{tid}")
+    } else {
+        return (Vec::new(), String::new());
+    };
+    let t_dir = cache_dir.join("torrents");
+    let cached_torrent = t_dir.join(format!("{cache_key}.torrent"));
+    if cached_torrent.is_file() {
+        if let Ok(v) = parse_torrent_file(&cached_torrent) {
+            let files: Vec<RuTrackerFile> = serde_json::from_value(v.get("files").cloned().unwrap_or(json!([]))).unwrap_or_default();
+            if !files.is_empty() {
+                return (files, cached_torrent.to_string_lossy().to_string());
+            }
+        }
+    }
+    if let Some(tid) = tid_opt {
+        let ft_files = load_cached_filetree_json(cache_dir, tid);
+        if !ft_files.is_empty() {
+            let tp = if cached_torrent.is_file() {
+                cached_torrent.to_string_lossy().to_string()
+            } else {
+                String::new()
+            };
+            return (ft_files, tp);
+        }
+    }
+    (Vec::new(), String::new())
+}
+
+fn extract_final_title_meta(final_title: &str) -> (String, u32, String) {
+    static FT_RE: OnceLock<Regex> = OnceLock::new();
+    let re = FT_RE.get_or_init(|| {
+        Regex::new(r"\((\d+(?:\.\d+){1,4}[a-zA-Z]?)\s*-\s*(\d+)\s*-\s*([0-9A-Fa-f]{16})\)")
+            .expect("finalTitle regex")
+    });
+    if let Some(cap) = re.captures(final_title) {
+        let dv = cap.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let iv = cap.get(2).and_then(|m| m.as_str().parse::<u32>().ok()).unwrap_or(0);
+        let tid = cap.get(3).map(|m| m.as_str().to_ascii_uppercase()).unwrap_or_default();
+        return (dv, iv, tid);
+    }
+    (String::new(), 0, extract_title_id(final_title))
+}
+
+/// Pure matcher for `stormgamesworld.ru/api/games` entries (unit-testable offline).
+pub fn match_sgw_entry(
+    entry: &Value,
+    target_base: &str,
+    target_norms: &[String],
+    internal_version: u32,
+) -> Option<(String, String)> {
+    let final_title = entry.get("finalTitle").and_then(|x| x.as_str()).unwrap_or("");
+    let (ft_dv, ft_iv, ft_tid) = extract_final_title_meta(final_title);
+
+    let e_tid_raw = entry
+        .get("serialId")
+        .or_else(|| entry.get("titleId"))
+        .or_else(|| entry.get("title_id"))
+        .or_else(|| entry.get("tid"))
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&ft_tid);
+    let e_base = switch_base_tid(e_tid_raw);
+
+    let e_platform = entry
+        .get("platform")
+        .and_then(|p| p.get("name"))
+        .or_else(|| entry.get("platformName"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let target_is_switch = target_base.starts_with("01") || target_base.starts_with("04");
+    let entry_is_switch = e_platform.contains("switch");
+
+    let tid_match = !target_base.is_empty() && !e_base.is_empty() && e_base == target_base;
+    let title_match = if target_is_switch && !e_platform.is_empty() && !entry_is_switch && !tid_match {
+        false
+    } else {
+        let candidates = ["title", "correctTitle", "correctTitle2", "name"];
+        candidates.iter().any(|k| {
+            let raw = entry.get(*k).and_then(|x| x.as_str()).unwrap_or("");
+            if raw.trim().is_empty() {
+                return false;
+            }
+            let e_norm = normalize_game_key(&clean_title_to_game(raw));
+            !e_norm.is_empty() && target_norms.iter().any(|tn| !tn.is_empty() && *tn == e_norm)
+        })
+    };
+    if !tid_match && !title_match {
+        return None;
+    }
+
+    let code_name_str = entry
+        .get("codeName")
+        .or_else(|| entry.get("internalVersion"))
+        .or_else(|| entry.get("internal_version"))
+        .or_else(|| entry.get("versionCode"))
+        .and_then(|x| {
+            x.as_str()
+                .map(|s| s.trim().to_string())
+                .or_else(|| x.as_u64().map(|n| n.to_string()))
+        })
+        .unwrap_or_default();
+    let e_iv = code_name_str
+        .parse::<u32>()
+        .ok()
+        .filter(|&v| v > 0 || code_name_str == "0")
+        .unwrap_or(ft_iv);
+    if internal_version > 0 {
+        if code_name_str == "0" || (e_iv > 0 && e_iv != internal_version) {
+            return None;
+        }
+    }
+
+    let dv_raw = entry
+        .get("displayVersion")
+        .or_else(|| entry.get("display_version"))
+        .or_else(|| entry.get("version"))
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&ft_dv)
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .trim();
+    if dv_raw.is_empty()
+        || !dv_raw.contains('.')
+        || !dv_raw.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+        || is_likely_date_token(dv_raw)
+    {
+        return None;
+    }
+    let store_tid = if !target_base.is_empty() { target_base.to_string() } else { e_base };
+    Some((store_tid, dv_raw.to_string()))
+}
+
+fn build_sgw_search_queries(base_tid: &str, game_title: &str, alt_title: Option<&str>) -> Vec<String> {
+    fn push_uniq(queries: &mut Vec<String>, q: String) {
+        let trimmed = q.split_whitespace().collect::<Vec<_>>().join(" ");
+        if trimmed.len() < 3 {
+            return;
+        }
+        if !queries.iter().any(|x| x.eq_ignore_ascii_case(&trimmed)) && queries.len() < 5 {
+            queries.push(trimmed);
+        }
+    }
+    let mut queries: Vec<String> = Vec::with_capacity(5);
+    if base_tid.len() == 16 && (base_tid.starts_with("01") || base_tid.starts_with("04")) {
+        push_uniq(&mut queries, base_tid.to_string());
+    }
+    if let Some(alt) = alt_title {
+        let cleaned = strip_dlc_and_release_tails(&clean_title_to_game(alt));
+        push_uniq(&mut queries, cleaned);
+    }
+    let cleaned_game = strip_dlc_and_release_tails(&clean_title_to_game(game_title));
+    push_uniq(&mut queries, cleaned_game.clone());
+
+    if queries.len() < 5 {
+        let source = alt_title
+            .map(|a| strip_dlc_and_release_tails(&clean_title_to_game(a)))
+            .filter(|s| !s.is_empty())
+            .unwrap_or(cleaned_game);
+        if let Some((_, sub)) = source.split_once(':') {
+            push_uniq(&mut queries, sub.trim().to_string());
+        } else {
+            let stripped: String = source
+                .chars()
+                .map(|c| if matches!(c, ':' | '.' | '\'' | '"') { ' ' } else { c })
+                .collect();
+            let words: Vec<&str> = stripped.split_whitespace().collect();
+            if words.len() > 2 {
+                push_uniq(&mut queries, words[words.len() - 2..].join(" "));
+            } else {
+                push_uniq(&mut queries, stripped.clone());
+            }
+            if words.len() >= 3 {
+                let last = words[words.len() - 1];
+                let last_low = last.to_ascii_lowercase();
+                if last.len() >= 5
+                    && !matches!(
+                        last_low.as_str(),
+                        "edition" | "collection" | "deluxe" | "switch" | "remastered"
+                            | "definitive" | "complete" | "ultimate" | "version"
+                            | "remake" | "trilogy" | "bundle"
+                    )
+                {
+                    push_uniq(&mut queries, last.to_string());
+                }
+            }
+        }
+    }
+    queries
+}
+
+/// Online display-version lookup against stormgamesworld.ru (fast HTTPS multi-query fallback with persistent caching).
+pub async fn resolve_display_version_online(
+    title_id: &str,
+    game_title: &str,
+    alt_title: Option<&str>,
+    internal_version: u32,
+) -> Option<String> {
+    if let Some(cached) = crate::services::catalog::lookup_known_display_version(title_id, internal_version) {
+        return Some(cached);
+    }
+    let target_base = switch_base_tid(title_id);
+    let mut target_norms: Vec<String> = Vec::new();
+    for raw in [Some(game_title), alt_title].into_iter().flatten() {
+        let n = normalize_game_key(raw);
+        if !n.is_empty() && !target_norms.contains(&n) {
+            target_norms.push(n);
+        }
+    }
+    let queries = build_sgw_search_queries(&target_base, game_title, alt_title);
+    if queries.is_empty() {
+        return None;
+    }
+
+    static SGW_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    let Some(client) = SGW_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_millis(2500))
+            .timeout(Duration::from_millis(3500))
+            .pool_idle_timeout(Duration::from_secs(60))
+            .user_agent("STORM-SWITCH-BOX/11.0.0")
+            .build()
+            .ok()
+    }).as_ref() else {
+        return None;
+    };
+
+    for query in queries {
+        let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+        let api_url = format!("https://stormgamesworld.ru/api/games?search={encoded}&limit=25");
+        if crate::services::catalog::validate_safe_https_url_async(&api_url).await.is_err() {
+            continue;
+        }
+        let Ok(resp) = client.get(&api_url).send().await else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(val) = resp.json::<Value>().await else {
+            continue;
+        };
+        let Some(items) = val
+            .as_array()
+            .or_else(|| val.get("data").and_then(|x| x.as_array()))
+            .or_else(|| val.get("items").and_then(|x| x.as_array()))
+            .or_else(|| val.get("games").and_then(|x| x.as_array()))
+        else {
+            continue;
+        };
+        for entry in items {
+            if let Some((store_tid, dv)) = match_sgw_entry(entry, &target_base, &target_norms, internal_version) {
+                if is_valid_display_version(&dv, internal_version) {
+                    if !store_tid.is_empty() && internal_version > 0 {
+                        crate::services::catalog::record_known_display_version(None, &store_tid, internal_version, &dv);
+                    }
+                    return Some(dv);
+                }
+            }
+        }
+    }
+
+    // Secondary online fallback: switch-cheats-db (internal_version -> Build ID) + FPSLocker-Warehouse YAML header
+    if target_base.len() == 16 && (target_base.starts_with("01") || target_base.starts_with("04")) && internal_version > 0 {
+        let ver_url = format!(
+            "https://raw.githubusercontent.com/HamletDuFromage/switch-cheats-db/master/versions/{target_base}.json"
+        );
+        if crate::services::catalog::validate_safe_https_url_async(&ver_url).await.is_ok() {
+            if let Ok(resp) = client.get(&ver_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(vjson) = resp.json::<Value>().await {
+                        let iv_key = internal_version.to_string();
+                        if let Some(bid) = vjson.get(&iv_key).and_then(|x| x.as_str()).map(str::trim).filter(|s| s.len() >= 16) {
+                            let bid_up = bid.to_ascii_uppercase();
+                            let yaml_url = format!(
+                                "https://raw.githubusercontent.com/masagrator/FPSLocker-Warehouse/v4/SaltySD/plugins/FPSLocker/patches/{target_base}/{bid_up}.yaml"
+                            );
+                            if crate::services::catalog::validate_safe_https_url_async(&yaml_url).await.is_ok() {
+                                if let Ok(yresp) = client.get(&yaml_url).send().await {
+                                    if yresp.status().is_success() {
+                                        if let Some(ytxt) = read_capped_text(yresp, MAX_HTTP_BODY_BYTES).await {
+                                            if let Some(first_line) = ytxt.lines().next() {
+                                                let hdr = first_line.trim_start_matches('#').trim();
+                                                if let Some(tok) = hdr.split_whitespace().rev().find(|t| is_valid_display_version(t, internal_version)) {
+                                                    let clean = tok.trim().trim_start_matches(['v', 'V']).trim().to_string();
+                                                    crate::services::catalog::record_known_display_version(None, &target_base, internal_version, &clean);
+                                                    return Some(clean);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 fn extract_poster_url(body_html: &str) -> String {
@@ -1074,9 +2012,16 @@ fn extract_poster_url(body_html: &str) -> String {
     String::new()
 }
 
+const MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+async fn read_capped_text(resp: reqwest::Response, max_bytes: usize) -> Option<String> {
+    let bytes = crate::services::catalog::read_capped_bytes(resp, max_bytes).await?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Live inspection of RuTracker topic HTML (body + comment pages) and optional `.torrent`/`viewtorrent` file list.
 pub async fn inspect_topic_live(topic_id: &str, settings: &AppSettings) -> Result<Value> {
-    let tid = topic_id.trim().trim_start_matches('t');
+    let tid = sanitize_topic_id(topic_id).ok_or_else(|| anyhow!("Invalid RuTracker topic ID"))?;
     let client = build_rt_client(settings)?;
     let ck = cookie_header_value(settings);
     let mut last_err = String::new();
@@ -1088,11 +2033,29 @@ pub async fn inspect_topic_live(topic_id: &str, settings: &AppSettings) -> Resul
         match req.send().await {
             Ok(resp) => {
                 let status = resp.status().as_u16();
-                let html = decode_cp1251(&resp.bytes().await.unwrap_or_default());
-                let cf_challenge = status == 403 || status == 503 || status >= 500 || html.contains("cf-challenge") || html.contains("Just a moment...");
-                if cf_challenge {
-                    last_err = format!("HTTP {status} / Cloudflare challenge on {mirror}");
-                    if fallback_cf.is_none() {
+                let html = decode_cp1251(&crate::services::catalog::read_capped_bytes(resp, MAX_HTTP_BODY_BYTES).await.unwrap_or_default());
+                let html_low = html.to_ascii_lowercase();
+                let is_parked = html_low.contains("parklogic")
+                    || html_low.contains("<title>redirecting...</title>");
+                let cf_challenge = status == 403
+                    || status == 503
+                    || status >= 500
+                    || html_low.contains("cf-challenge")
+                    || html_low.contains("just a moment...")
+                    || html_low.contains("attention required! | cloudflare");
+                let is_rt_page = !is_parked
+                    && (html_low.contains("post_body")
+                        || html_low.contains("topic-title")
+                        || html_low.contains("rutracker"));
+                if cf_challenge || !is_rt_page {
+                    last_err = if is_parked {
+                        format!("Parked/redirect interstitial on {mirror}")
+                    } else if cf_challenge {
+                        format!("HTTP {status} / Cloudflare challenge on {mirror}")
+                    } else {
+                        format!("Non-RuTracker HTML response on {mirror} (HTTP {status})")
+                    };
+                    if fallback_cf.is_none() && cf_challenge {
                         fallback_cf = Some(json!({
                             "topicId": tid,
                             "url": url,
@@ -1107,26 +2070,25 @@ pub async fn inspect_topic_live(topic_id: &str, settings: &AppSettings) -> Resul
                 }
                 let body_head = isolate_post_body_before_spoilers(&html);
                 let poster = extract_poster_url(body_head);
-                let plain_head = strip_html_tags(body_head);
-                let ver = extract_display_version(&plain_head);
+                let ver = extract_display_version_from_post(&html);
                 let mut cloud_links = extract_cloud_links(&html);
 
-                // Scan up to last 2 comment pages for updated mod/RUS cloud links
-                if !cf_challenge && status == 200 {
-                    static OFF_RE: OnceLock<Regex> = OnceLock::new();
-                    let ore = OFF_RE.get_or_init(|| Regex::new(r"viewtopic\.php\?t=\d+&amp;start=(\d+)").unwrap());
-                    let mut offsets: Vec<u32> = ore.captures_iter(&html).filter_map(|c| c[1].parse().ok()).collect();
-                    offsets.sort_unstable();
-                    offsets.dedup();
-                    for off in offsets.into_iter().rev().take(2) {
-                        let purl = format!("{mirror}/forum/viewtopic.php?t={tid}&start={off}");
-                        let mut pr = client.get(&purl);
-                        if !ck.is_empty() { pr = pr.header("Cookie", &ck); }
-                        if let Ok(resp2) = pr.send().await {
-                            let h2 = decode_cp1251(&resp2.bytes().await.unwrap_or_default());
-                            for cl in extract_cloud_links(&h2) {
-                                if !cloud_links.iter().any(|x| x.url == cl.url) {
-                                    cloud_links.push(cl);
+                if status == 200 && is_rt_page {
+                    note_good_mirror(&mirror);
+                    // Only fetch 1 comment page if page 1 had zero cloud links (keeps inspection fast)
+                    if cloud_links.is_empty() {
+                        static OFF_RE: OnceLock<Regex> = OnceLock::new();
+                        let ore = OFF_RE.get_or_init(|| Regex::new(r"viewtopic\.php\?t=\d+&amp;start=(\d+)").unwrap());
+                        if let Some(last_off) = ore.captures_iter(&html).filter_map(|c| c[1].parse::<u32>().ok()).max() {
+                            let purl = format!("{mirror}/forum/viewtopic.php?t={tid}&start={last_off}");
+                            let mut pr = client.get(&purl).timeout(Duration::from_secs(4));
+                            if !ck.is_empty() { pr = pr.header("Cookie", &ck); }
+                            if let Ok(resp2) = pr.send().await {
+                                let h2 = decode_cp1251(&crate::services::catalog::read_capped_bytes(resp2, MAX_HTTP_BODY_BYTES).await.unwrap_or_default());
+                                for cl in extract_cloud_links(&h2) {
+                                    if !cloud_links.iter().any(|x| x.url == cl.url) {
+                                        cloud_links.push(cl);
+                                    }
                                 }
                             }
                         }
@@ -1158,19 +2120,15 @@ pub async fn fetch_topic_files(
     settings: &AppSettings,
     cache_dir: &Path,
 ) -> Result<(Vec<RuTrackerFile>, String)> {
-    let tid = topic_id.trim().trim_start_matches('t');
+    let tid = sanitize_topic_id(topic_id).ok_or_else(|| anyhow!("Invalid RuTracker topic ID"))?;
+    let (local_files, local_tp) = try_load_cached_topic_files_local(tid, info_hash, cache_dir);
+    if !local_files.is_empty() {
+        return Ok((local_files, local_tp));
+    }
     let t_dir = cache_dir.join("torrents");
     let _ = std::fs::create_dir_all(&t_dir);
-    let cache_key = if !info_hash.is_empty() { info_hash.to_ascii_uppercase() } else { format!("t_{tid}") };
+    let cache_key = sanitize_info_hash(info_hash).unwrap_or_else(|| format!("t_{tid}"));
     let cached_torrent = t_dir.join(format!("{cache_key}.torrent"));
-    if cached_torrent.is_file() {
-        if let Ok(v) = parse_torrent_file(&cached_torrent) {
-            let files: Vec<RuTrackerFile> = serde_json::from_value(v.get("files").cloned().unwrap_or(json!([]))).unwrap_or_default();
-            if !files.is_empty() {
-                return Ok((files, cached_torrent.to_string_lossy().to_string()));
-            }
-        }
-    }
 
     let client = build_rt_client(settings)?;
     let ck = cookie_header_value(settings);
@@ -1181,12 +2139,14 @@ pub async fn fetch_topic_files(
         if !ck.is_empty() { req = req.header("Cookie", &ck); }
         if let Ok(resp) = req.send().await {
             if resp.status().is_success() {
-                if let Ok(bytes) = resp.bytes().await {
+                if let Some(bytes) = crate::services::catalog::read_capped_bytes(resp, MAX_HTTP_BODY_BYTES).await {
                     if bytes.starts_with(b"d8:announce") || bytes.starts_with(b"d") && bytes.windows(6).any(|w| w == b"4:info") {
-                        let _ = std::fs::write(&cached_torrent, &bytes);
+                        let _ = crate::storage::atomic_write_bytes(&cached_torrent, &bytes);
                         if let Ok(v) = parse_torrent_file(&cached_torrent) {
                             let files: Vec<RuTrackerFile> = serde_json::from_value(v.get("files").cloned().unwrap_or(json!([]))).unwrap_or_default();
                             if !files.is_empty() {
+                                note_good_mirror(&mirror);
+                                save_cached_filetree_json(cache_dir, tid, &files);
                                 return Ok((files, cached_torrent.to_string_lossy().to_string()));
                             }
                         }
@@ -1203,9 +2163,11 @@ pub async fn fetch_topic_files(
         if !ck.is_empty() { req2 = req2.header("Cookie", &ck); }
         if let Ok(resp2) = req2.send().await {
             if resp2.status().is_success() {
-                let html = decode_cp1251(&resp2.bytes().await.unwrap_or_default());
+                let html = decode_cp1251(&crate::services::catalog::read_capped_bytes(resp2, MAX_HTTP_BODY_BYTES).await.unwrap_or_default());
                 let parsed = parse_viewtorrent_html(&html);
                 if !parsed.is_empty() {
+                    note_good_mirror(&mirror);
+                    save_cached_filetree_json(cache_dir, tid, &parsed);
                     return Ok((parsed, String::new()));
                 }
             }
@@ -1552,7 +2514,10 @@ pub fn build_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<Value
             slots[si].2.push(i);
         } else {
             let label = if !base_tid.is_empty() {
-                titledb.get(&base_tid).map(|x| x.0.clone()).unwrap_or_else(|| clean_title_to_game(&folder_key))
+                titledb
+                    .get(&base_tid)
+                    .map(|x| strip_trademarks_and_quotes(&x.0))
+                    .unwrap_or_else(|| clean_title_to_game(&folder_key))
             } else if !folder_key.is_empty() {
                 clean_title_to_game(&folder_key)
             } else {
@@ -1587,21 +2552,25 @@ pub fn build_game_slots(topic_title: &str, files: &[RuTrackerFile]) -> Vec<Value
             }
             let (tdb_ver_code, tdb_disp_ver, tdb_dlcs) =
                 crate::services::catalog::lookup_titledb_meta_and_dlcs(&tid);
-            let ver = if !file_disp_ver.is_empty() {
-                file_disp_ver
-            } else if single_slot && !topic_disp_ver.is_empty() {
-                topic_disp_ver.clone()
-            } else if let Some(dv) = tdb_disp_ver {
-                dv
-            } else {
-                topic_disp_ver.clone()
-            };
             let internal_ver = if file_int_ver > 0 {
                 file_int_ver
             } else if single_slot {
                 topic_int_ver.or(tdb_ver_code).unwrap_or(0)
             } else {
                 tdb_ver_code.or(topic_int_ver).unwrap_or(0)
+            };
+            let known_dv = crate::services::catalog::lookup_known_display_version(&tid, internal_ver)
+                .unwrap_or_default();
+            let ver = if !file_disp_ver.is_empty() {
+                file_disp_ver
+            } else if single_slot && !topic_disp_ver.is_empty() {
+                topic_disp_ver.clone()
+            } else if !known_dv.is_empty() {
+                known_dv
+            } else if let Some(dv) = tdb_disp_ver {
+                dv
+            } else {
+                topic_disp_ver.clone()
             };
             let dlc_names = extract_clean_dlc_names(&slot_files, &tid, &final_title, &tdb_dlcs);
             let pub_name = titledb.get(&tid).map(|x| x.1.clone()).unwrap_or_default();
@@ -1648,7 +2617,7 @@ pub async fn search_live(query: &str, category: &str, settings: &AppSettings) ->
                     last_err = format!("HTTP {}", resp.status());
                     continue;
                 }
-                let html = decode_cp1251(&resp.bytes().await.unwrap_or_default());
+                let html = decode_cp1251(&crate::services::catalog::read_capped_bytes(resp, MAX_HTTP_BODY_BYTES).await.unwrap_or_default());
                 let low_html = html.to_lowercase();
                 if low_html.contains("just a moment")
                     || low_html.contains("cf-browser-verification")
@@ -1854,12 +2823,21 @@ pub fn parse_torrent_file(path: &Path) -> Result<Value> {
     }))
 }
 
+const MAX_BENCODE_DEPTH: usize = 64;
+
 fn bencode_skip(data: &[u8], pos: usize) -> Option<usize> {
+    bencode_skip_depth(data, pos, 0)
+}
+
+fn bencode_skip_depth(data: &[u8], pos: usize, depth: usize) -> Option<usize> {
+    if depth > MAX_BENCODE_DEPTH {
+        return None;
+    }
     let b = *data.get(pos)?;
     if b.is_ascii_digit() {
         let colon = data[pos..].iter().position(|&c| c == b':')? + pos;
         let len: usize = std::str::from_utf8(&data[pos..colon]).ok()?.parse().ok()?;
-        let end = colon + 1 + len;
+        let end = colon.checked_add(1)?.checked_add(len)?;
         (end <= data.len()).then_some(end)
     } else if b == b'i' {
         let e = data[pos + 1..].iter().position(|&c| c == b'e')? + pos + 1;
@@ -1867,7 +2845,7 @@ fn bencode_skip(data: &[u8], pos: usize) -> Option<usize> {
     } else if b == b'l' || b == b'd' {
         let mut p = pos + 1;
         while *data.get(p)? != b'e' {
-            p = bencode_skip(data, p)?;
+            p = bencode_skip_depth(data, p, depth + 1)?;
         }
         Some(p + 1)
     } else {
@@ -2254,5 +3232,216 @@ mod tests {
         assert_eq!(items[0].update_topic_id, "9001");
         // Item 2: already marked outdated by TitleDB (keep_tdb_ver), must NOT be double-counted
         assert_eq!(newly_found, 1);
+
+        // Mirror HTTPS check & exact cloud host allowlist check
+        assert!(is_valid_https_mirror("https://rutracker.org"));
+        assert!(!is_valid_https_mirror("http://rutracker.org"));
+        assert!(!is_valid_https_mirror("https://127.0.0.1"));
+        assert!(is_allowed_cloud_host("pixeldrain.com"));
+        assert!(is_allowed_cloud_host("disk.yandex.ru"));
+        assert!(!is_allowed_cloud_host("evil.com"));
+        assert!(!is_allowed_cloud_host("pixeldrain.com.evil.com"));
+        assert!(is_mega_url("https://mega.nz/file/abc#key"));
+        assert!(is_mega_url("https://mega.co.nz/#!abc!key"));
+        assert!(!is_mega_url("http://mega.nz/file/abc#key"));
+        assert!(!is_mega_url("https://evil.com/mega.nz/file/abc"));
+        assert!(!is_mega_url("http://127.0.0.1/#mega.nz/file"));
+    }
+
+    #[test]
+    fn extract_display_version_from_post_isolates_firmware_and_reads_game_ver() {
+        let html = r#"
+            <h1 id="topic-title">[Nintendo Switch] Castlevania Belmont's Curse [NSP]</h1>
+            <div class="post_body">
+                <span>Версия игры:</span> 1.2.1<br>
+                <b>Требуемая прошивка:</b> HOS 19.0.1 / Atmosphere 1.8.0<br>
+                Эмулятор: Ryujinx / Eden 0.2.0<br>
+                Размер: 3.49 GB
+            </div><!--/post_body-->
+        "#;
+        assert_eq!(extract_display_version_from_post(html), "1.2.1");
+
+        let html_split = r#"
+            <div class="post_body">
+                <b>Версия:</b><br>2.4.0<br>
+                Минимальная версия прошивки: 18.1.0
+            </div><!--/post_body-->
+        "#;
+        assert_eq!(extract_display_version_from_post(html_split), "2.4.0");
+    }
+
+    #[test]
+    fn cached_filetree_json_reads_legacy_901_schema() {
+        let dir = std::env::temp_dir().join(format!("storm_ft_test_{}", rand::random::<u32>()));
+        let ft_dir = dir.join("filetrees");
+        std::fs::create_dir_all(&ft_dir).unwrap();
+        std::fs::write(
+            ft_dir.join("6358526.json"),
+            r#"[{"P":"Zelda [0100F2C0115B6000][v0].nsp","S":100},{"P":"Zelda [0100F2C0115B6800][v720896].nsp","S":50}]"#,
+        )
+        .unwrap();
+        let files = load_cached_filetree_json(&dir, "6358526");
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].kind, "BASE");
+        assert_eq!(files[1].kind, "UPDATE");
+        assert_eq!(files[1].title_id, "0100F2C0115B6800");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_topic_id_and_info_hash_reject_traversal_and_injection() {
+        assert_eq!(sanitize_topic_id("6916453"), Some("6916453"));
+        assert_eq!(sanitize_topic_id("t6358526"), Some("6358526"));
+        assert_eq!(sanitize_topic_id("  T12345  "), Some("12345"));
+        assert_eq!(sanitize_topic_id(""), None);
+        assert_eq!(sanitize_topic_id("../123"), None);
+        assert_eq!(sanitize_topic_id("..\\123"), None);
+        assert_eq!(sanitize_topic_id("123&extra=1"), None);
+        assert_eq!(sanitize_topic_id("123/456"), None);
+        assert_eq!(sanitize_topic_id("abc123"), None);
+        assert_eq!(sanitize_topic_id("12345678901234567"), None);
+
+        let valid_hex = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(sanitize_info_hash(valid_hex), Some(valid_hex.to_ascii_uppercase()));
+        let valid_b32 = "abcdefghijklmnopqrstuvwxyz234567";
+        assert_eq!(sanitize_info_hash(valid_b32), Some(valid_b32.to_ascii_uppercase()));
+        assert_eq!(sanitize_info_hash("../../x"), None);
+        assert_eq!(sanitize_info_hash("..\\..\\x"), None);
+        assert_eq!(sanitize_info_hash("not-a-hash"), None);
+        assert_eq!(sanitize_info_hash(""), None);
+
+        let dir = std::env::temp_dir().join(format!("storm_trav_test_{}", rand::random::<u32>()));
+        assert!(load_cached_filetree_json(&dir, "../6358526").is_empty());
+        let (f, tp) = try_load_cached_topic_files_local("../6358526", "../../evil", &dir);
+        assert!(f.is_empty());
+        assert!(tp.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_game_key_handles_apostrophes_trademarks_diacritics_and_dlc_tails() {
+        assert_eq!(normalize_game_key("Luigi's Mansion 3 + DLC"), "luigis mansion 3");
+        assert_eq!(normalize_game_key("Luigi\u{2019}s Mansion\u{2122} 3"), "luigis mansion 3");
+        assert_eq!(normalize_game_key("Luigis Mansion 3"), "luigis mansion 3");
+        assert_eq!(normalize_game_key("Pok\u{00E9}mon\u{2122} Legends: Arceus"), "pokemon legends arceus");
+        assert_eq!(normalize_game_key("Pokemon Legends Arceus"), "pokemon legends arceus");
+        assert_eq!(normalize_game_key("Castlevania: Belmont's Curse"), "castlevania belmonts curse");
+        assert_eq!(normalize_game_key("Castlevania Belmont's Curse"), "castlevania belmonts curse");
+        assert_eq!(normalize_game_key("Super Mario Bros. Wonder"), "super mario bros wonder");
+        assert_eq!(normalize_game_key("Super Mario Bros Wonder"), "super mario bros wonder");
+        assert_eq!(normalize_game_key("Cuphead + The Delicious Last Course DLC"), "cuphead");
+        assert_eq!(
+            normalize_game_key("The Legend of Zelda: Breath of the Wild + The Master Trials & The Champions Ballad"),
+            "the legend of zelda breath of the wild"
+        );
+        assert_eq!(
+            clean_title_to_game("[Обновлено] [Nintendo Switch] Luigi\u{2019}s Mansion\u{2122} 3 [NSP][RUS]"),
+            "Luigi's Mansion 3"
+        );
+    }
+
+    #[test]
+    fn extract_display_version_from_post_handles_cyrillic_dates_post_align_and_entities() {
+        let html_pa = r#"
+            <div class="post_body">
+                <span class="post-align" style="text-align: center;">Luigi&rsquo;s Mansion&trade; 3</span><br>
+                <b>Версия прошивки:</b> 18.1.0<br>
+                <b>Версия игры:</b> 1.4.0 (обновление от 29.04.2020)<br>
+                <b>Дата обновления:</b> 29.04.2020<br>
+            </div><!--/post_body-->
+        "#;
+        assert_eq!(extract_display_version_from_post(html_pa), "1.4.0");
+
+        let html_date = r#"
+            <div class="post_body">
+                <b>Версия:</b> 1.2.1 от 15.05.2025<br>
+                <b>Минимальная версия ПО:</b> 19.0.1<br>
+            </div><!--/post_body-->
+        "#;
+        assert_eq!(extract_display_version_from_post(html_date), "1.2.1");
+        assert!(!is_likely_date_token("1.4.0"));
+        assert!(is_likely_date_token("29.04.2020"));
+        assert!(is_likely_date_token("2025.10.12"));
+        assert_eq!(extract_display_version("Game (29.04.2020)"), "");
+        assert!(!is_valid_display_version("196608.7", 196608));
+        assert!(!is_valid_display_version("0.6.3", 2228224));
+        assert!(is_valid_display_version("1.4.0", 327680));
+        assert!(is_valid_display_version("1.1.1", 262144));
+        assert!(is_valid_display_version("1.3.7", 655360));
+        assert!(is_valid_display_version("3.0.3", 2228224));
+        assert_eq!(extract_display_version("Game update 1.7z"), "");
+    }
+
+    #[test]
+    fn match_sgw_entry_matches_serial_id_and_normalized_titles_and_rejects_mismatches() {
+        let jamboree = json!({
+            "title": "Super Mario Party Jamboree",
+            "version": "2.3.0",
+            "codeName": "458752",
+            "serialId": "0100965017338000",
+            "platform": { "name": "Nintendo Switch" }
+        });
+        assert_eq!(
+            match_sgw_entry(&jamboree, "0100965017338000", &[], 458752),
+            Some(("0100965017338000".into(), "2.3.0".into()))
+        );
+        assert_eq!(
+            match_sgw_entry(&jamboree, "0100965017338000", &[], 327680),
+            None
+        );
+
+        let castlevania = json!({
+            "title": "Castlevania: Belmont's Curse",
+            "version": "1.1.4",
+            "codeName": "131072",
+            "serialId": "01005F4027E94000",
+            "platform": { "name": "Nintendo Switch" }
+        });
+        let c_norms = vec![normalize_game_key("Castlevania Belmont's Curse")];
+        assert_eq!(
+            match_sgw_entry(&castlevania, "0100BA4026E94000", &c_norms, 131072),
+            Some(("0100BA4026E94000".into(), "1.1.4".into()))
+        );
+
+        let wonder_sw2_base = json!({
+            "title": "Super Mario Bros. Wonder",
+            "version": "1.0.0",
+            "codeName": "0",
+            "serialId": "010015100B514000",
+            "platform": { "name": "Nintendo Switch 2" }
+        });
+        let wonder_sw1 = json!({
+            "title": "Super Mario Bros. Wonder",
+            "version": "1.2.1",
+            "codeName": "327680",
+            "serialId": "010015100B514000",
+            "platform": { "name": "Nintendo Switch" }
+        });
+        let w_norms = vec![normalize_game_key("Super Mario Bros Wonder")];
+        assert_eq!(match_sgw_entry(&wonder_sw2_base, "010015100B514000", &w_norms, 327680), None);
+        assert_eq!(
+            match_sgw_entry(&wonder_sw1, "010015100B514000", &w_norms, 327680),
+            Some(("010015100B514000".into(), "1.2.1".into()))
+        );
+
+        let gcn_luigi = json!({
+            "title": "Luigi's Mansion",
+            "version": "1.0",
+            "codeName": "ln-gcn-us-luigi-s-mansion",
+            "serialId": null,
+            "platform": { "name": "LodgeNet Interactive" }
+        });
+        let l_norms = vec![normalize_game_key("Luigi's Mansion 3 + DLC")];
+        assert_eq!(match_sgw_entry(&gcn_luigi, "0100DCA0064A6000", &l_norms, 327680), None);
+        let w_queries = build_sgw_search_queries("", "Super Mario Bros Wonder", None);
+        assert!(w_queries.iter().any(|q| q == "Wonder"), "Expected distinctive last-word query 'Wonder', got {w_queries:?}");
+    }
+
+    #[test]
+    fn bencode_skip_rejects_excessive_nesting_depth() {
+        let mut deep = vec![b'l'; 128];
+        deep.extend(vec![b'e'; 128]);
+        assert!(bencode_skip(&deep, 0).is_none());
+        assert_eq!(bencode_skip(b"li42ee", 0), Some(6));
     }
 }

@@ -294,7 +294,9 @@ impl VirtualStorage for AesCtrExStorage {
                 Ok(i) => i,
                 Err(0) => {
                     let end = (self.entries[0].offset.max(0) as u64).min(limit);
-                    let chunk = (end - cur) as usize;
+                    let Some(chunk_u64) = end.checked_sub(cur) else { break; };
+                    let chunk = chunk_u64 as usize;
+                    if chunk == 0 { break; }
                     let n = self.base.read_at(cur, &mut buf[written..written + chunk])?;
                     written += n;
                     cur += n as u64;

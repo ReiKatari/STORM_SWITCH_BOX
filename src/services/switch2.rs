@@ -88,7 +88,8 @@ pub fn restore_emulator_exe(chosen_path: &Path) -> Result<String> {
     if !bak_path.is_file() {
         return Err(anyhow!("Backup file not found: {}", bak_path.display()));
     }
-    fs::copy(&bak_path, &exe_path)?;
+    let bak_data = fs::read(&bak_path)?;
+    crate::storage::atomic_write_bytes(&exe_path, &bak_data)?;
     let fname = exe_path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())

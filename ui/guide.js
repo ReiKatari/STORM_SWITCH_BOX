@@ -1,4 +1,4 @@
-/* STORM SWITCH BOX 10.7.0 - Interactive 5-Chapter Guide (31 pins + size estimator + task grouping simulator) */
+/* STORM SWITCH BOX 11.0.0 - Interactive 5-Chapter Guide (31 pins + size estimator + task grouping simulator) */
 (function () {
   "use strict";
 
@@ -259,11 +259,17 @@
       const hasMod = swItems.some((x) => x.kind === "mod");
       const tagStr = buildSwitchSummaryTag(swItems);
 
+      const modeLabel = (m) => {
+        if (m === "Smart") return tr(app, "build_mode_smart", "Умный", "Smart");
+        if (m === "MultiContent") return tr(app, "build_mode_multi", "Мульти-контент", "Multi-content");
+        if (m === "HardPatch") return tr(app, "build_mode_hardpatch", "Вшивание патча", "Hard patch");
+        return tr(app, "build_mode_individual", "По отдельности", "Individual");
+      };
       if (mode === "Smart") {
         if (hasBase && (hasUpd || hasDlc || hasMod)) {
           const op = hasMod
-            ? tr(app, "sim_op_smart_hp", "Smart объединение + RomFS", "Smart merge + RomFS")
-            : tr(app, "sim_op_smart_mc", "Smart объединение", "Smart merge");
+            ? `${modeLabel("Smart")} + RomFS`
+            : `${modeLabel("Smart")}`;
           const note = hasMod
             ? tr(app, "sim_note_smart_mod", "Выявлен мод RomFS: файлы сшиваются в единый контейнер со встроенным слоем локализации.", "RomFS mod detected: files are grouped into one package with the localization layer.")
             : tr(app, "sim_note_smart_mc", "Найдены общие TitleID: база, патч и DLC собраны в одну задачу без раздувания RomFS.", "Matching TitleID detected: base, update, and DLC are stitched cleanly into one task.");
@@ -273,28 +279,28 @@
         } else if (hasMod && !hasUpd && !hasDlc) {
           pushTask("Russian Mod [RomFS]", tr(app, "sim_op_mod_only", "Пакет мода RomFS", "RomFS mod pack"), "mod", "Game [Mod-RomFS].zip", swItems, tr(app, "sim_note_need_base", "Добавьте Base NSP, чтобы вшить мод в единый игровой файл.", "Add Base NSP to bundle the mod into a single game package."));
         } else {
-          pushTask(`Game [${tagStr}]`, tr(app, "sim_op_smart_pack", "Smart пакет дополнений", "Smart addon pack"), "info", `Game [${tagStr}].nsz`, swItems, tr(app, "sim_note_addons", "Дополнения и обновления сгруппированы по TitleID в один архив.", "Updates and DLC are grouped by TitleID into one container."));
+          pushTask(`Game [${tagStr}]`, tr(app, "sim_op_smart_pack", "Пакет дополнений", "Addon pack"), "info", `Game [${tagStr}].nsz`, swItems, tr(app, "sim_note_addons", "Дополнения и обновления сгруппированы по TitleID в один архив.", "Updates and DLC are grouped by TitleID into one container."));
         }
       } else if (mode === "MultiContent") {
         const note = hasMod
-          ? tr(app, "sim_note_mc_mod", "MultiContent: все компоненты Switch объединены в единый монолитный NSZ со слоем мода.", "MultiContent: all Switch components are packed into one monolithic NSZ with the mod overlay.")
-          : tr(app, "sim_note_mc", "MultiContent: принудительное объединение всех компонентов Switch в один контейнер NSZ.", "MultiContent: forces all Switch components into a single monolithic NSZ container.");
-        pushTask(`Game [${tagStr}]`, "MultiContent", "accent", `Game [${tagStr}].nsz`, swItems, note);
+          ? tr(app, "sim_note_mc_mod", "Все компоненты Switch объединены в единый монолитный NSZ со слоем мода.", "All Switch components are packed into one monolithic NSZ with the mod overlay.")
+          : tr(app, "sim_note_mc", "Принудительное объединение всех компонентов Switch в один контейнер NSZ.", "Forces all Switch components into a single monolithic NSZ container.");
+        pushTask(`Game [${tagStr}]`, modeLabel("MultiContent"), "accent", `Game [${tagStr}].nsz`, swItems, note);
       } else if (mode === "HardPatch") {
         if (hasBase || hasUpd) {
           const note = hasMod
-            ? tr(app, "sim_note_hp_mod", "HardPatch: распаковка NCA, прямое вшивание RomFS мода и пересборка NSP без внешнего слоя.", "HardPatch: unpacks NCA, injects RomFS mod files directly, and rebuilds a standalone NSP.")
-            : tr(app, "sim_note_hp_nomod", "HardPatch: пересборка контента в монолитный NSP (добавьте Rus Mod folder для инъекции RomFS).", "HardPatch: rebuilds content into a standalone NSP (add Rus Mod folder to inject RomFS).");
-          pushTask(`Game [${tagStr}]`, "HardPatch", hasMod ? "warn" : "accent", `Game [${tagStr}].nsp`, swItems, note);
+            ? tr(app, "sim_note_hp_mod", "Распаковка NCA, прямое вшивание RomFS мода и пересборка NSP без внешнего слоя.", "Unpacks NCA, injects RomFS mod files directly, and rebuilds a standalone NSP.")
+            : tr(app, "sim_note_hp_nomod", "Пересборка контента в монолитный NSP (добавьте папку мода для инъекции RomFS).", "Rebuilds content into a standalone NSP (add a mod folder to inject RomFS).");
+          pushTask(`Game [${tagStr}]`, modeLabel("HardPatch"), hasMod ? "warn" : "accent", `Game [${tagStr}].nsp`, swItems, note);
         } else {
-          pushTask(`Game [${tagStr}]`, tr(app, "sim_op_hp_wait", "HardPatch: нужна база", "HardPatch: base required"), "warn", `Game [${tagStr}].nsp`, swItems, tr(app, "sim_note_need_base", "Добавьте Base NSP, чтобы выполнить прямое вшивание HardPatch.", "Add Base NSP to run direct HardPatch injection."));
+          pushTask(`Game [${tagStr}]`, `${modeLabel("HardPatch")}: ${tr(app, "sim_need_base_short", "нужна база", "base required")}`, "warn", `Game [${tagStr}].nsp`, swItems, tr(app, "sim_note_need_base", "Добавьте Base NSP, чтобы выполнить прямое вшивание патча.", "Add Base NSP to run direct patch injection."));
         }
       }
     }
 
     if (n3dsItems.length) {
       const op = mode === "HardPatch"
-        ? tr(app, "sim_op_3ds_hp", "3DS HardPatch", "3DS HardPatch")
+        ? `3DS - ${tr(app, "build_mode_hardpatch", "Вшивание патча", "Hard patch")}`
         : tr(app, "sim_op_3ds_conv", "Конвертация 3DS", "3DS convert");
       const ext = mode === "HardPatch" ? ".cci" : ".zcci";
       pushTask(
@@ -331,8 +337,8 @@
       jumpKey: "g_jump1",
       pins: [
         { n: 1, x: 10, y: 31, bx: 1, by: 15, bw: 17, bh: 44, tKey: "g1_1_t", dKey: "g1_1_d" },
-        { n: 2, x: 42, y: 11, bx: 19, by: 6, bw: 54, bh: 9, tKey: "g1_2_t", dKey: "g1_2_d" },
-        { n: 3, x: 84, y: 11, bx: 74, by: 6, bw: 24, bh: 9, tKey: "g1_7_t", dKey: "g1_7_d" },
+        { n: 2, x: 42, y: 9, bx: 19, by: 6, bw: 54, bh: 9, tKey: "g1_2_t", dKey: "g1_2_d" },
+        { n: 3, x: 84, y: 9, bx: 74, by: 6, bw: 24, bh: 9, tKey: "g1_7_t", dKey: "g1_7_d" },
         { n: 4, x: 44, y: 36, bx: 19, by: 16, bw: 52, bh: 48, tKey: "g1_3_t", dKey: "g1_3_d" },
         { n: 5, x: 79, y: 34, bx: 72, by: 16, bw: 14, bh: 48, tKey: "g1_5_t", dKey: "g1_5_d" },
         { n: 6, x: 92, y: 46, bx: 87, by: 16, bw: 11, bh: 48, tKey: "g1_6_t", dKey: "g1_6_d" },
@@ -452,10 +458,10 @@
 
       const esc = (s) => app.esc(String(s == null ? "" : s));
       const modeLabel = (m) => {
-        if (m === "Smart") return "Smart";
-        if (m === "MultiContent") return "MultiContent";
-        if (m === "HardPatch") return "HardPatch";
-        return "Individual";
+        if (m === "Smart") return tr(app, "build_mode_smart", "Умный", "Smart");
+        if (m === "MultiContent") return tr(app, "build_mode_multi", "Мульти-контент", "Multi-content");
+        if (m === "HardPatch") return tr(app, "build_mode_hardpatch", "Вшивание патча", "Hard patch");
+        return tr(app, "build_mode_individual", "По отдельности", "Individual");
       };
 
       box.innerHTML = `
@@ -471,7 +477,7 @@
           </div>
         </div>
 
-        <div class="sim-modes" role="tablist" aria-label="${esc(tr(app, "sim_modes_lbl", "Режим группировки", "Grouping mode"))}">
+        <div class="sim-modes hyp-option-grid cols-4" role="tablist" aria-label="${esc(tr(app, "sim_modes_lbl", "Режим группировки", "Grouping mode"))}">
           ${SIM_MODES.map((m) => `<button class="sim-mode-btn ${this.simMode === m ? "active" : ""}" data-sim-mode="${m}" type="button" role="tab" aria-selected="${this.simMode === m ? "true" : "false"}">${modeLabel(m)}</button>`).join("")}
         </div>
         <div style="font-size:11.4px;color:var(--muted)">${esc(modeSubMap[this.simMode] || "")}</div>
@@ -488,7 +494,7 @@
           ${activeItems.length
             ? `<div class="sim-drop-list">${activeItems.map((it) => {
                 const lbl = it.custom ? it.label : tr(app, it.labelKey, it.ru, it.en);
-                return `<button class="sim-drop-chip" data-sim-remove="${esc(it.id)}" type="button" title="${esc(tr(app, "sim_remove_tip", "Нажмите, чтобы убрать", "Click to remove"))}"><span>${esc(lbl)}</span><span aria-hidden="true">x</span></button>`;
+                return `<button class="sim-drop-chip" data-sim-remove="${esc(it.id)}" type="button" aria-label="${esc(tr(app, "sim_remove_tip", "Нажмите, чтобы убрать", "Click to remove"))}" data-storm-tip="${esc(tr(app, "sim_remove_tip", "Нажмите, чтобы убрать", "Click to remove"))}" data-tip="${esc(tr(app, "sim_remove_tip", "Нажмите, чтобы убрать", "Click to remove"))}"><span>${esc(lbl)}</span><span class="sim-drop-x" aria-hidden="true">${window.StormIcons ? window.StormIcons.get("close") : ""}</span></button>`;
               }).join("")}</div>
                <div class="sim-drop-hint">${esc(tr(app, "sim_drop_more", "Перетащите еще плашку или реальные файлы (.nsp, .nsz, .xci, .cci, .nro), либо нажмите на элемент для удаления.", "Drop another chip or real files (.nsp, .nsz, .xci, .cci, .nro), or click an item to remove it."))}</div>`
             : `<div class="sim-drop-hint">${esc(tr(app, "sim_drop_empty", "Перетащите сюда плашки выше (или файлы с диска), чтобы собрать модель очереди.", "Drag chips from above (or files from disk) here to simulate queue grouping."))}</div>`}
@@ -539,7 +545,7 @@
             e.dataTransfer.setData("text/storm-sim-chip", chipId);
             e.dataTransfer.setData("text/plain", chipId);
             e.dataTransfer.effectAllowed = "copyMove";
-          } catch (_) {}
+          } catch (err) { console.debug("sim dragstart dataTransfer unavailable", err); }
           const ov = document.getElementById("dragOverlay");
           if (ov) ov.classList.add("hidden");
         });
@@ -587,7 +593,7 @@
 
           let chipId = this._draggingChipId;
           if (!chipId && e.dataTransfer) {
-            try { chipId = e.dataTransfer.getData("text/storm-sim-chip"); } catch (_) {}
+            try { chipId = e.dataTransfer.getData("text/storm-sim-chip"); } catch (err) { console.debug("sim drop dataTransfer unavailable", err); }
           }
           this._draggingChipId = null;
 
@@ -646,7 +652,7 @@
           <button class="btn-3d btn-primary" id="btnGuideJump" type="button">${app.esc(app.t(ch.jumpKey))}</button>
         </div>
 
-        <div class="guide-tabs">
+        <div class="guide-tabs hyp-option-grid cols-5">
           ${CHAPTERS.map((c, i) => `<button class="guide-tab ${i === this.chapterIdx ? "active" : ""}" data-gch="${i}" type="button">${app.esc(app.t(c.titleKey))}</button>`).join("")}
         </div>
 
@@ -674,7 +680,7 @@
 
           <div class="guide-steps">
             <div class="guide-steps-list">
-              ${ch.pins.map((p, i) => `<div class="guide-step-card ${i === this.pinIdx ? "active" : ""}" data-gpin="${i}">
+              ${ch.pins.map((p, i) => `<div class="guide-step-card ${i === this.pinIdx ? "active" : ""}" data-gpin="${i}" role="button" tabindex="0" aria-pressed="${i === this.pinIdx ? "true" : "false"}">
                 <div class="guide-card-num">${p.n}</div>
                 <div style="min-width:0">
                   <h4>${app.esc(app.t(p.tKey))}</h4>
@@ -692,10 +698,19 @@
         <div class="guide-sim-box hv-facet-field">
           <strong class="hv-field-label" style="font-size:12.6px">${app.esc(app.t("guide_sim_title") || "Interactive Smart Processing and Compression Estimator")}</strong>
           <div class="guide-sim-grid">
-            <label class="hv-field-label" style="font-size:12px">${app.esc(tr(app, "guide_sim_base", "База (ГБ)", "Base (GB)"))}: <strong id="gsBaseVal">12</strong><input class="storm-range" id="gsBase" type="range" min="1" max="32" value="12"/></label>
-            <label class="hv-field-label" style="font-size:12px">${app.esc(tr(app, "guide_sim_upd", "Обновление (ГБ)", "Update (GB)"))}: <strong id="gsUpdVal">3</strong><input class="storm-range" id="gsUpd" type="range" min="0" max="16" value="3"/></label>
-            <label class="hv-field-label" style="font-size:12px">${app.esc(tr(app, "guide_sim_fmt", "Формат", "Format"))}: <select class="storm-select compact" id="gsFmt"><option value="0.68">NSZ (Zstd 19)</option><option value="0.72">XCZ (Zstd 18)</option><option value="0.92">NSP (Trim)</option><option value="0.65">ZCCI (3DS Zstd)</option></select></label>
-            <div style="font-size:12.5px;font-weight:800;color:var(--emerald)" id="gsOut">~10.2 GB</div>
+            <div class="st-slider-card">
+              <div class="st-slider-head"><label class="hv-field-label" for="gsBase" style="font-size:12px">${app.esc(tr(app, "guide_sim_base", "База (ГБ)", "Base (GB)"))}</label><strong class="st-slider-val tabular" id="gsBaseVal">12</strong></div>
+              <div class="st-range-wrap"><input class="storm-range st-range" id="gsBase" type="range" min="1" max="32" value="12"/><div class="st-range-ticks" aria-hidden="true"><i class="is-major"></i><i></i><i></i><i></i><i class="is-major"></i><i></i><i></i><i></i><i class="is-major"></i></div></div>
+            </div>
+            <div class="st-slider-card">
+              <div class="st-slider-head"><label class="hv-field-label" for="gsUpd" style="font-size:12px">${app.esc(tr(app, "guide_sim_upd", "Обновление (ГБ)", "Update (GB)"))}</label><strong class="st-slider-val tabular" id="gsUpdVal">3</strong></div>
+              <div class="st-range-wrap"><input class="storm-range st-range" id="gsUpd" type="range" min="0" max="16" value="3"/><div class="st-range-ticks" aria-hidden="true"><i class="is-major"></i><i></i><i></i><i></i><i class="is-major"></i><i></i><i></i><i></i><i class="is-major"></i></div></div>
+            </div>
+            <div class="st-slider-card">
+              <label class="hv-field-label" for="gsFmt" style="font-size:12px">${app.esc(tr(app, "guide_sim_fmt", "Формат", "Format"))}</label>
+              <select class="storm-select compact" id="gsFmt"><option value="0.68">NSZ (Zstd 19)</option><option value="0.72">XCZ (Zstd 18)</option><option value="0.92">NSP (Trim)</option><option value="0.65">ZCCI (3DS Zstd)</option></select>
+            </div>
+            <div class="st-slider-card" style="justify-content:center;align-items:center"><div style="font-size:12.5px;font-weight:800;color:var(--emerald)" id="gsOut">~10.2 GB</div></div>
           </div>
         </div>
         <section class="sim-board" id="guideGroupingSim" aria-label="${app.esc(tr(app, "sim_group_title", "Интерактивный симулятор группировки задач", "Interactive task grouping simulator"))}"></section>
@@ -727,10 +742,19 @@
         };
       });
       root.querySelectorAll("[data-gpin]").forEach((el) => {
-        el.onclick = () => {
+        const activate = () => {
           this.pinIdx = Number(el.dataset.gpin);
           this.render(root, app);
         };
+        el.onclick = activate;
+        if (el.getAttribute("role") === "button") {
+          el.onkeydown = (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              activate();
+            }
+          };
+        }
       });
       const prev = document.getElementById("btnGuidePrev");
       if (prev) prev.onclick = () => this.step(-1, app);

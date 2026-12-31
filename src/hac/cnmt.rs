@@ -141,7 +141,8 @@ impl CnmtFile {
         out.push(0);
         out.extend_from_slice(&(ext_sz as u16).to_le_bytes());
         out.extend_from_slice(&(self.contents.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // meta_cnt
+        let meta_cnt = (self.raw_tail.len() / 0x10).min(u16::MAX as usize) as u16;
+        out.extend_from_slice(&meta_cnt.to_le_bytes()); // meta_cnt
         out.push(self.attributes);
         out.extend_from_slice(&[0u8; 11]);
 

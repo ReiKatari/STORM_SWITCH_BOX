@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::hac::{align_up, read_u16_le, read_u32_le, read_u64_le};
 use crate::n3ds::bundle::is_3ds_bundle_extension;
-use crate::n3ds::crypto::{decrypt_3ds_container, ThreeDsKeySet};
+use crate::n3ds::crypto::{decrypt_3ds_container, tmd_hdr_off_from_sig, ThreeDsKeySet};
 use crate::n3ds::formats::trim_3ds_rom;
 use crate::n3ds::z3ds::{compress_to_z3ds, decompress_z3ds, is_z3ds_extension};
 
@@ -108,15 +108,6 @@ pub struct CiaMetadata {
     pub title_id: Option<u64>,
     pub title_version: u16,
     pub save_data_size: u32,
-}
-
-fn tmd_hdr_off_from_sig(sig: u32) -> usize {
-    match sig {
-        0x0001_0000 | 0x0001_0003 => 0x240,
-        0x0001_0001 | 0x0001_0004 => 0x140,
-        0x0001_0002 | 0x0001_0005 => 0x80,
-        _ => 0x140,
-    }
 }
 
 fn extract_smdh_from_ncch_source(src: &NcchSource<'_>, ncch_hdr: &[u8; 0x200]) -> Option<[u8; 0x36C0]> {
@@ -232,7 +223,7 @@ pub fn probe_container_partitions(path: &Path) -> Result<(Vec<(u16, u32, u64, u6
         off = align_up(off + tik_sz, 64);
         let tmd_off = off;
         let content_off = align_up(tmd_off + tmd_sz, 64);
-        if tmd_sz >= 0x140 && tmd_off.saturating_add(tmd_sz) <= file_len {
+        if tmd_sz >= 0x140 && tmd_sz <= 16 * 1024 * 1024 && tmd_off.saturating_add(tmd_sz) <= file_len {
             let mut tmd = vec![0u8; tmd_sz as usize];
             f.seek(SeekFrom::Start(tmd_off))?;
             f.read_exact(&mut tmd)?;
@@ -274,7 +265,7 @@ pub fn probe_container_partitions(path: &Path) -> Result<(Vec<(u16, u32, u64, u6
                             parts.push((cidx, cid, cursor, csz));
                         }
                     }
-                    cursor = cursor.saturating_add(csz);
+                    cursor = cursor.saturating_add(align_up(csz, 64));
                 }
                 if !parts.is_empty() {
                     return Ok((parts, meta));
@@ -341,7 +332,7 @@ pub fn build_cia_streaming(
         let sha = part.source.sha256_streaming(&mut buf)?;
         chunks.push((part.content_id, part.slot_index, sz, sha));
         content_size = content_size
-            .checked_add(sz)
+            .checked_add(align_up(sz, 64))
             .ok_or_else(|| anyhow!("CIA content size overflow"))?;
     }
 
@@ -410,10 +401,11 @@ pub fn build_cia_streaming(
     write_aligned(&mut f, &tmd_bytes)?;
     for part in partitions {
         part.source.copy_to_writer(&mut f, &mut buf)?;
-    }
-    let content_pad = (align_up(content_size, 64) - content_size) as usize;
-    if content_pad > 0 {
-        f.write_all(&vec![0u8; content_pad])?;
+        let part_sz = part.source.size();
+        let part_pad = (align_up(part_sz, 64) - part_sz) as usize;
+        if part_pad > 0 {
+            f.write_all(&vec![0u8; part_pad])?;
+        }
     }
     if let Some(ref meta) = meta_bytes {
         write_aligned(&mut f, meta)?;
@@ -480,7 +472,8 @@ pub fn build_cci_streaming(partitions: &[NcchPartitionInput<'_>], out_path: &Pat
             .position(|s| s.is_some())
             .ok_or_else(|| anyhow!("No valid partitions to pack into NCSD"))?
     };
-    let (_, p0_hdr, _) = slot_map[primary_slot].unwrap();
+    let (_, p0_hdr, _) = slot_map[primary_slot]
+        .ok_or_else(|| anyhow!("Missing primary NCCH partition slot"))?;
     let media_id = read_u64_le(&p0_hdr, 0x118);
     let title_ver = read_u16_le(&p0_hdr, 0x112);
 
@@ -673,7 +666,7 @@ pub fn extract_all_ncch_partitions(raw: &[u8]) -> Result<Vec<Vec<u8>>> {
                     {
                         parts.push(raw[cursor..cursor + csz].to_vec());
                     }
-                    cursor = cursor.saturating_add(csz);
+                    cursor = cursor.saturating_add(align_up(csz as u64, 64) as usize);
                 }
                 if !parts.is_empty() {
                     return Ok(parts);
@@ -708,8 +701,14 @@ pub fn extract_primary_ncch_bytes(raw: &[u8]) -> Result<Vec<u8>> {
             off = align_up((off + tik_sz) as u64, 64) as usize;
             let tmd_off = off;
             off = align_up((off + tmd_sz) as u64, 64) as usize;
-            let content_sz = if tmd_sz >= 0x140 + 0xC4 + 0x900 + 0x30 {
-                let c_off = tmd_off + 0x140 + 0xC4 + 0x900;
+            let tmd_hdr_off = if tmd_off + 4 <= raw.len() {
+                let sig = u32::from_be_bytes([raw[tmd_off], raw[tmd_off + 1], raw[tmd_off + 2], raw[tmd_off + 3]]);
+                tmd_hdr_off_from_sig(sig)
+            } else {
+                0x140
+            };
+            let content_sz = if tmd_sz >= tmd_hdr_off + 0xC4 + 0x900 + 0x30 {
+                let c_off = tmd_off + tmd_hdr_off + 0xC4 + 0x900;
                 let mut b = [0u8; 8];
                 b.copy_from_slice(&raw[c_off + 0x08..c_off + 0x10]);
                 u64::from_be_bytes(b) as usize
@@ -816,12 +815,15 @@ pub fn convert_3ds_format(
         // 100% Native streaming CIA / CCI / 3DS builder (zero makerom.exe)
         if matches!(tgt.as_str(), "cia" | "3ds" | "cci") {
             let dec_tmp = tmp_dir.join("dec.bin");
-            let dec_src: &Path = if container_has_encrypted_partition(&base_in)
-                && keys.is_valid()
-                && decrypt_3ds_container(&base_in, &dec_tmp, keys)
-                    .map(|s| s.decrypted_sections > 0)
-                    .unwrap_or(false)
-            {
+            let dec_src: &Path = if container_has_encrypted_partition(&base_in) {
+                if !keys.is_valid() {
+                    return Err(anyhow!("3DS container is encrypted; provide valid aes_keys.txt/boot9.bin before converting to {tgt}"));
+                }
+                let stats = decrypt_3ds_container(&base_in, &dec_tmp, keys)
+                    .map_err(|e| anyhow!("Failed to decrypt 3DS container before {tgt} conversion: {e}"))?;
+                if stats.decrypted_sections == 0 {
+                    return Err(anyhow!("3DS decryption produced 0 decrypted sections; refusing to pack encrypted payload as unencrypted {tgt}"));
+                }
                 &dec_tmp
             } else {
                 &base_in

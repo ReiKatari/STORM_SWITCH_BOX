@@ -1,3 +1,19 @@
+## 11.0.0 (2026-12-31)
+
+### Русский
+- **Дизайн-система `STORM PRISM` (5.0.0) и новая иконка `pbr_miniature_3d`**: приложение, установщик `StormInstaller` и Android-версия переведены на единый стандарт `STORM PRISM` (5.0.0) с темой по умолчанию `STORM MIDNIGHT` (`t03`, `#0a091c`), 13 каноническими темами, 13 акцентами, 5 структурами навигации, 8 наборами объёмных анимированных иконок (`prism_crystal_3d` по умолчанию, 32+ иконки, 0 inline `<linearGradient id=...>`), 22px оптической сеткой точек (`OpticalDotGrid`), зеркальными кромками, чистым контрастом `#ffffff`/`#000000`, чистой версией `11.0.0` справа от названия и значком `STORM PRISM` строго внутри окна настроек (`DEF-045`). Создана и внедрена новая мастер-иконка приложения `1024x1024` в стиле `pbr_miniature_3d` (Вар. 3) с обновлением `Assets/icon.png`, мультислойного `Assets/AppIcon.ico` (256..16) и всех ресурсов Android (`app_logo.png`, `mipmap-*` обычные и круглые).
+- **Подключение `STORM TEAM 13` (`13.0.0`, `epoch=48`) и глубокий аудит (`132/132`)**: устранены все выявленные дефекты (`P0`/`P1`/`P2`), закрыты 132 пункта журнала аудита с независимой SoD-верификацией (`pixel-screenshot-verifier` и `redteam-defect-hunter`: `0 P0 / 0 P1 / 0 P2`).
+- **Криптографическая целостность и защита контейнеров**: в `src/hac/nup.rs` добавлен fail-closed отказ при невалидном ToC и нулевом SHA-256 записи; в `src/hac/ivfc.rs` и `src/hac/nca.rs` реализована полная потоковая проверка уровней `IVFC L0..L5` (`verify_ivfc_full`) и `HierarchicalSha256` (`verify_hierarchical_sha256`); в `src/services/tasks.rs` добавлена потоковая Zstd-проверка полезной нагрузки `.ncz` с отменой через `TaskControl`; в `src/services/archive.rs` добавлен накопительный лимит `MAX_EXTRACT_BYTES` (`64 GiB`) для RAR, ZIP и 7z.
+- **Стабильность, атомарность, производительность и плавность**: атомарные записи (`atomic_write_bytes` / `.part` + `sync_all` + `replace_file_atomically`) во всех сервисах и `hacPack`; однопроходный расчёт SHA-256 через `HashWriter` в `pack_program_nca_streaming` (без повторного чтения многогигабайтных NCA); вынос всех 30+ вызовов `storage::save_*` за пределы `ctrl.inner.lock()` в `tokio::task::spawn_blocking`; отмена дочернего PowerShell в `dbi_usb_install_batch_with_control`; кэширование наложения `versions.json` и `dlc_map_by_base`, пакетная запись `record_known_display_versions_batch`, fail-closed HTTP-клиенты (`COVER_CLIENT`, `SGW_CLIENT`), лимит `16 MiB` на HTTP-ответы и асинхронный `validate_safe_https_url_async`; устранение утечки GDI-хендлов `Font` в `StormInstaller`; вынос тяжёлых операций с UI-потока и очистка WebView в Android; живая перегидратация иконок при смене пака, устранение дубликатов DOM ID в шаблоне `#spAbout`, порционная отрисовка каталога и истории (`>80` элементов), замена `transition: all` на композитные свойства, строгая CSP `script-src 'self'` в `StormEdgeShield` и нативный перевод 17 новых ключей на 14 языков (`238` записей, всего 16 языков).
+
+### English
+- **`STORM PRISM` (5.0.0) design system and new `pbr_miniature_3d` app icon**: migrated Desktop UI, `StormInstaller`, and Android to `STORM PRISM` (5.0.0) with `STORM MIDNIGHT` (`t03`, `#0a091c`) default theme, 13 canonical themes, 13 accents, 5 navigation structures, 8 volumetric animated icon packs (`prism_crystal_3d` default, 32+ icons, 0 inline `<linearGradient id=...>`), 22px `OpticalDotGrid`, specular rims, pure `#ffffff`/`#000000` contrast, clean `11.0.0` version badge right of the titlebar name, and `STORM PRISM` badge scoped strictly inside Settings (`DEF-045`). Generated and deployed a new `1024x1024` `pbr_miniature_3d` (Var 3) master app icon across `Assets/icon.png`, multi-size `Assets/AppIcon.ico` (256..16), and all Android `drawable`/`mipmap-*` resources.
+- **`STORM TEAM 13` (`13.0.0`, `epoch=48`) deep audit (`132/132` closed)**: resolved all P0/P1/P2 findings with independent read-only SoD verifier sign-off (`0 P0 / 0 P1 / 0 P2`).
+- **Container integrity and archive safety**: fail-closed NUP ToC and zero-SHA verification (`src/hac/nup.rs`), full streaming `IVFC L0..L5` and `HierarchicalSha256` verification (`src/hac/ivfc.rs`, `src/hac/nca.rs`), streaming Zstd `.ncz` payload check with `TaskControl` cancellation (`src/services/tasks.rs`), and cumulative `MAX_EXTRACT_BYTES` (`64 GiB`) safety cap for native RAR, ZIP, and 7z extraction (`src/services/archive.rs`).
+- **Stability, atomicity, performance, and smoothness**: atomic file writes across all services and `hacPack`; single-pass inline SHA-256 via `HashWriter` in `pack_program_nca_streaming`; moved all 30+ `storage::save_*` calls outside `ctrl.inner.lock()` into `tokio::task::spawn_blocking`; added `TaskControl` cancellation to `dbi_usb_install_batch_with_control`; cached `versions.json` overlay and `dlc_map_by_base`, batched `record_known_display_versions_batch`, fail-closed HTTP clients (`COVER_CLIENT`, `SGW_CLIENT`), `16 MiB` response body caps, and async DNS SSRF checks; fixed GDI `Font` handle leak in `StormInstaller`; offloaded heavy Android operations off the UI thread with Turnstile WebView cleanup; fixed live icon-pack switching (`StormPrismIcons.render` 3-arg signature + `hydrate`) and `StormSafeHtml.setSafeHtml`, removed duplicate `#spAbout` template IDs, added chunked rendering (`>80` items) for Catalog and History, replaced `transition: all` with composited transitions, hardened `StormEdgeShield` CSP to `script-src 'self'`, and natively translated 17 new keys across all 14 non-EN/RU locales (`238` entries, 16 languages total).
+
+---
+
 ## 10.9.0 (2026-12-27)
 
 ### Русский
@@ -18,14 +34,14 @@
 - **Дизайн-система STORM HYPER VELVET 2.0.0 (`audit-design --strict` PASS, 0 расхождений)**: синхронизированы все 9 канонических тем, 13 гармоничных акцентных кнопок (`#ffffff`, WCAG AA >= 4.5:1), 11 темных и 11 светлых (`STORM DAY`) токенов цветных иконок `--ico-*` (Закон 61), тонкая 1px огранка полей без бликов, жирные названия полей/столбцов (`.hv-field-label`), компактная сетка `HYPER COMPACT PRO` (`30px` / `28px` / `204px`), единая автоподстраиваемая 3-строчная сетка плиток `storm_uniform_icon_grid.js`, живой предпросмотр `#appearancePreview`, пункт языка `Авто (ОС)` и синхронизация `%APPDATA%\STORM\ecosystem_profile.json` без утечки секретов.
 - **Полная 16-язычная локализация, доступность и полировка UI**: переведены все ~140 остаточных заглушек в `ar`, `ur`, `hi` и `bn`, локализован калькулятор сжатия в `guide.js`, убраны сокращения в заголовках колонок и обновлены упоминания `11` шрифтов во всех 16 языках; добавлены WAI-ARIA `role="dialog"`, Focus Trap и клавиатурная навигация (`ArrowUp`/`ArrowDown`/`Home`/`End`/`Tab`) в `#stormSelectPortal`, масштабирование Canvas под DPR и отключение анимации при `prefers-reduced-motion` и `low-ram`.
 - **Безопасность ядра Rust, целостность данных и Win32**: fail-closed `protect_secret` на Windows и Android (без тихого сохранения секретов в открытом виде); SSRF-проверка на каждом редиректе (`build_safe_https_client` + лимит обложки 16 MiB, allowlist редиректов в `updater.rs`); безопасный запуск `7z.exe` строго из каталога программы с `--` и очисткой симлинков; валидация 12-байтовых CRC32 в BPS-патчах (`graphics_patch.rs`), проверка PE/ELF-заголовка и атомарная запись в `patch_emulator_exe`, проверка `same_disk_path` по всем `input_paths`, жесткие лимиты заголовков NCZ (`ncz.rs`), отказоустойчивый обход зеркал RuTracker при 403/503/Cloudflare, динамический `SetProcessDpiAwarenessContext`, проверка мультимонитора через `MonitorFromPoint`, сбалансированный `CoUninitialize` и `TBPF_ERROR` в `taskbar.rs`.
-- **Android Modern & Legacy (`10.8.0` / `versionCode 10800`)**: запросы разрешений хранилища на API 23-29 (`onRequestPermissionsResult`), перенос стартового I/O в `ioExecutor`, `onNewIntent` для `ACTION_VIEW`/`ACTION_SEND`, освобождение WebView в `onDestroy()`, детектор Low-RAM/Legacy (`low-ram` класс + `onTrimMemory`), проверка свободного места `StatFs` (+64 MiB) в `copyUriToCache`, fail-closed `AndroidSecretStore` и перенос ключа API 21-22 в `MODE_PRIVATE` `SharedPreferences`.
+- **Android Modern and Legacy (`10.8.0` / `versionCode 10800`)**: запросы разрешений хранилища на API 23-29 (`onRequestPermissionsResult`), перенос стартового I/O в `ioExecutor`, `onNewIntent` для `ACTION_VIEW`/`ACTION_SEND`, освобождение WebView в `onDestroy()`, детектор Low-RAM/Legacy (`low-ram` класс + `onTrimMemory`), проверка свободного места `StatFs` (+64 MiB) в `copyUriToCache`, fail-closed `AndroidSecretStore` и перенос ключа API 21-22 в `MODE_PRIVATE` `SharedPreferences`.
 - **StormInstaller, релизный конвейер и документация**: гармоничные `#ffffff` акцентные кнопки, синхронизация `ecosystem_profile.json`, очистка `*.old_storm`, pre-flight проверка WebView2 и `<Deterministic>true</Deterministic>` в `StormInstaller`; добавлены `PRIVACY.md`, `zstd-sys` в `THIRD_PARTY_NOTICES.md`, расширенные E2E-проверки `STORM HYPER VELVET 2.0.0` в `tests/e2e_smoke.py`, `audit-design --strict` и `ProcessorAffinity` (>=1 свободное ядро ЦП) в `Build_Release.ps1`, `--locked` и сборка установщика в `.github/workflows/ci.yml`.
 
 ### English
 - **STORM HYPER VELVET 2.0.0 Design System (`audit-design --strict` PASS, 0 drift)**: aligned all 9 canonical themes, 13 harmonized jewel accent buttons (`#ffffff`, WCAG AA >= 4.5:1), 11 dark + 11 `STORM DAY` `--ico-*` semantic icon tokens (Law 61), thin 1px facet bevels with zero glare overlays, bold `.hv-field-label` headers, `HYPER COMPACT PRO` density (`30px`/`28px`/`204px`), `storm_uniform_icon_grid.js` 3-line uniform icon tiles, live `#appearancePreview`, `Auto (OS)` first language option, and appearance-only `%APPDATA%\STORM\ecosystem_profile.json` sync.
 - **Full 16-language localization, A11y and UI polish**: translated all ~140 remaining English stubs in `ar`, `ur`, `hi`, and `bn`, localized the Guide compression estimator, removed abbreviated table headers, updated font counts to `11` across all 16 languages, added WAI-ARIA dialog roles + Focus Trap + arrow-key navigation in `#stormSelectPortal`, and scaled canvas rendering to DPR with `prefers-reduced-motion` and `low-ram` guards.
 - **Rust core security, data integrity and Win32**: fail-closed `protect_secret` on Windows and Android; per-hop SSRF redirect validation (`build_safe_https_client` + 16 MiB cover cap, updater redirect allowlist); exe-relative `7z.exe` with `--` argument terminator and symlink stripping; BPS trailing 12-byte CRC32 verification; PE/ELF magic check + atomic write in `patch_emulator_exe`; `same_disk_path` across all `input_paths`; NCZ header bounds caps; RuTracker mirror failover on 403/503/CF; dynamic `SetProcessDpiAwarenessContext`; `MonitorFromPoint` multi-monitor restore; balanced `CoUninitialize` and `TBPF_ERROR`/`TBPF_PAUSED`.
-- **Android Modern & Legacy (`10.8.0` / `versionCode 10800`)**: API 23-29 runtime storage permissions, background `ioExecutor` startup I/O, `onNewIntent` share/open routing, WebView teardown in `onDestroy()`, Low-RAM detection (`low-ram` + `onTrimMemory`), `StatFs` +64 MiB free-space guard in `copyUriToCache`, fail-closed `AndroidSecretStore`, and `MODE_PRIVATE` `SharedPreferences` key storage for API 21-22.
+- **Android Modern and Legacy (`10.8.0` / `versionCode 10800`)**: API 23-29 runtime storage permissions, background `ioExecutor` startup I/O, `onNewIntent` share/open routing, WebView teardown in `onDestroy()`, Low-RAM detection (`low-ram` + `onTrimMemory`), `StatFs` +64 MiB free-space guard in `copyUriToCache`, fail-closed `AndroidSecretStore`, and `MODE_PRIVATE` `SharedPreferences` key storage for API 21-22.
 - **StormInstaller, Build/CI/E2E and legal docs**: harmonized `#ffffff` accent gradients, `ecosystem_profile.json` sync, `*.old_storm` cleanup, WebView2 pre-flight check, `<Deterministic>true</Deterministic>`; added `PRIVACY.md`, `zstd-sys` notice in `THIRD_PARTY_NOTICES.md`, `STORM HYPER VELVET 2.0.0` Playwright assertions in `tests/e2e_smoke.py`, `audit-design --strict` + `ProcessorAffinity` in `Build_Release.ps1`, and `--locked` + installer build in `.github/workflows/ci.yml`.
 
 ---
@@ -38,7 +54,7 @@
 - **Постоянный CI, Playwright E2E-тесты и документация**: добавлен workflow `.github/workflows/ci.yml` (`cargo test`, `node --check`, контроль запрещенных тире и синхронизации версий), постоянный фоновый E2E-тест `tests/e2e_smoke.py` (десктоп `1280x800`, мобильный `390x844`, 14 кодов ошибок 3DS, слоты RuTracker, drag-and-drop `#selTargetFmt`/`#selPlatform`, RTL `ar`, `aria-label` на иконках-кнопках), добавлены `THIRD_PARTY_NOTICES.md` и `SECURITY.md`, а `WORK/` добавлен в `.gitignore`.
 
 ### English
-- **StormInstaller uninstall & completion lock fixes**: replaced legacy `STORM CONNECT` registry lookup in `--uninstall` with `UninstallSubKey` (`STORM SWITCH BOX`) and `LegacyUninstallSubKey` (`STORM_SWITCH_BOX`), removed all `STORM CONNECT` remnants, and locked both `btnInstall` and `btnCancel` at 100% progress with clean auto-close.
+- **StormInstaller uninstall and completion lock fixes**: replaced legacy `STORM CONNECT` registry lookup in `--uninstall` with `UninstallSubKey` (`STORM SWITCH BOX`) and `LegacyUninstallSubKey` (`STORM_SWITCH_BOX`), removed all `STORM CONNECT` remnants, and locked both `btnInstall` and `btnCancel` at 100% progress with clean auto-close.
 - **Hardened `Build_Release.ps1` pipeline**: enforces single-source version from `Cargo.toml` with cross-file sync checks (`build.gradle.kts`, `ui/app.js`, `StormInstaller.csproj`, `Program.cs`, `app.manifest`), mandatory pre-build `cargo test --lib` and `cargo test --bin StormSwitchBox` gate (unless `-SkipTests` is passed), smart Android NDK and JDK 21 auto-detection, bundles `THIRD_PARTY_NOTICES.md` into `Payload.zip` and `Portable.zip`, fail-closed `signtool verify /pa` and `apksigner verify --print-certs` verification, and emits `Files/SHA256SUMS.txt`.
 - **Permanent CI, Playwright E2E smoke suite, and legal/security docs**: added `.github/workflows/ci.yml` (`cargo test`, `node --check`, forbidden-dash and version-sync checks), silent-background `tests/e2e_smoke.py` (desktop `1280x800`, mobile `390x844`, 14 3DS error codes, RuTracker slot add/delete, `#selTargetFmt`/`#selPlatform` drop wiring, `ar` RTL, icon button `aria-label`), `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, and `WORK/` in `.gitignore`.
 
@@ -49,7 +65,7 @@
 ### Русский
 - **Нативный 3DS (Z3DS + умные бандлы BCCI/BCXI/BCIA)**: устранены ранние перехваты в `execute_3ds_task`, чтобы кросс-конвертация `.zcci`/`.zcxi`/`.zcia` <-> `.cia`/`.3ds`/`.cci`/`.cxi` проходила через полноценную перепаковку и патч SMDH/иконки/аудио до сжатия; `compress_to_z3ds` извлекает и записывает 24-байтовый `titleinfo` и `smdh`; `create_3ds_bundle_smart` автоматически субконвертирует игру и патчи/DLC в `.zcci`/`.zcxi`/`.zcia` и записывает метаданные Azahar/STORM 3DS (`titleinfo`, `maxframesize`, `mainfile`, `bundler`, `date`) с проверкой бандлов в `verify`.
 - **Полноценный патчер `.pchtxt` для NSO0, распаковка BkTR и мульти-пакетный NUP**: `apply_pchtxt_to_nso0` проверяет `@nsobid-` против `ModuleId` (`0x40..0x60`), распаковывает LZ4-сегменты (`.text`/`.rodata`/`.data`), корректно применяет `@flag offset_shift` (по умолчанию `+0x100`), `@stop` и пересчитывает SHA-256 сегментов (`0xA0`/`0xC0`/`0xE0`); распаковка Switch автоматически находит базовый ROM в соседней папке при распаковке Update BkTR и сохраняет `basedata/control/`; Switch 2 `NUP` поддерживает многопакетную упаковку (`base/`, `updates/`, `dlc/`/`dlcdata/`) с общей SHA-256 дедупликацией; 3DS Control Studio учитывает `ModNameRomFs`/`ModNameExeFs`.
-- **Каталог, Библиотека и Коды ошибок 3DS**: извлечение до 5 локальных скриншотов из `Manual` и `Control` NCA RomFS прямо в карточку каталога; поле `Игроки` (`numberOfPlayers`) в `LibraryGame` (11 124 игры Switch + TVG + Game & Watch); добавлены 14 кодов ошибок Nintendo 3DS / Luma3DS / FBI в справочник Кодов ошибок (`3DS`-фильтр) с полной локализацией на 16 языках (`618` ключей).
+- **Каталог, Библиотека и Коды ошибок 3DS**: извлечение до 5 локальных скриншотов из `Manual` и `Control` NCA RomFS прямо в карточку каталога; поле `Игроки` (`numberOfPlayers`) в `LibraryGame` (11 124 игры Switch + TVG + Game и Watch); добавлены 14 кодов ошибок Nintendo 3DS / Luma3DS / FBI в справочник Кодов ошибок (`3DS`-фильтр) с полной локализацией на 16 языках (`618` ключей).
 - **RuTracker, Android, DBI USB и Drag-and-Drop**: автозапуск `AndroidTorrentEngine.ensureStarted()` из `MainActivity.onCreate()` для возобновления сидирования при старте Android + периодическое сохранение `TotalUploadedBytes` на Android и Windows + `seeding_dht.state` и DHT `get_peers` при `reannounce`; кнопка удаления слота в RuTracker; таргетированный Drag-and-Drop на поля папки вывода (`#tpOutDir`), имени файла (`#tpOutFile`, слоты RuTracker) и локальных файлов RuTracker; пакетная отправка всех выбранных файлов в `dbi_usb_install` и FTP; применение `LastOutPaths` в `add_paths_as_tasks` и автосохранение в `update_task`.
 
 ### English
@@ -102,9 +118,9 @@
 
 ### English
 - **RuTracker -> Rename -> Seed -> Block NSZ**: dual-case `RuTrackerSlotPlan` (`outputFilename` + full metadata), per-torrent download isolation, index+filename `fileSlotMap`, and Control NCA patching prior to block `NSZ`/`XCZ` compression.
-- **Multi-Control NCA & existing files**: patches all Control NCAs & matching Meta CNMTs, derives container format from `output_path`, single-pass badge overlay, Control Studio auto-load + live badge preview, `apply_task_control_now`, and `.cia`/Z3DS support.
-- **Catalog & Game Library**: merges ~14,000+ base Switch games from `nutdb.json.zst`, downloads `versions.json` for `version_code` checking, parses `+ND` DLC and bracketed versions/DLCs, syncs Skip/Unskip by Base TitleID, adds `RUS`/`MOD`/`OWNED`/`UPD`/`+N DLC` badges, missing DLC list copy, screenshots, Save Cover, Copy Details, Queue, and DBI buttons.
-- **UI & hygiene**: fixes `1280px` toolbar `NSZ`/`(?)` overlap, expands 3DS formats to 15, adds `SAVES` pill, History icons/savings/delete/original `input_paths` re-run, styled Guide controls, `.ncz` verification, and clears all 7 Android Rust warnings.
+- **Multi-Control NCA and existing files**: patches all Control NCAs and matching Meta CNMTs, derives container format from `output_path`, single-pass badge overlay, Control Studio auto-load + live badge preview, `apply_task_control_now`, and `.cia`/Z3DS support.
+- **Catalog and Game Library**: merges ~14,000+ base Switch games from `nutdb.json.zst`, downloads `versions.json` for `version_code` checking, parses `+ND` DLC and bracketed versions/DLCs, syncs Skip/Unskip by Base TitleID, adds `RUS`/`MOD`/`OWNED`/`UPD`/`+N DLC` badges, missing DLC list copy, screenshots, Save Cover, Copy Details, Queue, and DBI buttons.
+- **UI and hygiene**: fixes `1280px` toolbar `NSZ`/`(?)` overlap, expands 3DS formats to 15, adds `SAVES` pill, History icons/savings/delete/original `input_paths` re-run, styled Guide controls, `.ncz` verification, and clears all 7 Android Rust warnings.
 
 ---
 
@@ -262,8 +278,8 @@
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[App.xaml & Services/ThemeService.cs & MainWindow.xaml.cs & Views/TasksPage.xaml]**: Добавлены `ThemeDictionaries` (`Dark`/`Light`), параметр `targetWindow` в `ThemeService`, повторное применение темы после `Loaded`, цвета `AppWindow.TitleBar` и тематические кисти для `NavigationView` и `DataGridColumnHeader`.
-- 🔹 **[Models/AppSettings.cs & Views/SettingsPage.xaml(.cs) & Services/LocalizationService.cs]**: Новая настройка `MinimizeToTrayOnClose` (по умолчанию `true`) и локализация на 11 языков (`ru`, `en`, `de`, `fr`, `zh`, `ko`, `ja`, `es`, `it`, `pt`, `hi`).
+- 🔹 **[App.xaml and Services/ThemeService.cs and MainWindow.xaml.cs and Views/TasksPage.xaml]**: Добавлены `ThemeDictionaries` (`Dark`/`Light`), параметр `targetWindow` в `ThemeService`, повторное применение темы после `Loaded`, цвета `AppWindow.TitleBar` и тематические кисти для `NavigationView` и `DataGridColumnHeader`.
+- 🔹 **[Models/AppSettings.cs and Views/SettingsPage.xaml(.cs) and Services/LocalizationService.cs]**: Новая настройка `MinimizeToTrayOnClose` (по умолчанию `true`) и локализация на 11 языков (`ru`, `en`, `de`, `fr`, `zh`, `ko`, `ja`, `es`, `it`, `pt`, `hi`).
 - 🔹 **[Services/TitleDbService.cs]**: Поддержка 2..6-сегментных семантических версий, строгая фильтрация дат `DD.MM.YYYY`, структурированный разбор SGW JSON и фоновая предзагрузка индекса версий Switch/Switch 2 при старте.
 - 🔹 **[Services/RuTrackerModService.cs]**: Исправлена гидрация кэша `SchemaVersion >= 2`, повторный запрос пустых записей через 120 сек, улучшен парсер `ExtractGameVersionsFromTopicHtml` (фолбэк `post_body`, многострочные заголовки, ключи `v:N` и `name:norm`), увеличены таймауты `SameOrigin`/`Cloudflare` и удалены нерабочие прокси.
 - 🔹 **[Views/Dialogs/RuTrackerModDownloaderDialog.xaml.cs]**: Добавлены `_completedOnlineVersionLookups`, `_isTopicDetailsLoading` и `_webViewMirrorReadyTcs` с автоперепроверкой активной темы после прогрева WebView2.
@@ -302,7 +318,7 @@
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[Views/CatalogPage.xaml & Views/CatalogPage.xaml.cs]**: Контекстное меню карточек `CardRenameGame_Click`, кнопка `DetailRenameGameButton` и метод `RenameCatalogItemAsync` с немедленным патчем NACP / 3DS SMDH и обновлением UI без повторного полного сканирования.
+- 🔹 **[Views/CatalogPage.xaml и Views/CatalogPage.xaml.cs]**: Контекстное меню карточек `CardRenameGame_Click`, кнопка `DetailRenameGameButton` и метод `RenameCatalogItemAsync` с немедленным патчем NACP / 3DS SMDH и обновлением UI без повторного полного сканирования.
 - 🔹 **[Services/ControlEditorService.cs]**: Однотомное размещение временного файла `.storm_ctrl_patch_*.tmp` рядом с целевым контейнером для мгновенного `SafeMoveOrReplaceFileAsync` без кросс-дискового копирования.
 - 🔹 **[Services/IconBadgeStudioService.cs]**: Параметр `russianTitle` в `BuildSmdhBytes` для раздельного хранения русского названия в слоте `10` Nintendo 3DS SMDH.
 - 🔹 **[Релиз 8.2.22]**: Обновлены версии Windows (`8.2.22`) и Android (`versionCode = 8222`, `versionName = "8.2.22"`).
@@ -343,8 +359,8 @@
 - 🔹 **[Services/ControlEditorService.cs]**: Выделена общая регистрация `.tik` (`RegisterContainerTickets`); `ExtractMetadataAsync` объединяет `Base` и `Update` Control NCAs; `ApplyCustomMetadataAsync` пересобирает все Control NCA (`...000` и `...800`) и соответствующие им CNMT/Meta NCA за один проход контейнера без декомпрессии `.ncz`.
 - 🔹 **[Services/CatalogScannerService.cs]**: Приоритет заданного пользователем русского названия в `Title[11]` с регистрочувствительной проверкой (`StringComparison.Ordinal`) вместо регистронезависимой.
 - 🔹 **[Services/MultiContentService.cs]**: Прямое применение `CustomMetadata` внутри `FastPassthrough` для одиночных Block NSZ без повторного сжатия через `nsz`.
-- 🔹 **[Views/TasksPage.xaml.cs & Views/CatalogPage.xaml.cs & App.xaml.cs]**: Определение готового файла при совпадении единственного источника с выходной папкой, уведомление `App.NotifyCatalogFileUpdated` и мгновенное пересканирование обновленной карточки в `CatalogPage`.
-- 🔹 **[Views/TasksPage.xaml & Views/Dialogs/RuTrackerModDownloaderDialog.xaml]**: Добавлена иконка `FontIcon` для пункта «Удалять исходные файлы после успешной проверки контейнера».
+- 🔹 **[Views/TasksPage.xaml.cs и Views/CatalogPage.xaml.cs и App.xaml.cs]**: Определение готового файла при совпадении единственного источника с выходной папкой, уведомление `App.NotifyCatalogFileUpdated` и мгновенное пересканирование обновленной карточки в `CatalogPage`.
+- 🔹 **[Views/TasksPage.xaml и Views/Dialogs/RuTrackerModDownloaderDialog.xaml]**: Добавлена иконка `FontIcon` для пункта «Удалять исходные файлы после успешной проверки контейнера».
 - 🔹 **[Релиз 8.2.21]**: Обновлены версии Windows (`8.2.21`) и Android (`versionCode = 8221`, `versionName = "8.2.21"`).
 
 </details>
@@ -463,10 +479,10 @@
 
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
-- 🔹 **[Models/CatalogItem.cs & Services/CatalogScannerService.cs]**: Добавлены `ModTag`, `ModCount`, `HasMod`, `ModBadgeText`, `ModBadgeVisibility`, статический метод `ExtractModInfoFromFileName` и заполнение полей мода при пакетном и одиночном сканировании; исправлен `RuTrackerUpdateSummary`.
+- 🔹 **[Models/CatalogItem.cs и Services/CatalogScannerService.cs]**: Добавлены `ModTag`, `ModCount`, `HasMod`, `ModBadgeText`, `ModBadgeVisibility`, статический метод `ExtractModInfoFromFileName` и заполнение полей мода при пакетном и одиночном сканировании; исправлен `RuTrackerUpdateSummary`.
 - 🔹 **[Models/AppSettings.cs]**: Добавлен класс `SkippedRuTrackerUpdateEntry` и словарь `SkippedRuTrackerUpdates` в `ssb_native.settings.json`.
 - 🔹 **[Services/RuTrackerCatalogUpdateService.cs]**: Добавлены `IsUpdateSkipped` и `EvaluateComparison`; сравнение DLC учитывает `Math.Max(LocalDlcCount, LocalDlcIds.Count)` и `Math.Max(RuTrackerDlcCount, RuTrackerDlcIds.Count)`; устаревшие пропуски автоматически очищаются при выходе новой версии или большего числа DLC.
-- 🔹 **[Views/CatalogPage.xaml & Views/CatalogPage.xaml.cs]**: Добавлена янтарная плашка модов в левом верхнем углу карточки, строка `Модификация / Локализация:` в деталях, кнопка пропуска на карточке и в деталях, баннер «Отменить пропуск» и кнопка сброса `Пропущенные (N)` в панели монитора; поиск расширен на `ModBadgeText`.
+- 🔹 **[Views/CatalogPage.xaml и Views/CatalogPage.xaml.cs]**: Добавлена янтарная плашка модов в левом верхнем углу карточки, строка `Модификация / Локализация:` в деталях, кнопка пропуска на карточке и в деталях, баннер «Отменить пропуск» и кнопка сброса `Пропущенные (N)` в панели монитора; поиск расширен на `ModBadgeText`.
 - 🔹 **[Services/LocalizationService.UiTree.cs]**: Добавлены переводы для 7 новых строк интерфейса на всех 11 поддерживаемых языках.
 - 🔹 **[Релиз 8.2.18]**: Обновлены версии Windows (`8.2.18`) и Android (`versionCode = 8218`, `versionName = "8.2.18"`).
 
@@ -602,9 +618,9 @@
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
 - 🔸 Added Nintendo eShop / Steam online cover fallback (`Switch2DumpHelper.FetchCoverAsync`) in `HistoryService.TryLoadIconForTask` and live task icon refresh in `AddToHistory` so `.nup` packages without embedded artwork (such as `The Legend of Zelda: Ocarina of Time` Switch 2 `0400486024DEC000`) display their official cover automatically.
-- 🔸 Added `SelectBestNintendoCoverUrl` with Switch 2 platform & square art scoring, separate 10s timeouts with retry, `CleanGameTitle` normalization, and `_sw2` cover cache keys.
+- 🔸 Added `SelectBestNintendoCoverUrl` with Switch 2 platform and square art scoring, separate 10s timeouts with retry, `CleanGameTitle` normalization, and `_sw2` cover cache keys.
 - 🔸 Added synthetic placeholder detection (`IsDefaultGeneratedCover`) and in-memory-only display (`SetTaskIconInMemoryOnly`) so generated blue text placeholders never pollute `%LOCALAPPDATA%\StormSwitchBox\icons\` and cached placeholders are automatically superseded by real artwork.
-- 🔸 Added NACP metadata fallback & multi-package icon lookup in `CompileNupToSwitch2ContainerAsync`, nested icon path matching in `NupContainerService.ParseTocBytes`, `TitleId`/`GameName` population in `TasksViewModel.AddOrUpdateTask`, and bumped versions to `8.2.15` / `versionCode = 8215`.
+- 🔸 Added NACP metadata fallback and multi-package icon lookup in `CompileNupToSwitch2ContainerAsync`, nested icon path matching in `NupContainerService.ParseTocBytes`, `TitleId`/`GameName` population in `TasksViewModel.AddOrUpdateTask`, and bumped versions to `8.2.15` / `versionCode = 8215`.
 
 </details>
 
@@ -648,7 +664,7 @@
 
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-- 🔸 Added strict 16-hex Switch Base TitleID matching across `MultiContentService`, `HardPatchEngine`, `ExtractControlNcaIfMissing`, and `RuTrackerModDownloaderDialog` local file drop (`AddLocalPcPathsAsync`) so mismatched updates (e.g. Torna `0100C9F009F7A800` dropped into Xenoblade Chronicles 2 `0100E95004038000`) are rejected/unchecked with a clear warning instead of producing corrupted half-size builds, plus NCA TitleID & size integrity validation (`ValidateHardPatchedNspIntegrity`).
+- 🔸 Added strict 16-hex Switch Base TitleID matching across `MultiContentService`, `HardPatchEngine`, `ExtractControlNcaIfMissing`, and `RuTrackerModDownloaderDialog` local file drop (`AddLocalPcPathsAsync`) so mismatched updates (e.g. Torna `0100C9F009F7A800` dropped into Xenoblade Chronicles 2 `0100E95004038000`) are rejected/unchecked with a clear warning instead of producing corrupted half-size builds, plus NCA TitleID and size integrity validation (`ValidateHardPatchedNspIntegrity`).
 - 🔸 Gated `ControlEditorService` invocation behind `slot.HasCustomMetadata` (restoring zero-recompression Block NSZ passthrough and keeping stock Switch/Switch 2 Control NCAs untouched by default), fixed `ControlEditorService` to preserve full Control RomFS (`Acd_1/` and regional `icon_*.dat`) and fill empty `Publisher` slots (`PatchNacpBytes`), prevented double `ControlEditor` execution, and fixed `IsStandaloneBonusFile` + `FormatOutputFileName` so DLCs containing "Bonus" in their name are accurately counted as `+ND` (`8.2.14`, `versionCode = 8214`).
 - 🔸 Fixed Nintendo Switch 2 FTP dump detection: dump roots with canonical tags such as `[RUS]` are recognized structurally (`base/exefs/main.npdm` + `base/romfs`), update version folders (`updates\327680`) are no longer added as standalone games, any subfolder or file dropped from inside a dump redirects to its root, and game names are cleaned from `[...]`/`(...)` tags.
 
@@ -732,7 +748,7 @@
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
 - 🔸 Added Drag-and-Drop and `+ From PC` buttons in RuTracker game blocks/slots so users can attach local games, newer updates, DLCs, archives, or `romfs`/`exefs` mod folders directly to any game slot (with automatic background Switch/Switch 2/3DS header inspection, automatic deselection of older torrent updates in the same slot, and strict protection against source deletion in `ProtectedLocalInputPaths` / `TasksViewModel.ExecuteTaskAsync`).
-- 🔸 Performed deep performance and anti-freeze optimization across UI timers, 88-torrent seeding (`RuTrackerSeedingService` & `storm_lt_turbo.py`), shared global build concurrency coordination (`BuildConcurrencyCoordinator`), `BelowNormal` worker/compression priorities, bounded parallel NSZ decompression, off-UI filesystem/header/icon scanning (`BindDownloadedFilesToExistingTaskAsync`, `AddDroppedFilesBatchAsync`, `AddOrUpdateTask`), batched logging (`LogService`), removed blocking `GC.Collect()`, and bumped version to `8.2.12` (`versionCode = 8212`).
+- 🔸 Performed deep performance and anti-freeze optimization across UI timers, 88-torrent seeding (`RuTrackerSeedingService` and `storm_lt_turbo.py`), shared global build concurrency coordination (`BuildConcurrencyCoordinator`), `BelowNormal` worker/compression priorities, bounded parallel NSZ decompression, off-UI filesystem/header/icon scanning (`BindDownloadedFilesToExistingTaskAsync`, `AddDroppedFilesBatchAsync`, `AddOrUpdateTask`), batched logging (`LogService`), removed blocking `GC.Collect()`, and bumped version to `8.2.12` (`versionCode = 8212`).
 
 </details>
 
@@ -1027,7 +1043,7 @@
 
 - 🔸 Fixed `EnrichGameSlotsFromFilesAndTitleDb` ignoring Magnet/DHT placeholder strings (`IsRealTorrentFile = false`) with TitleDB fallback on `slot.GameTitle`, so `Mario + Rabbids: Sparks of Hope` (`t=6271728`) resolves `0100317013770000` and metadata immediately, and fixed `LoadSelectedTopicAsync` launching background torrent/BEP-9 resolution without waiting for RuTracker HTML/Cloudflare timeouts.
 - 🔸 Added always-visible `TitleIdChipDisplay` and converted the GameSlot extra-links row to a 3-column grid (`1*`, `Auto`, `0.22*`), narrowing the extra-links box, shifting `Title ID`, `Version`, and `Internal Version` leftward, widening `Version`, and keeping `Title ID` and `Internal Version` fixed.
-- 🔸 Sped up all RuTracker topic & torrent loads (`FetchTorrentFromCacheMirrorsCoreAsync`, `ResolveMagnetMetadataBackgroundAsync` parallel race, `PrefetchTopicsMetadata` filetree caching for top 8 results, `FetchValidatedTopicPageHtmlAsync` 5-minute TSPU cooldown, and `StormHttpClientFactory` 64 connections) and bumped version to `8.2.4` (`versionCode = 8204`).
+- 🔸 Sped up all RuTracker topic and torrent loads (`FetchTorrentFromCacheMirrorsCoreAsync`, `ResolveMagnetMetadataBackgroundAsync` parallel race, `PrefetchTopicsMetadata` filetree caching for top 8 results, `FetchValidatedTopicPageHtmlAsync` 5-minute TSPU cooldown, and `StormHttpClientFactory` 64 connections) and bumped version to `8.2.4` (`versionCode = 8204`).
 
 </details>
 
@@ -2160,21 +2176,21 @@
 <details>
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.0.5)
+### 🚀 Key Improvements and Fixes (STORM SWITCH BOX 8.0.5)
 
-- 🔸 **[Accurate Game Display Versions & Standalone DLC Isolation (`RuTrackerModService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`, `TitleDbService.cs`, `MultiContentService.cs`)]**:
+- 🔸 **[Accurate Game Display Versions and Standalone DLC Isolation (`RuTrackerModService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`, `TitleDbService.cs`, `MultiContentService.cs`)]**:
   - Eliminated the synthetic `1.{major}.0` version fallback that fabricated `1.3.0` for games like `Golden Force` (`v196608`, real version `1.1.6`). Display versions now resolve cleanly via filename tags -> persisted NACP/TitleDB cache (`known_display_versions.json`) -> RuTracker topic post HTML header -> topic/slot title -> `?` when genuinely unknown.
   - Added `IsStandaloneBonusFile` filtering and strict Base TitleID prioritization so Standalone bonus apps (soundtracks/artbooks like `01005F4027E94000` in `Castlevania: Belmont's Curse`) never overwrite the main game's Base TitleID (`0100BA4026E94000`) or inflate genuine DLC counts (`2` instead of `3`).
-- 🔸 **[Dynamic Catalog Folder Refresh & Non-Recursive Default Scanning (`CatalogPage.xaml`, `CatalogPage.xaml.cs`, `CatalogScannerService.cs`, `AppSettings.cs`)]**:
+- 🔸 **[Dynamic Catalog Folder Refresh and Non-Recursive Default Scanning (`CatalogPage.xaml`, `CatalogPage.xaml.cs`, `CatalogScannerService.cs`, `AppSettings.cs`)]**:
   - Adding or removing folders in the Information tab now dynamically scans/prunes games immediately without switching tabs or breaking search filtering.
   - Recursive scanning (`SearchOption.AllDirectories`) is disabled by default; an unchecked-by-default `"Scan subfolders (recursively)"` checkbox was added when adding a folder (`CatalogRecursiveFolders`).
-- 🔸 **[RuTracker Version & New DLC Update Monitor in Information Tab (`RuTrackerCatalogUpdateService.cs`, `CatalogItem.cs`, `CatalogPage.xaml`)]**:
-  - Added automatic and manual RuTracker update & new DLC checking directly inside Information (`Check updates (RuTracker)`, `Updates available (N)` filter chip, clickable green card badges, and detail-overlay banner opening the exact RuTracker topic in 1 click).
+- 🔸 **[RuTracker Version and New DLC Update Monitor in Information Tab (`RuTrackerCatalogUpdateService.cs`, `CatalogItem.cs`, `CatalogPage.xaml`)]**:
+  - Added automatic and manual RuTracker update and new DLC checking directly inside Information (`Check updates (RuTracker)`, `Updates available (N)` filter chip, clickable green card badges, and detail-overlay banner opening the exact RuTracker topic in 1 click).
   - `CatalogScannerService` extracts local DLC IDs/counts from container NCAs, `.tik`, and `.cnmt` headers and accurately flags both version bumps and new non-Standalone DLCs (e.g., `Castlevania: Belmont's Curse` `1.1.0 + 1 DLC` -> RuTracker `1.2.0 + 2 DLC`).
 
 ### 📦 Edition Comparison (Which File Should You Download?)
 
-- 🔸 **`STORM_SWITCH_BOX_8.0.5_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps & Features registration/uninstaller, and `STORM_Certificate.cer` integration.
+- 🔸 **`STORM_SWITCH_BOX_8.0.5_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps and Features registration/uninstaller, and `STORM_Certificate.cer` integration.
 - 🔸 **`STORM_SWITCH_BOX_8.0.5.zip` / `STORM_SWITCH_BOX_8.0.5_win-x64.zip` (Windows Portable)**: Identical Windows x64 application and toolset (`hactoolnet`, `hacpack`, `yanu-cli`, `3dstool`, `makerom`, `ctrtool`, `oxipng`, `7za`, `nsz`) with zero installation or registry changes - unpack anywhere and launch `StormSwitchBox.exe`.
 - 🔸 **`STORM_SWITCH_BOX_8.0.5.apk` (Android Modern - Recommended)**: For modern 64-bit Android 8.0+ devices (`minSdk 26`, `arm64-v8a` + `x86_64`, APK Signature Scheme v2/v3). Nearly half the size because 32-bit native libraries are omitted.
 - 🔸 **`STORM_SWITCH_BOX_8.0.5_LEGACY.apk` (Android Legacy / Universal)**: Same features and app code as Modern, built for older Android 5.0-7.1 or 32-bit devices (`minSdk 21`, all 4 ABIs: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`, APK Signature Scheme v1/v2/v3).
@@ -2249,18 +2265,18 @@
 <details>
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.0.4)
+### 🚀 Key Improvements and Fixes (STORM SWITCH BOX 8.0.4)
 
 - 🔸 **[Fix Missing File Lists Across All RuTracker Topics (`RuTrackerModService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`)]**:
-  - Fixed `itorrents.org` failing in `113 ms` with an unhandled `HTTPS -> HTTP` `301` downgrade to `http://itorrents.net`. Switched primary cache fetches & TLS warmup to `https://itorrents.net/` (`HTTP 200` in `80-250 ms`) and added `SendWithCrossSchemeRedirectAsync`.
+  - Fixed `itorrents.org` failing in `113 ms` with an unhandled `HTTPS -> HTTP` `301` downgrade to `http://itorrents.net`. Switched primary cache fetches and TLS warmup to `https://itorrents.net/` (`HTTP 200` in `80-250 ms`) and added `SendWithCrossSchemeRedirectAsync`.
   - Replaced the global `60s` mirror cooldown with per-hash negative caching (`_missedMirrorHashes`, `45s` TTL) so uncached releases no longer block `.torrent` cache fetches for other games.
   - Raised top-result prefetching to `6` topics (`_prefetchThrottle = 4`) and added non-blocking `22s` background P2P metadata completion (`ResolveMagnetMetadataBackgroundAsync`) when neither cache mirrors nor the initial fast window return files.
 - 🔸 **[Eliminate UTF-8 BOM Corrupting First Seed in `peers.txt` (`RuTrackerModService.cs`, `tools/nsz/storm_lt_turbo.py`)]**: Switched `FlushMetaPeers`, `FlushNewPeersToDisk`, and `WriteControlCommand` from BOM-emitting `Encoding.UTF8` to `Utf8NoBom`, and added defensive `﻿` stripping + IP validation in `storm_lt_turbo.py`.
-- 🔸 **[MAX TURBO `libtorrent 2.1.1` Tuning & Streaming 14-Tracker UDP Harvest (`tools/nsz/storm_lt_turbo.py`, `RuTrackerModService.cs`)]**: Enabled `smooth_connects=False`, `connection_speed=1000`, `connections_limit >= 3000`, `max_peerlist_size=6000`, request queues `4000`, `utp_gain_factor=5000`, `utp_target_delay=200`, `prefer_rc4=True`, `peer_turnover=0`, `piece_extent_affinity=True`, `coalesce_reads/writes=True`, `rate_limit_ip_overhead=False`, `aio_threads=16`, `hashing_threads=8`, `256MB` disk queue, UPnP/NAT-PMP during downloads, `20` public trackers, `10s` peer retries, `45s` tracker/DHT reannounce, and streaming per-tracker `onBatchPeers` callbacks across `14` UDP trackers.
+- 🔸 **[MAX TURBO `libtorrent 2.1.1` Tuning and Streaming 14-Tracker UDP Harvest (`tools/nsz/storm_lt_turbo.py`, `RuTrackerModService.cs`)]**: Enabled `smooth_connects=False`, `connection_speed=1000`, `connections_limit >= 3000`, `max_peerlist_size=6000`, request queues `4000`, `utp_gain_factor=5000`, `utp_target_delay=200`, `prefer_rc4=True`, `peer_turnover=0`, `piece_extent_affinity=True`, `coalesce_reads/writes=True`, `rate_limit_ip_overhead=False`, `aio_threads=16`, `hashing_threads=8`, `256MB` disk queue, UPnP/NAT-PMP during downloads, `20` public trackers, `10s` peer retries, `45s` tracker/DHT reannounce, and streaming per-tracker `onBatchPeers` callbacks across `14` UDP trackers.
 
 ### 📦 Edition Comparison (Which File Should You Download?)
 
-- 🔸 **`STORM_SWITCH_BOX_8.0.4_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps & Features registration/uninstaller, and `STORM_Certificate.cer` integration.
+- 🔸 **`STORM_SWITCH_BOX_8.0.4_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps and Features registration/uninstaller, and `STORM_Certificate.cer` integration.
 - 🔸 **`STORM_SWITCH_BOX_8.0.4.zip` / `STORM_SWITCH_BOX_8.0.4_win-x64.zip` (Windows Portable)**: Identical Windows x64 application and toolset (`hactoolnet`, `hacpack`, `yanu-cli`, `3dstool`, `makerom`, `ctrtool`, `oxipng`, `7za`, `nsz`) with zero installation or registry changes - unpack anywhere and launch `StormSwitchBox.exe`.
 - 🔸 **`STORM_SWITCH_BOX_8.0.4.apk` (Android Modern - Recommended)**: For modern 64-bit Android 8.0+ devices (`minSdk 26`, `arm64-v8a` + `x86_64`, APK Signature Scheme v2/v3). Nearly half the size because 32-bit native libraries are omitted.
 - 🔸 **`STORM_SWITCH_BOX_8.0.4_LEGACY.apk` (Android Legacy / Universal)**: Same features and app code as Modern, built for older Android 5.0-7.1 or 32-bit devices (`minSdk 21`, all 4 ABIs: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`, APK Signature Scheme v1/v2/v3).
@@ -2334,16 +2350,16 @@
 <details>
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.0.3)
+### 🚀 Key Improvements and Fixes (STORM SWITCH BOX 8.0.3)
 
 - 🔸 **[Fix Infinite File-List Loading on RuTracker Topics (`RuTrackerModService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`)]**: Fixed internal `OperationCanceledException` propagation during cache mirror races (`itorrents.org` / `torrage.info`) that aborted `InspectTorrentFilesAsync` before reaching P2P `BEP-9` metadata resolution. Added a `60s` mirror cooldown, fast embedded `libtorrent --metadata-only` (`os._exit(0)` avoiding `~session()` stalls), dynamic `InfoHash`/`MagnetUri` refresh for updated `[Обновлено]` topics via `dl.php?t=...`, removal of `45s` Cloudflare blocks inside fast WebView2 handlers, and isolated UI loading phases with guaranteed fallback (`Captain Tsubasa 2` resolves all 16 files in `5.5-6.2s`, cold `Animal Well` in `~1.8s`).
 - 🔸 **[Restore Native C++ `libtorrent` Turbo Download Speeds (`tools/nsz/storm_lt_turbo.py`, `RuTrackerModService.cs`)]**: Fixed a silent `ModuleNotFoundError: No module named 'ipaddress'` crash in embedded `tools/nsz/python.exe` (replaced with `socket.inet_pton`) that had downgraded all downloads from Tier 2 native C++ `libtorrent 2.1.1` to Tier 3 `MonoTorrent`. Enabled Windows socket autotuning (`send/recv=0`), `mixed_mode_algorithm=1` (`peer_proportional`), `utp_gain_factor=3000`, `utp_target_delay=150`, filtered DPI-reset `t-ru.org` and `retracker.local` trackers via `handle.replace_trackers`, and removed `ses.load_state` (`lt_dht_state.dat`) which degraded DHT across virtual adapters (reaching up to `35.5 MB/s` on active swarms).
-- 🔸 **[Parallel Cloudflare Edge Racing & Streaming Peer Injection (`RuTrackerModService.cs`)]**: Added 4 fast Cloudflare edges (`188.114.96-99.3`), 2-edge parallel racing per tracker host (`3.8s` timeout), early socket read exit on complete `5:peers`/`6:peers6` payloads, and immediate `t=0` cached/UDP/DHT peer streaming via `onFastWavePeers`.
-- 🔸 **[Accurate Seed & Peer Counters (`RuTrackerDownloadQueueService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`, `storm_lt_turbo.py`)]**: Reported non-seed peers separately from seeds, summed seeds/peers across active downloads, and rendered `Пиры: N` consistently.
+- 🔸 **[Parallel Cloudflare Edge Racing and Streaming Peer Injection (`RuTrackerModService.cs`)]**: Added 4 fast Cloudflare edges (`188.114.96-99.3`), 2-edge parallel racing per tracker host (`3.8s` timeout), early socket read exit on complete `5:peers`/`6:peers6` payloads, and immediate `t=0` cached/UDP/DHT peer streaming via `onFastWavePeers`.
+- 🔸 **[Accurate Seed and Peer Counters (`RuTrackerDownloadQueueService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`, `storm_lt_turbo.py`)]**: Reported non-seed peers separately from seeds, summed seeds/peers across active downloads, and rendered `Пиры: N` consistently.
 
 ### 📦 Edition Comparison (Which File Should You Download?)
 
-- 🔸 **`STORM_SWITCH_BOX_8.0.3_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps & Features registration/uninstaller, and `STORM_Certificate.cer` integration.
+- 🔸 **`STORM_SWITCH_BOX_8.0.3_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps and Features registration/uninstaller, and `STORM_Certificate.cer` integration.
 - 🔸 **`STORM_SWITCH_BOX_8.0.3.zip` / `STORM_SWITCH_BOX_8.0.3_win-x64.zip` (Windows Portable)**: Identical Windows x64 application and toolset (`hactoolnet`, `hacpack`, `yanu-cli`, `3dstool`, `makerom`, `ctrtool`, `oxipng`, `7za`, `nsz`) with zero installation or registry changes - unpack anywhere and launch `StormSwitchBox.exe`.
 - 🔸 **`STORM_SWITCH_BOX_8.0.3.apk` (Android Modern - Recommended)**: For modern 64-bit Android 8.0+ devices (`minSdk 26`, `arm64-v8a` + `x86_64`, APK Signature Scheme v2/v3). Nearly half the size because 32-bit native libraries are omitted.
 - 🔸 **`STORM_SWITCH_BOX_8.0.3_LEGACY.apk` (Android Legacy / Universal)**: Same features and app code as Modern, built for older Android 5.0-7.1 or 32-bit devices (`minSdk 21`, all 4 ABIs: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`, APK Signature Scheme v1/v2/v3).
@@ -2413,16 +2429,16 @@
 <details>
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.0.2)
+### 🚀 Key Improvements and Fixes (STORM SWITCH BOX 8.0.2)
 
-- 🔸 **[Fix Stale Game Slots & File Lists on Topic Switch (`RuTrackerModService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`)]**: Fixed a bug where selecting a newly searched topic (such as `Animal Well`) kept showing game slots and `.torrent` file lists from the previously viewed topic (`Aggelos`). `PrimeQuickTopicState` now clears `_loadedTorrentBytes`, `_loadedTorrentHash`, and `_loadedMagnet` on topic switches, while `TryGetInstantCachedTorrentFiles` validates the 40-char `InfoHash` via `TryLoadValidatedTorrent` before reusing any bytes.
-- 🔸 **[Instant UI Reset & Race-Free Topic Loading (`RuTrackerModDownloaderDialog.xaml`, `RuTrackerModDownloaderDialog.xaml.cs`)]**: Consolidated selection handling into `LoadSelectedTopicAsync` to immediately clear previous file/link/slot collections before awaiting network tasks, enabled `autoSelectFirst: true` for instant search results, added `TopicsListView_ItemClick` so re-clicking a highlighted row reloads reliably, and added `_isTopicLoading` / `filesApplied` guards against duplicate loads and stale status overwrites.
-- 🔸 **[In-Memory Torrent Cache, Request Coalescing & Prefetch (`RuTrackerModService.cs`)]**: Added thread-safe `_memoryTorrentCache`, in-flight HTTP fetch deduplication (`_inFlightTorrentFetches`), background metadata prefetching for the top 4 search hits (`PrefetchTopicsMetadata` throttled to 3 concurrent transfers), and TLS connection warmup (`WarmupFastConnections`) when opening the downloader dialog.
-- 🔸 **[Faster Search, Cache Mirror Race & Cloud Proxy Fallbacks (`RuTrackerModService.cs`)]**: Capped live tracker search HTTP/WebView2 calls at `2.2s`, tightened topic/torrent HTTP timeouts (`2.0-2.2s` direct HTML/viewtorrent, `3.0s` `itorrents.org`/`torrage.info` race after removing HTML-only `btcache.me`, async disk cache write), and reduced `FetchTopicHtmlViaCloudRaceAsync` to `3.2s` with winner-first cancellation and a `60s` failure cooldown per proxy.
+- 🔸 **[Fix Stale Game Slots and File Lists on Topic Switch (`RuTrackerModService.cs`, `RuTrackerModDownloaderDialog.xaml.cs`)]**: Fixed a bug where selecting a newly searched topic (such as `Animal Well`) kept showing game slots and `.torrent` file lists from the previously viewed topic (`Aggelos`). `PrimeQuickTopicState` now clears `_loadedTorrentBytes`, `_loadedTorrentHash`, and `_loadedMagnet` on topic switches, while `TryGetInstantCachedTorrentFiles` validates the 40-char `InfoHash` via `TryLoadValidatedTorrent` before reusing any bytes.
+- 🔸 **[Instant UI Reset and Race-Free Topic Loading (`RuTrackerModDownloaderDialog.xaml`, `RuTrackerModDownloaderDialog.xaml.cs`)]**: Consolidated selection handling into `LoadSelectedTopicAsync` to immediately clear previous file/link/slot collections before awaiting network tasks, enabled `autoSelectFirst: true` for instant search results, added `TopicsListView_ItemClick` so re-clicking a highlighted row reloads reliably, and added `_isTopicLoading` / `filesApplied` guards against duplicate loads and stale status overwrites.
+- 🔸 **[In-Memory Torrent Cache, Request Coalescing and Prefetch (`RuTrackerModService.cs`)]**: Added thread-safe `_memoryTorrentCache`, in-flight HTTP fetch deduplication (`_inFlightTorrentFetches`), background metadata prefetching for the top 4 search hits (`PrefetchTopicsMetadata` throttled to 3 concurrent transfers), and TLS connection warmup (`WarmupFastConnections`) when opening the downloader dialog.
+- 🔸 **[Faster Search, Cache Mirror Race and Cloud Proxy Fallbacks (`RuTrackerModService.cs`)]**: Capped live tracker search HTTP/WebView2 calls at `2.2s`, tightened topic/torrent HTTP timeouts (`2.0-2.2s` direct HTML/viewtorrent, `3.0s` `itorrents.org`/`torrage.info` race after removing HTML-only `btcache.me`, async disk cache write), and reduced `FetchTopicHtmlViaCloudRaceAsync` to `3.2s` with winner-first cancellation and a `60s` failure cooldown per proxy.
 
 ### 📦 Edition Comparison (Which File Should You Download?)
 
-- 🔸 **`STORM_SWITCH_BOX_8.0.2_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps & Features registration/uninstaller, and `STORM_Certificate.cer` integration.
+- 🔸 **`STORM_SWITCH_BOX_8.0.2_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps and Features registration/uninstaller, and `STORM_Certificate.cer` integration.
 - 🔸 **`STORM_SWITCH_BOX_8.0.2.zip` / `STORM_SWITCH_BOX_8.0.2_win-x64.zip` (Windows Portable)**: Identical Windows x64 application and toolset (`hactoolnet`, `hacpack`, `yanu-cli`, `3dstool`, `makerom`, `ctrtool`, `oxipng`, `7za`, `nsz`) with zero installation or registry changes - unpack anywhere and launch `StormSwitchBox.exe`.
 - 🔸 **`STORM_SWITCH_BOX_8.0.2.apk` (Android Modern - Recommended)**: For modern 64-bit Android 8.0+ devices (`minSdk 26`, `arm64-v8a` + `x86_64`, APK Signature Scheme v2/v3). Nearly half the size because 32-bit native libraries are omitted.
 - 🔸 **`STORM_SWITCH_BOX_8.0.2_LEGACY.apk` (Android Legacy / Universal)**: Same features and app code as Modern, built for older Android 5.0-7.1 or 32-bit devices (`minSdk 21`, all 4 ABIs: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`, APK Signature Scheme v1/v2/v3).
@@ -2484,10 +2500,10 @@
 - 🔹 **[Services/SafeFileOperations.cs]**: Добавлены `WriteAllTextAtomic` и `WriteAllTextAtomicAsync` с уникальными `.tmp`-именами (`<pid>.<guid>`), буфером 64 КБ, сбросом `ReadOnly` и повторными попытками переноса с экспоненциальной задержкой (`35-700 мс`).
 - 🔹 **[ViewModels/TasksViewModel.cs]**: Единый `static` семафор `_persistSemaphore`, переиспользуемый `JsonSerializerOptions`, 350-мс коалесценция `SavePersistedTasks()` (`RunCoalescedPersistLoopAsync`), устранение лишних `OnPropertyChanged("IsAnyTaskRunning")` каждые 500 мс при простое и защита от зависаний при выходе `SaveTasksOnExit()`.
 - 🔹 **[Services/SettingsService.cs, HistoryService.cs, RuTrackerDownloadQueueService.cs]**: Переход на потокобезопасную атомарную запись через `SafeFileOperations` и кэшированные `JsonSerializerOptions`.
-- 🔹 **[installer/StormInstaller/Program.cs & StormInstaller.csproj]**: Восстановлен внешний вид установщика версии `7.0.14` (без `header_badge.png` и `VolumetricCheckBox`), добавлены `DoubleBuffered`, Zip-Slip-проверка `GetSafeZipExtractPath`, `Mutex` единственного экземпляра и поддержка обоих имён ресурса сертификата (`STORM_CERTIFICATE.cer` / `STORM_SERTIFICATE.cer`).
+- 🔹 **[installer/StormInstaller/Program.cs и StormInstaller.csproj]**: Восстановлен внешний вид установщика версии `7.0.14` (без `header_badge.png` и `VolumetricCheckBox`), добавлены `DoubleBuffered`, Zip-Slip-проверка `GetSafeZipExtractPath`, `Mutex` единственного экземпляра и поддержка обоих имён ресурса сертификата (`STORM_CERTIFICATE.cer` / `STORM_SERTIFICATE.cer`).
 - 🔹 **[Views/SettingsPage.xaml, StormSwitchBox.csproj, MainWindow.xaml, AndroidManifest.xml]**: Восстановлены фирменное изображение `Assets/logo.png` вместо `<PathIcon>`, `storm_switch_box.ico` как `<ApplicationIcon>`, `Assets/StoreLogo.png`, цвета `GlobalAlertInfoBar` и `android:roundIcon="@mipmap/ic_launcher"`.
 - 🔹 **[Services/UiMotionHelper.cs, MainWindow.xaml.cs, Views/SettingsPage.xaml.cs, Views/InstructionPage.xaml.cs]**: Новые композитные GPU-анимации появления (`AnimateEntrance` / `AnimateSlideFade`), моментальное переключение режимов внутри `TasksPage`, корректный заголовок окна из `App.AppVersionString`.
-- 🔹 **[Services/ThemeService.cs & Services/LogBatcher.cs]**: Одиночный проход `RequestedTheme` при смене тем оформления (без тройного мигания) и неблокирующая очередь сброса логов `LogBatcher` (`120 мс`, `_uiFlushPending`).
+- 🔹 **[Services/ThemeService.cs и Services/LogBatcher.cs]**: Одиночный проход `RequestedTheme` при смене тем оформления (без тройного мигания) и неблокирующая очередь сброса логов `LogBatcher` (`120 мс`, `_uiFlushPending`).
 - 🔹 **[Декодирование обложек и иконок (`BitmapImage`)]**: Установлены `DecodePixelWidth` (96 px для очередей/истории, 256 px для каталога/RuTracker, 440-640 px для деталей и скриншотов) и `DecodePixelType.Logical` в 9 файлах.
 - 🔹 **[android/.../MainActivity.kt]**: Добавлен `setProgressSmooth` (нативная аппаратная интерполяция на Android 7.0+) и троттлинг UI-обновлений `40 мс` во время интенсивного сжатия/распаковки.
 
@@ -2498,16 +2514,16 @@
 <details>
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.0.1)
+### 🚀 Key Improvements and Fixes (STORM SWITCH BOX 8.0.1)
 
 - 🔸 **[Task Queue Persistence Lock Fix (`SafeFileOperations.cs`, `TasksViewModel.cs`)]**: Resolved `The process cannot access the file '...persisted_tasks.json.tmp' because it is being used by another process`. Added `WriteAllTextAtomic` / `WriteAllTextAtomicAsync` with unique per-write temp filenames (`<pid>.<guid>.tmp`), 6-step backoff retries against transient AV/system locks, a static process-wide semaphore, and 350 ms write coalescing; rolled out the same atomic writer to `SettingsService`, `HistoryService`, and `RuTrackerDownloadQueueService`.
-- 🔸 **[7.X.X Installer UI & App Icons Restored (`StormInstaller`, `SettingsPage.xaml`, `StormSwitchBox.csproj`, `MainWindow.xaml`)]**: Restored the classic `7.0.14` `StormInstaller` layout and visuals while keeping non-visual Zip-Slip protection, single-instance `Mutex`, double buffering, and `STORM_CERTIFICATE.cer` compatibility. Restored the `Assets/logo.png` image in `SettingsPage`, `storm_switch_box.ico` application icon, `Assets/StoreLogo.png`, `GlobalAlertInfoBar` palette, and Android `roundIcon`.
-- 🔸 **[GPU Composition Animations & Page/Tab Smoothness (`UiMotionHelper.cs`)]**: Added `Windows.UI.Composition` ease-out GPU entrance animations for page switches, Settings tabs, Instruction topics, and `GlobalAlertInfoBar`, while suppressing blank-frame transitions when switching modes inside `TasksPage`.
-- 🔸 **[UI Performance, VRAM & Progress Smoothness (`ThemeService.cs`, `LogBatcher.cs`, `BitmapImage`, `MainActivity.kt`)]**: Eliminated redundant multi-level `RequestedTheme` toggles in `ThemeService.RefreshUI`, added `DecodePixelWidth` + `DecodePixelType.Logical` across thumbnail and cover loaders to cut GPU VRAM and scroll stutter, removed idle `IsAnyTaskRunning` notifications on the 500 ms timer, coalesced `LogBatcher` UI flushes (`120 ms`), and added smooth animated `ProgressBar` updates (`40 ms` throttle) on Android.
+- 🔸 **[7.X.X Installer UI and App Icons Restored (`StormInstaller`, `SettingsPage.xaml`, `StormSwitchBox.csproj`, `MainWindow.xaml`)]**: Restored the classic `7.0.14` `StormInstaller` layout and visuals while keeping non-visual Zip-Slip protection, single-instance `Mutex`, double buffering, and `STORM_CERTIFICATE.cer` compatibility. Restored the `Assets/logo.png` image in `SettingsPage`, `storm_switch_box.ico` application icon, `Assets/StoreLogo.png`, `GlobalAlertInfoBar` palette, and Android `roundIcon`.
+- 🔸 **[GPU Composition Animations and Page/Tab Smoothness (`UiMotionHelper.cs`)]**: Added `Windows.UI.Composition` ease-out GPU entrance animations for page switches, Settings tabs, Instruction topics, and `GlobalAlertInfoBar`, while suppressing blank-frame transitions when switching modes inside `TasksPage`.
+- 🔸 **[UI Performance, VRAM and Progress Smoothness (`ThemeService.cs`, `LogBatcher.cs`, `BitmapImage`, `MainActivity.kt`)]**: Eliminated redundant multi-level `RequestedTheme` toggles in `ThemeService.RefreshUI`, added `DecodePixelWidth` + `DecodePixelType.Logical` across thumbnail and cover loaders to cut GPU VRAM and scroll stutter, removed idle `IsAnyTaskRunning` notifications on the 500 ms timer, coalesced `LogBatcher` UI flushes (`120 ms`), and added smooth animated `ProgressBar` updates (`40 ms` throttle) on Android.
 
 ### 📦 Edition Comparison (Which File Should You Download?)
 
-- 🔸 **`STORM_SWITCH_BOX_8.0.1_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps & Features registration/uninstaller, and `STORM_Certificate.cer` integration.
+- 🔸 **`STORM_SWITCH_BOX_8.0.1_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps and Features registration/uninstaller, and `STORM_Certificate.cer` integration.
 - 🔸 **`STORM_SWITCH_BOX_8.0.1.zip` / `STORM_SWITCH_BOX_8.0.1_win-x64.zip` (Windows Portable)**: Identical Windows x64 application and toolset (`hactoolnet`, `hacpack`, `yanu-cli`, `3dstool`, `makerom`, `ctrtool`, `oxipng`, `7za`, `nsz`) with zero installation or registry changes - unpack anywhere and launch `StormSwitchBox.exe`.
 - 🔸 **`STORM_SWITCH_BOX_8.0.1.apk` (Android Modern - Recommended)**: For modern 64-bit Android 8.0+ devices (`minSdk 26`, `arm64-v8a` + `x86_64`, APK Signature Scheme v2/v3). Nearly half the size because 32-bit native libraries are omitted.
 - 🔸 **`STORM_SWITCH_BOX_8.0.1_LEGACY.apk` (Android Legacy / Universal)**: Same features and app code as Modern, built for older Android 5.0-7.1 or 32-bit devices (`minSdk 21`, all 4 ABIs: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`, APK Signature Scheme v1/v2/v3).
@@ -2569,11 +2585,11 @@
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
 - 🔹 **[Core/NCA/StormXciBuilder.cs]**: Исправлено смещение поля `nameOffset` (`+0x10`) в `WriteHfs0Entry` для 100% валидности HFS0-разделов в картриджах XCI/XCZ.
-- 🔹 **[Services/NupContainerService.cs & android/.../StormNczEngine.kt]**: Полный бинарный паритет NUP 1.0 с `STORM SWITCH` (`nup_container.cpp`) и `nup.py` - размещение TLV-метаданных строго после TOC, сортировка `children[]` по UTF-8, 16-байтное выравнивание экстентов и `extent_offset = 0` для пустых файлов.
+- 🔹 **[Services/NupContainerService.cs и android/.../StormNczEngine.kt]**: Полный бинарный паритет NUP 1.0 с `STORM SWITCH` (`nup_container.cpp`) и `nup.py` - размещение TLV-метаданных строго после TOC, сортировка `children[]` по UTF-8, 16-байтное выравнивание экстентов и `extent_offset = 0` для пустых файлов.
 - 🔹 **[Services/NszCompressionService.cs]**: Автоопределение смещения корневого HFS0 (`TryDetectXciRootHfs0Offset`) в `CreatePfsFromStorage` вместо жёсткого `0x10000` и корректное освобождение потоков.
 - 🔹 **[Services/StormToolResolver.cs, StormHttpClientFactory.cs, TitleIdHelper.cs, SwitchContainerHandle.cs]**: Вынесены общие переиспользуемые сервисы поиска утилит, HTTP-клиентов с безопасным TLS, разбора TitleID и управления дескрипторами контейнеров Switch.
-- 🔹 **[Models/UiBrushCache.cs & Views/*]**: Кэширование кистей WinUI 3, устранение утечек подписок на события смены языка/темы, удаление дублирующихся ветвей в `InstructionPage.xaml.cs` и исправление предупреждения `CS8602` в `SwitchFormatService.cs`.
-- 🔹 **[Services/TitleDbService.cs & tools/db/nutdb.json.zst]**: Переход на Zstd-сжатую базу `nutdb.json.zst` (10.21 МБ вместо 47.18 МБ) с прозрачной распаковкой в памяти.
+- 🔹 **[Models/UiBrushCache.cs и Views/*]**: Кэширование кистей WinUI 3, устранение утечек подписок на события смены языка/темы, удаление дублирующихся ветвей в `InstructionPage.xaml.cs` и исправление предупреждения `CS8602` в `SwitchFormatService.cs`.
+- 🔹 **[Services/TitleDbService.cs и tools/db/nutdb.json.zst]**: Переход на Zstd-сжатую базу `nutdb.json.zst` (10.21 МБ вместо 47.18 МБ) с прозрачной распаковкой в памяти.
 - 🔹 **[Services/DbiInstallService.cs, DirectConsoleSenderService.cs, ExternalProcessRunner.cs]**: Защита от Path Traversal, экранирование аргументов процессов (`ArgumentList`), проверка заголовков локальных серверов и безопасный запуск внешних утилит.
 - 🔹 **[installer/StormInstaller]**: Исправление обработки путей при распаковке `Payload.zip` (защита от Zip-Slip), корректная установка сертификата и компиляция с `0 errors, 0 warnings`.
 - 🔹 **[android/app]**: Добавлены `network_security_config.xml` и unit-тесты `StormBinaryAndLocTest.kt`, исправлены смещения `NACP` (`0x30A0`/`0x30B0`) и очищена упаковка от `keys.dat`.
@@ -2586,18 +2602,18 @@
 <details>
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 8.0.0)
+### 🚀 Key Improvements and Fixes (STORM SWITCH BOX 8.0.0)
 
-- 🔸 **[100% NUP 1.0 Parity with STORM SWITCH Emulator (Windows + Android)]**: Fixed three critical binary layout issues in `NupContainerService.cs` and `StormNczEngine.kt` - post-TOC absolute `meta_offset`, UTF-8 byte-sorted `children[]` entries, 16-byte aligned `blob_offset`/`extent_offset`, and `extent_offset = 0` for zero-byte files. Verified with `nup.py` and live Switch 1 & Switch 2 boot tests in `STORM_SWITCH-cli.exe`.
-- 🔸 **[XCI, XCZ, NSZ & NSP Container Pipeline Fixes (`StormXciBuilder.cs`, `NszCompressionService.cs`)]**: Fixed `WriteHfs0Entry` `nameOffset` write position (`+0x10` instead of `+0x38`), replaced hardcoded `0x10000` XCI HFS0 offset with dynamic `TryDetectXciRootHfs0Offset`, and introduced shared `StormToolResolver`, `TitleIdHelper`, and `SwitchContainerHandle` services. Verified with `hactoolnet` and `nsz --verify`.
-- 🔸 **[Nintendo 3DS (3DS / CCI / CIA / CXI) Citra & Azahar Verification]**: Hardened native `SeedDB`/`NCCH Crypto` decryption, `3DS`/`CIA`/`CXI` repacking, `SMDH` banner and `BCWAV` audio injection, and `SmartShrink` trimming; verified 100% valid partitions via `ctrtool --verify` for Citra and Azahar.
-- 🔸 **[Security Hardening, Network Pool & Repo Hygiene]**: Removed bundled `keys.dat` and `.pfx` files from source and packages, fixed command injection and Zip-Slip/path traversal vectors across Windows, Android, and `StormInstaller`, introduced `StormHttpClientFactory` with proper TLS validation, and added Android `network_security_config.xml`.
-- 🔸 **[WinUI 3 Stability, Zero Warnings & Distribution Size Reduction]**: Fixed event handler leaks, added `UiBrushCache`, achieved `0 errors, 0 warnings` on Windows and `StormInstaller`, compressed `nutdb.json` (47.18 MB) into `nutdb.json.zst` (10.21 MB), and stripped unused binaries (`texconv.exe`, `hacbrewpack.exe`, `hac2l.exe`), duplicate icons, `kivy`, and `__pycache__`.
-- 🔸 **[Android Engine, StormInstaller & Python Turbo Downloader]**: Fixed `NACP` offsets (`0x30A0`/`0x30B0`) in `StormNczEngine.kt`, added JUnit tests (`StormBinaryAndLocTest.kt`), hardened `StormInstaller` extraction/cleanup, and stabilized `storm_lt_turbo.py`.
+- 🔸 **[100% NUP 1.0 Parity with STORM SWITCH Emulator (Windows + Android)]**: Fixed three critical binary layout issues in `NupContainerService.cs` and `StormNczEngine.kt` - post-TOC absolute `meta_offset`, UTF-8 byte-sorted `children[]` entries, 16-byte aligned `blob_offset`/`extent_offset`, and `extent_offset = 0` for zero-byte files. Verified with `nup.py` and live Switch 1 and Switch 2 boot tests in `STORM_SWITCH-cli.exe`.
+- 🔸 **[XCI, XCZ, NSZ and NSP Container Pipeline Fixes (`StormXciBuilder.cs`, `NszCompressionService.cs`)]**: Fixed `WriteHfs0Entry` `nameOffset` write position (`+0x10` instead of `+0x38`), replaced hardcoded `0x10000` XCI HFS0 offset with dynamic `TryDetectXciRootHfs0Offset`, and introduced shared `StormToolResolver`, `TitleIdHelper`, and `SwitchContainerHandle` services. Verified with `hactoolnet` and `nsz --verify`.
+- 🔸 **[Nintendo 3DS (3DS / CCI / CIA / CXI) Citra and Azahar Verification]**: Hardened native `SeedDB`/`NCCH Crypto` decryption, `3DS`/`CIA`/`CXI` repacking, `SMDH` banner and `BCWAV` audio injection, and `SmartShrink` trimming; verified 100% valid partitions via `ctrtool --verify` for Citra and Azahar.
+- 🔸 **[Security Hardening, Network Pool and Repo Hygiene]**: Removed bundled `keys.dat` and `.pfx` files from source and packages, fixed command injection and Zip-Slip/path traversal vectors across Windows, Android, and `StormInstaller`, introduced `StormHttpClientFactory` with proper TLS validation, and added Android `network_security_config.xml`.
+- 🔸 **[WinUI 3 Stability, Zero Warnings and Distribution Size Reduction]**: Fixed event handler leaks, added `UiBrushCache`, achieved `0 errors, 0 warnings` on Windows and `StormInstaller`, compressed `nutdb.json` (47.18 MB) into `nutdb.json.zst` (10.21 MB), and stripped unused binaries (`texconv.exe`, `hacbrewpack.exe`, `hac2l.exe`), duplicate icons, `kivy`, and `__pycache__`.
+- 🔸 **[Android Engine, StormInstaller and Python Turbo Downloader]**: Fixed `NACP` offsets (`0x30A0`/`0x30B0`) in `StormNczEngine.kt`, added JUnit tests (`StormBinaryAndLocTest.kt`), hardened `StormInstaller` extraction/cleanup, and stabilized `storm_lt_turbo.py`.
 
 ### 📦 Edition Comparison (Which File Should You Download?)
 
-- 🔸 **`STORM_SWITCH_BOX_8.0.0_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps & Features registration/uninstaller, and `STORM_Certificate.cer` integration.
+- 🔸 **`STORM_SWITCH_BOX_8.0.0_Setup.exe` (Windows Installer)**: Full standalone installer for Windows 10/11 x64 (`StormInstaller`) with embedded archive, Start Menu/Desktop shortcuts, Windows Apps and Features registration/uninstaller, and `STORM_Certificate.cer` integration.
 - 🔸 **`STORM_SWITCH_BOX_8.0.0.zip` / `STORM_SWITCH_BOX_8.0.0_win-x64.zip` (Windows Portable)**: Identical Windows x64 application and toolset (`hactoolnet`, `hacpack`, `yanu-cli`, `3dstool`, `makerom`, `ctrtool`, `oxipng`, `7za`, `nsz`) with zero installation or registry changes - unpack anywhere and launch `StormSwitchBox.exe`.
 - 🔸 **`STORM_SWITCH_BOX_8.0.0.apk` (Android Modern - Recommended)**: For modern 64-bit Android 8.0+ devices (`minSdk 26`, `arm64-v8a` + `x86_64`, APK Signature Scheme v2/v3). Nearly half the size because 32-bit native libraries are omitted.
 - 🔸 **`STORM_SWITCH_BOX_8.0.0_LEGACY.apk` (Android Legacy / Universal)**: Same features and app code as Modern, built for older Android 5.0-7.1 or 32-bit devices (`minSdk 21`, all 4 ABIs: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`, APK Signature Scheme v1/v2/v3).
@@ -2647,22 +2663,22 @@
 
 ### 🚀 Ключевые исправления и улучшения (STORM SWITCH BOX 7.0.14)
 
-- 🌟 **[Android PFS0 Alignment & ExeFS/CNMT Integrity Fix (`StormNczEngine.kt`)]**: Исправлен расчёт размера таблицы строк `PFS0` (`stringTableSize` теперь включает выравнивание до `alignedHeaderSize` кратно `0x20`) в трёх сборщиках NCA для `compileSwitch2DumpPackage`. Ранее данные начинались после выравнивания, из-за чего `ExeFS` и `.cnmt` внутри собранных NCA читались как нули.
-- 🌟 **[Android >32 MB Slice Copy & XCI/XCZ Output Support (`StormNczEngine.kt`)]**: Устранён критический баг, при котором непережатые разделы `> 32 МБ` со смещением `offset > 0` передавали в упаковщик `src.parentFile` целиком с нуля вместо нужного фрагмента NCA. Также `compileSwitch2DumpPackage` теперь корректно собирает `XCI` и `XCZ` при выборе картриджного формата (`packXciOrXczContainer`).
-- 🌟 **[Android 1G+1U Multi-Content & Hard-Patch Parity (`StormNczEngine.kt`)]**: Возвращена логика сборки `5.5.7` - обычные `1G+1U` наборы больше не подвергаются принудительному `Hard-Patch` (он запускается только при вшивании модов/русификаторов или обновлении уже монолитной базы), а сам `Hard-Patch` больше не создаёт конфликтующий второй `...800.cnmt.nca` с тем же `progSha256`. Восстановлены запрет сжатия `BKTR`, запрет подстановки `RightsId` вместо реального `titleKey`, проверка ключей в режиме `reader != null`, определение папок Switch 2 строго по `ProgramId` `04...` в `main.npdm` и синхронное обновление `.cnmt.nca` при кастомизации `Control NCA`.
+- 🌟 **[Android PFS0 Alignment и ExeFS/CNMT Integrity Fix (`StormNczEngine.kt`)]**: Исправлен расчёт размера таблицы строк `PFS0` (`stringTableSize` теперь включает выравнивание до `alignedHeaderSize` кратно `0x20`) в трёх сборщиках NCA для `compileSwitch2DumpPackage`. Ранее данные начинались после выравнивания, из-за чего `ExeFS` и `.cnmt` внутри собранных NCA читались как нули.
+- 🌟 **[Android >32 MB Slice Copy и XCI/XCZ Output Support (`StormNczEngine.kt`)]**: Устранён критический баг, при котором непережатые разделы `> 32 МБ` со смещением `offset > 0` передавали в упаковщик `src.parentFile` целиком с нуля вместо нужного фрагмента NCA. Также `compileSwitch2DumpPackage` теперь корректно собирает `XCI` и `XCZ` при выборе картриджного формата (`packXciOrXczContainer`).
+- 🌟 **[Android 1G+1U Multi-Content и Hard-Patch Parity (`StormNczEngine.kt`)]**: Возвращена логика сборки `5.5.7` - обычные `1G+1U` наборы больше не подвергаются принудительному `Hard-Patch` (он запускается только при вшивании модов/русификаторов или обновлении уже монолитной базы), а сам `Hard-Patch` больше не создаёт конфликтующий второй `...800.cnmt.nca` с тем же `progSha256`. Восстановлены запрет сжатия `BKTR`, запрет подстановки `RightsId` вместо реального `titleKey`, проверка ключей в режиме `reader != null`, определение папок Switch 2 строго по `ProgramId` `04...` в `main.npdm` и синхронное обновление `.cnmt.nca` при кастомизации `Control NCA`.
 - 🌟 **[Windows NCZ 0xC00 Offset Mapping Fix (`StormNczStorage.cs`)]**: Исправлено отображение смещения внутри Zstd-потока (`streamOffsetInSection = currentOffset - Math.Max(targetSection.Offset, 0x4000)`) для NCZ с началом секции до `0x4000` (например `0xC00` у `PublicData`/DLC). Устранено пропускание первых `0x3400` байт потока и ошибки `Hash error (2002-4604)`.
-- 🌟 **[Windows XCI 0x138 Header & XCI/XCZ Unpack/Repack Pipeline (`StormXciBuilder.cs`, `MultiGameCartridgeService.cs`, `MultiContentService.cs`, `NszCompressionService.cs`)]**: Исправлена запись поля `0x138` (`RootHfs0HeaderSize`) в заголовке XCI (размер заголовка HFS0 вместо размера всего раздела - восстановлено прохождение `Partition Header Hash (GOOD)` в `hactoolnet`). Исправлена перепаковка входных `.xci` в `NSZ`/`XCZ`/`NSP`, отключено ошибочное копирование `.xci` байт-в-байт в `.nsp`, а Zero-Disk-IO fallback для `.xcz` теперь читает раздел `/secure` и формирует валидный `.nsp`.
-- 🌟 **[Windows CNMT Collision, hacpack ExitCode & Null Progress Guards (`ControlEditorService.cs`, `SwitchFormatService.cs`, `Switch2DumpCompilerService.cs`)]**: В `ControlEditorService` введено точное сравнение 16-символьного `TitleId` без коллизий базы `...000` и патча `...800`. В `RunHacpackAsync` добавлена проверка кода возврата (ошибочные неполные NCA больше не попадают в контейнер), а в `BuildStreamedRomFs` исправлен вылет `NullReferenceException` при отсутствии коллбэка прогресса.
+- 🌟 **[Windows XCI 0x138 Header и XCI/XCZ Unpack/Repack Pipeline (`StormXciBuilder.cs`, `MultiGameCartridgeService.cs`, `MultiContentService.cs`, `NszCompressionService.cs`)]**: Исправлена запись поля `0x138` (`RootHfs0HeaderSize`) в заголовке XCI (размер заголовка HFS0 вместо размера всего раздела - восстановлено прохождение `Partition Header Hash (GOOD)` в `hactoolnet`). Исправлена перепаковка входных `.xci` в `NSZ`/`XCZ`/`NSP`, отключено ошибочное копирование `.xci` байт-в-байт в `.nsp`, а Zero-Disk-IO fallback для `.xcz` теперь читает раздел `/secure` и формирует валидный `.nsp`.
+- 🌟 **[Windows CNMT Collision, hacpack ExitCode и Null Progress Guards (`ControlEditorService.cs`, `SwitchFormatService.cs`, `Switch2DumpCompilerService.cs`)]**: В `ControlEditorService` введено точное сравнение 16-символьного `TitleId` без коллизий базы `...000` и патча `...800`. В `RunHacpackAsync` добавлена проверка кода возврата (ошибочные неполные NCA больше не попадают в контейнер), а в `BuildStreamedRomFs` исправлен вылет `NullReferenceException` при отсутствии коллбэка прогресса.
 
 <details>
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
 - 🔹 **[Core/NSZ/StormNczStorage.cs]**: Корректный расчёт `streamOffsetInSection` относительно `Math.Max(targetSection.Offset, ncaHeaderSize)` для секций `< 0x4000` (`0xC00`).
-- 🔹 **[Core/NCA/StormXciBuilder.cs & Services/MultiGameCartridgeService.cs]**: Запись точного `hfs0HeaderSize` в смещение XCI `0x138` (`RootPartitionHeaderSize`) для 100% соответствия `SHA-256` в `0x140`.
+- 🔹 **[Core/NCA/StormXciBuilder.cs and Services/MultiGameCartridgeService.cs]**: Запись точного `hfs0HeaderSize` в смещение XCI `0x138` (`RootPartitionHeaderSize`) для 100% соответствия `SHA-256` в `0x140`.
 - 🔹 **[Services/MultiContentService.cs]**: Поддержка входных `.xci`/`.xcz` через `OpenSwitchContainerFileSystem` (`/secure`) при сборке в сжатые и несжатые форматы; сохранение `.xci` при распаковке через `nsz.exe`.
 - 🔹 **[Services/NszCompressionService.cs]**: В Zero-Disk-IO декомпрессии `.xcz` открывается раздел `/secure` вместо корневого `HFS0` с сохранением корректного расширения `.nsp`.
 - 🔹 **[Services/ControlEditorService.cs]**: Строгое сравнение `TitleId` при сопоставлении `Control` и `Meta` NCA вместо префикса из 13 символов.
-- 🔹 **[Services/SwitchFormatService.cs & Services/Switch2DumpCompilerService.cs]**: Явный контроль `ExitCode` в `RunHacpackAsync` и безопасный вызов `onProgress?.Invoke(...)` в `BuildStreamedRomFs`.
+- 🔹 **[Services/SwitchFormatService.cs and Services/Switch2DumpCompilerService.cs]**: Явный контроль `ExitCode` в `RunHacpackAsync` и безопасный вызов `onProgress?.Invoke(...)` в `BuildStreamedRomFs`.
 - 🔹 **[android/.../StormNczEngine.kt]**: Выровненная запись `stringTableSize` в `PFS0`, потоковая передача `Pfs0Item(name, file, offset, size)` для срезов `> 32 МБ`, отмена авто-HardPatch для обычных `1G+1U` и удаление дублирующего `.800.cnmt.nca`, запрет подмены `RightsId` как ключа, защита `BKTR` от сжатия, изоляция папок Switch 1 по `ACI0 ProgramId`, поддержка `XCI`/`XCZ` в `compileSwitch2DumpPackage` и пересборка `.cnmt.nca` при кастомизации `Control`.
 
 </details>
@@ -2672,14 +2688,14 @@
 <details>
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-### 🚀 Key Improvements & Fixes (STORM SWITCH BOX 7.0.14)
+### 🚀 Key Improvements and Fixes (STORM SWITCH BOX 7.0.14)
 
-- 🔸 **[Android PFS0 Alignment & ExeFS/CNMT Integrity Fix (`StormNczEngine.kt`)]**: Fixed unaligned `PFS0` `stringTableSize` header writes across three NCA builders in `compileSwitch2DumpPackage`, preventing zero-filled `ExeFS` and `.cnmt` reads inside generated NCAs.
-- 🔸 **[Android >32 MB Slice Streaming & XCI/XCZ Export (`StormNczEngine.kt`)]**: Fixed `> 32 MB` non-zero-offset NCA slices embedding the entire `src.parentFile` instead of copying `(offset, size)` via `Pfs0Item`; enabled `packXciOrXczContainer` output in `compileSwitch2DumpPackage`.
-- 🔸 **[Android 1G+1U Multi-Content & Hard-Patch Parity (`StormNczEngine.kt`)]**: Restored 5.5.7 `1G+1U` multi-content packing (no automatic Hard-Patch unless applying mods or updating a monolith), removed conflicting duplicate `...800.cnmt.nca` output, restored `BKTR` uncompressed guard, removed fake `RightsId` title key fallback, restored `reader` key verification, restricted Switch 2 folder detection to `04...` `ACI0` `ProgramId`, and synchronized `.cnmt.nca` hashes when customizing Control NCAs.
+- 🔸 **[Android PFS0 Alignment and ExeFS/CNMT Integrity Fix (`StormNczEngine.kt`)]**: Fixed unaligned `PFS0` `stringTableSize` header writes across three NCA builders in `compileSwitch2DumpPackage`, preventing zero-filled `ExeFS` and `.cnmt` reads inside generated NCAs.
+- 🔸 **[Android >32 MB Slice Streaming and XCI/XCZ Export (`StormNczEngine.kt`)]**: Fixed `> 32 MB` non-zero-offset NCA slices embedding the entire `src.parentFile` instead of copying `(offset, size)` via `Pfs0Item`; enabled `packXciOrXczContainer` output in `compileSwitch2DumpPackage`.
+- 🔸 **[Android 1G+1U Multi-Content and Hard-Patch Parity (`StormNczEngine.kt`)]**: Restored 5.5.7 `1G+1U` multi-content packing (no automatic Hard-Patch unless applying mods or updating a monolith), removed conflicting duplicate `...800.cnmt.nca` output, restored `BKTR` uncompressed guard, removed fake `RightsId` title key fallback, restored `reader` key verification, restricted Switch 2 folder detection to `04...` `ACI0` `ProgramId`, and synchronized `.cnmt.nca` hashes when customizing Control NCAs.
 - 🔸 **[Windows NCZ 0xC00 Offset Mapping Fix (`StormNczStorage.cs`)]**: Fixed Zstd stream offset calculation (`currentOffset - Math.Max(targetSection.Offset, 0x4000)`) for `0xC00`-offset NCZ sections, eliminating `Hash error (2002-4604)`.
-- 🔸 **[Windows XCI Header 0x138 & Input Container Pipeline (`StormXciBuilder.cs`, `MultiGameCartridgeService.cs`, `MultiContentService.cs`, `NszCompressionService.cs`)]**: Fixed XCI `0x138` `RootPartitionHeaderSize` (`hactoolnet` `Partition Header Hash (GOOD)`), fixed `.xci` input handling when targeting compressed formats, prevented raw `.xci` copy into `.nsp`, and fixed `.xcz` Zero-Disk-IO fallback to mount `/secure` as `.nsp`.
-- 🔸 **[Windows CNMT Collision, hacpack ExitCode & Null Progress Guards (`ControlEditorService.cs`, `SwitchFormatService.cs`, `Switch2DumpCompilerService.cs`)]**: Enforced exact 16-char `TitleId` matching in `ControlEditorService`, checked `hacpack.exe` exit codes, and guarded null `onProgress` callbacks in `BuildStreamedRomFs`.
+- 🔸 **[Windows XCI Header 0x138 and Input Container Pipeline (`StormXciBuilder.cs`, `MultiGameCartridgeService.cs`, `MultiContentService.cs`, `NszCompressionService.cs`)]**: Fixed XCI `0x138` `RootPartitionHeaderSize` (`hactoolnet` `Partition Header Hash (GOOD)`), fixed `.xci` input handling when targeting compressed formats, prevented raw `.xci` copy into `.nsp`, and fixed `.xcz` Zero-Disk-IO fallback to mount `/secure` as `.nsp`.
+- 🔸 **[Windows CNMT Collision, hacpack ExitCode and Null Progress Guards (`ControlEditorService.cs`, `SwitchFormatService.cs`, `Switch2DumpCompilerService.cs`)]**: Enforced exact 16-char `TitleId` matching in `ControlEditorService`, checked `hacpack.exe` exit codes, and guarded null `onProgress` callbacks in `BuildStreamedRomFs`.
 
 </details>
 
@@ -2789,10 +2805,10 @@
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
 - 🔸 **[RuTracker AURORA FLUID Workstation Layout]**: Completely overhauled RuTracker mod and release downloader dialog architecture. Eliminated redundant double ContentDialog chrome, reclaiming over 115px vertical height, expanding the workstation to 96% of window viewport.
-- 🔸 **[4-Mode Workspace Switcher]**: Added instant workspace switcher [Overview, Games & Files 50/50, Cloud & Mods, Downloads] for quick navigation and task focus.
-- 🔸 **[Zero-Latency Search & Client-Side Sorting]**: Full-height RuTracker releases list features instantaneous 0ms client-side search across 7,275+ Nintendo Switch releases with quick presets and sorting [By seeds, By size, By title].
-- 🔸 **[Collapsible Game Cards & File Selection Suite]**: Implemented collapsible 1-row compact and detailed game slot cards, file filter, one-click group toggles, and Deselect All controls.
-- 🔸 **[Smooth Cloud Links & Telemetry HUD]**: Resolved nested ScrollViewer traps for external cloud links. Torrent queue features separated telemetry indicators for speeds, seeds, peers, and queue state.
+- 🔸 **[4-Mode Workspace Switcher]**: Added instant workspace switcher [Overview, Games and Files 50/50, Cloud and Mods, Downloads] for quick navigation and task focus.
+- 🔸 **[Zero-Latency Search and Client-Side Sorting]**: Full-height RuTracker releases list features instantaneous 0ms client-side search across 7,275+ Nintendo Switch releases with quick presets and sorting [By seeds, By size, By title].
+- 🔸 **[Collapsible Game Cards and File Selection Suite]**: Implemented collapsible 1-row compact and detailed game slot cards, file filter, one-click group toggles, and Deselect All controls.
+- 🔸 **[Smooth Cloud Links and Telemetry HUD]**: Resolved nested ScrollViewer traps for external cloud links. Torrent queue features separated telemetry indicators for speeds, seeds, peers, and queue state.
 - 🔸 **[Android Collapsible Task Manager]**: Modern Android interface equipped with collapsible background task cards, instant sort chips, and Russian language filter.
 - 🔸 **[100% Single Icon Mandate Compliance]**: Enforced strict single icon rule across all desktop and mobile controls with zero dual icon or icon+emoji duplicates.
 
@@ -2825,7 +2841,7 @@
 
 ### 🚀 Ключевые изменения и улучшения
 - 🌟 **[Direct Zero-NTFS-Extraction NUP Streaming Compiler]**: Реализована прямая потоковая сборка Switch 2 контейнеров (NSP, NSZ, XCI, XCZ) из открытого монолитного архива `.nup` без предварительного извлечения файлов RomFS на диск. Полностью устранено узкое горлышко файловой системы NTFS: сборка масштабных дампов (например, Donkey Kong Bananza на 159,858 файлов) больше не требует 15-30 минут на запись и чтение десятков тысяч мелких файлов, а построение виртуальной иерархии RomFS выполняется в оперативной памяти за доли секунды.
-- 🌟 **[In-Memory RomFS Streaming & Zstd Decompression]**: Метод `BuildStreamedRomFs` получил нативную поддержку виртуальных дескрипторов экстентов NUP (`__NUP__|offset|extentSize|codec|size`). Чтение несжатых данных и декомпрессия блоков Zstandard выполняются на лету через `BoundedReadStream` и `ZstdSharp.DecompressionStream` непосредственно в выходной поток NCA-раздела с минимальным расходом оперативной памяти (1 МБ буфер потока).
+- 🌟 **[In-Memory RomFS Streaming и Zstd Decompression]**: Метод `BuildStreamedRomFs` получил нативную поддержку виртуальных дескрипторов экстентов NUP (`__NUP__|offset|extentSize|codec|size`). Чтение несжатых данных и декомпрессия блоков Zstandard выполняются на лету через `BoundedReadStream` и `ZstdSharp.DecompressionStream` непосредственно в выходной поток NCA-раздела с минимальным расходом оперативной памяти (1 МБ буфер потока).
 - 🌟 **[Защита от ошибочного папочного анализа Switch 2]**: Устранена критическая ошибка в `MultiContentService`, при которой задачи с Title ID Switch 2 (`04...`) передавали родительскую директорию контейнера в анализатор распакованных дампов с ошибкой «Не удалось проанализировать дамп Nintendo Switch 2». Добавлены строгие проверки наличия файлов-контейнеров (`.nup`, `.nsp`, `.nsz`, `.xci`, `.xcz`) и приоритетная маршрутизация файлов перед папочным режимом на Windows и Android.
 - 🌟 **[Сквозная маршрутизация NUP во всех операциях]**: Поддержка формата `.nup` интегрирована во все сценарии работы приложения: Конвертация (`Convert`), Распаковка (`Unpack`), Проверка и верификация (`Verify`), а также прямая конвертация контейнеров в `NupContainerService`.
 - 🌟 **[Безопасное размещение временных данных STORM_TMP]**: Рабочий каталог Switch 2 компилятора (`tempWorkDir`) перенесен из системного диска `C:\` в изолированную папку `STORM_TMP` на целевом накопителе вывода, что предотвращает аварийное переполнение системного диска при сборке крупных Switch 2 образов.
@@ -2845,7 +2861,7 @@
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
 - 🔸 **[Direct Zero-NTFS-Extraction NUP Streaming Compiler]**: Implemented direct in-stream compilation of Switch 2 containers (NSP, NSZ, XCI, XCZ) directly from `.nup` archives without unpacking RomFS files to NTFS. Completely eliminates file system thrashing when building massive games (150,000+ files) while indexing the RomFS hierarchy in RAM within milliseconds.
-- 🔸 **[In-Memory RomFS Streaming & Zstandard Decompression]**: Enhanced `BuildStreamedRomFs` with virtual NUP extent descriptors (`__NUP__|offset|extentSize|codec|size`). Uncompressed and Zstandard-compressed file extents are streamed directly into output NCA partitions via `BoundedReadStream` and `ZstdSharp.DecompressionStream` using a lightweight 1 MB buffer.
+- 🔸 **[In-Memory RomFS Streaming and Zstandard Decompression]**: Enhanced `BuildStreamedRomFs` with virtual NUP extent descriptors (`__NUP__|offset|extentSize|codec|size`). Uncompressed and Zstandard-compressed file extents are streamed directly into output NCA partitions via `BoundedReadStream` and `ZstdSharp.DecompressionStream` using a lightweight 1 MB buffer.
 - 🔸 **[Switch 2 Dump Directory Analysis Guard]**: Fixed an issue in `MultiContentService` where Switch 2 tasks with Title ID `04...` caused parent directories containing `.nup` files to be misrouted to raw folder dump compilation. Added strict container file guards across both Windows and Android engines.
 - 🔸 **[Full NUP Integration across All Modes]**: Seamlessly routed `.nup` operations through Convert, Unpack, and Verify modes in `TasksViewModel` and `NupContainerService`.
 - 🔸 **[Target Drive STORM_TMP Relocation]**: Moved compiler scratch space from `%TEMP%` (`C:\`) to `STORM_TMP` on the target volume, preventing system drive exhaustion during large multi-gigabyte builds.
@@ -2883,7 +2899,7 @@
 - 🔹 **[NUP 1.0 TOC 0x30 Specification Parity]**: Полноценная поддержка 48-байтного заголовка `TOC\x01` с 64-битными полями `dirCount` и `fileCount`, смещением таблицы пакетов с `0x30` и расчетом записей таблицы `children`.
 - 🔹 **[Dual-TOC Backward Compatibility]**: Прозрачная поддержка ранее созданных архивов с устаревшим заголовком 0x28 через верификацию соотношения смещений таблицы строк.
 - 🔹 **[Absolute metaOffset TLV Parser]**: Прямое чтение блоков TLV со смещений `metaOffset` в потоке файла и поддержка тегов `0x0001` (NPDM), `0x0002` (NACP), `0x0003` (Icon JPEG), `0x0004` (DisplayVersion), `0x0005`/`0x0008` (TitleName), `0x0006` (Publisher), `0x0007` (BuildId).
-- 🔹 **[Version & Title Prioritization]**: Приоритет отображения наивысшей версии патча (`DisplayVersion = 3.2.0`) и базового названия игры в метаданных `NupInfo` и сводке состава пакетов.
+- 🔹 **[Version и Title Prioritization]**: Приоритет отображения наивысшей версии патча (`DisplayVersion = 3.2.0`) и базового названия игры в метаданных `NupInfo` и сводке состава пакетов.
 - 🔹 **[Sub-Millisecond Icon Probing]**: Синхронное извлечение паспорта игры и обложки без вызова асинхронных блокировок и без аллокации буфера TOC.
 - 🔹 **[Deterministic Icon Caching]**: Защита от коллизий общих идентификаторов задач `T001..T999` с сохранением по TitleId, BaseTitleId, GroupId и хэшу исходного файла `src_<12-hex>.png`.
 - 🔹 **[Switch 2 TitleId Normalization]**: Нормализация шестнадцатеричных идентификаторов `0400...` для патчей (`0x800`) и дополнений DLC (`(tid - 0x1000) & ~0xFFF`).
@@ -2895,11 +2911,11 @@
 <details>
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-- 🔸 **[Canonical NUP 1.0 TOC 0x30 Specification & Dual Auto-Detection]**: Corrected NUP container TOC header size from 0x28 to canonical 0x30 bytes (64-bit `dirCount` at `+0x08` and `fileCount` at `+0x10`), resolving zero file count reports. Added automatic dual-detection for legacy 0x28 TOCs and updated `PackSwitchDumpToNupAsync` to emit canonical 0x30 headers.
+- 🔸 **[Canonical NUP 1.0 TOC 0x30 Specification and Dual Auto-Detection]**: Corrected NUP container TOC header size from 0x28 to canonical 0x30 bytes (64-bit `dirCount` at `+0x08` and `fileCount` at `+0x10`), resolving zero file count reports. Added automatic dual-detection for legacy 0x28 TOCs and updated `PackSwitchDumpToNupAsync` to emit canonical 0x30 headers.
 - 🔸 **[Absolute File Offset TLV Metadata Reading]**: Fixed package metadata parsing: `metaOffset` (`pkg + 0x20`) is now treated as an absolute file offset near the end of the NUP container, ensuring 100% extraction of official 256x256 JPEG cover icons (tag 3), game titles (tags 5 and 8), update versions (tag 4), publisher, and NPDM/NACP binaries.
-- 🔸 **[Sub-Millisecond Synchronous Cover & Metadata Extraction (< 1 ms)]**: Optimized `TryExtractIconAndMetadata` to read only the superblock (`0x80` bytes), TOC header (`0x30` bytes), and package TLV blocks directly, avoiding allocation and scanning of multi-megabyte TOC buffers for instant drag-and-drop UI responsiveness.
-- 🔸 **[Eliminated Task Icon Cache Collisions & Switch 2 TitleId Support]**: In `HistoryService`, removed caching by generic task IDs (`T001.png`) that caused icon cross-contamination. Added deterministic source hashing (`src_<hash>.png`), Switch 2 `0400...` TitleId normalization across base, update, and DLC packages, and immediate UI thread `GameIcon` binding.
-- 🔸 **[End-to-End Unpacking & Control Materialization on Windows & Android]**: Implemented automatic Control RomFS materialization when extracting NUPs on Windows (`NupContainerService`) and Android (`StormNczEngine`), writing `base/control/icon_AmericanEnglish.dat`, synthesizing full 0x4000-byte 16-language `control.nacp` when missing, and outputting `main.npdm`.
+- 🔸 **[Sub-Millisecond Synchronous Cover and Metadata Extraction (< 1 ms)]**: Optimized `TryExtractIconAndMetadata` to read only the superblock (`0x80` bytes), TOC header (`0x30` bytes), and package TLV blocks directly, avoiding allocation and scanning of multi-megabyte TOC buffers for instant drag-and-drop UI responsiveness.
+- 🔸 **[Eliminated Task Icon Cache Collisions and Switch 2 TitleId Support]**: In `HistoryService`, removed caching by generic task IDs (`T001.png`) that caused icon cross-contamination. Added deterministic source hashing (`src_<hash>.png`), Switch 2 `0400...` TitleId normalization across base, update, and DLC packages, and immediate UI thread `GameIcon` binding.
+- 🔸 **[End-to-End Unpacking and Control Materialization on Windows and Android]**: Implemented automatic Control RomFS materialization when extracting NUPs on Windows (`NupContainerService`) and Android (`StormNczEngine`), writing `base/control/icon_AmericanEnglish.dat`, synthesizing full 0x4000-byte 16-language `control.nacp` when missing, and outputting `main.npdm`.
 
 </details>
 
@@ -2931,14 +2947,14 @@
 <summary><b>📋 Полный список изменений (нажмите, чтобы развернуть)</b></summary>
 
 - 🔹 **[RomFS Path Hash Correction]**: Коррекция формулы хэширования путей `CalcRomFsPathHash` по стандарту Nintendo `(hash >> 5) | (hash << 27)` взамен ошибочного сдвига влево.
-- 🔹 **[Standard & Legacy HeaderKey Fallback]**: Двухуровневая дешифровка заголовков NCA3 (0x000..0xBFF) через розничный `header_key` и `LegacyStormNcaHeaderKey` в C# (`StormNczStorage`, `StormNczCompressor`, `NszCompressionService`) и Kotlin (`StormNczEngine`).
+- 🔹 **[Standard and Legacy HeaderKey Fallback]**: Двухуровневая дешифровка заголовков NCA3 (0x000..0xBFF) через розничный `header_key` и `LegacyStormNcaHeaderKey` в C# (`StormNczStorage`, `StormNczCompressor`, `NszCompressionService`) и Kotlin (`StormNczEngine`).
 - 🔹 **[Native RSA-3072 ACID in npdm]**: Сохранение аутентичной 768-байтной секции ACID Switch 2 по смещению `+0x300` в `main.npdm` без урезания до 512 байт.
-- 🔹 **[NACP & CNMT Version Harmonization]**: Точное извлечение строковых версий отображения из внутренних структур и синхронизация полей `AddOnContentBaseId` и `SdkAddonVersion`.
+- 🔹 **[NACP и CNMT Version Harmonization]**: Точное извлечение строковых версий отображения из внутренних структур и синхронизация полей `AddOnContentBaseId` и `SdkAddonVersion`.
 - 🔹 **[Multi-DLC Packaging Pipeline]**: Упаковка дополнений из подкаталогов `dlc/` в валидные контейнеры `PublicData NCA` и генерация индивидуальных мета-NCA для каждого DLC.
 - 🔹 **[Pre-Flight Space Guard]**: Предварительный расчёт требуемого дискового пространства и проверка через `DriveInfo.AvailableFreeSpace` (Windows) и `android.os.StatFs` (Android) с буфером 256 МБ.
 - 🔹 **[NoCrypto NCA3 Compression Parity]**: Полноценное блочное сжатие несжатых разделов Switch 2 в `NCZBLOCK v2` (1024 КБ) с ограничением параллелизма до 25% ядер ЦП.
 - 🔹 **[Full .nup Container Extension Support]**: Распознавание `.nup` файлов в проводнике, очередях задач, конвертере и сборщике мульти-контента.
-- 🔹 **[Sub-5ms Cover Extraction for Switch 2 & NUP]**: Мгновенное считывание обложек и паспорта из заголовков Switch 2 `NoCrypto` Control NCA и TOC/extents контейнеров `.nup`.
+- 🔹 **[Sub-5ms Cover Extraction for Switch 2 и NUP]**: Мгновенное считывание обложек и паспорта из заголовков Switch 2 `NoCrypto` Control NCA и TOC/extents контейнеров `.nup`.
 - 🔹 **[Intelligent TitleDB Cleanup]**: Нормализация названий игр с удалением суффиксов «- Update ...» и «+ DLC» для надёжного сопоставления в базе данных.
 
 </details>
@@ -2986,7 +3002,7 @@
 - 🔹 **[Smart Keys Auto-Discovery]**: Автоматический поиск и загрузка ключей `prod.keys` и `title.keys` из системных каталогов Yuzu, Ryujinx, Citron, Eden и Suyu.
 - 🔹 **[BlockNczByteReader LRU Cache]**: Прямой поблочный доступ к сжатым секциям NCZ через кольцевой 4 МБ LRU-буфер на Android без создания временных файлов на диске.
 - 🔹 **[Zero-Bloat Memory Footprint]**: Снижение пикового расхода памяти на Android до фактического размера распакованных данных (~14 ГБ вместо 30-56 ГБ).
-- 🔹 **[StatFs & ENOSPC Guard]**: Упреждающий контроль свободного места на накопителе устройства с защитой от повреждения файловой системы при исчерпании квоты.
+- 🔹 **[StatFs и ENOSPC Guard]**: Упреждающий контроль свободного места на накопителе устройства с защитой от повреждения файловой системы при исчерпании квоты.
 - 🔹 **[Persistent Task State]**: Бесшовное сохранение очереди, статусов прогресса, списка каталогов и вычисленных объёмов экономии диска между сессиями.
 - 🔹 **[Multi-Tier Icon Cache]**: Кэширование игровых обложек в локальном хранилище с запасными каналами TitleDB и сетевых метаданных.
 
@@ -3031,7 +3047,7 @@
 - 🔹 **[Smart TitleID DLC Matcher]**: Автоопределение принадлежности DLC к базовой игре по маске `0x1000` и привязка к соответствующему слоту пакета.
 - 🔹 **[Bandwidth-Aware Concurrency Guard]**: Задачи со скоростью `< 200 КБ/с` исключаются из подсчёта активных сетевых слотов `activeFastDownloads`, ускоряя обработку всей очереди.
 - 🔹 **[Anthology Directory Isolation]**: Физическая изоляция сгенерированных образов в персональные директории по именам слотов игр.
-- 🔹 **[UI Status Dispatcher & IsBuildCompletedOnDisk]**: Потокобезопасная маршрутизация статусов сборки и защита от ложных сбоев.
+- 🔹 **[UI Status Dispatcher и IsBuildCompletedOnDisk]**: Потокобезопасная маршрутизация статусов сборки и защита от ложных сбоев.
 
 </details>
 
@@ -3087,7 +3103,7 @@
 - 🔸 **[StormInstaller Hotfix: IndexOutOfRangeException Resolved]**: Fixed crash during `BtnInstall_Click` in `StormInstaller` by providing complete 24-string localization arrays across all 11 supported languages (RU, EN, DE, FR, ZH, KO, JA, ES, IT, PT, HI).
 - 🔸 **[Safe Localization Accessor T(index)]**: Added bounds-safe string accessor with fallback to English/Russian strings, eliminating out-of-range indexing hazards.
 - 🔸 **[RuTracker Build False-Error Elimination]**: Synchronized `PropertyChanged` notifications via `App.MainDispatcher` during torrent folder post-processing, preventing COMException 0x8001010E.
-- 🔸 **[Status Sync Barrier & IsBuildCompletedOnDisk]**: Added UI status propagation barrier before disk cleanup and `IsBuildCompletedOnDisk` safeguard preventing post-cleanup error overrides.
+- 🔸 **[Status Sync Barrier and IsBuildCompletedOnDisk]**: Added UI status propagation barrier before disk cleanup and `IsBuildCompletedOnDisk` safeguard preventing post-cleanup error overrides.
 - 🔸 **[11 Languages Ecosystem Localization]**: Full runtime localization across WinUI 3 desktop client, StormInstaller, and Android client with OS language auto-detection.
 
 </details>
@@ -3126,7 +3142,7 @@
 - 🔹 **[11-Language UI Tree Walker]**: Рекурсивный обход визуального дерева WinUI 3 с автоматическим переводом строк XAML, заголовков столбцов DataGrid и элементов управления.
 - 🔹 **[StormInstaller 11 Languages]**: Внедрение полной матрицы локализации в автономный инсталлятор `StormInstaller` с автоопределением языка Windows (`CultureInfo.CurrentUICulture`).
 - 🔹 **[Android StormLocalization]**: Полнофункциональный локализационный модуль `StormLocalization.kt` для Android с поддержкой 11 языков и динамическим обновлением UI.
-- 🔹 **[Settings & Quick Actions Localization]**: Локализация селекторов тем, путей к ключам и эмуляторам, диалогов инспектора RomFS и карточек модификаций.
+- 🔹 **[Settings и Quick Actions Localization]**: Локализация селекторов тем, путей к ключам и эмуляторам, диалогов инспектора RomFS и карточек модификаций.
 
 </details>
 
@@ -3134,11 +3150,11 @@
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
 - 🔸 **[RuTracker: Build False-Error Elimination]**: Fixed cross-thread `PropertyChanged` synchronization (`COMException 0x8001010E`) during torrent folder cleanup after successful multi-content container creation (`.nsz`/`.nsp`/`.xci`/`.xcz`).
-- 🔸 **[UI Status Barrier & IsBuildCompletedOnDisk]**: Added UI status propagation barrier before disk cleanup and `IsBuildCompletedOnDisk` safeguard preventing post-cleanup error overrides.
+- 🔸 **[UI Status Barrier and IsBuildCompletedOnDisk]**: Added UI status propagation barrier before disk cleanup and `IsBuildCompletedOnDisk` safeguard preventing post-cleanup error overrides.
 - 🔸 **[Queue Auto-Healing]**: Persisted state validator automatically identifies existing target images on disk and heals task states to completed (100%).
 - 🔸 **[Semantic SpeedBrush]**: Introduced adaptive dynamic coloring for task status and transfer speeds across all 8 STORM SOFT visual themes.
 - 🔸 **[11 Languages Ecosystem Localization]**: Complete coverage of 11 ecosystem languages across all UI screens, tables, dialogs, tooltips, reference manuals, StormInstaller, and Android client (RU, EN, DE, FR, ZH, KO, JA, ES, IT, PT, HI).
-- 🔸 **[OS Language Auto-Detection & Dynamic Switch]**: Automatic OS language detection on first boot with seamless runtime switching without app restart.
+- 🔸 **[OS Language Auto-Detection and Dynamic Switch]**: Automatic OS language detection on first boot with seamless runtime switching without app restart.
 
 </details>
 
@@ -3150,9 +3166,6 @@
 - 💻 **Установка**: Скачайте соответствующий архив/инсталлятор из списка Assets и следуйте стандартным инструкциям.
 
 </details>
-
-
-# **7.0.3** (07.11.2026)
 
 ## **7.0.4**
 
@@ -3174,7 +3187,7 @@
 - 🔹 **[Dispatcher Thread Isolation]**: Полный отказ от вызовов `App.MainWindow` из рабочих потоков `Task.Run` в пользу изолированного `App.MainDispatcher.TryEnqueue`.
 - 🔹 **[EffectiveStage Immediate Propagation]**: Внедрено вычисляемое свойство `EffectiveStage`, мгновенно передающее статус выполнения планировщику до тика UI-диспетчера.
 - 🔹 **[Non-Blocking Network Slots]**: Исключение стадии «СБОРКА» из пула сетевых кандидатов `shouldBeActive` с защитой от преждевременного вытеснения.
-- 🔹 **[Post-Build Cleanup & Status Transition]**: Гарантированный перевод в `ГОТОВО` (100% Завершено) по завершении сборки мульти-контента и в блоке `finally`.
+- 🔹 **[Post-Build Cleanup и Status Transition]**: Гарантированный перевод в `ГОТОВО` (100% Завершено) по завершении сборки мульти-контента и в блоке `finally`.
 - 🔹 **[Context-Aware Mod Versioning]**: Извлечение семантических версий модов из имен файлов, анкоров ссылок и предваряющего текста строки.
 - 🔹 **[Mail.ru Dispatcher API 2]**: Корректная склейка базового URL диспетчера Mail.ru с относительным путем файла и автоматическим определением имени архива.
 - 🔹 **[HTML Stub Rejection]**: Детектирование и удаление веб-страниц ошибок, страниц логина 4PDA и заглушек Cloudflare при сохранении архивов модов.
@@ -3186,7 +3199,7 @@
 <details>
 <summary><b>🌐 English Changelog (click to expand)</b></summary>
 
-- 🔸 **[Queue Concurrency & Build Fix]**: Resolved stuck "СБОРКА" state and COMException RPC_E_WRONG_THREAD via isolated `App.MainDispatcher` and immediate `EffectiveStage` evaluation.
+- 🔸 **[Queue Concurrency and Build Fix]**: Resolved stuck "СБОРКА" state and COMException RPC_E_WRONG_THREAD via isolated `App.MainDispatcher` and immediate `EffectiveStage` evaluation.
 - 🔸 **[Non-Blocking Download Slots]**: Items in local packaging stage no longer consume concurrent network download slots, allowing subsequent queued downloads to proceed immediately.
 - 🔸 **[Latest-Version-Only Mod Selection]**: Integrated semantic version parser with context prefix support, filtering out legacy revisions (e.g. dropping 0.9 when 0.9.1 is present).
 - 🔸 **[Mail.ru Cloud Direct Stream]**: Full integration with Mail.ru Dispatcher API 2 resolving high-speed binary zip streams without 4PDA authentication barriers.
@@ -3205,6 +3218,8 @@
 
 
 ---
+
+## **Релиз 7.0.3** (07.11.2026)
 
 ### 🚀 Ключевые изменения и улучшения
 - 🌟 **[RuTracker: 3-уровневая архитектура максимальной скорости (Tier 1 + Tier 2 + Tier 3)]**: Ликвидирована регрессия скорости загрузки (0.45 МБ/с, 1 сид) - восстановлен полноценный разгон до 15-25+ МБ/с и поддержка сотен сидов в рое. Внедрена отказоустойчивая трёхуровневая архитектура: **Tier 1** (внешний qBittorrent WebUI) -> **Tier 2** (встроенный C++ `libtorrent-rasterbar 2.1.1` с uTP BEP-29 и Holepunch BEP-55) -> **Tier 3** (высокоскоростной MonoTorrent).
@@ -3259,18 +3274,18 @@
 ### 📋 Полный список изменений
 - 🔹 **RuTrackerModService.cs**: Добавлена очистка граничных файлов BitTorrent (piece boundary leftovers), селективное применение `Priority.DoNotDownload` по маске отмеченных элементов и динамическое выделение изолированных торрент-сессий `CreateIsolatedDownloadSession()` с отдельными рабочими директориями.
 - 🔹 **RuTrackerModDownloaderDialog.xaml.cs**: Обеспечен неблокирующий запуск загрузок с сохранением открытого окна и возможностью параллельного скачивания других раздач, реализован реактивный пересчёт выбранного объёма данных и версии игры при переключении чекбоксов.
-- 🔹 **KeysService.cs & TicketHarvesterService.cs**: Защита `ExternalKeySet` от фиктивных RightsID через метод `RegisterRightsIdFallback`, корректное дешифрование зашифрованного TitleKeyBlock через соответствующий master/title kek и предотвращение записи нулевых ключей.
-- 🔹 **StormNczStorage.cs & SwitchFormatService.cs**: Восстановление корректной последовательности расшифровки заголовков NCA и сжатия блоков NCZ с сохранением валидной структуры билетов `.tik` без повторного шифрования.
-- 🔹 **TasksViewModel.cs & MultiContentService.cs**: Исправлена маршрутизация задач в очереди: режимы `Convert`, `Pack` и `Update` теперь исполняются через соответствующие целевые конвейеры без принудительного перехвата в multi-merge.
+- 🔹 **KeysService.cs и TicketHarvesterService.cs**: Защита `ExternalKeySet` от фиктивных RightsID через метод `RegisterRightsIdFallback`, корректное дешифрование зашифрованного TitleKeyBlock через соответствующий master/title kek и предотвращение записи нулевых ключей.
+- 🔹 **StormNczStorage.cs и SwitchFormatService.cs**: Восстановление корректной последовательности расшифровки заголовков NCA и сжатия блоков NCZ с сохранением валидной структуры билетов `.tik` без повторного шифрования.
+- 🔹 **TasksViewModel.cs и MultiContentService.cs**: Исправлена маршрутизация задач в очереди: режимы `Convert`, `Pack` и `Update` теперь исполняются через соответствующие целевые конвейеры без принудительного перехвата в multi-merge.
 - 🔹 **VirtualRomFsInspectorService.cs**: Полная ликвидация блокировок анонимных каналов при чтении списков файлов RomFS/ExeFS, корректная распаковка выбранных поддиректорий и сборка готовых контейнеров из папок.
-- 🔹 **Android StormNczEngine.kt & MainActivity.kt**: Реализация аппаратной расшифровки билетов `.tik` по таблице `titlekek_XX`, потоковое чтение больших контейнеров (13+ ГБ) с нулевым оверхедом по памяти, компилятор `NCA3` с генерацией структур `IVFC` уровней 1-6 и интеграция инспектора RomFS в мобильный интерфейс.
+- 🔹 **Android StormNczEngine.kt и MainActivity.kt**: Реализация аппаратной расшифровки билетов `.tik` по таблице `titlekek_XX`, потоковое чтение больших контейнеров (13+ ГБ) с нулевым оверхедом по памяти, компилятор `NCA3` с генерацией структур `IVFC` уровней 1-6 и интеграция инспектора RomFS в мобильный интерфейс.
 
 
 ## [6.9.8] - 2026-11-06
 
 ### 🚀 Ключевые изменения и улучшения
 - 🌟 **[Полное раскрытие дерева файлов RuTracker]**: Прямое чтение структуры раздачи через `viewtorrent.php` (WebView2 Same-Origin + CSRF `form_token`) и живое P2P BEP-9 (`ut_metadata`) предразрешение списка файлов из роя сидов, отображающее все реальные компоненты (`ИГРА`, `ОБНОВЛЕНИЕ`, `ОБНОВЛЕНИЕ (РУС)`, `DLC`, `МОД / РУСИФИКАТОР`, `ИНФО`) с точными байтовыми размерами вместо заглушки `MAGNET`.
-- 🌟 **[Защита от Cloudflare & автозагрузка постеров]**: Фильтрация и очистка отравленных `Just a moment...` страниц в кэше тем через валидатор `IsValidRuTrackerTopicHtml`, а также извлечение и кэширование обложек раздач для новых игр, отсутствующих в локальной TitleDB.
+- 🌟 **[Защита от Cloudflare и автозагрузка постеров]**: Фильтрация и очистка отравленных `Just a moment...` страниц в кэше тем через валидатор `IsValidRuTrackerTopicHtml`, а также извлечение и кэширование обложек раздач для новых игр, отсутствующих в локальной TitleDB.
 - 🌟 **[Интеллектуальная классификация и авто-комплектация]**: Приоритетная типизация файлов `.nsp`/`.nsz`/`.xci` по расширению, TitleID и версии `[vXXX]`, авто-выбор совместимой пары обновления и перевода (например, `v131072.nsp` + `atmosphere.7z`) и исключение текстовых `ReadMe.txt`.
 - 🌟 **[Автораспаковка архивов модов внутри раздач]**: Встроенная распаковка `atmosphere.7z`, `.zip` и `.rar` архивов модификаций с прямой привязкой извлеченных каталогов `romfs` / `exefs` к задаче сборки монолитного контейнера.
 - 🌟 **[6-языковая локализация бейджей и статусов]**: Полная локализация новых бейджей файлов (`ОБНОВЛЕНИЕ (РУС)`, `МОД / РУСИФИКАТОР`, `ИНФО`) и индикаторов парсинга на всех 6 языках интерфейса.
@@ -3281,14 +3296,14 @@
 ### 🚀 Ключевые изменения и улучшения
 - 🌟 **[100% 6-языковая локализация интерфейса]**: Полный перевод всех страниц, модальных окон, подсказок ToolTip и контекстных меню на 6 основных языков мира: 🇷🇺 Русский, 🇬🇧 Английский, 🇩🇪 Немецкий, 🇫🇷 Французский, 🇨🇳 Упрощенный китайский и 🇯🇵 Японский.
 - 🌟 **[Рекурсивный движок `TranslateRoot`]**: Реализован интеллектуальный обход визуального и логического дерева XAML (`ConditionalWeakTable`), автоматически локализующий даже свернутые панели настроек, заголовки вкладок `TabViewItem`, строки `CommunityToolkit DataGrid`, выпадающие меню `Flyout` и `MenuFlyout`, вложенные блоки `Run` и подсказки `ToolTipService`.
-- 🌟 **[Single Icon Mandate & Чистый UI]**: Устранено дублирование эмодзи и векторных иконок на кнопках фильтров платформ (`Nintendo Switch`, `Nintendo 3DS`), таблицах и тултипах в строгом соответствии с дизайн-системой STORM SOFT.
+- 🌟 **[Single Icon Mandate и Чистый UI]**: Устранено дублирование эмодзи и векторных иконок на кнопках фильтров платформ (`Nintendo Switch`, `Nintendo 3DS`), таблицах и тултипах в строгом соответствии с дизайн-системой STORM SOFT.
 - 🌟 **[Французский раздел интерактивной инструкции]**: Добавлена полная поддержка французского языка (`GetTopicsFr`) для всех 22 тем и симулятора параметров `InstructionPage`.
 - 🌟 **[Динамическое переключение на лету]**: Мгновенная реакция всех компонентов (`TasksPage`, `SettingsPage`, `CatalogPage`, `GameLibraryPage`, `HistoryPage`, `InstructionPage` и всех 6 диалоговых окон) на смену языка без необходимости перезапуска программы.
 
 ## [6.9.6] - 2026-11-05
 
 ### 🚀 Ключевые изменения и улучшения
-- 🌟 **[TicketHarvester & title.keys] Сырой TitleKeyBlock для криптографического конвейера**: в `title.keys` и `ExternalKeySet` внедрена запись сырого `TitleKeyBlock` из бинарных билетов `.tik` (зашифрованный `TitleKek`), что полностью восстановило совместимость с `LibHac`, `hactoolnet` и `yanu-cli`, выполняющими штатную дешифровку ключей прав через TitleKek.
+- 🌟 **[TicketHarvester и title.keys] Сырой TitleKeyBlock для криптографического конвейера**: в `title.keys` и `ExternalKeySet` внедрена запись сырого `TitleKeyBlock` из бинарных билетов `.tik` (зашифрованный `TitleKek`), что полностью восстановило совместимость с `LibHac`, `hactoolnet` и `yanu-cli`, выполняющими штатную дешифровку ключей прав через TitleKek.
 - 🌟 **[Ликвидация дедлоков stdout/stderr в hactoolnet и hacpack] Асинхронное дренирование каналов ввода-вывода**: во всех системных вызовах `hactoolnet` и `hacpack` при распаковке и компиляции RomFS, ExeFS и Control NCA реализовано асинхронное считывание (`BeginOutputReadLine` / `BeginErrorReadLine` с подпиской на события), что полностью устраняет 120-секундные дедлоки и таймауты из-за переполнения 4-килобайтного буфера анонимных каналов Windows.
 - 🌟 **[Контроль полноты извлечения Base RomFS и 65% порог валидации]**: добавлена проверка завершённости и полноты дерева файлов RomFS при частичном выходе `hactoolnet`, а также внедрён адаптивный порог валидации размера выходного файла (не менее 65% от размера базы для полноразмерных игр), гарантирующий отсутствие битых или пустых образов.
 - 🌟 **[Исключение дублирующего Patch CNMT 0x81 из монолитных NSP]**: в монолитные пакеты NSP теперь внедряется строго единый Program NCA (`...000`) и корневой Application CNMT (`...000.cnmt.nca`) с обновлённой версией приложения, исключая конфликтный мета-раздел Patch CNMT (`...800.cnmt.nca`), вызывавший ошибки монтирования в эмуляторе Eden.

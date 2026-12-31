@@ -1,6 +1,6 @@
 //! Native Rust NCZ compressor & decompressor (Solid Zstd + Block NCZ v2 via rayon)
 //! Supports full `NSP <-> NSZ` and `XCI <-> XCZ` with SmartSize Guard.
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
@@ -154,6 +154,146 @@ pub fn compress_nca_to_ncz_writer<W: Write>(
     compress_nca_to_ncz_writer_ext(nca_st, keys, out, level, block_mode, 1, 0, smart_size_guard, on_progress)
 }
 
+/// Streams an NCA into a seekable NCZ writer (`File` / `Cursor`) without holding all compressed
+/// blocks in RAM, backpatching the NCZBLOCK v2 size table in-place.
+#[allow(clippy::too_many_arguments)]
+pub fn compress_nca_to_ncz_seekable<W: Write + Seek>(
+    nca_st: &dyn VirtualStorage,
+    keys: &SwitchKeySet,
+    out: &mut W,
+    level: i32,
+    block_mode: bool,
+    block_size_mb: u32,
+    threads: u32,
+    smart_size_guard: bool,
+    on_progress: Option<&dyn Fn(u64, u64)>,
+) -> Result<bool> {
+    if !block_mode {
+        return compress_nca_to_ncz_writer_ext(
+            nca_st,
+            keys,
+            out,
+            level,
+            false,
+            block_size_mb,
+            threads,
+            smart_size_guard,
+            on_progress,
+        );
+    }
+    let total = nca_st.size();
+    if total <= (NCZ_UNCOMPRESSED_PREFIX as u64) + 1024 {
+        return Ok(false);
+    }
+    let sections = build_ncz_sections_for_nca(nca_st, keys)?;
+    let prefix = nca_st.read_vec(0, NCZ_UNCOMPRESSED_PREFIX)?;
+    let body_size = total - NCZ_UNCOMPRESSED_PREFIX as u64;
+
+    let clamped_mb = block_size_mb.clamp(1, 64).next_power_of_two();
+    let block_exp = ((clamped_mb as u64) * 1024 * 1024).trailing_zeros() as u8;
+    let block_exp = block_exp.clamp(14, 26);
+    let block_size = 1usize << block_exp;
+    let num_blocks = ((body_size + block_size as u64 - 1) / block_size as u64) as usize;
+
+    let start_pos = out.stream_position()?;
+    out.write_all(&prefix)?;
+    out.write_all(b"NCZSECTN")?;
+    out.write_all(&(sections.len() as u64).to_le_bytes())?;
+    for s in &sections {
+        out.write_all(&s.to_bytes())?;
+    }
+    out.write_all(b"NCZBLOCK")?;
+    out.write_all(&[2, 1, 0, block_exp])?;
+    out.write_all(&(num_blocks as u32).to_le_bytes())?;
+    out.write_all(&body_size.to_le_bytes())?;
+    let sz_table_pos = out.stream_position()?;
+    // Reserve placeholder u32 size table (4 bytes per block)
+    let zero_chunk = [0u8; 4096];
+    let mut rem_tbl = num_blocks * 4;
+    while rem_tbl > 0 {
+        let w = rem_tbl.min(zero_chunk.len());
+        out.write_all(&zero_chunk[..w])?;
+        rem_tbl -= w;
+    }
+
+    let low_ram = is_low_ram_or_32bit();
+    let eff_level = if low_ram { level.clamp(1, 9) } else { level.clamp(1, 22) };
+    let eff_threads = if low_ram {
+        if threads == 0 { 2 } else { threads.clamp(1, 2) }
+    } else {
+        threads
+    };
+
+    let pool_opt = if eff_threads > 0 {
+        rayon::ThreadPoolBuilder::new().num_threads(eff_threads as usize).build().ok()
+    } else {
+        None
+    };
+
+    let mut block_sizes: Vec<u32> = Vec::with_capacity(num_blocks);
+    let mut total_written = NCZ_UNCOMPRESSED_PREFIX as u64
+        + 16
+        + (sections.len() as u64) * 0x40
+        + 24
+        + (num_blocks as u64) * 4;
+
+    let batch_blocks = if low_ram {
+        2usize
+    } else if block_size >= 4 * 1024 * 1024 {
+        4usize
+    } else {
+        16usize
+    };
+    let mut done_blocks = 0usize;
+    while done_blocks < num_blocks {
+        let end_block = (done_blocks + batch_blocks).min(num_blocks);
+        let mut raw_batch: Vec<Vec<u8>> = Vec::with_capacity(end_block - done_blocks);
+        for b in done_blocks..end_block {
+            let abs = NCZ_UNCOMPRESSED_PREFIX as u64 + (b as u64) * (block_size as u64);
+            let len = (total - abs).min(block_size as u64) as usize;
+            let mut raw = nca_st.read_vec(abs, len)?;
+            transform_section_slice(&sections, abs, &mut raw);
+            raw_batch.push(raw);
+        }
+        let compress_one = |raw: Vec<u8>| -> Vec<u8> {
+            let c = zstd::bulk::compress(&raw, eff_level).unwrap_or_else(|_| raw.clone());
+            if c.len() < raw.len() { c } else { raw }
+        };
+        let compressed: Vec<Vec<u8>> = match pool_opt {
+            Some(ref p) => p.install(|| raw_batch.into_par_iter().map(compress_one).collect()),
+            None => raw_batch.into_par_iter().map(compress_one).collect(),
+        };
+        for cb in compressed {
+            block_sizes.push(cb.len() as u32);
+            total_written = total_written.saturating_add(cb.len() as u64);
+            out.write_all(&cb)?;
+        }
+        done_blocks = end_block;
+        if let Some(cb) = on_progress {
+            cb((done_blocks as u64 * block_size as u64).min(body_size), body_size);
+        }
+        if smart_size_guard && total_written >= total {
+            out.seek(SeekFrom::Start(start_pos))?;
+            return Ok(false);
+        }
+    }
+
+    if smart_size_guard && total_written >= total {
+        out.seek(SeekFrom::Start(start_pos))?;
+        return Ok(false);
+    }
+
+    let end_pos = out.stream_position()?;
+    out.seek(SeekFrom::Start(sz_table_pos))?;
+    let mut tbl_buf = Vec::with_capacity(block_sizes.len() * 4);
+    for sz in &block_sizes {
+        tbl_buf.extend_from_slice(&sz.to_le_bytes());
+    }
+    out.write_all(&tbl_buf)?;
+    out.seek(SeekFrom::Start(end_pos))?;
+    Ok(true)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn compress_nca_to_ncz_writer_ext<W: Write>(
     nca_st: &dyn VirtualStorage,
@@ -175,86 +315,44 @@ pub fn compress_nca_to_ncz_writer_ext<W: Write>(
     let body_size = total - NCZ_UNCOMPRESSED_PREFIX as u64;
 
     if block_mode {
-        let clamped_mb = block_size_mb.clamp(1, 64).next_power_of_two();
-        let block_exp = ((clamped_mb as u64) * 1024 * 1024).trailing_zeros() as u8;
-        let block_exp = block_exp.clamp(14, 26);
-        let block_size = 1usize << block_exp;
-        let num_blocks = ((body_size + block_size as u64 - 1) / block_size as u64) as usize;
-        let mut comp_blocks: Vec<Vec<u8>> = Vec::with_capacity(num_blocks);
-
-        // Read in batches to bound memory while compressing blocks in parallel via rayon
-        let batch_blocks = if block_size >= 4 * 1024 * 1024 { 4usize } else { 16usize };
-        let mut done_blocks = 0usize;
-        while done_blocks < num_blocks {
-            let end_block = (done_blocks + batch_blocks).min(num_blocks);
-            let mut raw_batch: Vec<(u64, Vec<u8>)> = Vec::with_capacity(end_block - done_blocks);
-            for b in done_blocks..end_block {
-                let abs = NCZ_UNCOMPRESSED_PREFIX as u64 + (b as u64) * (block_size as u64);
-                let len = (total - abs).min(block_size as u64) as usize;
-                let mut raw = nca_st.read_vec(abs, len)?;
-                transform_section_slice(&sections, abs, &mut raw);
-                raw_batch.push((abs, raw));
+        // Stream block-compressed NCZ v2 through a seekable temp file so multi-GB NCAs never hold
+        // all compressed blocks in RAM (`Vec<Vec<u8>>`).
+        let tmp_path = std::env::temp_dir().join(format!("STORM_TMP_NCZBLK_{}.tmp", rand::random::<u32>()));
+        let mut tmp_f = std::fs::File::create(&tmp_path)?;
+        let res = (|| -> Result<bool> {
+            let ok = compress_nca_to_ncz_seekable(
+                nca_st,
+                keys,
+                &mut tmp_f,
+                level,
+                true,
+                block_size_mb,
+                threads,
+                smart_size_guard,
+                on_progress,
+            )?;
+            if !ok {
+                return Ok(false);
             }
-            let compressed: Vec<Vec<u8>> = if threads > 0 {
-                let pool = rayon::ThreadPoolBuilder::new().num_threads(threads as usize).build();
-                match pool {
-                    Ok(p) => p.install(|| {
-                        raw_batch.into_par_iter().map(|(_, raw)| {
-                            let c = zstd::bulk::compress(&raw, level).unwrap_or_else(|_| raw.clone());
-                            if c.len() < raw.len() { c } else { raw }
-                        }).collect()
-                    }),
-                    Err(_) => raw_batch.into_par_iter().map(|(_, raw)| {
-                        let c = zstd::bulk::compress(&raw, level).unwrap_or_else(|_| raw.clone());
-                        if c.len() < raw.len() { c } else { raw }
-                    }).collect(),
+            tmp_f.flush()?;
+            drop(tmp_f);
+            let mut rf = std::fs::File::open(&tmp_path)?;
+            let mut copy_buf = vec![0u8; 4 * 1024 * 1024];
+            loop {
+                let n = rf.read(&mut copy_buf)?;
+                if n == 0 {
+                    break;
                 }
-            } else {
-                raw_batch
-                    .into_par_iter()
-                    .map(|(_, raw)| {
-                        let c = zstd::bulk::compress(&raw, level).unwrap_or_else(|_| raw.clone());
-                        if c.len() < raw.len() { c } else { raw }
-                    })
-                    .collect()
-            };
-            comp_blocks.extend(compressed);
-            done_blocks = end_block;
-            if let Some(cb) = on_progress {
-                cb((done_blocks as u64 * block_size as u64).min(body_size), body_size);
+                out.write_all(&copy_buf[..n])?;
             }
-        }
-
-        let est_ncz_size = NCZ_UNCOMPRESSED_PREFIX as u64
-            + 16
-            + (sections.len() as u64) * 0x40
-            + 24
-            + (num_blocks as u64) * 4
-            + comp_blocks.iter().map(|b| b.len() as u64).sum::<u64>();
-        if smart_size_guard && est_ncz_size >= total {
-            return Ok(false);
-        }
-
-        out.write_all(&prefix)?;
-        out.write_all(b"NCZSECTN")?;
-        out.write_all(&(sections.len() as u64).to_le_bytes())?;
-        for s in &sections {
-            out.write_all(&s.to_bytes())?;
-        }
-        // NCZBLOCK v2 header (24 bytes) + u32 compressed size table
-        out.write_all(b"NCZBLOCK")?;
-        out.write_all(&[2, 1, 0, block_exp])?;
-        out.write_all(&(num_blocks as u32).to_le_bytes())?;
-        out.write_all(&body_size.to_le_bytes())?;
-        for b in &comp_blocks {
-            out.write_all(&(b.len() as u32).to_le_bytes())?;
-        }
-        for b in &comp_blocks {
-            out.write_all(b)?;
-        }
-        Ok(true)
+            Ok(true)
+        })();
+        let _ = std::fs::remove_file(&tmp_path);
+        return res;
     } else {
         // Stream solid NCZ directly to a temp file (or straight to writer) to avoid multi-GB RAM buffering.
+        let (solid_level, solid_threads, chunk_cap) =
+            effective_solid_ncz_params(level, threads, is_low_ram_or_32bit());
         if !smart_size_guard {
             out.write_all(&prefix)?;
             out.write_all(b"NCZSECTN")?;
@@ -262,11 +360,11 @@ pub fn compress_nca_to_ncz_writer_ext<W: Write>(
             for s in &sections {
                 out.write_all(&s.to_bytes())?;
             }
-            let mut enc = zstd::stream::write::Encoder::new(out, level)?;
-            if threads > 0 {
-                let _ = enc.multithread(threads);
+            let mut enc = zstd::stream::write::Encoder::new(out, solid_level)?;
+            if solid_threads > 0 {
+                let _ = enc.multithread(solid_threads);
             }
-            let mut chunk = vec![0u8; 4 * 1024 * 1024];
+            let mut chunk = vec![0u8; chunk_cap];
             let mut off = NCZ_UNCOMPRESSED_PREFIX as u64;
             while off < total {
                 let want = chunk.len().min((total - off) as usize);
@@ -295,11 +393,11 @@ pub fn compress_nca_to_ncz_writer_ext<W: Write>(
                 tmp_f.write_all(&s.to_bytes())?;
             }
             {
-                let mut enc = zstd::stream::write::Encoder::new(&mut tmp_f, level)?;
-                if threads > 0 {
-                    let _ = enc.multithread(threads);
+                let mut enc = zstd::stream::write::Encoder::new(&mut tmp_f, solid_level)?;
+                if solid_threads > 0 {
+                    let _ = enc.multithread(solid_threads);
                 }
-                let mut chunk = vec![0u8; 4 * 1024 * 1024];
+                let mut chunk = vec![0u8; chunk_cap];
                 let mut off = NCZ_UNCOMPRESSED_PREFIX as u64;
                 while off < total {
                     let want = chunk.len().min((total - off) as usize);
@@ -323,7 +421,7 @@ pub fn compress_nca_to_ncz_writer_ext<W: Write>(
             }
             drop(tmp_f);
             let mut rf = std::fs::File::open(&tmp_path)?;
-            let mut copy_buf = vec![0u8; 4 * 1024 * 1024];
+            let mut copy_buf = vec![0u8; chunk_cap];
             loop {
                 let n = rf.read(&mut copy_buf)?;
                 if n == 0 {
@@ -335,6 +433,16 @@ pub fn compress_nca_to_ncz_writer_ext<W: Write>(
         })();
         let _ = std::fs::remove_file(&tmp_path);
         res
+    }
+}
+
+pub(crate) fn effective_solid_ncz_params(level: i32, threads: u32, low_ram: bool) -> (i32, u32, usize) {
+    if low_ram {
+        let eff_level = level.clamp(1, 9);
+        let eff_threads = if threads == 0 { 2 } else { threads.clamp(1, 2) };
+        (eff_level, eff_threads, 1024 * 1024)
+    } else {
+        (level.clamp(1, 22), threads, 4 * 1024 * 1024)
     }
 }
 
@@ -362,6 +470,75 @@ impl<'a> std::io::Read for StorageReader<'a> {
         }
         Ok(got)
     }
+}
+
+/// Returns true on 32-bit targets or when Android Low-RAM mode is active.
+pub fn is_low_ram_or_32bit() -> bool {
+    if cfg!(target_pointer_width = "32") {
+        return true;
+    }
+    #[cfg(target_os = "android")]
+    {
+        if crate::android::is_android_low_ram() {
+            return true;
+        }
+    }
+    std::env::var("STORM_LOW_RAM").ok().as_deref() == Some("1")
+}
+
+/// Hard-capped `Write` wrapper preventing crafted Zstd/NCZ bombs from OOM-aborting RAM buffers.
+pub struct LimitedWriter<W: Write> {
+    inner: W,
+    written: u64,
+    max_bytes: u64,
+}
+
+impl<W: Write> LimitedWriter<W> {
+    pub fn new(inner: W, max_bytes: u64) -> Self {
+        Self { inner, written: 0, max_bytes }
+    }
+    pub fn into_inner(self) -> W {
+        self.inner
+    }
+}
+
+impl<W: Write> Write for LimitedWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let next = self.written.saturating_add(buf.len() as u64);
+        if next > self.max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("NCZ decompressed size exceeds cap of {} bytes", self.max_bytes),
+            ));
+        }
+        let n = self.inner.write(buf)?;
+        self.written = self.written.saturating_add(n as u64);
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Reads and parses only the uncompressed `0x4000` NCA header prefix of an NCZ entry without decompressing body.
+pub fn inspect_ncz_nca_header(ncz_st: &dyn VirtualStorage, keys: &SwitchKeySet) -> Option<NcaHeader> {
+    if ncz_st.size() < NCZ_UNCOMPRESSED_PREFIX as u64 {
+        return None;
+    }
+    let prefix = ncz_st.read_vec(0, NCZ_UNCOMPRESSED_PREFIX).ok()?;
+    let mem = crate::hac::storage::MemoryStorage::new(prefix);
+    NcaHeader::parse_from_storage(&mem, keys).ok()
+}
+
+/// Decompresses an NCZ stream with a strict upper bound on total decompressed output bytes.
+pub fn decompress_ncz_to_writer_capped<W: Write>(
+    ncz_st: &dyn VirtualStorage,
+    out: &mut W,
+    max_bytes: u64,
+    on_progress: Option<&dyn Fn(u64, u64)>,
+) -> Result<u64> {
+    let mut lim = LimitedWriter::new(out, max_bytes);
+    decompress_ncz_to_writer(ncz_st, &mut lim, on_progress)
 }
 
 /// Decompresses an NCZ stream back into an exact byte-identical encrypted NCA stream.
@@ -405,8 +582,8 @@ pub fn decompress_ncz_to_writer<W: Write>(
         let bhdr = ncz_st.read_vec(pos, 24)?;
         pos += 24;
         let block_exp = bhdr[11];
-        if !(14..=30).contains(&block_exp) {
-            return Err(anyhow!("Invalid NCZBLOCK block exponent: {block_exp}"));
+        if !(14..=24).contains(&block_exp) {
+            return Err(anyhow!("Invalid or unsafe NCZBLOCK block exponent: {block_exp} (allowed 14..=24)"));
         }
         let block_size = 1usize << block_exp;
         let num_blocks = read_u32_le(&bhdr, 12) as usize;
@@ -434,7 +611,16 @@ pub fn decompress_ncz_to_writer<W: Write>(
             let mut plain = if comp_sz == raw_expected {
                 comp_buf
             } else {
-                zstd::bulk::decompress(&comp_buf, raw_expected)?
+                {
+                    let mut dec = zstd::stream::read::Decoder::new(std::io::Cursor::new(&comp_buf))?;
+                    let mut lw = LimitedWriter::new(Vec::with_capacity(raw_expected.min(1024 * 1024)), raw_expected as u64);
+                    std::io::copy(&mut dec, &mut lw)?;
+                    let out_vec = lw.into_inner();
+                    if out_vec.len() != raw_expected {
+                        return Err(anyhow!("NCZBLOCK #{i} decompressed length mismatch: expected {raw_expected}, got {}", out_vec.len()));
+                    }
+                    out_vec
+                }
             };
             transform_section_slice(&sections, abs_off, &mut plain);
             out.write_all(&plain)?;
@@ -555,7 +741,7 @@ pub fn compress_container_to_nsz_or_xcz_ext(
                 let ncz_name = format!("{}.ncz", &name[..name.len() - 4]);
                 let tmp_ncz = tmp_dir.join(&ncz_name);
                 let mut f = std::fs::File::create(&tmp_ncz)?;
-                let ok = compress_nca_to_ncz_writer_ext(est.as_ref(), keys, &mut f, level, block_mode, block_size_mb, threads, smart_size_guard, None)?;
+                let ok = compress_nca_to_ncz_seekable(est.as_ref(), keys, &mut f, level, block_mode, block_size_mb, threads, smart_size_guard, None)?;
                 drop(f);
                 if ok {
                     sources.push(Pfs0WriteSource::from_file(ncz_name, &tmp_ncz)?);
@@ -729,5 +915,41 @@ mod tests {
         }
         assert_eq!(out, &data[10..35]);
         assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), 25);
+    }
+
+    #[test]
+    fn limited_writer_rejects_oversized_decompression_bomb() {
+        let mut sink = Vec::new();
+        {
+            let mut lw = LimitedWriter::new(&mut sink, 16);
+            assert!(lw.write_all(&[1u8; 12]).is_ok());
+            let err = lw.write_all(&[2u8; 8]).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        }
+        assert_eq!(sink.len(), 12);
+    }
+
+    #[test]
+    fn solid_ncz_params_clamp_level_threads_and_chunk_on_low_ram() {
+        assert_eq!(effective_solid_ncz_params(22, 0, true), (9, 2, 1024 * 1024));
+        assert_eq!(effective_solid_ncz_params(19, 8, true), (9, 2, 1024 * 1024));
+        assert_eq!(effective_solid_ncz_params(5, 1, true), (5, 1, 1024 * 1024));
+        assert_eq!(effective_solid_ncz_params(22, 8, false), (22, 8, 4 * 1024 * 1024));
+    }
+
+    #[test]
+    fn nczblock_rejects_oversized_block_exponent_30() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&[0u8; NCZ_UNCOMPRESSED_PREFIX]);
+        buf.extend_from_slice(b"NCZSECTN");
+        buf.extend_from_slice(&0u64.to_le_bytes()); // 0 sections
+        buf.extend_from_slice(b"NCZBLOCK");
+        buf.extend_from_slice(&[2, 1, 0, 30]); // block_exp = 30 (1 GiB -> rejected)
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&64u64.to_le_bytes());
+        buf.extend_from_slice(&16u32.to_le_bytes());
+        let st = crate::hac::storage::MemoryStorage::new(buf);
+        let mut out = Vec::new();
+        assert!(decompress_ncz_to_writer(&st, &mut out, None).is_err());
     }
 }

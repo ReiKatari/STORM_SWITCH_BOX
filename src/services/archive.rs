@@ -59,18 +59,9 @@ fn is_7z_symlink_entry(entry: &sevenz_rust2::ArchiveEntry) -> bool {
     unix_type == 0xA000 || (attr & 0x0400) != 0
 }
 
+const MAX_EXTRACT_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+
 fn detect_archive_kind(archive_path: &Path) -> Result<&'static str> {
-    let ext = archive_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match ext.as_str() {
-        "zip" => return Ok("zip"),
-        "7z" => return Ok("7z"),
-        "rar" => return Ok("rar"),
-        _ => {}
-    }
     let mut f = File::open(archive_path)
         .with_context(|| format!("Failed to open archive {}", archive_path.display()))?;
     let mut magic = [0u8; 8];
@@ -87,10 +78,20 @@ fn detect_archive_kind(archive_path: &Path) -> Result<&'static str> {
     {
         return Ok("rar");
     }
-    Err(anyhow!(
-        "Unsupported archive format (expected .zip, .7z, or .rar): {}",
-        archive_path.display()
-    ))
+    let ext = archive_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "zip" => Ok("zip"),
+        "7z" => Ok("7z"),
+        "rar" => Ok("rar"),
+        _ => Err(anyhow!(
+            "Unsupported archive format (expected .zip, .7z, or .rar): {}",
+            archive_path.display()
+        )),
+    }
 }
 
 fn extract_zip_native(archive_path: &Path, out_dir: &Path) -> Result<usize> {
@@ -99,9 +100,10 @@ fn extract_zip_native(archive_path: &Path, out_dir: &Path) -> Result<usize> {
     let mut archive = zip::ZipArchive::new(file)
         .with_context(|| format!("Failed to read ZIP archive {}", archive_path.display()))?;
     let mut count = 0usize;
+    let mut total_bytes = 0u64;
 
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
+        let entry = archive.by_index(i)?;
         if entry.is_symlink() {
             continue;
         }
@@ -124,8 +126,14 @@ fn extract_zip_native(archive_path: &Path, out_dir: &Path) -> Result<usize> {
         }
         let out_file = File::create(&dst)
             .with_context(|| format!("Failed to create extracted file {}", dst.display()))?;
+        let rem = MAX_EXTRACT_BYTES.saturating_sub(total_bytes);
         let mut writer = BufWriter::new(out_file);
-        io::copy(&mut entry, &mut writer)?;
+        let copied = io::copy(&mut entry.take(rem.saturating_add(1)), &mut writer)?;
+        if copied > rem {
+            let _ = fs::remove_file(&dst);
+            return Err(anyhow!("ZIP archive exceeded {MAX_EXTRACT_BYTES} byte extraction safety cap"));
+        }
+        total_bytes = total_bytes.saturating_add(copied);
         count += 1;
     }
     Ok(count)
@@ -133,19 +141,14 @@ fn extract_zip_native(archive_path: &Path, out_dir: &Path) -> Result<usize> {
 
 fn extract_7z_native(archive_path: &Path, out_dir: &Path) -> Result<usize> {
     let mut count = 0usize;
+    let mut total_bytes = 0u64;
     let out_root = out_dir.to_path_buf();
     sevenz_rust2::decompress_file_with_extract_fn(archive_path, &out_root, |entry, reader, _| {
-        let should_skip = entry.is_anti_item || is_7z_symlink_entry(entry);
-        let safe_rel = if should_skip {
-            None
-        } else {
-            sanitize_archive_rel_path(entry.name())
-        };
-        let Some(rel) = safe_rel else {
-            if entry.has_stream && entry.size() > 0 {
-                let _ = io::copy(reader, &mut io::sink());
-            }
+        if entry.is_anti_item || is_7z_symlink_entry(entry) {
             return Ok(true);
+        }
+        let Some(rel) = sanitize_archive_rel_path(entry.name()) else {
+            return Err(sevenz_rust2::Error::Other(format!("Unsafe 7z entry path rejected: {}", entry.name()).into()));
         };
         let dst = out_root.join(rel);
         if entry.is_directory() {
@@ -157,8 +160,14 @@ fn extract_7z_native(archive_path: &Path, out_dir: &Path) -> Result<usize> {
         }
         let out_file = File::create(&dst)?;
         if entry.size() > 0 {
+            let rem = MAX_EXTRACT_BYTES.saturating_sub(total_bytes);
             let mut writer = BufWriter::new(out_file);
-            io::copy(reader, &mut writer)?;
+            let copied = io::copy(&mut reader.take(rem.saturating_add(1)), &mut writer)?;
+            if copied > rem {
+                let _ = fs::remove_file(&dst);
+                return Err(sevenz_rust2::Error::Other("7z archive exceeded extraction safety cap".into()));
+            }
+            total_bytes = total_bytes.saturating_add(copied);
         }
         count += 1;
         Ok(true)
@@ -172,6 +181,7 @@ fn extract_rar_native(archive_path: &Path, out_dir: &Path) -> Result<usize> {
         .open_for_processing()
         .map_err(|e| anyhow!("Failed to open RAR archive {}: {e}", archive_path.display()))?;
     let mut count = 0usize;
+    let mut total_bytes = 0u64;
 
     while let Some(header) = archive
         .read_header()
@@ -205,9 +215,22 @@ fn extract_rar_native(archive_path: &Path, out_dir: &Path) -> Result<usize> {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent)?;
         }
+        let declared_sz = entry.unpacked_size;
+        if total_bytes.saturating_add(declared_sz) > MAX_EXTRACT_BYTES {
+            return Err(anyhow!("RAR archive exceeded extraction safety cap ({MAX_EXTRACT_BYTES} bytes)"));
+        }
         archive = header
             .extract_to(&dst)
             .map_err(|e| anyhow!("Failed to extract RAR entry {} -> {}: {e}", raw_name, dst.display()))?;
+        if let Ok(meta) = fs::symlink_metadata(&dst) {
+            if meta.file_type().is_file() {
+                total_bytes = total_bytes.saturating_add(meta.len());
+                if total_bytes > MAX_EXTRACT_BYTES {
+                    let _ = fs::remove_file(&dst);
+                    return Err(anyhow!("RAR archive exceeded actual extraction safety cap ({MAX_EXTRACT_BYTES} bytes)"));
+                }
+            }
+        }
         // Defense-in-depth: remove if backend still materialized a symlink
         if fs::symlink_metadata(&dst)
             .map(|m| m.file_type().is_symlink())
@@ -345,6 +368,16 @@ mod tests {
         assert_eq!(extracted, 1);
         assert_eq!(fs::read(out_dir.join("romfs/lang.bin")).unwrap(), b"NATIVE 7Z PAYLOAD");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detect_archive_kind_prefers_magic_over_wrong_extension() {
+        let dir = std::env::temp_dir().join(format!("storm_arch_magic_{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+        let fake_rar = dir.join("actually_zip.rar");
+        fs::write(&fake_rar, b"PK\x03\x04\x00\x00\x00\x00").unwrap();
+        assert_eq!(detect_archive_kind(&fake_rar).unwrap(), "zip");
         let _ = fs::remove_dir_all(&dir);
     }
 }

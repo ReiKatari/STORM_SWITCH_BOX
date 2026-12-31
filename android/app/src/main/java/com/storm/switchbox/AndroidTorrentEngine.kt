@@ -16,6 +16,7 @@ import org.libtorrent4j.alerts.AlertType
 import org.libtorrent4j.alerts.MetadataReceivedAlert
 import org.libtorrent4j.swig.settings_pack
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -37,6 +38,7 @@ object AndroidTorrentEngine {
     private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     @Volatile private var started = false
     @Volatile private var seedingFile: File? = null
+    private val seedingFileLock = Any()
     @Volatile private var activeAutoHeadroom = false
     @Volatile private var activeDlCapBps = 0
     @Volatile private var activeUlCapBps = 0
@@ -54,7 +56,9 @@ object AndroidTorrentEngine {
     fun activeCount(): Int = cachedActiveCount
 
     fun updateDataDir(newDataDir: File) {
-        seedingFile = File(newDataDir, "rutracker_seeding_state.json")
+        synchronized(seedingFileLock) {
+            seedingFile = File(newDataDir, "rutracker_seeding_state.json")
+        }
     }
 
     fun ensureStarted(dataDir: File) {
@@ -308,12 +312,12 @@ object AndroidTorrentEngine {
     }
 
     private fun restorePersistedSeeding() {
-        val f = seedingFile ?: return
-        if (!f.isFile) return
-        val arr = runCatching {
-            val raw = f.readText(Charsets.UTF_8).trimStart('\uFEFF').trim()
-            if (raw.isEmpty()) JSONArray() else JSONArray(raw)
-        }.getOrNull() ?: return
+        val arr = synchronized(seedingFileLock) {
+            val f = seedingFile ?: return
+            if (!f.isFile) return
+            readSeedingArrayLocked(f)
+        }
+        if (arr.length() == 0) return
 
         val restoredArr = JSONArray()
         var activeRestored = 0
@@ -456,42 +460,46 @@ object AndroidTorrentEngine {
     }
 
     private fun flushUploadedBytesToSeedingState() {
-        val f = seedingFile ?: return
-        if (!f.isFile || handles.isEmpty()) return
-        runCatching {
-            val arr = readSeedingArray(f)
-            if (arr.length() == 0) return
-            var dirty = false
-            val byHash = HashMap<String, Pair<Long, Boolean>>()
-            handles.values.forEach { th ->
-                if (!th.isValid) return@forEach
-                val ih = runCatching { th.infoHash().toHex().lowercase() }.getOrNull() ?: return@forEach
-                val st = th.status()
-                val up = st.totalPayloadUpload().coerceAtLeast(0L)
-                val paused = st.flags().and_(TorrentFlags.PAUSED).non_zero()
-                byHash[ih] = Pair(up, paused)
-            }
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val ih = obj.optString("InfoHash", obj.optString("infoHash", "")).trim().lowercase()
-                val stats = byHash[ih] ?: continue
-                val prevUp = obj.optLong("TotalUploadedBytes", 0L)
-                if (stats.first > prevUp) {
-                    obj.put("TotalUploadedBytes", stats.first)
-                    dirty = true
+        if (handles.isEmpty()) return
+        val byHash = HashMap<String, Pair<Long, Boolean>>()
+        handles.values.forEach { th ->
+            if (!th.isValid) return@forEach
+            val ih = runCatching { th.infoHash().toHex().lowercase() }.getOrNull() ?: return@forEach
+            val st = th.status()
+            val up = st.totalPayloadUpload().coerceAtLeast(0L)
+            val paused = st.flags().and_(TorrentFlags.PAUSED).non_zero()
+            byHash[ih] = Pair(up, paused)
+        }
+        if (byHash.isEmpty()) return
+        synchronized(seedingFileLock) {
+            val f = seedingFile ?: return
+            if (!f.isFile) return
+            runCatching {
+                val arr = readSeedingArrayLocked(f)
+                if (arr.length() == 0) return
+                var dirty = false
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val ih = obj.optString("InfoHash", obj.optString("infoHash", "")).trim().lowercase()
+                    val stats = byHash[ih] ?: continue
+                    val prevUp = obj.optLong("TotalUploadedBytes", 0L)
+                    if (stats.first > prevUp) {
+                        obj.put("TotalUploadedBytes", stats.first)
+                        dirty = true
+                    }
+                    if (obj.optBoolean("IsPaused", false) != stats.second) {
+                        obj.put("IsPaused", stats.second)
+                        dirty = true
+                    }
                 }
-                if (obj.optBoolean("IsPaused", false) != stats.second) {
-                    obj.put("IsPaused", stats.second)
-                    dirty = true
+                if (dirty) {
+                    writeSeedingArrayLocked(f, arr)
                 }
-            }
-            if (dirty) {
-                writeSeedingArray(f, arr)
             }
         }
     }
 
-    private fun readSeedingArray(f: File): JSONArray {
+    private fun readSeedingArrayLocked(f: File): JSONArray {
         if (!f.isFile) return JSONArray()
         return runCatching {
             val raw = f.readText(Charsets.UTF_8).trimStart('\uFEFF').trim()
@@ -499,19 +507,36 @@ object AndroidTorrentEngine {
         }.getOrElse { JSONArray() }
     }
 
-    private fun writeSeedingArray(f: File, arr: JSONArray) {
+    private fun writeSeedingArrayLocked(f: File, arr: JSONArray) {
         f.parentFile?.mkdirs()
-        val tmp = File(f.parentFile, "${f.name}.tmp")
-        val text = arr.toString(2)
+        val tmp = File(f.parentFile, "${f.name}.${System.nanoTime()}.tmp")
+        val bytes = arr.toString(2).toByteArray(Charsets.UTF_8)
         runCatching {
-            tmp.writeText(text, Charsets.UTF_8)
+            FileOutputStream(tmp).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
             if (!tmp.renameTo(f)) {
-                f.writeText(text, Charsets.UTF_8)
-                tmp.delete()
+                if (f.exists()) f.delete()
+                if (!tmp.renameTo(f)) {
+                    FileOutputStream(f).use { fos ->
+                        fos.write(bytes)
+                        fos.flush()
+                        runCatching { fos.fd.sync() }
+                    }
+                    tmp.delete()
+                }
             }
         }.onFailure {
             runCatching { tmp.delete() }
-            f.writeText(text, Charsets.UTF_8)
+            runCatching {
+                FileOutputStream(f).use { fos ->
+                    fos.write(bytes)
+                    fos.flush()
+                    runCatching { fos.fd.sync() }
+                }
+            }
         }
     }
 
@@ -523,50 +548,54 @@ object AndroidTorrentEngine {
         displayTitle: String = "",
         isPaused: Boolean = false,
     ) {
-        val f = seedingFile ?: return
-        runCatching {
-            val arr = readSeedingArray(f)
-            for (i in 0 until arr.length()) {
-                val existing = arr.optJSONObject(i) ?: continue
-                if (existing.optString("InfoHash").equals(infoHash, ignoreCase = true)) {
-                    existing.put("ContentDir", saveDir)
-                    if (torrentPath.isNotBlank()) existing.put("TorrentFilePath", torrentPath)
-                    if (magnetLink.isNotBlank()) existing.put("MagnetLink", magnetLink)
-                    if (displayTitle.isNotBlank()) existing.put("DisplayTitle", displayTitle)
-                    existing.put("IsPaused", isPaused)
-                    writeSeedingArray(f, arr)
-                    return
+        synchronized(seedingFileLock) {
+            val f = seedingFile ?: return
+            runCatching {
+                val arr = readSeedingArrayLocked(f)
+                for (i in 0 until arr.length()) {
+                    val existing = arr.optJSONObject(i) ?: continue
+                    if (existing.optString("InfoHash").equals(infoHash, ignoreCase = true)) {
+                        existing.put("ContentDir", saveDir)
+                        if (torrentPath.isNotBlank()) existing.put("TorrentFilePath", torrentPath)
+                        if (magnetLink.isNotBlank()) existing.put("MagnetLink", magnetLink)
+                        if (displayTitle.isNotBlank()) existing.put("DisplayTitle", displayTitle)
+                        existing.put("IsPaused", isPaused)
+                        writeSeedingArrayLocked(f, arr)
+                        return
+                    }
                 }
+                arr.put(JSONObject().apply {
+                    put("InfoHash", infoHash)
+                    put("DisplayTitle", displayTitle)
+                    put("ContentDir", saveDir)
+                    put("TorrentFilePath", torrentPath)
+                    put("MagnetLink", magnetLink)
+                    put("IsPaused", isPaused)
+                })
+                writeSeedingArrayLocked(f, arr)
             }
-            arr.put(JSONObject().apply {
-                put("InfoHash", infoHash)
-                put("DisplayTitle", displayTitle)
-                put("ContentDir", saveDir)
-                put("TorrentFilePath", torrentPath)
-                put("MagnetLink", magnetLink)
-                put("IsPaused", isPaused)
-            })
-            writeSeedingArray(f, arr)
         }
     }
 
     private fun removePersistedSeeding(infoHash: String) {
-        val f = seedingFile ?: return
-        if (!f.isFile) return
-        runCatching {
-            val arr = readSeedingArray(f)
-            val kept = JSONArray()
-            var removed = false
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                if (item.optString("InfoHash").equals(infoHash, ignoreCase = true)) {
-                    removed = true
-                } else {
-                    kept.put(item)
+        synchronized(seedingFileLock) {
+            val f = seedingFile ?: return
+            if (!f.isFile) return
+            runCatching {
+                val arr = readSeedingArrayLocked(f)
+                val kept = JSONArray()
+                var removed = false
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    if (item.optString("InfoHash").equals(infoHash, ignoreCase = true)) {
+                        removed = true
+                    } else {
+                        kept.put(item)
+                    }
                 }
-            }
-            if (removed) {
-                writeSeedingArray(f, kept)
+                if (removed) {
+                    writeSeedingArrayLocked(f, kept)
+                }
             }
         }
     }

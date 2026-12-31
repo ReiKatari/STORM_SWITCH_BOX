@@ -1,0 +1,583 @@
+/* STORM PRISM (5.0.0) Stylesheet Layer for STORM SWITCH BOX */
+/* =========================================================================
+   STORM PRISM (5.0.0) - LAWS 85-89 (DEF-039..DEF-043)
+   Successor to STORM MONOLITH (4.0.0) & STORM HYPERION 2026 (3.0.0)
+   - Law 85 (DEF-039): UX, Motion, Specular Rim, Type Ruler, Zero-CLS
+   - Law 86 (DEF-040): Legal 152-FZ/GDPR, Context Help, WCAG AAA Dual Status
+   - Law 87 (DEF-041): Defense-in-Depth, Trusted Types, DLP Watermark, Lock
+   - Law 88 (DEF-042): 120 FPS VirtualList, Eco-Perf (Modal blur>=10px), CrashShield
+   - Law 89 (DEF-043): Volumetric 32+ Animated SVG Icons (prism_crystal_3d)
+   Strict ASCII '-', radii <=6px controls / <=8px panels, pure #fff/#000 contrast
+   ========================================================================= */
+
+:root {
+  --st-specular-rim: rgba(255, 255, 255, 0.14);
+  --st-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --st-ease-snap: cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+html[data-theme="t01"], .app-win[data-theme="t01"] { --st-specular-rim: rgba(255, 255, 255, 0.92); }
+html[data-theme="t02"], .app-win[data-theme="t02"] { --st-specular-rim: rgba(226, 232, 240, 0.12); }
+html[data-theme="t03"], .app-win[data-theme="t03"] { --st-specular-rim: rgba(196, 181, 253, 0.22); }
+html[data-theme="t04"], .app-win[data-theme="t04"] { --st-specular-rim: rgba(255, 255, 255, 0.85); }
+html[data-theme="t05"], .app-win[data-theme="t05"] { --st-specular-rim: rgba(255, 255, 255, 0.88); }
+html[data-theme="t06"], .app-win[data-theme="t06"] { --st-specular-rim: rgba(244, 114, 182, 0.18); }
+html[data-theme="t07"], .app-win[data-theme="t07"] { --st-specular-rim: rgba(56, 189, 248, 0.22); }
+html[data-theme="t08"], .app-win[data-theme="t08"] { --st-specular-rim: rgba(226, 232, 240, 0.18); }
+html[data-theme="t09"], .app-win[data-theme="t09"] { --st-specular-rim: rgba(125, 211, 252, 0.24); }
+html[data-theme="t10"], .app-win[data-theme="t10"] { --st-specular-rim: rgba(251, 191, 36, 0.20); }
+html[data-theme="t11"], .app-win[data-theme="t11"] { --st-specular-rim: rgba(252, 238, 10, 0.26); }
+html[data-theme="t12"], .app-win[data-theme="t12"] { --st-specular-rim: rgba(212, 175, 55, 0.24); }
+html[data-theme="t13"], .app-win[data-theme="t13"] { --st-specular-rim: rgba(255, 255, 255, 0.72); }
+
+/* Law 89: Volumetric Animated Program Icons (GPU-only transform + opacity) */
+.storm-ico {
+  display: inline-block;
+  flex-shrink: 0;
+  overflow: visible;
+  transform-origin: 50% 50%;
+  transition: transform 0.22s var(--st-ease-spring), opacity 0.18s ease;
+  will-change: transform;
+}
+.storm-ico .si-spin,
+.storm-ico .si-orbit,
+.storm-ico .si-swing,
+.storm-ico .si-lid,
+.storm-ico .si-flap,
+.storm-ico .si-shackle,
+.storm-ico .si-zoom,
+.storm-ico .si-dip,
+.storm-ico .si-nudge,
+.storm-ico .si-rocket,
+.storm-ico .si-pages,
+.storm-ico .si-bar-1,
+.storm-ico .si-bar-2,
+.storm-ico .si-bar-3,
+.storm-ico .si-sheen,
+.storm-ico .si-twinkle,
+.storm-ico .si-pulse,
+.storm-ico .si-cursor {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.26s var(--st-ease-spring), opacity 0.2s ease;
+}
+.storm-ico .si-bar-1,
+.storm-ico .si-bar-2,
+.storm-ico .si-bar-3 { transform-origin: center bottom; }
+.storm-ico .si-lid { transform-origin: right bottom; }
+.storm-ico .si-swing { transform-origin: center top; }
+.storm-ico .si-shackle { transform-origin: left bottom; }
+.storm-ico .si-sheen { opacity: 0.72; }
+
+/* Hover & focus triggers on icon or any interactive parent */
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"], .st-theme-chip, .st-btn):hover > .storm-ico,
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"], .st-theme-chip, .st-btn):focus-visible > .storm-ico,
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"], .st-theme-chip, .st-btn):hover .storm-ico,
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"], .st-theme-chip, .st-btn):focus-visible .storm-ico,
+.storm-ico:hover {
+  transform: translateY(-1px) scale(1.08);
+}
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-spin,
+.storm-ico:hover .si-spin { transform: rotate(90deg); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-orbit,
+.storm-ico:hover .si-orbit { transform: rotate(180deg); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-dip,
+.storm-ico:hover .si-dip { transform: translateY(2.2px); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-nudge,
+.storm-ico:hover .si-nudge { transform: translateX(1.8px); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-rocket,
+.storm-ico:hover .si-rocket { transform: translate(1.8px, -2.2px) scale(1.04); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-flap,
+.storm-ico:hover .si-flap { transform: translateY(-1.6px) rotate(-4deg); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-lid,
+.storm-ico:hover .si-lid { transform: translateY(-1.4px) rotate(16deg); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-shackle,
+.storm-ico:hover .si-shackle { transform: translateY(-1.8px) rotate(-8deg); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-zoom,
+.storm-ico:hover .si-zoom { transform: scale(1.12); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-pages,
+.storm-ico:hover .si-pages { transform: scaleX(1.06) translateY(-1px); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-bar-1,
+.storm-ico:hover .si-bar-1 { transform: scaleY(1.22); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-bar-2,
+.storm-ico:hover .si-bar-2 { transform: scaleY(0.76); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-bar-3,
+.storm-ico:hover .si-bar-3 { transform: scaleY(1.18); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-sheen,
+.storm-ico:hover .si-sheen { opacity: 1; transform: translateX(1px); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-swing,
+.storm-ico:hover .si-swing { animation: sv-bell-swing 0.55s var(--st-ease-spring); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-twinkle,
+.storm-ico:hover .si-twinkle { animation: sv-twinkle 0.65s var(--st-ease-spring); }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-pulse,
+.storm-ico:hover .si-pulse { animation: sv-pulse 0.7s ease-in-out; }
+:is(button, a, .nav-item, .st-icon-tile, .sv-ico-card, [role="menuitem"]):hover .storm-ico .si-cursor,
+.storm-ico:hover .si-cursor { animation: sv-blink 0.6s steps(2, end) infinite; }
+
+@keyframes sv-bell-swing {
+  0% { transform: rotate(0deg); }
+  25% { transform: rotate(12deg); }
+  55% { transform: rotate(-9deg); }
+  80% { transform: rotate(5deg); }
+  100% { transform: rotate(0deg); }
+}
+@keyframes sv-twinkle {
+  0% { transform: scale(1) rotate(0deg); opacity: 0.9; }
+  50% { transform: scale(1.18) rotate(18deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 0.95; }
+}
+@keyframes sv-pulse {
+  0% { transform: scale(1); opacity: 0.7; }
+  50% { transform: scale(1.16); opacity: 1; }
+  100% { transform: scale(1); opacity: 0.9; }
+}
+@keyframes sv-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.15; }
+}
+@keyframes sv-shimmer-gpu {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+/* Law 85 (DEF-039): StormTooltip, StormCombobox, StormDialog, StormCommandPalette, StormToast, StormSkeleton, StormEmptyState, StormNumberFlow */
+.storm-tooltip {
+  position: fixed;
+  z-index: 9500;
+  max-width: 280px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.42));
+  background: var(--t-elev, #1e1b4b);
+  color: var(--t-fg, #ffffff);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  pointer-events: none;
+  box-shadow: inset 0 1px 0 var(--st-specular-rim), 0 10px 24px -10px rgba(0, 0, 0, 0.72);
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.14s ease, transform 0.16s var(--st-ease-snap);
+}
+.storm-tooltip.is-open { opacity: 1; transform: translateY(0); }
+
+.storm-combobox { position: relative; display: inline-flex; flex-direction: column; min-width: 190px; max-width: 100%; }
+.storm-combobox-btn {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 8px;
+  height: 30px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.36));
+  background: var(--st-control-bg, rgba(15, 23, 42, 0.55));
+  color: var(--t-fg, #ffffff); font-family: inherit; font-size: 12px; font-weight: 600;
+  cursor: pointer; box-shadow: inset 0 1px 0 var(--st-specular-rim);
+}
+.storm-combobox-btn:focus-visible { outline: 2px solid var(--t-accent, #7c3aed); outline-offset: 2px; }
+.storm-combobox-pop {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 420;
+  border-radius: 8px; border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.4));
+  background: var(--t-surf, #18163e); color: var(--t-fg, #ffffff);
+  padding: 6px; box-shadow: inset 0 1px 0 var(--st-specular-rim), 0 16px 34px -14px rgba(0, 0, 0, 0.78);
+}
+.storm-combobox-pop[hidden] { display: none !important; }
+.storm-combobox-search {
+  width: 100%; height: 28px; margin-bottom: 6px; padding: 0 8px;
+  border-radius: 6px; border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.36));
+  background: var(--t-bg, #0a091c); color: var(--t-fg, #ffffff);
+  font-family: inherit; font-size: 12px;
+}
+.storm-combobox-list { max-height: 196px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.storm-combobox-opt {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  padding: 6px 8px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--t-fg, #ffffff);
+  font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.storm-combobox-opt:hover, .storm-combobox-opt.is-active {
+  background: rgba(var(--t-accent-rgb, 124, 58, 237), 0.22);
+  border-color: var(--t-accent, #7c3aed);
+}
+
+.storm-dialog-backdrop,
+.storm-cmdk-backdrop {
+  position: fixed; inset: 0; z-index: 9000;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+  background: rgba(4, 6, 14, 0.56);
+  backdrop-filter: blur(16px) saturate(145%);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
+}
+.storm-dialog-backdrop[hidden],
+.storm-cmdk-backdrop[hidden] { display: none !important; }
+.storm-dialog-box {
+  width: min(520px, 92vw); max-height: 90vh; overflow-y: auto;
+  border-radius: 8px; border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.42));
+  background: var(--t-surf, #18163e); color: var(--t-fg, #ffffff);
+  padding: 16px; box-shadow: inset 0 1px 0 var(--st-specular-rim), 0 24px 60px -20px rgba(0, 0, 0, 0.85);
+}
+.storm-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.storm-cmdk {
+  width: min(600px, 92vw); max-height: 76vh; display: flex; flex-direction: column;
+  border-radius: 8px; border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.42));
+  background: var(--t-surf, #18163e); color: var(--t-fg, #ffffff);
+  overflow: hidden; box-shadow: inset 0 1px 0 var(--st-specular-rim), 0 24px 64px -20px rgba(0, 0, 0, 0.88);
+}
+.storm-cmdk-input {
+  width: 100%; height: 42px; padding: 0 14px; border: 0;
+  border-bottom: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.28));
+  background: var(--t-bg2, #121030); color: var(--t-fg, #ffffff);
+  font-family: inherit; font-size: 13px; font-weight: 600;
+}
+.storm-cmdk-input:focus { outline: none; }
+.storm-cmdk-list { padding: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; max-height: 360px; }
+.storm-cmdk-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border-radius: 6px; border: 1px solid transparent;
+  background: transparent; color: var(--t-fg, #ffffff);
+  font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; text-align: left;
+}
+.storm-cmdk-item:hover, .storm-cmdk-item.is-active {
+  background: rgba(var(--t-accent-rgb, 124, 58, 237), 0.22);
+  border-color: var(--t-accent, #7c3aed);
+}
+
+.storm-toast-stack {
+  position: fixed; right: 16px; bottom: 52px; z-index: 9400;
+  display: flex; flex-direction: column; gap: 8px; max-width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.storm-toast {
+  pointer-events: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.42));
+  background: var(--t-elev, #221f54); color: var(--t-fg, #ffffff);
+  font-size: 12px; font-weight: 700;
+  box-shadow: inset 0 1px 0 var(--st-specular-rim), 0 14px 32px -12px rgba(0, 0, 0, 0.78);
+  transition: transform 0.2s var(--st-ease-spring), opacity 0.18s ease;
+}
+.storm-toast-undo {
+  padding: 3px 8px; border-radius: 6px;
+  border: 1px solid var(--t-accent, #7c3aed);
+  background: rgba(var(--t-accent-rgb, 124, 58, 237), 0.25);
+  color: var(--t-fg, #ffffff); font-family: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
+}
+
+.storm-skeleton {
+  position: relative; overflow: hidden; border-radius: 6px;
+  background: rgba(148, 163, 184, 0.16); min-height: 14px;
+}
+.storm-skeleton::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.18) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: sv-shimmer-gpu 1.35s linear infinite;
+  will-change: transform;
+}
+.storm-empty-state {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; padding: 20px 16px; text-align: center;
+  border: 1px dashed var(--st-line-hi, rgba(148, 163, 184, 0.36));
+  border-radius: 8px; color: var(--t-fg, #ffffff);
+}
+.storm-numflow { font-variant-numeric: tabular-nums; display: inline-block; }
+
+/* Law 86 (DEF-040): Skip-Link, Dual Status (WCAG AAA), Age/Ad Labels, Legal Cards, Onboarding */
+.storm-skip-link {
+  position: fixed; left: 12px; top: -80px; z-index: 9999;
+  padding: 8px 14px; border-radius: 6px;
+  border: 2px solid var(--t-accent, #7c3aed);
+  background: var(--t-bg, #0a091c); color: var(--t-fg, #ffffff);
+  font-size: 12px; font-weight: 700; text-decoration: none;
+  transition: top 0.14s ease;
+}
+.storm-skip-link:focus { top: 12px; }
+.storm-dual-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px; border-radius: 6px;
+  border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.38));
+  font-size: 11px; font-weight: 700; line-height: 1.25; white-space: nowrap;
+}
+.storm-dual-status.is-ok   { border-color: #10b981; background: rgba(16, 185, 129, 0.16); }
+.storm-dual-status.is-warn { border-color: #f59e0b; background: rgba(245, 158, 11, 0.18); }
+.storm-dual-status.is-err  { border-color: #ef4444; background: rgba(239, 68, 68, 0.18); }
+.storm-dual-status.is-info { border-color: #38bdf8; background: rgba(56, 189, 248, 0.16); }
+.storm-age-badge, .storm-ad-label {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 7px; border-radius: 6px;
+  border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.45));
+  font-size: 11px; font-weight: 700; white-space: nowrap;
+}
+.storm-legal-card {
+  padding: 12px; border-radius: 8px;
+  border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.34));
+  background: var(--t-surf2, rgba(34, 31, 84, 0.65));
+  color: var(--t-fg, #ffffff);
+  box-shadow: inset 0 1px 0 var(--st-specular-rim);
+}
+.storm-tour-ring {
+  outline: 2px solid var(--t-accent, #7c3aed) !important;
+  outline-offset: 3px !important;
+}
+
+/* Law 87 (DEF-041): DLP Watermark, Session Lock, Checksum Badge */
+.storm-dlp-watermark {
+  position: fixed; inset: 0; z-index: 8200;
+  pointer-events: none; user-select: none; overflow: hidden;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 60px; align-content: space-around;
+  opacity: 0.085;
+}
+.storm-dlp-watermark span {
+  transform: rotate(-22deg); font-size: 13px; font-weight: 700;
+  color: var(--t-fg, #ffffff); text-align: center; white-space: nowrap;
+}
+.storm-session-lock {
+  position: fixed; inset: 0; z-index: 9600;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(4, 6, 14, 0.72);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+.storm-session-lock[hidden] { display: none !important; }
+.storm-checksum-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px; border-radius: 6px;
+  border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.38));
+  background: var(--t-bg2, rgba(18, 16, 48, 0.72));
+  color: var(--t-fg, #ffffff);
+  font-family: "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 11px; font-weight: 700;
+}
+
+/* Law 88 (DEF-042): VirtualList (Law 81 grid parity), content-visibility, Eco-Perf (Law 80 blur>=10px!), CrashShield */
+.storm-cv-auto { content-visibility: auto; contain-intrinsic-size: auto 320px; }
+.storm-vlist {
+  display: flex; flex-direction: column;
+  border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.38));
+  border-radius: 8px; overflow: hidden;
+  background: var(--t-surf, #18163e); color: var(--t-fg, #ffffff);
+}
+.storm-vlist-head {
+  display: grid; grid-template-columns: 74px minmax(0, 1fr) 110px 100px;
+  background: var(--t-elev, #2d296a);
+  border-bottom: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.42));
+  font-size: 12px; font-weight: 700;
+}
+.storm-vlist-head > div {
+  padding: 7px 8px; text-align: center;
+  border-right: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.32));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.storm-vlist-head > div:last-child { border-right: 0; }
+.storm-vlist-viewport {
+  position: relative; height: 240px; overflow-y: auto;
+  contain: strict; will-change: scroll-position;
+}
+.storm-vlist-spacer { position: relative; width: 100%; }
+.storm-vlist-row {
+  position: absolute; left: 0; right: 0; height: 32px;
+  display: grid; grid-template-columns: 74px minmax(0, 1fr) 110px 100px;
+  align-items: center;
+  border-bottom: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.24));
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.storm-vlist-row > div {
+  padding: 0 8px; height: 100%; display: flex; align-items: center; justify-content: center;
+  border-right: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.24));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.storm-vlist-row > div.is-title { justify-content: flex-start; text-align: left; font-weight: 600; }
+.storm-vlist-row > div:last-child { border-right: 0; }
+
+.storm-crash-banner {
+  padding: 10px 12px; border-radius: 8px;
+  border: 1px solid #ef4444; background: rgba(239, 68, 68, 0.16);
+  color: var(--t-fg, #ffffff); display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-size: 12px; font-weight: 700;
+}
+
+/* Law 88 Eco-Perf tiering: NEVER drop Law 80 modal backdrop blur below 10px! */
+[data-eco-perf="balanced"] .st-module,
+[data-eco-perf="eco"] .st-module {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+[data-eco-perf="eco"] .storm-modal-backdrop,
+[data-eco-perf="eco"] .storm-dialog-backdrop,
+[data-eco-perf="eco"] .storm-cmdk-backdrop,
+[data-eco-perf="eco"] .storm-session-lock {
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+}
+
+/* Light-theme pure #000000 foreground enforcement */
+html[data-theme="t01"], .app-win[data-theme="t01"],
+html[data-theme="t04"], .app-win[data-theme="t04"],
+html[data-theme="t05"], .app-win[data-theme="t05"],
+html[data-theme="t13"], .app-win[data-theme="t13"] {
+  --sv-light-ink: #000000;
+}
+html[data-theme="t01"], .app-win[data-theme="t01"] .storm-dual-status,
+html[data-theme="t04"], .app-win[data-theme="t04"] .storm-dual-status,
+html[data-theme="t05"], .app-win[data-theme="t05"] .storm-dual-status,
+html[data-theme="t13"], .app-win[data-theme="t13"] .storm-dual-status,
+html[data-theme="t01"], .app-win[data-theme="t01"] .storm-legal-card,
+html[data-theme="t04"], .app-win[data-theme="t04"] .storm-legal-card,
+html[data-theme="t05"], .app-win[data-theme="t05"] .storm-legal-card,
+html[data-theme="t13"], .app-win[data-theme="t13"] .storm-legal-card,
+html[data-theme="t01"], .app-win[data-theme="t01"] .storm-vlist,
+html[data-theme="t04"], .app-win[data-theme="t04"] .storm-vlist,
+html[data-theme="t05"], .app-win[data-theme="t05"] .storm-vlist,
+html[data-theme="t13"], .app-win[data-theme="t13"] .storm-vlist,
+html[data-theme="t01"], .app-win[data-theme="t01"] .storm-tooltip,
+html[data-theme="t04"], .app-win[data-theme="t04"] .storm-tooltip,
+html[data-theme="t05"], .app-win[data-theme="t05"] .storm-tooltip,
+html[data-theme="t13"], .app-win[data-theme="t13"] .storm-tooltip {
+  color: #000000;
+}
+
+/* Reduced Motion kill-switch (accessibility + Law 85/89) */
+@media (prefers-reduced-motion: reduce) {
+  .storm-ico,
+  .storm-ico *,
+  .storm-skeleton::after,
+  .storm-tooltip,
+  .storm-toast {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+[data-reduced-motion="1"] .storm-ico,
+[data-reduced-motion="1"] .storm-ico *,
+[data-reduced-motion="1"] .storm-skeleton::after,
+[data-reduced-motion="1"] .storm-tooltip,
+[data-reduced-motion="1"] .storm-toast {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* STORM PRISM (5.0.0) - 8 approved volumetric icon packs GPU rules */
+.storm-ico.si-pack-prism_crystal_3d,
+.storm-ico.si-pack-isometric_diorama_3d,
+.storm-ico.si-pack-candy_lacquer_studio,
+.storm-ico.si-pack-stained_glass_facets,
+.storm-ico.si-pack-cyber_hologram_tube,
+.storm-ico.si-pack-tactile_clay_soft3d,
+.storm-ico.si-pack-horology_microgear,
+.storm-ico.si-pack-obsidian_plasma_core {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+}
+button:hover > .storm-ico, .sv-ico-card:hover .storm-ico, .ico-tile:hover .storm-ico {
+  transform: scale(1.06);
+}
+@media (prefers-reduced-motion: reduce) {
+  button:hover > .storm-ico, .sv-ico-card:hover .storm-ico, .ico-tile:hover .storm-ico { transform: none !important; }
+}
+
+/* STORM SWITCH BOX - STORM PRISM 5.0.0 Harmonization */
+.storm-skip-link {
+  position: fixed;
+  top: -100px;
+  left: 12px;
+  z-index: 99999;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--accent, #8b5cf6);
+  color: #ffffff;
+  font-weight: 700;
+  text-decoration: none;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  transition: transform 0.16s var(--st-ease-snap, ease), opacity 0.16s ease;
+}
+.storm-skip-link:focus,
+.storm-skip-link:focus-visible {
+  top: 8px;
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+.storm-legal-footer {
+  position: static !important;
+  flex-shrink: 0;
+  margin-top: 6px;
+  padding: 4px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  border-top: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: transparent;
+  color: var(--muted, var(--text, #ffffff));
+}
+body.theme-day .storm-legal-footer,
+body.theme-dream .storm-legal-footer,
+body.theme-elements .storm-legal-footer,
+body.theme-city .storm-legal-footer {
+  color: #000000;
+  border-top-color: rgba(0, 0, 0, 0.14);
+}
+.storm-btn, .card, .panel, .nav-item, .storm-select {
+  box-shadow: inset 0 1px 0 var(--st-specular-rim, rgba(255, 255, 255, 0.14)), var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.12));
+}
+/* Law 88 Eco-Perf: modal blur floor >= 10px even under low-ram */
+body.low-ram .modal-backdrop,
+body.low-ram .cmdk-backdrop {
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+}
+/* Law 80 exception: keep small confirm/prompt modals compact */
+.modal-backdrop > .modal-card.modal-sm,
+#exitConfirmModal > #exitCard,
+#updateModal > #updateCard,
+.modal-card.storm-upd-modal {
+  width: min(520px, 92vw) !important;
+  height: auto !important;
+  max-height: 85vh !important;
+}
+/* GPU-composited shimmer instead of CPU background-position */
+@keyframes sv-shimmer-gpu {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(200%); }
+}
+.prog-fill.info {
+  position: relative;
+  overflow: hidden;
+  animation: none !important;
+}
+.prog-fill.info::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.28) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: sv-shimmer-gpu 1.5s linear infinite;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .prog-fill.info::after { animation: none !important; }
+  .storm-ico, .storm-ico * { transition: none !important; animation: none !important; }
+}
+/* Strict DEF-036 border-radius caps */
+.st-btn, .hv-btn, .storm-version-badge, .storm-version-pill, .sv-ico-card {
+  border-radius: 6px;
+}
+.st-module, .hv-card, .hv-panel, .storm-card {
+  border-radius: 8px;
+}
+/* Law 85 Combobox search bar inside custom select portal */
+.storm-sel-search {
+  width: calc(100% - 12px);
+  margin: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.2));
+  background: var(--bg-input, rgba(15, 23, 42, 0.6));
+  color: var(--text, #ffffff);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+body.theme-day .storm-sel-search,
+body.theme-dream .storm-sel-search,
+body.theme-elements .storm-sel-search,
+body.theme-city .storm-sel-search {
+  background: #ffffff;
+  color: #000000;
+  border-color: rgba(0, 0, 0, 0.2);
+}

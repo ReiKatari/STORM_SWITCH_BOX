@@ -19,8 +19,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetWindowLongPtrW, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassW,
     SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenu, TranslateMessage, GWLP_USERDATA,
     HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LR_DEFAULTSIZE, LR_LOADFROMFILE, MF_SEPARATOR, MF_STRING,
-    MSG, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_DESTROY, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    MSG, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CANCELMODE, WM_DESTROY, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
 };
 
 use crate::models::UserEvent;
@@ -96,6 +96,7 @@ struct TrayCtx {
     proxy: EventLoopProxy<UserEvent>,
     lang: Arc<Mutex<String>>,
     nid: NOTIFYICONDATAW,
+    last_open_emit: Mutex<Option<Instant>>,
 }
 
 pub struct TrayHandle {
@@ -155,7 +156,12 @@ impl TrayHandle {
             nid.szTip[..n].copy_from_slice(&tip[..n]);
             Shell_NotifyIconW(NIM_ADD, &nid);
 
-            let ctx = Box::into_raw(Box::new(TrayCtx { proxy, lang: lang_bg, nid }));
+            let ctx = Box::into_raw(Box::new(TrayCtx {
+                proxy,
+                lang: lang_bg,
+                nid,
+                last_open_emit: Mutex::new(None),
+            }));
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, ctx as isize);
             let _ = tx.send(hwnd as isize);
 
@@ -164,6 +170,7 @@ impl TrayHandle {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             let ctx_box = Box::from_raw(ctx);
             Shell_NotifyIconW(NIM_DELETE, &ctx_box.nid);
             if !ctx_box.nid.hIcon.is_null() {
@@ -196,8 +203,9 @@ impl TrayHandle {
             return;
         }
         unsafe {
+            let _ = PostMessageW(hwnd_val as HWND, WM_CANCELMODE, 0, 0);
             let _ = EndMenu();
-            PostMessageW(hwnd_val as HWND, WM_EXIT_TRAY, 0, 0);
+            let _ = PostMessageW(hwnd_val as HWND, WM_EXIT_TRAY, 0, 0);
         }
         let (lock, cv) = &*self.done;
         let deadline = Instant::now() + Duration::from_millis(1500);
@@ -243,14 +251,14 @@ impl Drop for TrayHandle {
 fn labels(lang: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
     match lang {
         "de" => ("STORM SWITCH BOX öffnen", "Alle starten", "Pause", "Nach Updates suchen", "Beenden"),
-        "en" => ("Open STORM SWITCH BOX", "Start All", "Pause", "Check Updates", "Exit"),
+        "en" => ("Open STORM SWITCH BOX", "Start all", "Pause", "Check updates", "Exit"),
         "es" => ("Abrir STORM SWITCH BOX", "Iniciar todo", "Pausa", "Buscar actualizaciones", "Salir"),
         "fr" => ("Ouvrir STORM SWITCH BOX", "Tout démarrer", "Pause", "Vérifier les mises à jour", "Quitter"),
         "it" => ("Apri STORM SWITCH BOX", "Avvia tutto", "Pausa", "Controlla aggiornamenti", "Esci"),
         "pt-BR" => ("Abrir STORM SWITCH BOX", "Iniciar tudo", "Pausar", "Verificar atualizações", "Sair"),
         "vi" => ("Mở STORM SWITCH BOX", "Bắt đầu tất cả", "Tạm dừng", "Kiểm tra cập nhật", "Thoát"),
         "be" => ("Адкрыць STORM SWITCH BOX", "Запусціць усе", "Паўза", "Праверыць абнаўленні", "Выхад"),
-        "ru" => ("Развернуть STORM SWITCH BOX", "Запустить все задачи", "Пауза", "Проверить обновления", "Выход"),
+        "ru" => ("Развернуть STORM SWITCH BOX", "Запустить все", "Пауза", "Проверить обновления", "Выход"),
         "uk" => ("Розгорнути STORM SWITCH BOX", "Запустити всі", "Пауза", "Перевірити оновлення", "Вихід"),
         "ur" => ("STORM SWITCH BOX کھولیں", "سب شروع کریں", "وقفہ", "اپڈیٹس چیک کریں", "باہر نکلیں"),
         "ar" => ("فتح STORM SWITCH BOX", "بدء الكل", "إيقاف مؤقت", "التحقق من التحديثات", "خروج"),
@@ -258,7 +266,7 @@ fn labels(lang: &str) -> (&'static str, &'static str, &'static str, &'static str
         "bn" => ("STORM SWITCH BOX খুলুন", "সব শুরু করুন", "বিরতি", "আপডেট পরীক্ষা করুন", "প্রস্থান"),
         "ja" => ("STORM SWITCH BOX を開く", "すべて開始", "一時停止", "アップデートを確認", "終了"),
         "zh" => ("打开 STORM SWITCH BOX", "全部开始", "暂停", "检查更新", "退出"),
-        _ => ("Open STORM SWITCH BOX", "Start All", "Pause", "Check Updates", "Exit"),
+        _ => ("Open STORM SWITCH BOX", "Start all", "Pause", "Check updates", "Exit"),
     }
 }
 
@@ -276,7 +284,21 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             let ctx = &*ptr;
             let event_code = lp as u32;
             if event_code == WM_LBUTTONDBLCLK || event_code == WM_LBUTTONUP {
-                let _ = ctx.proxy.send_event(UserEvent::TrayOpen);
+                let mut should_emit = true;
+                if let Ok(mut guard) = ctx.last_open_emit.lock() {
+                    let now = Instant::now();
+                    if let Some(prev) = *guard {
+                        if now.duration_since(prev) < Duration::from_millis(350) {
+                            should_emit = false;
+                        }
+                    }
+                    if should_emit {
+                        *guard = Some(now);
+                    }
+                }
+                if should_emit {
+                    let _ = ctx.proxy.send_event(UserEvent::TrayOpen);
+                }
             } else if event_code == WM_RBUTTONUP {
                 let mut pt: POINT = std::mem::zeroed();
                 GetCursorPos(&mut pt);
@@ -292,6 +314,7 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                 AppendMenuW(menu, MF_STRING, CMD_EXIT, wide(l_exit).as_ptr());
                 SetForegroundWindow(hwnd);
                 let cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, ptr::null()) as usize;
+                let _ = PostMessageW(hwnd, WM_NULL, 0, 0);
                 DestroyMenu(menu);
                 match cmd {
                     CMD_OPEN => { let _ = ctx.proxy.send_event(UserEvent::TrayOpen); }

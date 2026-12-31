@@ -49,7 +49,9 @@ class StormApkFileProvider : ContentProvider() {
                     if (candCanon.startsWith(rootCanon + File.separator) && candidate.exists() && candidate.isFile) {
                         return candidate
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    android.util.Log.d("StormApkFileProvider", "Skipping root: ${e.message}")
+                }
             }
             return File(context.cacheDir, cleanName)
         }

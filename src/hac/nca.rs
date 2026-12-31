@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::hac::bktr::{AesCtrExStorage, IndirectStorage};
 use crate::hac::cnmt::CnmtFile;
-use crate::hac::ivfc::{verify_ivfc_quick, IvfcHashData};
+use crate::hac::ivfc::IvfcHashData;
 use crate::hac::keys::{
     aes_ecb_decrypt_block, aes_ecb_encrypt_block, decrypt_aes_xts_sector, encrypt_aes_xts_sector,
     SwitchKeySet,
@@ -545,6 +545,17 @@ impl OpenedNca {
     }
 
     pub fn open_romfs(&self, index: usize, base_nca: Option<&OpenedNca>) -> Result<RomFsReader> {
+        // Fail fast if FsHeader SHA-256 does not match NCA header (guards against wrong-key/Switch 2 garbage)
+        if let Some(fs_hdr) = self.fs_header(index) {
+            if 0x2A0 + index * 0x20 <= self.header.raw_decrypted.len() {
+                let expected_h =
+                    &self.header.raw_decrypted[0x280 + index * 0x20..0x2A0 + index * 0x20];
+                let got_h: [u8; 32] = Sha256::digest(&fs_hdr.raw).into();
+                if expected_h != got_h {
+                    return Err(anyhow!("NCA section {index} FsHeader SHA-256 mismatch"));
+                }
+            }
+        }
         let st = self.open_fs_storage(index, base_nca)?;
         RomFsReader::open(st)
     }
@@ -567,16 +578,36 @@ impl OpenedNca {
     }
 
     pub fn read_control_data_lang(&self, prefer_lang: &str) -> Result<(NacpInfo, Option<Vec<u8>>)> {
+        let (nacp, icon, _) = self.read_control_data_lang_with_extra(prefer_lang)?;
+        Ok((nacp, icon))
+    }
+
+    /// Reads `control.nacp`, preferred icon JPEG, and raw NACP bytes with a single RomFS listing pass.
+    pub fn read_control_data_lang_with_extra(
+        &self,
+        prefer_lang: &str,
+    ) -> Result<(NacpInfo, Option<Vec<u8>>, Vec<u8>)> {
         let romfs = self.open_romfs(0, None)?;
-        let nacp_bytes = romfs
-            .read_file_by_path("control.nacp")
-            .or_else(|_| romfs.read_file_by_path("Acd_1/control.nacp"))?;
-        let nacp = NacpInfo::parse(&nacp_bytes)?;
         let files = romfs.list_files()?;
+        let nacp_entry = files
+            .iter()
+            .find(|f| f.path.eq_ignore_ascii_case("control.nacp"))
+            .or_else(|| {
+                files
+                    .iter()
+                    .find(|f| f.path.eq_ignore_ascii_case("Acd_1/control.nacp"))
+            })
+            .ok_or_else(|| anyhow!("control.nacp not found in Control NCA RomFS"))?;
+        if nacp_entry.size > 1024 * 1024 {
+            return Err(anyhow!("control.nacp exceeds 1 MiB safety limit: {}", nacp_entry.size));
+        }
+        let nacp_bytes = romfs.open_file(nacp_entry).read_vec(0, nacp_entry.size as usize)?;
+        let nacp = NacpInfo::parse(&nacp_bytes)?;
         let find_icon = |name: &str| {
+            let low = name.to_ascii_lowercase();
             files.iter().find(|f| {
                 let pl = f.path.to_ascii_lowercase();
-                pl == name.to_ascii_lowercase() || pl.ends_with(&format!("/{}", name.to_ascii_lowercase()))
+                pl == low || pl.ends_with(&format!("/{low}"))
             })
         };
         let icon_file = (if prefer_lang == "ru" { find_icon("icon_Russian.dat") } else { None })
@@ -588,11 +619,15 @@ impl OpenedNca {
                 fn_part.starts_with("icon_") && fn_part.ends_with(".dat")
             }));
         let icon = if let Some(inf) = icon_file {
-            romfs.open_file(inf).read_vec(0, inf.size as usize).ok()
+            if inf.size <= 4 * 1024 * 1024 {
+                romfs.open_file(inf).read_vec(0, inf.size as usize).ok()
+            } else {
+                None
+            }
         } else {
             None
         };
-        Ok((nacp, icon))
+        Ok((nacp, icon, nacp_bytes))
     }
 
     /// Performs integrity verification of FS header hashes and section master hashes.
@@ -609,11 +644,24 @@ impl OpenedNca {
                 issues.push(format!("Section {} skipped (missing title/area key)", fs_hdr.index));
                 continue;
             }
-            if fs_hdr.hash_type == 3 && !fs_hdr.is_bktr() {
-                if let (Ok(raw), Ok(ivfc)) = (self.open_raw_section(fs_hdr.index, None), fs_hdr.ivfc()) {
-                    if !verify_ivfc_quick(raw.as_ref(), &ivfc).unwrap_or(false) {
-                        issues.push(format!("Section {} IVFC master hash mismatch", fs_hdr.index));
+            if fs_hdr.hash_type == 2 {
+                match self.open_raw_section(fs_hdr.index, None) {
+                    Ok(raw) => {
+                        if !crate::hac::ivfc::verify_hierarchical_sha256(raw.as_ref(), &fs_hdr.raw).unwrap_or(false) {
+                            issues.push(format!("Section {} HierarchicalSha256 verification failed", fs_hdr.index));
+                        }
                     }
+                    Err(e) => issues.push(format!("Section {} open error: {e}", fs_hdr.index)),
+                }
+            } else if fs_hdr.hash_type == 3 && !fs_hdr.is_bktr() {
+                match (self.open_raw_section(fs_hdr.index, None), fs_hdr.ivfc()) {
+                    (Ok(raw), Ok(ivfc)) => {
+                        if !crate::hac::ivfc::verify_ivfc_full(raw.as_ref(), &ivfc).unwrap_or(false) {
+                            issues.push(format!("Section {} IVFC full hash chain mismatch", fs_hdr.index));
+                        }
+                    }
+                    (Err(e), _) => issues.push(format!("Section {} open error: {e}", fs_hdr.index)),
+                    (_, Err(e)) => issues.push(format!("Section {} invalid IVFC header: {e}", fs_hdr.index)),
                 }
             }
         }

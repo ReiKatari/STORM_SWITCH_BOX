@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use anyhow::Result;
 use flate2::read::GzDecoder;
@@ -44,6 +44,10 @@ pub const NINTENDO_SYSTEMS: [&str; 19] = [
     "Nintendo Switch 2",
 ];
 
+pub fn nintendo_systems_json() -> Value {
+    serde_json::json!(NINTENDO_SYSTEMS)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TitleDbRich {
     pub name: String,
@@ -64,16 +68,296 @@ pub struct TitleDbRich {
     pub latest_display_version: String,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct CachedParsedTopic {
+    pub display_version: String,
+    pub title_versions: HashMap<String, String>,
+    pub poster_url: String,
+}
+
 static CACHED_LIBRARY: RwLock<Option<Arc<Vec<LibraryGame>>>> = RwLock::new(None);
 static CACHED_TITLEDB_NAMES_RW: RwLock<Option<Arc<HashMap<String, (String, String, String, String, u32, String)>>>> = RwLock::new(None);
 static CACHED_TITLEDB_RICH_RW: RwLock<Option<Arc<HashMap<String, TitleDbRich>>>> = RwLock::new(None);
+static LIBRARY_INIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static TITLEDB_INIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static COVER_NEG_CACHE: OnceLock<RwLock<HashMap<String, std::time::Instant>>> = OnceLock::new();
 static ONLINE_TITLEDB_CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
+static KNOWN_DISPLAY_VERSIONS: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+static LEGACY_PARSED_TOPICS: OnceLock<HashMap<String, CachedParsedTopic>> = OnceLock::new();
 
 pub fn register_online_titledb_dir(cache_dir: &Path) {
     let _ = ONLINE_TITLEDB_CACHE_DIR.set(cache_dir.to_path_buf());
+    let _ = known_display_versions_lock();
+    let _ = load_legacy_parsed_topics_cached(cache_dir);
+}
+
+fn load_legacy_parsed_topics_cached(cache_dir: &Path) -> &'static HashMap<String, CachedParsedTopic> {
+    LEGACY_PARSED_TOPICS.get_or_init(|| {
+        let mut out = HashMap::new();
+        let fp = cache_dir.join("rutracker_topic_parsed_v2.json");
+        let Ok(bytes) = fs::read(&fp) else { return out; };
+        let Ok(val) = serde_json::from_slice::<Value>(&bytes) else { return out; };
+        let Some(obj) = val.as_object() else { return out; };
+        for (tid, entry) in obj {
+            let dv = entry
+                .get("ParsedGameVersion")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches(['v', 'V'])
+                .trim()
+                .to_string();
+            let poster = entry
+                .get("PosterUrl")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let mut tv = HashMap::new();
+            if let Some(m) = entry.get("ParsedTitleVersions").and_then(|v| v.as_object()) {
+                for (k, vv) in m {
+                    if let Some(vs) = vv.as_str() {
+                        let clean = vs.trim().trim_start_matches(['v', 'V']).trim();
+                        if !clean.is_empty() && clean.contains('.') {
+                            tv.insert(k.to_ascii_uppercase(), clean.to_string());
+                        }
+                    }
+                }
+            }
+            if !dv.is_empty() || !tv.is_empty() || !poster.is_empty() {
+                out.insert(
+                    tid.clone(),
+                    CachedParsedTopic {
+                        display_version: dv,
+                        title_versions: tv,
+                        poster_url: poster,
+                    },
+                );
+            }
+        }
+        out
+    })
+}
+
+pub fn lookup_legacy_parsed_topic(cache_dir: &Path, topic_id: &str) -> Option<CachedParsedTopic> {
+    let tid = topic_id.trim();
+    if tid.is_empty() {
+        return None;
+    }
+    load_legacy_parsed_topics_cached(cache_dir).get(tid).cloned()
+}
+
+fn known_display_versions_lock() -> &'static RwLock<HashMap<String, String>> {
+    KNOWN_DISPLAY_VERSIONS.get_or_init(|| {
+        let mut map = HashMap::new();
+        if let Some(cd) = ONLINE_TITLEDB_CACHE_DIR.get() {
+            let fp = cd.join("known_display_versions.json");
+            if let Ok(bytes) = fs::read(&fp) {
+                if let Ok(parsed) = serde_json::from_slice::<HashMap<String, String>>(&bytes) {
+                    map = parsed;
+                }
+            }
+            // Merge legacy 9.0.1 known_display_versions_v2.json (supports both string and {"Version", "Authoritative"} entries)
+            let fp_v2 = cd.join("known_display_versions_v2.json");
+            if let Ok(bytes) = fs::read(&fp_v2) {
+                if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
+                    if let Some(obj) = val.as_object() {
+                        for (k, v) in obj {
+                            let (ver, auth) = if let Some(s) = v.as_str() {
+                                (s.trim().trim_start_matches(['v', 'V']).trim(), false)
+                            } else {
+                                (
+                                    v.get("Version")
+                                        .and_then(|x| x.as_str())
+                                        .unwrap_or("")
+                                        .trim()
+                                        .trim_start_matches(['v', 'V'])
+                                        .trim(),
+                                    v.get("Authoritative").and_then(|x| x.as_bool()).unwrap_or(false),
+                                )
+                            };
+                            if !ver.is_empty() && ver.contains('.') && ver.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                                if auth || !map.contains_key(k) {
+                                    map.insert(k.clone(), ver.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Seed from local catalog_cache.json for verified Switch titles
+            let fp_cc = cd.join("catalog_cache.json");
+            if let Ok(bytes) = fs::read(&fp_cc) {
+                if let Ok(items) = serde_json::from_slice::<Vec<CatalogItem>>(&bytes) {
+                    for it in items {
+                        let tid_up = it.title_id.trim().to_ascii_uppercase();
+                        let dv = it.display_version.trim().trim_start_matches(['v', 'V']).trim();
+                        if tid_up.len() == 16 && it.version_code > 0 && crate::services::rutracker::is_valid_display_version(dv, it.version_code) && dv != "1.0.0" {
+                            if let Some(base) = switch_base_title_id(&tid_up) {
+                                map.entry(format!("{base}:{}", it.version_code))
+                                    .or_insert_with(|| dv.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Purge any bogus persisted entries (e.g. "196608.7", or ACNH 2228224 -> "0.6.3")
+        map.retain(|k, v| {
+            let iv = k.rsplit_once(':').and_then(|(_, s)| s.parse::<u32>().ok()).unwrap_or(0);
+            crate::services::rutracker::is_valid_display_version(v, iv)
+        });
+        // Seed verified authoritative mappings for popular Switch titles missing from SGW
+        const VERIFIED_DISPLAY_VERSIONS: &[(&str, &str)] = &[
+            ("0100DCA0064A6000:327680", "1.4.0"), // Luigi's Mansion 3
+            ("01001F5010DFA000:262144", "1.1.1"), // Pokemon Legends: Arceus
+            ("0100A5C00D162000:655360", "1.3.7"), // Cuphead
+            ("01006F8002326000:2228224", "3.0.3"), // Animal Crossing: New Horizons
+            ("0100000000010000:393216", "1.4.1"), // Super Mario Odyssey
+        ];
+        for (k, v) in VERIFIED_DISPLAY_VERSIONS {
+            map.insert((*k).to_string(), (*v).to_string());
+        }
+        RwLock::new(map)
+    })
+}
+
+pub fn lookup_any_known_display_version_for_tid(title_id: &str, preferred_version_code: u32) -> Option<String> {
+    let tid_up = title_id.trim().to_ascii_uppercase();
+    if tid_up.len() != 16 {
+        return None;
+    }
+    let base = switch_base_title_id(&tid_up).unwrap_or(tid_up);
+    let guard = known_display_versions_lock().read().ok()?;
+    let key = format!("{base}:{preferred_version_code}");
+    guard.get(&key).cloned().filter(|v| !v.trim().is_empty())
+}
+
+pub fn lookup_known_display_version(title_id: &str, version_code: u32) -> Option<String> {
+    if version_code == 0 {
+        return None;
+    }
+    let tid_up = title_id.trim().to_ascii_uppercase();
+    if tid_up.len() != 16 {
+        return None;
+    }
+    let base = switch_base_title_id(&tid_up).unwrap_or(tid_up);
+    let key = format!("{base}:{version_code}");
+    let guard = known_display_versions_lock().read().ok()?;
+    guard.get(&key).cloned().filter(|v| !v.trim().is_empty())
+}
+
+pub fn record_known_display_version(
+    cache_dir: Option<&Path>,
+    title_id: &str,
+    version_code: u32,
+    display_version: &str,
+) {
+    let dv = display_version.trim().trim_start_matches(['v', 'V']).trim();
+    if dv.is_empty() || version_code == 0 {
+        return;
+    }
+    if !crate::services::rutracker::is_valid_display_version(dv, version_code) {
+        return;
+    }
+    let tid_up = title_id.trim().to_ascii_uppercase();
+    if tid_up.len() != 16 {
+        return;
+    }
+    let base = switch_base_title_id(&tid_up).unwrap_or(tid_up);
+    let key = format!("{base}:{version_code}");
+    let mut changed = false;
+    if let Ok(mut w) = known_display_versions_lock().write() {
+        if w.get(&key).map(|s| s.as_str()) != Some(dv) {
+            w.insert(key, dv.to_string());
+            changed = true;
+        }
+        if changed {
+            if let Some(cd) = cache_dir.or_else(|| ONLINE_TITLEDB_CACHE_DIR.get().map(|p| p.as_path())) {
+                if let Ok(bytes) = serde_json::to_vec(&*w) {
+                    let _ = crate::storage::atomic_write_bytes(&cd.join("known_display_versions.json"), &bytes);
+                }
+            }
+        }
+    }
+}
+
+/// Batch-records multiple known display versions under a single write lock and at most one atomic disk write.
+pub fn record_known_display_versions_batch(
+    cache_dir: Option<&Path>,
+    entries: &[(String, u32, String)],
+) {
+    if entries.is_empty() {
+        return;
+    }
+    let mut changed = false;
+    if let Ok(mut w) = known_display_versions_lock().write() {
+        for (title_id, version_code, display_version) in entries {
+            let dv = display_version.trim().trim_start_matches(['v', 'V']).trim();
+            if dv.is_empty() || *version_code == 0 {
+                continue;
+            }
+            if !crate::services::rutracker::is_valid_display_version(dv, *version_code) {
+                continue;
+            }
+            let tid_up = title_id.trim().to_ascii_uppercase();
+            if tid_up.len() != 16 {
+                continue;
+            }
+            let base = switch_base_title_id(&tid_up).unwrap_or(tid_up);
+            let key = format!("{base}:{version_code}");
+            if w.get(&key).map(|s| s.as_str()) != Some(dv) {
+                w.insert(key, dv.to_string());
+                changed = true;
+            }
+        }
+        if changed {
+            if let Some(cd) = cache_dir.or_else(|| ONLINE_TITLEDB_CACHE_DIR.get().map(|p| p.as_path())) {
+                if let Ok(bytes) = serde_json::to_vec(&*w) {
+                    let _ = crate::storage::atomic_write_bytes(&cd.join("known_display_versions.json"), &bytes);
+                }
+            }
+        }
+    }
+}
+
+pub fn load_catalog_cache(cache_dir: &Path) -> Vec<CatalogItem> {
+    let fp = cache_dir.join("catalog_cache.json");
+    fs::read_to_string(&fp)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<CatalogItem>>(s.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_catalog_cache(cache_dir: &Path, items: &[CatalogItem]) -> Result<()> {
+    let _ = fs::create_dir_all(cache_dir);
+    let bytes = serde_json::to_vec(items)?;
+    crate::storage::atomic_write_bytes(&cache_dir.join("catalog_cache.json"), &bytes)
+}
+
+pub fn extract_storm_filename_meta(stem: &str) -> (String, String, u32) {
+    // Matches STORM naming pattern: "(3.2.0 - 458752 - 040074A01BF12000)"
+    static STORM_META_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = STORM_META_RE.get_or_init(|| {
+        regex::Regex::new(r"\((\d+(?:\.\d+){1,4}[a-zA-Z]?)\s*-\s*(\d+)\s*-\s*([0-9A-Fa-f]{16})\)")
+            .expect("valid storm meta regex")
+    });
+    if let Some(cap) = re.captures(stem) {
+        let dv = cap.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+        let vc = cap.get(2).and_then(|m| m.as_str().parse::<u32>().ok()).unwrap_or(0);
+        let tid = cap.get(3).map(|m| m.as_str().to_ascii_uppercase()).unwrap_or_default();
+        return (dv, tid, vc);
+    }
+    (String::new(), String::new(), 0)
 }
 
 fn get_library_arc() -> Arc<Vec<LibraryGame>> {
+    if let Ok(g) = CACHED_LIBRARY.read() {
+        if let Some(ref arc) = *g {
+            return Arc::clone(arc);
+        }
+    }
+    let _init = LIBRARY_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Ok(g) = CACHED_LIBRARY.read() {
         if let Some(ref arc) = *g {
             return Arc::clone(arc);
@@ -92,7 +376,26 @@ pub fn get_titledb_names_arc() -> Arc<HashMap<String, (String, String, String, S
             return Arc::clone(arc);
         }
     }
-    let loaded = Arc::new(load_local_titledb_names());
+    // Derive lightweight names projection from the single parsed TitleDbRich snapshot (parse nutdb.json.zst ONCE!)
+    let rich = get_titledb_rich_arc();
+    let mut map: HashMap<String, (String, String, String, String, u32, String)> =
+        HashMap::with_capacity(rich.len());
+    for (tid, info) in rich.iter() {
+        if !tid.is_empty() && !info.name.is_empty() {
+            map.insert(
+                tid.clone(),
+                (
+                    info.name.clone(),
+                    info.publisher.clone(),
+                    info.release_date.clone(),
+                    info.icon_url.clone(),
+                    info.dlc_total,
+                    info.regions.clone(),
+                ),
+            );
+        }
+    }
+    let loaded = Arc::new(map);
     if let Ok(mut w) = CACHED_TITLEDB_NAMES_RW.write() {
         *w = Some(Arc::clone(&loaded));
     }
@@ -100,6 +403,12 @@ pub fn get_titledb_names_arc() -> Arc<HashMap<String, (String, String, String, S
 }
 
 pub fn get_titledb_rich_arc() -> Arc<HashMap<String, TitleDbRich>> {
+    if let Ok(g) = CACHED_TITLEDB_RICH_RW.read() {
+        if let Some(ref arc) = *g {
+            return Arc::clone(arc);
+        }
+    }
+    let _init = TITLEDB_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Ok(g) = CACHED_TITLEDB_RICH_RW.read() {
         if let Some(ref arc) = *g {
             return Arc::clone(arc);
@@ -167,9 +476,7 @@ pub fn lookup_titledb_meta_and_dlcs(
         if tid_up.len() != 16 {
             continue;
         }
-        let matches_base = switch_base_title_id(&tid_up).as_deref() == Some(norm_base.as_str())
-            || tid_up.starts_with(prefix13);
-        if !matches_base {
+        if switch_base_title_id(&tid_up).as_deref() != Some(norm_base.as_str()) {
             continue;
         }
         if let Ok(num) = u64::from_str_radix(&tid_up, 16) {
@@ -187,7 +494,7 @@ fn switch_base_title_id(tid: &str) -> Option<String> {
         return None;
     }
     let num = u64::from_str_radix(clean, 16).ok()?;
-    Some(format!("{:016X}", num & 0xFFFF_FFFF_FFFF_E000))
+    Some(format!("{:016X}", crate::hac::normalize_base_title_id(num)))
 }
 
 fn is_switch_dlc_title_id(tid: &str) -> bool {
@@ -215,8 +522,7 @@ pub fn overlay_versions_json(map: &mut HashMap<String, TitleDbRich>, cache_dir: 
     let Ok(val) = serde_json::from_slice::<Value>(&bytes) else { return; };
     if let Some(obj) = val.as_object() {
         for (k, v) in obj {
-            let tid_up = k.to_ascii_uppercase();
-            let base = if tid_up.len() == 16 { format!("{}000", &tid_up[..13]) } else { tid_up.clone() };
+            let base = crate::hac::normalize_base_title_id_hex(k);
             let max_ver = v.as_object()
                 .map(|vo| vo.keys().filter_map(|vk| vk.parse::<u32>().ok()).max().unwrap_or(0))
                 .unwrap_or(0);
@@ -319,7 +625,42 @@ pub fn load_local_titledb_rich() -> HashMap<String, TitleDbRich> {
                 parse_obj(&val, &mut map, &mut dlc_counts);
             }
         }
+        // Optional Russian titles overlay (ru.json)
+        if let Ok(bytes) = fs::read(cd.join("titledb_ru.json")) {
+            if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
+                if let Some(obj) = val.as_object() {
+                    for (k, v) in obj {
+                        let tid = v.get("id").and_then(|x| x.as_str()).unwrap_or(k).to_ascii_uppercase();
+                        if tid.is_empty() { continue; }
+                        if let Some(desc) = v.get("description").and_then(|x| x.as_str()) {
+                            let clean_d = sanitize_dashes(desc);
+                            if !clean_d.is_empty() {
+                                map.entry(tid.clone()).or_default().description = clean_d;
+                            }
+                        }
+                        if let Some(nm) = v.get("name").and_then(|x| x.as_str()) {
+                            let e = map.entry(tid).or_default();
+                            if e.name.is_empty() {
+                                e.name = sanitize_dashes(nm);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         overlay_versions_json(&mut map, cd);
+    }
+    // Enrich latest_display_version from persistent known_display_versions.json
+    if let Ok(kdv) = known_display_versions_lock().read() {
+        for (tid, entry) in map.iter_mut() {
+            if entry.latest_version_code > 0 && entry.latest_display_version.is_empty() {
+                if let Some(base) = switch_base_title_id(tid) {
+                    if let Some(dv) = kdv.get(&format!("{base}:{}", entry.latest_version_code)) {
+                        entry.latest_display_version = dv.clone();
+                    }
+                }
+            }
+        }
     }
     for (tid, entry) in map.iter_mut() {
         if let Ok(num) = u64::from_str_radix(tid, 16) {
@@ -371,14 +712,32 @@ pub fn check_catalog_against_titledb_with_overrides(
     version_overrides: &HashMap<String, String>,
 ) -> usize {
     let base_rich = get_titledb_rich_arc();
-    let rich_owned = ONLINE_TITLEDB_CACHE_DIR.get()
-        .filter(|cd| cd.join("versions.json").is_file())
-        .map(|cd| {
-            let mut m = (*base_rich).clone();
-            overlay_versions_json(&mut m, cd);
-            m
-        });
-    let rich: &HashMap<String, TitleDbRich> = rich_owned.as_ref().unwrap_or(base_rich.as_ref());
+    let rich_arc: Arc<HashMap<String, TitleDbRich>> = if let Some(cd) = ONLINE_TITLEDB_CACHE_DIR.get() {
+        let vp = cd.join("versions.json");
+        if let Ok(meta) = fs::metadata(&vp) {
+            let mtime = meta.modified().ok().and_then(|x| x.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+            let key = (Arc::as_ptr(&base_rich) as usize, mtime, meta.len());
+            static OVERLAY_CACHE: OnceLock<RwLock<Option<((usize, u64, u64), Arc<HashMap<String, TitleDbRich>>)>>> = OnceLock::new();
+            let cache = OVERLAY_CACHE.get_or_init(|| RwLock::new(None));
+            let hit = cache.read().ok().and_then(|g| g.as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone()));
+            if let Some(cached) = hit {
+                cached
+            } else {
+                let mut m = (*base_rich).clone();
+                overlay_versions_json(&mut m, cd);
+                let built = Arc::new(m);
+                if let Ok(mut w) = cache.write() {
+                    *w = Some((key, built.clone()));
+                }
+                built
+            }
+        } else {
+            base_rich
+        }
+    } else {
+        base_rich
+    };
+    let rich: &HashMap<String, TitleDbRich> = rich_arc.as_ref();
     let mut outdated = 0usize;
     for item in items.iter_mut() {
         apply_version_override(item, version_overrides);
@@ -499,6 +858,52 @@ pub fn validate_safe_https_url(raw: &str) -> Result<()> {
     Ok(())
 }
 
+/// Non-blocking async SSRF validation using `tokio::net::lookup_host` instead of blocking DNS on tokio threads.
+pub async fn validate_safe_https_url_async(raw: &str) -> Result<()> {
+    let u = url::Url::parse(raw.trim()).map_err(|e| anyhow::anyhow!("Invalid URL: {e}"))?;
+    if !u.scheme().eq_ignore_ascii_case("https") {
+        return Err(anyhow::anyhow!("Only HTTPS URLs are permitted"));
+    }
+    let host = u.host_str().ok_or_else(|| anyhow::anyhow!("URL missing host"))?;
+    let hl = host.trim_end_matches('.').to_ascii_lowercase();
+    if hl.is_empty() || hl == "localhost" || hl.ends_with(".localhost") || hl.ends_with(".local") || hl == "ip6-localhost" {
+        return Err(anyhow::anyhow!("Blocked local host: {host}"));
+    }
+    if hl == "stormgamesworld.ru" || hl.ends_with(".stormgamesworld.ru") {
+        return Ok(());
+    }
+    match u.host() {
+        Some(url::Host::Ipv4(v4)) => {
+            if is_forbidden_ip(std::net::IpAddr::V4(v4)) {
+                return Err(anyhow::anyhow!("Blocked private/loopback IPv4 address: {v4}"));
+            }
+        }
+        Some(url::Host::Ipv6(v6)) => {
+            if is_forbidden_ip(std::net::IpAddr::V6(v6)) {
+                return Err(anyhow::anyhow!("Blocked private/loopback IPv6 address: {v6}"));
+            }
+        }
+        Some(url::Host::Domain(dom)) => {
+            if let Ok(ip) = dom.parse::<std::net::IpAddr>() {
+                if is_forbidden_ip(ip) {
+                    return Err(anyhow::anyhow!("Blocked private/loopback IP address: {ip}"));
+                }
+            } else {
+                let port = u.port_or_known_default().unwrap_or(443);
+                if let Ok(addrs) = tokio::net::lookup_host((dom, port)).await {
+                    for sa in addrs {
+                        if is_forbidden_ip(sa.ip()) {
+                            return Err(anyhow::anyhow!("Blocked DNS resolution to private/loopback IP: {}", sa.ip()));
+                        }
+                    }
+                }
+            }
+        }
+        None => return Err(anyhow::anyhow!("URL missing host")),
+    }
+    Ok(())
+}
+
 /// Builds a reqwest Client that validates every redirect hop against SSRF/non-HTTPS rules.
 pub fn build_safe_https_client(timeout: std::time::Duration) -> Result<reqwest::Client> {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
@@ -517,7 +922,7 @@ pub fn build_safe_https_client(timeout: std::time::Duration) -> Result<reqwest::
         .build()?)
 }
 
-async fn read_capped_bytes(resp: reqwest::Response, max_bytes: usize) -> Option<Vec<u8>> {
+pub(crate) async fn read_capped_bytes(resp: reqwest::Response, max_bytes: usize) -> Option<Vec<u8>> {
     use futures_util::StreamExt;
     if let Some(cl) = resp.content_length() {
         if cl as usize > max_bytes {
@@ -536,36 +941,7 @@ async fn read_capped_bytes(resp: reqwest::Response, max_bytes: usize) -> Option<
     Some(out)
 }
 
-fn overlay_online_titledb(map: &mut HashMap<String, (String, String, String, String, u32, String)>, cache_dir: &Path) {
-    let p = cache_dir.join("titledb.json");
-    let Ok(bytes) = fs::read(p) else { return; };
-    let Ok(val) = serde_json::from_slice::<Value>(&bytes) else { return; };
-    if let Some(obj) = val.as_object() {
-        for v in obj.values() {
-            let tid = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_ascii_uppercase();
-            let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            if tid.is_empty() || name.is_empty() { continue; }
-            let publisher = v.get("publisher").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let icon_url = v.get("iconUrl").or_else(|| v.get("bannerUrl")).and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let regions = v.get("region").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let rel = v.get("releaseDate").and_then(|x| x.as_i64()).map(|d| {
-                let s = d.to_string();
-                if s.len() == 8 { format!("{}.{}.{}", &s[6..8], &s[4..6], &s[0..4]) } else { s }
-            }).unwrap_or_default();
-            map.entry(tid)
-                .and_modify(|e| {
-                    if !name.is_empty() { e.0 = name.clone(); }
-                    if !publisher.is_empty() { e.1 = publisher.clone(); }
-                    if !rel.is_empty() { e.2 = rel.clone(); }
-                    if !icon_url.is_empty() { e.3 = icon_url.clone(); }
-                    if !regions.is_empty() { e.5 = regions.clone(); }
-                })
-                .or_insert((name, publisher, rel, icon_url, 0, regions));
-        }
-    }
-}
-
-fn save_icon_cached(icons_dir: &Path, data: &[u8], ext: &str) -> String {
+pub fn save_icon_cached(icons_dir: &Path, data: &[u8], ext: &str) -> String {
     let mut h = Sha256::new();
     h.update(data);
     let dig = h.finalize();
@@ -573,7 +949,7 @@ fn save_icon_cached(icons_dir: &Path, data: &[u8], ext: &str) -> String {
     let path = icons_dir.join(&name);
     if !path.is_file() {
         let _ = fs::create_dir_all(icons_dir);
-        let _ = fs::write(&path, data);
+        let _ = crate::storage::atomic_write_bytes(&path, data);
     }
     format!("/api/icon/{name}")
 }
@@ -666,7 +1042,10 @@ fn parse_scat_binary(data: &[u8]) -> Option<Vec<LibraryGame>> {
         let cat_name = read_str_u16(data, &mut off)?;
         let sys_label = map_catalog_system(&cat_name).to_string();
         let entry_count = read_u32_le(data, &mut off)? as usize;
-        games.reserve(entry_count);
+        if entry_count > 2_000_000 {
+            return None;
+        }
+        games.reserve(entry_count.min(65_536));
         for _ in 0..entry_count {
             let title = read_str_u16(data, &mut off)?;
             let genre = read_str_u16(data, &mut off)?;
@@ -909,47 +1288,7 @@ fn find_db_file(name: &str) -> Option<PathBuf> {
 }
 
 pub fn load_local_titledb_names() -> HashMap<String, (String, String, String, String, u32, String)> {
-    let mut map: HashMap<String, (String, String, String, String, u32, String)> = HashMap::new();
-    let mut dlc_counts: HashMap<u64, u32> = HashMap::new();
-    let Some(path) = find_db_file("nutdb.json.zst") else { return map; };
-    let Ok(raw) = fs::read(path) else { return map; };
-    let Ok(dec) = zstd::stream::decode_all(std::io::Cursor::new(raw)) else { return map; };
-    let Ok(val) = serde_json::from_slice::<Value>(&dec) else { return map; };
-    if let Some(obj) = val.as_object() {
-        for (k, v) in obj {
-            let tid = v.get("id").and_then(|x| x.as_str()).unwrap_or(k).to_ascii_uppercase();
-            if let Ok(num) = u64::from_str_radix(&tid, 16) {
-                let off = num & 0x1FFF;
-                if off >= 0x1000 {
-                    let base = num & 0xFFFF_FFFF_FFFF_E000;
-                    *dlc_counts.entry(base).or_insert(0) += 1;
-                }
-            }
-            let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let publisher = v.get("publisher").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let icon_url = v.get("iconUrl").or_else(|| v.get("bannerUrl")).and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let regions = v.get("region").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let rel = v.get("releaseDate").and_then(|x| x.as_i64()).map(|d| {
-                let s = d.to_string();
-                if s.len() == 8 { format!("{}.{}.{}", &s[6..8], &s[4..6], &s[0..4]) } else { s }
-            }).unwrap_or_default();
-            if !tid.is_empty() && !name.is_empty() {
-                map.insert(tid, (name, publisher, rel, icon_url, 0, regions));
-            }
-        }
-        for (tid, entry) in map.iter_mut() {
-            if let Ok(num) = u64::from_str_radix(tid, 16) {
-                let base = num & 0xFFFF_FFFF_FFFF_E000;
-                if let Some(&cnt) = dlc_counts.get(&base) {
-                    entry.4 = cnt;
-                }
-            }
-        }
-    }
-    if let Some(cd) = ONLINE_TITLEDB_CACHE_DIR.get() {
-        overlay_online_titledb(&mut map, cd);
-    }
-    map
+    (*get_titledb_names_arc()).clone()
 }
 
 fn derive_region_from_flag(flag: u32, stem: &str, tdb_region: &str) -> String {
@@ -1018,7 +1357,23 @@ pub async fn fetch_and_cache_library_cover(
     }
 
     const MAX_COVER_BYTES: usize = 16 * 1024 * 1024;
-    let client = build_safe_https_client(std::time::Duration::from_secs(7)).ok()?;
+    let neg_cache = COVER_NEG_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(ng) = neg_cache.read() {
+        if let Some(ts) = ng.get(&stem) {
+            if ts.elapsed() < std::time::Duration::from_secs(900) {
+                return None;
+            }
+        }
+    }
+    static COVER_SEM: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    let sem = COVER_SEM.get_or_init(|| tokio::sync::Semaphore::new(6));
+    let _permit = sem.acquire().await.ok()?;
+    static COVER_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    let Some(client) = COVER_CLIENT.get_or_init(|| {
+        build_safe_https_client(std::time::Duration::from_secs(7)).ok()
+    }).as_ref() else {
+        return None;
+    };
     let mut urls: Vec<String> = Vec::new();
     let tid_up = tid.trim().to_ascii_uppercase();
     if tid_up.len() == 16 && (tid_up.starts_with("0100") || tid_up.starts_with("0400")) {
@@ -1045,11 +1400,19 @@ pub async fn fetch_and_cache_library_cover(
     };
     if let Some(repo) = lr_repo {
         let safe_name = name.replace(['&', '*', '/', ':', '`', '<', '>', '?', '\\', '|', '"'], "_");
-        let enc = url::form_urlencoded::byte_serialize(safe_name.as_bytes()).collect::<String>().replace('+', "%20");
-        urls.push(format!("https://raw.githubusercontent.com/libretro-thumbnails/{repo}/master/Named_Boxarts/{enc}.png"));
+        for cand in [
+            safe_name.clone(),
+            format!("{safe_name} (USA)"),
+            format!("{safe_name} (World)"),
+            format!("{safe_name} (Europe)"),
+            format!("{safe_name} (Japan)"),
+        ] {
+            let enc = url::form_urlencoded::byte_serialize(cand.as_bytes()).collect::<String>().replace('+', "%20");
+            urls.push(format!("https://raw.githubusercontent.com/libretro-thumbnails/{repo}/master/Named_Boxarts/{enc}.png"));
+        }
     }
     for u in urls {
-        if validate_safe_https_url(&u).is_err() {
+        if validate_safe_https_url_async(&u).await.is_err() {
             continue;
         }
         if let Ok(resp) = client.get(&u).send().await {
@@ -1058,7 +1421,7 @@ pub async fn fetch_and_cache_library_cover(
                     if bytes.len() > 256 {
                         let is_png = bytes.starts_with(b"\x89PNG");
                         let (ext, mime) = if is_png { ("png", "image/png") } else { ("jpg", "image/jpeg") };
-                        let _ = fs::write(covers_dir.join(format!("{stem}.{ext}")), &bytes);
+                        let _ = crate::storage::atomic_write_bytes(&covers_dir.join(format!("{stem}.{ext}")), &bytes);
                         return Some((bytes, mime));
                     }
                 }
@@ -1067,14 +1430,14 @@ pub async fn fetch_and_cache_library_cover(
     }
     if (sys.contains("Switch") || tid_up.starts_with("0100") || tid_up.starts_with("0400")) && !name.is_empty() {
         if let Ok(Some(eu_url)) = fetch_eshop_cover(name).await {
-            if validate_safe_https_url(&eu_url).is_ok() {
+            if validate_safe_https_url_async(&eu_url).await.is_ok() {
                 if let Ok(resp) = client.get(&eu_url).send().await {
                     if resp.status().is_success() {
                         if let Some(bytes) = read_capped_bytes(resp, MAX_COVER_BYTES).await {
                             if bytes.len() > 256 {
                                 let is_png = bytes.starts_with(b"\x89PNG");
                                 let (ext, mime) = if is_png { ("png", "image/png") } else { ("jpg", "image/jpeg") };
-                                let _ = fs::write(covers_dir.join(format!("{stem}.{ext}")), &bytes);
+                                let _ = crate::storage::atomic_write_bytes(&covers_dir.join(format!("{stem}.{ext}")), &bytes);
                                 return Some((bytes, mime));
                             }
                         }
@@ -1082,6 +1445,12 @@ pub async fn fetch_and_cache_library_cover(
                 }
             }
         }
+    }
+    if let Ok(mut nw) = neg_cache.write() {
+        if nw.len() > 8192 {
+            nw.retain(|_, ts| ts.elapsed() < std::time::Duration::from_secs(900));
+        }
+        nw.insert(stem, std::time::Instant::now());
     }
     None
 }
@@ -1291,8 +1660,22 @@ pub fn load_nintendo_library_paged(
 }
 
 pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir: &Path) -> Vec<CatalogItem> {
+    scan_local_catalog_incremental(settings, keys, icons_dir, &[], None::<fn(usize, usize, &str)>)
+}
+
+pub fn scan_local_catalog_incremental<F>(
+    settings: &AppSettings,
+    keys: &SwitchKeySet,
+    icons_dir: &Path,
+    prev_items: &[CatalogItem],
+    on_progress: Option<F>,
+) -> Vec<CatalogItem>
+where
+    F: Fn(usize, usize, &str) + Send + Sync,
+{
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let exts = ["nsp", "nsz", "xci", "xcz", "nup", "3ds", "cci", "cxi", "cia", "zcci", "zcxi", "zcia", "3dsx", "z3dsx"];
-    let mut found_files: Vec<(PathBuf, String, u64)> = Vec::new();
+    let mut found_files: Vec<(PathBuf, String, u64, u64)> = Vec::new();
     for folder in &settings.catalog_folders {
         let p = Path::new(folder);
         if !p.is_dir() { continue; }
@@ -1303,10 +1686,31 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
             let fp = entry.path();
             let ext = fp.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
             if !exts.contains(&ext.as_str()) { continue; }
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            found_files.push((fp.to_path_buf(), ext, size));
+            let (size, mtime_secs) = entry
+                .metadata()
+                .map(|m| {
+                    let mt = m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    (m.len(), mt)
+                })
+                .unwrap_or((0, 0));
+            found_files.push((fp.to_path_buf(), ext, size, mtime_secs));
         }
     }
+
+    let total = found_files.len();
+    if let Some(ref cb) = on_progress {
+        cb(0, total, "scanning");
+    }
+
+    let prev_map: HashMap<String, &CatalogItem> = prev_items
+        .iter()
+        .map(|it| (it.path.to_ascii_lowercase(), it))
+        .collect();
 
     let titledb_arc = get_titledb_names_arc();
     let titledb = titledb_arc.as_ref();
@@ -1314,32 +1718,59 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
     let rich_db = rich_db_arc.as_ref();
     static DLC_TAG_RE: OnceLock<regex::Regex> = OnceLock::new();
     let dlc_re = DLC_TAG_RE.get_or_init(|| regex::Regex::new(r"(?i)\+(\d+)D\b").unwrap());
-    let mut items: Vec<CatalogItem> = found_files
-        .into_par_iter()
-        .enumerate()
-        .map(|(idx, (fp, ext, size))| {
-            let stem = fp.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let done_cnt = AtomicUsize::new(0);
+
+    // Bounded thread pool (<= 4 threads) to avoid thrashing NAS / SMB shares like Q:\
+    let pool_threads = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 4))
+        .unwrap_or(2);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(pool_threads)
+        .build()
+        .ok();
+
+    let process_one = |(idx, (fp, ext, size, mtime_secs)): (usize, (PathBuf, String, u64, u64))| -> CatalogItem {
+        let path_str = fp.to_string_lossy().to_string();
+        let path_key = path_str.to_ascii_lowercase();
+        let stem = fp.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        let mut item = if let Some(cached) = prev_map.get(&path_key) {
+            if cached.size == size && cached.mtime_secs == mtime_secs && mtime_secs > 0 && !cached.title_id.is_empty() {
+                let mut cloned = (*cached).clone();
+                cloned.id = format!("cat_{}", idx + 1);
+                cloned
+            } else {
+                CatalogItem { id: format!("cat_{}", idx + 1), mtime_secs, ..Default::default() }
+            }
+        } else {
+            CatalogItem { id: format!("cat_{}", idx + 1), mtime_secs, ..Default::default() }
+        };
+
+        let is_cache_hit = !item.path.is_empty();
+        if !is_cache_hit {
             let (is_mod, mod_label) = extract_mod_info(&stem);
             let stem_up = stem.to_ascii_uppercase();
             let has_rus = stem_up.contains("RUS") || stem.contains("Рус") || stem.contains("рус");
             let tag_dlc = dlc_re.captures(&stem).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse::<u32>().ok()).unwrap_or(0);
-            let mut item = CatalogItem {
+            let (s_dv, s_tid, s_vc) = extract_storm_filename_meta(&stem);
+            let tid_init = if !s_tid.is_empty() { s_tid } else { extract_tid_from_name(&stem) };
+            let is_sw2_tid = tid_init.starts_with("0400");
+            item = CatalogItem {
                 id: format!("cat_{}", idx + 1),
-                path: fp.to_string_lossy().to_string(),
+                path: path_str,
                 platform: if ["3ds", "cci", "cxi", "cia", "zcci", "zcxi", "zcia", "3dsx", "z3dsx"].contains(&ext.as_str()) {
                     "3ds"
-                } else if ext == "nup" {
+                } else if ext == "nup" || is_sw2_tid {
                     "switch2"
                 } else {
                     "switch"
                 }.into(),
                 format: ext.to_ascii_uppercase(),
-                title_id: extract_tid_from_name(&stem),
+                title_id: tid_init,
                 title_en: sanitize_dashes(&stem),
                 title_ru: String::new(),
                 publisher: String::new(),
-                version: "0".into(),
-                display_version: "1.0.0".into(),
+                version: s_vc.to_string(),
+                display_version: if !s_dv.is_empty() { s_dv } else { "1.0.0".into() },
                 release_date: String::new(),
                 region: "WW".into(),
                 dlc_count: tag_dlc,
@@ -1354,7 +1785,7 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
                 available_update_dlc: 0,
                 update_topic_id: String::new(),
                 update_skipped: false,
-                version_code: 0,
+                version_code: s_vc,
                 latest_version: String::new(),
                 latest_version_code: 0,
                 is_outdated: false,
@@ -1365,6 +1796,7 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
                 has_mod: is_mod,
                 has_rus,
                 update_source: String::new(),
+                mtime_secs,
                 ..Default::default()
             };
 
@@ -1378,7 +1810,7 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
                         item.icon_url = save_icon_cached(icons_dir, &png, "png");
                     }
                 }
-            } else if item.platform == "switch2" {
+            } else if ext == "nup" {
                 if let Ok(info) = inspect_nup(&fp) {
                     if let Some(pkg) = info.packages.first() {
                         if pkg.title_id != 0 { item.title_id = format_title_id(pkg.title_id); }
@@ -1397,54 +1829,79 @@ pub fn scan_local_catalog(settings: &AppSettings, keys: &SwitchKeySet, icons_dir
             if item.title_id.to_ascii_uppercase().starts_with("0400") && item.platform == "switch" {
                 item.platform = "switch2".to_string();
             }
+        }
 
-            // Enrich missing metadata from local NUTDB (nutdb.json.zst) + online TitleDB overlay
-            item.version_code = item.version.parse::<u32>().unwrap_or(0);
-            let mut tdb_reg = String::new();
-            if !item.title_id.is_empty() {
-                let tid_up = item.title_id.to_ascii_uppercase();
-                let base_tid = switch_base_title_id(&tid_up).unwrap_or_else(|| tid_up.clone());
-                if let Some((t_name, t_pub, t_rel, t_icon, t_dlc, t_reg)) = titledb.get(&tid_up).or_else(|| titledb.get(&base_tid)) {
-                    if item.publisher.is_empty() { item.publisher = t_pub.clone(); }
-                    if item.release_date.is_empty() { item.release_date = t_rel.clone(); }
-                    if item.dlc_total == 0 { item.dlc_total = *t_dlc; }
-                    if item.icon_url.is_empty() && !t_icon.is_empty() { item.icon_url = t_icon.clone(); }
-                    tdb_reg = t_reg.clone();
-                    if item.title_en == stem && !t_name.is_empty() {
-                        item.title_en = sanitize_dashes(t_name);
-                    }
-                }
-                if let Some(ri) = rich_db.get(&tid_up).or_else(|| rich_db.get(&base_tid)) {
-                    if item.developer.is_empty() { item.developer = ri.developer.clone(); }
-                    if item.category.is_empty() { item.category = ri.category.clone(); }
-                    if item.languages.is_empty() { item.languages = ri.languages.clone(); }
-                    if ri.languages.iter().any(|l| l == "RU") { item.has_rus = true; }
-                    if item.description.is_empty() { item.description = ri.description.clone(); }
-                    if item.intro.is_empty() && !ri.intro.is_empty() { item.intro = ri.intro.clone(); }
-                    if item.rating_age.is_empty() && !ri.rating_age.is_empty() { item.rating_age = ri.rating_age.clone(); }
-                    if item.screenshots.is_empty() { item.screenshots = ri.screenshots.clone(); }
-                    if ri.latest_version_code > item.latest_version_code {
-                        item.latest_version_code = ri.latest_version_code;
-                    }
-                }
-                if let Some(sv) = settings.skipped_ru_tracker_updates.get(&base_tid).or_else(|| settings.skipped_ru_tracker_updates.get(&tid_up)) {
-                    if !sv.is_empty() { item.update_skipped = true; }
+        // Enrich missing metadata from local NUTDB (nutdb.json.zst) + online TitleDB overlay
+        item.version_code = item.version.parse::<u32>().unwrap_or(item.version_code);
+        let mut tdb_reg = String::new();
+        if !item.title_id.is_empty() {
+            let tid_up = item.title_id.to_ascii_uppercase();
+            let base_tid = switch_base_title_id(&tid_up).unwrap_or_else(|| tid_up.clone());
+            if let Some((t_name, t_pub, t_rel, t_icon, t_dlc, t_reg)) = titledb.get(&tid_up).or_else(|| titledb.get(&base_tid)) {
+                if item.publisher.is_empty() { item.publisher = t_pub.clone(); }
+                if item.release_date.is_empty() { item.release_date = t_rel.clone(); }
+                if item.dlc_total == 0 { item.dlc_total = *t_dlc; }
+                if item.icon_url.is_empty() && !t_icon.is_empty() { item.icon_url = t_icon.clone(); }
+                tdb_reg = t_reg.clone();
+                if item.title_en == stem && !t_name.is_empty() {
+                    item.title_en = sanitize_dashes(t_name);
                 }
             }
-            if !item.title_ru.is_empty() { item.has_rus = true; }
+            if let Some(ri) = rich_db.get(&tid_up).or_else(|| rich_db.get(&base_tid)) {
+                if item.developer.is_empty() { item.developer = ri.developer.clone(); }
+                if item.category.is_empty() { item.category = ri.category.clone(); }
+                if item.languages.is_empty() { item.languages = ri.languages.clone(); }
+                if ri.languages.iter().any(|l| l == "RU") { item.has_rus = true; }
+                if item.description.is_empty() { item.description = ri.description.clone(); }
+                if item.intro.is_empty() && !ri.intro.is_empty() { item.intro = ri.intro.clone(); }
+                if item.rating_age.is_empty() && !ri.rating_age.is_empty() { item.rating_age = ri.rating_age.clone(); }
+                if item.screenshots.is_empty() { item.screenshots = ri.screenshots.clone(); }
+                if ri.latest_version_code > item.latest_version_code {
+                    item.latest_version_code = ri.latest_version_code;
+                }
+            }
+            if let Some(sv) = settings.skipped_ru_tracker_updates.get(&base_tid).or_else(|| settings.skipped_ru_tracker_updates.get(&tid_up)) {
+                item.update_skipped = !sv.is_empty();
+            } else {
+                item.update_skipped = false;
+            }
+            // Display versions are batched after the rayon loop to avoid per-item RwLock/disk writes.
+        }
+        if !item.title_ru.is_empty() { item.has_rus = true; }
+        if !is_cache_hit {
             item.region = derive_region_from_flag(0, &stem, &tdb_reg);
+        }
 
-            // Apply per-TitleID / per-path version override before update checks
-            apply_version_override(&mut item, &settings.version_overrides);
+        // Apply per-TitleID / per-path version override before update checks
+        apply_version_override(&mut item, &settings.version_overrides);
 
-            // Apply custom user EN/RU rename overrides
-            if let Some(ov) = settings.custom_title_overrides.get(&item.path).or_else(|| settings.custom_title_overrides.get(&item.title_id)) {
-                if !ov.title_en.is_empty() { item.title_en = sanitize_dashes(&ov.title_en); }
-                if !ov.title_ru.is_empty() { item.title_ru = sanitize_dashes(&ov.title_ru); }
+        // Apply custom user EN/RU rename overrides
+        if let Some(ov) = settings.custom_title_overrides.get(&item.path).or_else(|| settings.custom_title_overrides.get(&item.title_id)) {
+            if !ov.title_en.is_empty() { item.title_en = sanitize_dashes(&ov.title_en); }
+            if !ov.title_ru.is_empty() { item.title_ru = sanitize_dashes(&ov.title_ru); }
+        }
+        let d = done_cnt.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some(ref cb) = on_progress {
+            if d == total || d % 4 == 0 {
+                cb(d, total, "scanning");
             }
-            item
-        })
+        }
+        item
+    };
+
+    let mut items: Vec<CatalogItem> = match pool {
+        Some(p) => p.install(|| found_files.into_par_iter().enumerate().map(process_one).collect()),
+        None => found_files.into_iter().enumerate().map(process_one).collect(),
+    };
+
+    let dv_batch: Vec<(String, u32, String)> = items
+        .iter()
+        .filter(|it| !it.title_id.is_empty() && it.version_code > 0 && !it.display_version.is_empty() && it.display_version != "1.0.0")
+        .map(|it| (it.title_id.clone(), it.version_code, it.display_version.clone()))
         .collect();
+    if !dv_batch.is_empty() {
+        record_known_display_versions_batch(None, &dv_batch);
+    }
 
     // Aggregate sibling standalone DLC files sharing the same Base TitleID (tid & 0x1FFF >= 0x1000)
     aggregate_sibling_dlc_ids(&mut items);
@@ -1508,25 +1965,39 @@ pub fn compute_dlc_completeness(items: &mut [CatalogItem]) {
     aggregate_sibling_dlc_ids(items);
     let rich_db = get_titledb_rich_arc();
     let lib_arc = get_library_arc();
-    let mut dlc_map_by_base: HashMap<String, HashMap<String, String>> = HashMap::new();
-    for (tid, info) in rich_db.iter() {
-        let tid_up = tid.trim().to_ascii_uppercase();
-        if is_switch_dlc_title_id(&tid_up) {
-            if let Some(base) = switch_base_title_id(&tid_up) {
-                let clean = if info.name.is_empty() { tid_up.clone() } else { normalize_titledb_text(&info.name) };
-                dlc_map_by_base.entry(base).or_default().insert(tid_up, clean);
+    let cache_key = (Arc::as_ptr(&rich_db) as usize, Arc::as_ptr(&lib_arc) as usize);
+    static DLC_MAP_CACHE: OnceLock<RwLock<Option<((usize, usize), Arc<HashMap<String, HashMap<String, String>>>)>>> = OnceLock::new();
+    let dcache = DLC_MAP_CACHE.get_or_init(|| RwLock::new(None));
+    let dlc_map_arc: Arc<HashMap<String, HashMap<String, String>>> =
+        if let Some(hit) = dcache.read().ok().and_then(|g| g.as_ref().filter(|(k, _)| *k == cache_key).map(|(_, v)| v.clone())) {
+            hit
+        } else {
+            let mut m: HashMap<String, HashMap<String, String>> = HashMap::new();
+            for (tid, info) in rich_db.iter() {
+                let tid_up = tid.trim().to_ascii_uppercase();
+                if is_switch_dlc_title_id(&tid_up) {
+                    if let Some(base) = switch_base_title_id(&tid_up) {
+                        let clean = if info.name.is_empty() { tid_up.clone() } else { normalize_titledb_text(&info.name) };
+                        m.entry(base).or_default().insert(tid_up, clean);
+                    }
+                }
             }
-        }
-    }
-    for g in lib_arc.iter() {
-        let tid_up = g.title_id.trim().to_ascii_uppercase();
-        if is_switch_dlc_title_id(&tid_up) {
-            if let Some(base) = switch_base_title_id(&tid_up) {
-                let clean = if g.name.is_empty() { tid_up.clone() } else { normalize_titledb_text(&g.name) };
-                dlc_map_by_base.entry(base).or_default().entry(tid_up).or_insert(clean);
+            for g in lib_arc.iter() {
+                let tid_up = g.title_id.trim().to_ascii_uppercase();
+                if is_switch_dlc_title_id(&tid_up) {
+                    if let Some(base) = switch_base_title_id(&tid_up) {
+                        let clean = if g.name.is_empty() { tid_up.clone() } else { normalize_titledb_text(&g.name) };
+                        m.entry(base).or_default().entry(tid_up).or_insert(clean);
+                    }
+                }
             }
-        }
-    }
+            let built = Arc::new(m);
+            if let Ok(mut w) = dcache.write() {
+                *w = Some((cache_key, built.clone()));
+            }
+            built
+        };
+    let dlc_map_by_base = dlc_map_arc.as_ref();
     for it in items.iter_mut() {
         if it.platform != "switch" && it.platform != "switch2" {
             continue;
@@ -1578,18 +2049,7 @@ fn extract_nacp_extra_metadata(raw: &[u8]) -> (String, bool, u64) {
     if raw.len() < 0x3090 {
         return (String::new(), false, 0);
     }
-    let pegi = raw[0x3042] as i8;
-    let esrb = raw[0x3041] as i8;
-    let cero = raw[0x3040] as i8;
-    let rating_age = if (0..=30).contains(&pegi) {
-        format!("PEGI {pegi}+")
-    } else if (0..=30).contains(&esrb) {
-        format!("ESRB {esrb}+")
-    } else if (0..=30).contains(&cero) {
-        format!("CERO {cero}+")
-    } else {
-        String::new()
-    };
+    let rating_age = crate::hac::nacp::parse_rating_age(&raw[0x3040..0x3060]);
     // Switch NACP spec (LibHac/Switchbrew): VideoCapture is offset 0x3035 (0=Disable, 1=Manual, 2=Enable/Automatic).
     let video_capture = raw[0x3035] == 2;
     let save_sz = crate::hac::read_u64_le(raw, 0x3080);
@@ -1637,16 +2097,24 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
     let mut best_ctrl_rank = -1i32;
     let mut best_flag = 0u32;
     let mut ctrl_candidates: Vec<(u64, crate::hac::nacp::NacpInfo, Option<Vec<u8>>, (String, bool, u64))> = Vec::new();
-    let mut local_screenshots: Vec<String> = Vec::new();
+    let local_screenshots: Vec<String> = Vec::new();
     for (name, est) in entries {
         let low = name.to_ascii_lowercase();
         let nca_st: Option<Arc<dyn VirtualStorage>> = if low.ends_with(".nca") {
             Some(est)
         } else if low.ends_with(".ncz") && est.size() <= 64 * 1024 * 1024 {
-            let mut dec = Vec::new();
-            crate::hac::ncz::decompress_ncz_to_writer(est.as_ref(), &mut dec, None)
-                .ok()
-                .map(|_| Arc::new(crate::hac::storage::MemoryStorage::new(dec)) as Arc<dyn VirtualStorage>)
+            match crate::hac::ncz::inspect_ncz_nca_header(est.as_ref(), keys) {
+                Some(ref ph)
+                    if matches!(ph.content_type, NcaContentType::Control | NcaContentType::Meta)
+                        && ph.content_size <= 64 * 1024 * 1024 =>
+                {
+                    let mut dec = Vec::new();
+                    crate::hac::ncz::decompress_ncz_to_writer_capped(est.as_ref(), &mut dec, 64 * 1024 * 1024, None)
+                        .ok()
+                        .map(|_| Arc::new(crate::hac::storage::MemoryStorage::new(dec)) as Arc<dyn VirtualStorage>)
+                }
+                _ => None,
+            }
         } else {
             None
         };
@@ -1654,73 +2122,13 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
         let Ok(nca) = OpenedNca::open(ns, keys) else { continue; };
         match nca.header.content_type {
             NcaContentType::Control => {
-                if let Ok((nacp, icon)) = nca.read_control_data_lang(prefer_lang) {
-                    let extra = nca.open_romfs(0, None).ok().map(|romfs| {
-                        // Also collect non-icon local screenshots embedded inside Control NCA RomFS (if any)
-                        if local_screenshots.len() < 5 {
-                            if let Ok(files) = romfs.list_files() {
-                                for rf in files {
-                                    if local_screenshots.len() >= 5 { break; }
-                                    let fl = rf.path.to_ascii_lowercase();
-                                    let ext_opt = if fl.ends_with(".jpg") || fl.ends_with(".jpeg") {
-                                        Some("jpg")
-                                    } else if fl.ends_with(".png") {
-                                        Some("png")
-                                    } else {
-                                        None
-                                    };
-                                    if let Some(img_ext) = ext_opt {
-                                        if rf.size >= 1024 && rf.size <= 4 * 1024 * 1024 && !fl.contains("icon_") {
-                                            if let Ok(bytes) = romfs.read_file_by_path(&rf.path) {
-                                                let url = save_icon_cached(icons_dir, &bytes, img_ext);
-                                                if !local_screenshots.contains(&url) {
-                                                    local_screenshots.push(url);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        romfs
-                            .read_file_by_path("control.nacp")
-                            .or_else(|_| romfs.read_file_by_path("Acd_1/control.nacp"))
-                            .ok()
-                            .map(|raw| extract_nacp_extra_metadata(&raw))
-                            .unwrap_or_default()
-                    }).unwrap_or_default();
+                if let Ok((nacp, icon, raw_nacp)) = nca.read_control_data_lang_with_extra(prefer_lang) {
+                    let extra = extract_nacp_extra_metadata(&raw_nacp);
                     ctrl_candidates.push((nca.header.title_id, nacp, icon, extra));
                 }
             }
             NcaContentType::Manual => {
-                // Match 9.0.1 CatalogScannerService.cs: extract up to 5 embedded JPG/PNG screenshots from Manual NCA RomFS
-                if local_screenshots.len() < 5 {
-                    if let Ok(romfs) = nca.open_romfs(0, None) {
-                        if let Ok(files) = romfs.list_files() {
-                            for rf in files {
-                                if local_screenshots.len() >= 5 { break; }
-                                let fl = rf.path.to_ascii_lowercase();
-                                let ext_opt = if fl.ends_with(".jpg") || fl.ends_with(".jpeg") {
-                                    Some("jpg")
-                                } else if fl.ends_with(".png") {
-                                    Some("png")
-                                } else {
-                                    None
-                                };
-                                if let Some(img_ext) = ext_opt {
-                                    if rf.size >= 1024 && rf.size <= 4 * 1024 * 1024 {
-                                        if let Ok(bytes) = romfs.read_file_by_path(&rf.path) {
-                                            let url = save_icon_cached(icons_dir, &bytes, img_ext);
-                                            if !local_screenshots.contains(&url) {
-                                                local_screenshots.push(url);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                // Skip giant Manual HTML RomFS extraction during bulk catalog scan (TitleDB supplies official screenshots fast).
             }
             NcaContentType::PublicData => {
                 dlc_cnt += 1;
@@ -1760,15 +2168,19 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
         let base_hex = format!("{:016X}", primary_base_tid);
         installed_dlc_ids.retain(|id| switch_base_title_id(id).as_deref() == Some(base_hex.as_str()));
     }
-    // Rank Control NCAs against container primary Base TitleID (fixes companion apps like Dave the Diver)
+    // Rank Control NCAs against container primary Base TitleID (Update 0x800 > Base 0x000 > companion)
     for (ctid, nacp, icon, (rating_age, video_capture, save_data_size)) in ctrl_candidates {
-        let rank = if primary_base_tid != 0 && (ctid & 0xFFFF_FFFF_FFFF_E000) == primary_base_tid { 10 } else { 1 };
+        let rank = if primary_base_tid != 0 && (ctid & 0xFFFF_FFFF_FFFF_E000) == primary_base_tid {
+            if (ctid & 0xFFF) == 0x800 { 12 } else { 10 }
+        } else {
+            1
+        };
         if rank > best_ctrl_rank {
             best_ctrl_rank = rank;
             item.title_id = format_title_id(ctid);
-            if !nacp.primary_title().is_empty() { item.title_en = sanitize_dashes(nacp.primary_title()); }
-            if !nacp.russian_title().is_empty() { item.title_ru = sanitize_dashes(nacp.russian_title()); }
-            if !nacp.primary_publisher().is_empty() { item.publisher = nacp.primary_publisher().to_string(); }
+            if crate::hac::nacp::is_sane_nacp_text(nacp.primary_title()) { item.title_en = sanitize_dashes(nacp.primary_title()); }
+            if crate::hac::nacp::is_sane_nacp_text(nacp.russian_title()) { item.title_ru = sanitize_dashes(nacp.russian_title()); }
+            if crate::hac::nacp::is_sane_nacp_text(nacp.primary_publisher()) { item.publisher = nacp.primary_publisher().to_string(); }
             if !nacp.display_version.is_empty() { item.display_version = nacp.display_version; }
             if !rating_age.is_empty() { item.rating_age = rating_age; }
             item.video_capture = video_capture;
@@ -1796,34 +2208,92 @@ fn enrich_switch_catalog_item(fp: &Path, keys: &SwitchKeySet, icons_dir: &Path, 
 }
 
 pub async fn sync_titledb_online(cache_dir: &Path) -> Result<usize> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .user_agent("STORM-SWITCH-BOX")
-        .build()?;
+    sync_titledb_online_with_progress(cache_dir, None::<fn(u32, &str)>).await
+}
+
+pub async fn sync_titledb_online_with_progress<F>(
+    cache_dir: &Path,
+    on_progress: Option<F>,
+) -> Result<usize>
+where
+    F: Fn(u32, &str) + Send + Sync,
+{
+    let client = build_safe_https_client(std::time::Duration::from_secs(90))?;
     let _ = fs::create_dir_all(cache_dir);
-    let url = "https://raw.githubusercontent.com/blawar/titledb/master/US.en.json";
-    let resp = client.get(url).send().await?;
-    if !resp.status().is_success() {
-        return Err(anyhow::anyhow!("TitleDB HTTP {}", resp.status()));
-    }
-    let bytes = resp.bytes().await?;
-    let val: Value = serde_json::from_slice(&bytes)?;
-    let count = val.as_object().map(|o| o.len()).unwrap_or(0);
-    if count > 1000 {
-        crate::storage::atomic_write_bytes(&cache_dir.join("titledb.json"), &bytes)?;
-        let _ = ONLINE_TITLEDB_CACHE_DIR.set(cache_dir.to_path_buf());
-        invalidate_library_cache();
-    }
-    // Also fetch TitleDB versions.json for accurate Switch latest version_code comparison
-    if let Ok(vr) = client.get("https://raw.githubusercontent.com/blawar/titledb/master/versions.json").send().await {
-        if vr.status().is_success() {
-            if let Ok(vb) = vr.bytes().await {
-                if vb.len() > 10_000 {
-                    let _ = crate::storage::atomic_write_bytes(&cache_dir.join("versions.json"), &vb);
-                    invalidate_library_cache();
+
+    async fn fetch_first_ok(
+        client: &reqwest::Client,
+        urls: &[&str],
+        min_len: usize,
+        max_len: usize,
+    ) -> Result<Vec<u8>> {
+        let mut last_err = String::new();
+        for u in urls {
+            if let Err(e) = validate_safe_https_url(u) {
+                last_err = format!("{} blocked: {}", u, e);
+                continue;
+            }
+            match client.get(*u).send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    if let Some(bytes) = read_capped_bytes(resp, max_len).await {
+                        if bytes.len() >= min_len {
+                            return Ok(bytes);
+                        }
+                        last_err = format!("{} returned too few bytes ({})", u, bytes.len());
+                    } else {
+                        last_err = format!("{} exceeded size cap or failed reading body", u);
+                    }
                 }
+                Ok(resp) => last_err = format!("{} HTTP {}", u, resp.status()),
+                Err(e) => last_err = format!("{} error: {}", u, e),
             }
         }
+        Err(anyhow::anyhow!("All TitleDB mirrors failed: {last_err}"))
+    }
+
+    if let Some(ref cb) = on_progress {
+        cb(10, "versions.json");
+    }
+    let ver_urls = [
+        "https://raw.githubusercontent.com/blawar/titledb/master/versions.json",
+        "https://cdn.jsdelivr.net/gh/blawar/titledb@master/versions.json",
+    ];
+    if let Ok(vb) = fetch_first_ok(&client, &ver_urls, 10_000, 32 * 1024 * 1024).await {
+        let _ = crate::storage::atomic_write_bytes(&cache_dir.join("versions.json"), &vb);
+    }
+
+    if let Some(ref cb) = on_progress {
+        cb(40, "US.en.json");
+    }
+    let main_urls = [
+        "https://raw.githubusercontent.com/blawar/titledb/master/US.en.json",
+        "https://cdn.jsdelivr.net/gh/blawar/titledb@master/US.en.json",
+    ];
+    let bytes = fetch_first_ok(&client, &main_urls, 100_000, 96 * 1024 * 1024).await?;
+    let val: Value = serde_json::from_slice(&bytes)?;
+    let count = val.as_object().map(|o| o.len()).unwrap_or(0);
+    if count <= 1000 {
+        return Err(anyhow::anyhow!("TitleDB response unexpectedly small ({count} entries)"));
+    }
+    crate::storage::atomic_write_bytes(&cache_dir.join("titledb.json"), &bytes)?;
+
+    if let Some(ref cb) = on_progress {
+        cb(75, "ru.json");
+    }
+    let ru_urls = [
+        "https://raw.githubusercontent.com/blawar/titledb/master/ru.json",
+        "https://cdn.jsdelivr.net/gh/blawar/titledb@master/ru.json",
+    ];
+    if let Ok(rb) = fetch_first_ok(&client, &ru_urls, 50_000, 96 * 1024 * 1024).await {
+        if serde_json::from_slice::<Value>(&rb).is_ok() {
+            let _ = crate::storage::atomic_write_bytes(&cache_dir.join("titledb_ru.json"), &rb);
+        }
+    }
+
+    let _ = ONLINE_TITLEDB_CACHE_DIR.set(cache_dir.to_path_buf());
+    invalidate_library_cache();
+    if let Some(ref cb) = on_progress {
+        cb(100, "done");
     }
     Ok(count)
 }
@@ -1940,14 +2410,17 @@ pub async fn search_eshop_game_info(title: &str) -> Result<Option<EshopGameInfo>
     if cleaned.is_empty() {
         return Ok(None);
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()?;
+    let client = build_safe_https_client(std::time::Duration::from_secs(10))?;
     let url = format!(
         "https://search.nintendo-europe.com/en/select?q={}&fq=type:GAME&rows=5&wt=json",
         url::form_urlencoded::byte_serialize(cleaned.as_bytes()).collect::<String>()
     );
-    let val: Value = client.get(url).send().await?.json().await?;
+    validate_safe_https_url(&url)?;
+    let resp = client.get(url).send().await?;
+    let raw = read_capped_bytes(resp, 4 * 1024 * 1024)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("eShop response exceeded size cap"))?;
+    let val: Value = serde_json::from_slice(&raw)?;
     let Some(docs) = val.pointer("/response/docs").and_then(|v| v.as_array()) else {
         return Ok(None);
     };
@@ -2023,6 +2496,420 @@ pub async fn search_eshop_game_info(title: &str) -> Result<Option<EshopGameInfo>
 
 pub async fn fetch_eshop_cover(title: &str) -> Result<Option<String>> {
     Ok(search_eshop_game_info(title).await?.map(|g| g.cover_url).filter(|s| !s.is_empty()))
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CachedGameMedia {
+    pub screenshots: Vec<String>,
+    pub intro_ru: String,
+    pub description_ru: String,
+    pub source: String,
+    #[serde(default)]
+    pub fetched_at_secs: u64,
+}
+
+static MEDIA_CACHE: OnceLock<Mutex<HashMap<String, CachedGameMedia>>> = OnceLock::new();
+static MEDIA_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn media_http_client() -> Result<&'static reqwest::Client> {
+    if let Some(c) = MEDIA_HTTP_CLIENT.get() {
+        return Ok(c);
+    }
+    let c = build_safe_https_client(std::time::Duration::from_secs(10))?;
+    let _ = MEDIA_HTTP_CLIENT.set(c);
+    Ok(MEDIA_HTTP_CLIENT.get().expect("media client initialized"))
+}
+
+fn load_media_cache_map(cache_dir: &Path) -> std::sync::MutexGuard<'static, HashMap<String, CachedGameMedia>> {
+    let lock = MEDIA_CACHE.get_or_init(|| {
+        let path = cache_dir.join("catalog_media_cache.json");
+        let map = fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<HashMap<String, CachedGameMedia>>(&s).ok())
+            .unwrap_or_default();
+        Mutex::new(map)
+    });
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn save_media_cache_map(cache_dir: &Path, map: &HashMap<String, CachedGameMedia>) {
+    let _ = fs::create_dir_all(cache_dir);
+    let path = cache_dir.join("catalog_media_cache.json");
+    if let Ok(json_str) = serde_json::to_string(map) {
+        let tmp = cache_dir.join(format!(".media_cache_{}.tmp", rand::random::<u32>()));
+        if fs::write(&tmp, json_str).is_ok() {
+            let _ = crate::storage::replace_file_atomically(&tmp, &path);
+        }
+    }
+}
+
+fn has_cyrillic(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c))
+}
+
+fn cyrillic_count(s: &str) -> usize {
+    s.chars().filter(|c| ('\u{0400}'..='\u{04FF}').contains(c)).count()
+}
+
+fn strip_edition_suffixes(raw: &str) -> String {
+    let mut s = clean_eshop_query(raw);
+    for suf in [
+        "Gold Edition",
+        "Definitive Edition",
+        "Deluxe Edition",
+        "Complete Edition",
+        "Game of the Year Edition",
+        "GOTY Edition",
+        "Switch 2 Edition",
+        "Enhanced Edition",
+        "Ultimate Edition",
+        "Collectors Edition",
+        "Collector's Edition",
+        "Remastered",
+    ] {
+        let low = s.to_ascii_lowercase();
+        let sl = suf.to_ascii_lowercase();
+        if low.ends_with(&sl) && s.len() > suf.len() + 2 {
+            s = s[..s.len() - suf.len()].trim_end_matches(|c: char| c == ' ' || c == '-' || c == ':' || c == ',').to_string();
+        }
+    }
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn strip_html_tags_and_entities(raw: &str) -> String {
+    let mut no_tags = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    let mut tag_buf = String::new();
+    for ch in raw.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                tag_buf.clear();
+            }
+            '>' if in_tag => {
+                in_tag = false;
+                let tl = tag_buf.trim().to_ascii_lowercase();
+                if tl.starts_with("br") || tl.starts_with("/p") || tl.starts_with("li") || tl.starts_with("/h") {
+                    no_tags.push('\n');
+                }
+            }
+            _ if in_tag => tag_buf.push(ch),
+            _ => no_tags.push(ch),
+        }
+    }
+    no_tags
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace("&trade;", "")
+        .replace("&reg;", "")
+        .replace("&copy;", "")
+        .replace("&mdash;", " - ")
+        .replace("&ndash;", " - ")
+        .replace("&hellip;", "...")
+        .replace('\u{00A0}', " ")
+}
+
+pub fn polish_russian_game_description(raw: &str) -> String {
+    let decoded = strip_html_tags_and_entities(raw);
+    let mut cleaned = sanitize_dashes(&decoded)
+        .replace('\u{2122}', "")
+        .replace('\u{00AE}', "")
+        .replace('\u{00A9}', "")
+        .replace('\u{2022}', "- ")
+        .replace('\u{2026}', "...");
+    // Normalize common raw gaming machine-translation artifacts
+    for (bad, good) in [
+        ("фаталиты", "фаталити"),
+        ("игровых режимов и фаталити", "режимов игры и фаталити"),
+        ("включить и играть", "запускать и играть"),
+        ("Nintendo Switch система", "консоль Nintendo Switch"),
+        ("система Nintendo Switch", "консоль Nintendo Switch"),
+    ] {
+        if cleaned.contains(bad) {
+            cleaned = cleaned.replace(bad, good);
+        }
+    }
+    let mut lines = Vec::new();
+    for ln in cleaned.lines() {
+        let t = ln.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !t.is_empty() {
+            lines.push(t);
+        } else if lines.last().map(|s: &String| !s.is_empty()).unwrap_or(false) {
+            lines.push(String::new());
+        }
+    }
+    lines.join("\n").trim().to_string()
+}
+
+async fn translate_text_to_target(text: &str, target_lang: &str) -> Option<String> {
+    let src = text.trim();
+    if src.is_empty() {
+        return None;
+    }
+    let client = media_http_client().ok()?;
+    // Chunk by paragraphs so requests stay under ~1400 chars
+    let mut chunks: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for para in src.split('\n') {
+        let p = para.trim();
+        if p.is_empty() {
+            if !cur.is_empty() {
+                cur.push('\n');
+            }
+            continue;
+        }
+        if !cur.is_empty() && cur.len() + p.len() + 1 > 1400 {
+            chunks.push(std::mem::take(&mut cur));
+        }
+        if p.len() > 1400 {
+            for part in p.as_bytes().chunks(1200) {
+                let s = String::from_utf8_lossy(part).to_string();
+                chunks.push(s);
+            }
+        } else {
+            if !cur.is_empty() && !cur.ends_with('\n') {
+                cur.push('\n');
+            }
+            cur.push_str(p);
+        }
+    }
+    if !cur.trim().is_empty() {
+        chunks.push(cur);
+    }
+    if chunks.is_empty() {
+        return None;
+    }
+    let mut out_parts = Vec::with_capacity(chunks.len());
+    for ch in chunks.into_iter().take(4) {
+        let url = format!(
+            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={}&dt=t&q={}",
+            url::form_urlencoded::byte_serialize(target_lang.as_bytes()).collect::<String>(),
+            url::form_urlencoded::byte_serialize(ch.as_bytes()).collect::<String>(),
+        );
+        if validate_safe_https_url(&url).is_err() {
+            return None;
+        }
+        let resp = client.get(&url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let raw = read_capped_bytes(resp, 512 * 1024).await?;
+        let val: Value = serde_json::from_slice(&raw).ok()?;
+        let segs = val.get(0)?.as_array()?;
+        let mut translated = String::new();
+        for seg in segs {
+            if let Some(part) = seg.get(0).and_then(|v| v.as_str()) {
+                translated.push_str(part);
+            }
+        }
+        if !translated.trim().is_empty() {
+            out_parts.push(translated);
+        }
+    }
+    if out_parts.is_empty() {
+        None
+    } else {
+        Some(out_parts.join("\n"))
+    }
+}
+
+async fn fetch_steam_media_ru(query: &str) -> Option<(f64, Vec<String>, String)> {
+    let clean = strip_edition_suffixes(query);
+    if clean.len() < 2 {
+        return None;
+    }
+    let client = media_http_client().ok()?;
+    let search_url = format!(
+        "https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=us",
+        url::form_urlencoded::byte_serialize(clean.as_bytes()).collect::<String>()
+    );
+    validate_safe_https_url(&search_url).ok()?;
+    let resp = client.get(&search_url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let raw = read_capped_bytes(resp, 2 * 1024 * 1024).await?;
+    let val: Value = serde_json::from_slice(&raw).ok()?;
+    let items = val.get("items")?.as_array()?;
+    let mut best: Option<(f64, u64)> = None;
+    for it in items.iter().take(6) {
+        let name = it.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let appid = it.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+        if appid == 0 || name.is_empty() {
+            continue;
+        }
+        let sc = score_eshop_match(&clean, &strip_edition_suffixes(name));
+        if sc >= 0.65 && best.map(|(bs, _)| sc > bs).unwrap_or(true) {
+            best = Some((sc, appid));
+        }
+    }
+    let (score, appid) = best?;
+    let det_url = format!("https://store.steampowered.com/api/appdetails?appids={appid}&l=russian&cc=us");
+    validate_safe_https_url(&det_url).ok()?;
+    let d_resp = client.get(&det_url).send().await.ok()?;
+    if !d_resp.status().is_success() {
+        return None;
+    }
+    let d_raw = read_capped_bytes(d_resp, 4 * 1024 * 1024).await?;
+    let d_val: Value = serde_json::from_slice(&d_raw).ok()?;
+    let key = appid.to_string();
+    let entry = d_val.get(&key)?;
+    if !entry.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let data = entry.get("data")?;
+    let mut shots = Vec::new();
+    if let Some(arr) = data.get("screenshots").and_then(|v| v.as_array()) {
+        for s in arr.iter().take(8) {
+            if let Some(u) = s.get("path_thumbnail").or_else(|| s.get("path_full")).and_then(|v| v.as_str()) {
+                if u.starts_with("https://") && validate_safe_https_url(u).is_ok() && !shots.contains(&u.to_string()) {
+                    shots.push(u.to_string());
+                }
+            }
+        }
+    }
+    let desc_raw = data
+        .get("short_description")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| data.get("about_the_game").and_then(|v| v.as_str()))
+        .unwrap_or("");
+    let desc_ru = polish_russian_game_description(desc_raw);
+    Some((score, shots, desc_ru))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn enrich_catalog_media(
+    cache_dir: &Path,
+    title_id: &str,
+    title_en: &str,
+    title_ru: &str,
+    existing_shots: &[String],
+    existing_intro: &str,
+    existing_desc: &str,
+    lang: &str,
+) -> (CachedGameMedia, bool) {
+    let tid_key = title_id.trim().to_ascii_uppercase();
+    let cache_key = if !tid_key.is_empty() {
+        format!("{tid_key}:{}", lang.trim().to_ascii_lowercase())
+    } else {
+        format!(
+            "{}:{}",
+            strip_edition_suffixes(if !title_en.is_empty() { title_en } else { title_ru }).to_ascii_lowercase(),
+            lang.trim().to_ascii_lowercase()
+        )
+    };
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    {
+        let map = load_media_cache_map(cache_dir);
+        if let Some(hit) = map.get(&cache_key) {
+            let fresh = now_secs.saturating_sub(hit.fetched_at_secs) < 14 * 86400;
+            let good_data = !hit.screenshots.is_empty() || !hit.description_ru.is_empty() || !hit.intro_ru.is_empty();
+            if fresh && good_data {
+                return (hit.clone(), true);
+            }
+        }
+    }
+
+    let mut shots: Vec<String> = existing_shots
+        .iter()
+        .filter(|u| u.starts_with("https://") || u.starts_with("/api/"))
+        .cloned()
+        .collect();
+    let mut query_en = strip_edition_suffixes(if !title_en.trim().is_empty() { title_en } else { title_ru });
+    if !query_en.is_empty() && has_cyrillic(&query_en) {
+        if let Some(tr_en) = translate_text_to_target(&query_en, "en").await {
+            let cleaned = strip_edition_suffixes(&tr_en);
+            if !cleaned.is_empty() {
+                query_en = cleaned;
+            }
+        }
+    }
+
+    let is_ru = lang.trim().is_empty() || lang.trim().to_ascii_lowercase().starts_with("ru") || lang.eq_ignore_ascii_case("auto");
+    let mut steam_desc_ru = String::new();
+    let mut steam_score = 0.0f64;
+    let mut source = String::new();
+
+    if shots.len() < 3 || (is_ru && cyrillic_count(existing_desc) < 40) {
+        if let Some((sc, st_shots, st_desc)) = fetch_steam_media_ru(&query_en).await {
+            steam_score = sc;
+            for u in st_shots {
+                if shots.len() < 8 && !shots.contains(&u) {
+                    shots.push(u);
+                }
+            }
+            if is_ru && sc >= 0.72 && cyrillic_count(&st_desc) >= 40 {
+                steam_desc_ru = st_desc;
+            }
+        }
+    }
+
+    if shots.len() < 2 && !query_en.is_empty() {
+        if let Ok(Some(es)) = search_eshop_game_info(&query_en).await {
+            for u in es.screenshots {
+                if shots.len() < 8 && u.starts_with("https://") && !shots.contains(&u) {
+                    shots.push(u);
+                }
+            }
+        }
+    }
+
+    let mut intro_ru = if has_cyrillic(existing_intro) {
+        polish_russian_game_description(existing_intro)
+    } else {
+        String::new()
+    };
+    let mut desc_ru = if cyrillic_count(existing_desc) >= 40 {
+        polish_russian_game_description(existing_desc)
+    } else {
+        String::new()
+    };
+
+    if is_ru {
+        if !steam_desc_ru.is_empty() && desc_ru.is_empty() {
+            desc_ru = steam_desc_ru;
+            source = format!("Steam RU ({:.0}%)", steam_score * 100.0);
+        } else if desc_ru.is_empty() && !existing_desc.trim().is_empty() {
+            if let Some(tr) = translate_text_to_target(existing_desc, "ru").await {
+                desc_ru = polish_russian_game_description(&tr);
+                if !desc_ru.is_empty() {
+                    source = "Перевод RU".to_string();
+                }
+            }
+        }
+        if intro_ru.is_empty() && !existing_intro.trim().is_empty() {
+            if let Some(tr) = translate_text_to_target(existing_intro, "ru").await {
+                intro_ru = polish_russian_game_description(&tr);
+                if source.is_empty() && !intro_ru.is_empty() {
+                    source = "Перевод RU".to_string();
+                }
+            }
+        }
+    }
+
+    let media = CachedGameMedia {
+        screenshots: shots,
+        intro_ru,
+        description_ru: desc_ru,
+        source,
+        fetched_at_secs: now_secs,
+    };
+    if !media.screenshots.is_empty() || !media.description_ru.is_empty() || !media.intro_ru.is_empty() {
+        let mut map = load_media_cache_map(cache_dir);
+        map.insert(cache_key, media.clone());
+        save_media_cache_map(cache_dir, &map);
+    }
+    (media, false)
 }
 
 #[cfg(test)]
@@ -2154,12 +3041,12 @@ mod tests {
     fn extracts_nacp_extra_metadata_from_raw_bytes() {
         let mut raw = vec![0u8; 0x4000];
         raw[0x3035] = 2; // VideoCapture enabled
-        raw[0x3040] = 0xFF; // CERO unspecified
-        raw[0x3041] = 10; // ESRB E10+
-        raw[0x3042] = 12; // PEGI 12+
+        raw[0x3040..0x3060].fill(0xFF);
+        raw[0x3043] = 13; // ESRB 13 (index 3)
+        raw[0x3046] = 12; // PEGI 12 (index 6)
         raw[0x3080..0x3088].copy_from_slice(&0x0000_0000_0400_0000u64.to_le_bytes());
         let (rating, vc, save) = extract_nacp_extra_metadata(&raw);
-        assert_eq!(rating, "PEGI 12+");
+        assert_eq!(rating, "PEGI 12 / ESRB 13");
         assert!(vc);
         assert_eq!(save, 0x0400_0000);
     }
@@ -2213,5 +3100,25 @@ mod tests {
         assert!(validate_safe_https_url("https://[::ffff:127.0.0.1]/file.nsp").is_err());
         assert!(validate_safe_https_url("https://1.1.1.1/file.nsp").is_ok());
         assert!(validate_safe_https_url("https://stormgamesworld.ru/file.nsp").is_ok());
+    }
+
+    #[test]
+    fn polish_russian_game_description_cleans_dashes_and_html() {
+        let raw = "<p>Mortal Kombat&trade; 1 \u{2014} новая эра!</p><br/>• Новый режим &amp; фаталиты&nbsp;в системе Nintendo Switch система.";
+        let out = polish_russian_game_description(raw);
+        assert!(!out.contains("<p>"));
+        assert!(!out.contains('\u{2014}'));
+        assert!(!out.contains('\u{2122}'));
+        assert!(out.contains("Mortal Kombat 1 - новая эра!"));
+        assert!(out.contains("фаталити"));
+        assert!(out.contains("консоль Nintendo Switch"));
+    }
+
+    #[test]
+    fn switch_base_title_id_bitwise_isolates_even_and_odd_dlc_groups() {
+        assert_eq!(switch_base_title_id("0100000000011001").as_deref(), Some("0100000000010000"));
+        assert_eq!(switch_base_title_id("0100000000011000").as_deref(), Some("0100000000010000"));
+        assert_eq!(switch_base_title_id("0100000000013001").as_deref(), Some("0100000000012000"));
+        assert_ne!(switch_base_title_id("0100000000013001"), switch_base_title_id("0100000000010000"));
     }
 }

@@ -34,6 +34,11 @@ pub fn spawn_watch_folder_loop(ctrl: AppController) {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let now = Instant::now();
             processed.retain(|_, t| now.duration_since(*t) < Duration::from_secs(180));
+            if seen_sizes.len() > 10_000 {
+                seen_sizes.retain(|p, _| p.is_file());
+            } else if !seen_sizes.is_empty() {
+                seen_sizes.retain(|p, _| p.exists());
+            }
 
             let (sw_on, sw_dir, sw_op, sw_fmt, d3_on, d3_dir, d3_op, d3_fmt, out_sw, out_3ds) = {
                 let g = ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());

@@ -61,10 +61,18 @@ fn read_switch_cnmt_info(path: &Path, keys: &SwitchKeySet) -> Option<(u64, bool,
         let nca_st: Option<Arc<dyn VirtualStorage>> = if low.ends_with(".cnmt.nca") {
             Some(est.clone())
         } else if low.ends_with(".cnmt.ncz") && est.size() <= 16 * 1024 * 1024 {
-            let mut dec = Vec::new();
-            crate::hac::ncz::decompress_ncz_to_writer(est.as_ref(), &mut dec, None)
-                .ok()
-                .map(|_| Arc::new(crate::hac::storage::MemoryStorage::new(dec)) as Arc<dyn VirtualStorage>)
+            match crate::hac::ncz::inspect_ncz_nca_header(est.as_ref(), &eff_keys) {
+                Some(ref ph)
+                    if ph.content_type == crate::hac::nca::NcaContentType::Meta
+                        && ph.content_size <= 16 * 1024 * 1024 =>
+                {
+                    let mut dec = Vec::new();
+                    crate::hac::ncz::decompress_ncz_to_writer_capped(est.as_ref(), &mut dec, 16 * 1024 * 1024, None)
+                        .ok()
+                        .map(|_| Arc::new(crate::hac::storage::MemoryStorage::new(dec)) as Arc<dyn VirtualStorage>)
+                }
+                _ => None,
+            }
         } else {
             None
         };
@@ -81,11 +89,7 @@ fn read_switch_cnmt_info(path: &Path, keys: &SwitchKeySet) -> Option<(u64, bool,
 }
 
 fn switch_base_group(tid: &str) -> String {
-    if tid.len() >= 13 {
-        format!("SW:{}000", &tid[..13])
-    } else {
-        format!("SW:{tid}")
-    }
+    format!("SW:{}", crate::hac::normalize_base_title_id_hex(tid))
 }
 
 fn threeds_base_group(tid_hex: &str) -> String {
@@ -141,7 +145,11 @@ pub fn audit_folders_with_keys(
     let sw_valid = keys_sw.filter(|k| k.is_valid());
     let has_3ds_keys = keys_3ds.map(|k| k.is_valid()).unwrap_or(false);
 
-    let scanned: Vec<(ScannedFile, Vec<AuditFinding>)> = raw_files
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get().saturating_sub(1).clamp(1, 4))
+        .unwrap_or(2);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build();
+    let work = || raw_files
         .into_par_iter()
         .map(|(p, sz)| {
             let mut local = Vec::new();
@@ -244,7 +252,11 @@ pub fn audit_folders_with_keys(
                 local,
             )
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let scanned: Vec<(ScannedFile, Vec<AuditFinding>)> = match pool {
+        Ok(tp) => tp.install(work),
+        Err(_) => work(),
+    };
 
     let mut findings = Vec::new();
     let mut groups: HashMap<String, Vec<ScannedFile>> = HashMap::new();
@@ -268,7 +280,7 @@ pub fn audit_folders_with_keys(
                     .cmp(&a.version.unwrap_or(0))
                     .then_with(|| b.size.cmp(&a.size))
             });
-            let newest_ver = patches[0].version.unwrap_or(0);
+            let newest_ver = patches.first().and_then(|p| p.version).unwrap_or(0);
             for old in patches.into_iter().skip(1) {
                 let old_ver = old.version.unwrap_or(0);
                 if old_ver < newest_ver {
@@ -284,15 +296,16 @@ pub fn audit_folders_with_keys(
         }
         if items.len() > 1 && items.iter().any(|i| matches!(i.ext.as_str(), "nsp" | "nsz" | "xci" | "xcz" | "3ds" | "cci" | "cia" | "cxi")) {
             let total: u64 = items.iter().map(|i| i.size).sum();
-            let pct = if items[0].is_3ds { 0.15 } else { 0.18 };
-            let primary = items.iter().max_by_key(|i| i.size).unwrap_or(&items[0]);
-            findings.push(AuditFinding {
-                path: primary.path.to_string_lossy().to_string(),
-                category: "UnmergedSet".into(),
-                detail: format!("{gk} ({} files -> single container)", items.len()),
-                size: total,
-                est_savings: (total as f64 * pct) as u64,
-            });
+            let pct = if items.first().map(|i| i.is_3ds).unwrap_or(false) { 0.15 } else { 0.18 };
+            if let Some(primary) = items.iter().max_by_key(|i| i.size).or_else(|| items.first()) {
+                findings.push(AuditFinding {
+                    path: primary.path.to_string_lossy().to_string(),
+                    category: "UnmergedSet".into(),
+                    detail: format!("{gk} ({} files -> single container)", items.len()),
+                    size: total,
+                    est_savings: (total as f64 * pct) as u64,
+                });
+            }
         }
     }
 
@@ -352,23 +365,7 @@ pub fn delete_superseded_patches(paths: &[String], allowed_folders: &[String]) -
 }
 
 fn replace_file_atomically(tmp_path: &Path, target_path: &Path) -> Result<()> {
-    if !target_path.exists() {
-        std::fs::rename(tmp_path, target_path)?;
-        return Ok(());
-    }
-    let ext = target_path.extension().and_then(|e| e.to_str()).unwrap_or("bin");
-    let bak_path = target_path.with_extension(format!("{ext}.storm_bak.{}", rand::random::<u32>()));
-    std::fs::rename(target_path, &bak_path)?;
-    match std::fs::rename(tmp_path, target_path) {
-        Ok(()) => {
-            let _ = std::fs::remove_file(&bak_path);
-            Ok(())
-        }
-        Err(e) => {
-            let _ = std::fs::rename(&bak_path, target_path);
-            Err(e.into())
-        }
-    }
+    crate::storage::replace_file_atomically(tmp_path, target_path)
 }
 
 /// One-click trims untrimmed 3DS cartridges (and XCI dumps when present) and decrypts encrypted

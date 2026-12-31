@@ -655,8 +655,10 @@ pub fn trim_3ds_rom(src: &Path, dst: &Path) -> Result<u64> {
     drop(out);
     drop(f);
     if same {
-        if dst.exists() { let _ = fs::remove_file(dst); }
-        fs::rename(&tmp_dst, dst)?;
+        if let Err(e) = crate::storage::replace_file_atomically(&tmp_dst, dst) {
+            let _ = fs::remove_file(&tmp_dst);
+            return Err(e);
+        }
     }
     Ok(orig - trim_end)
 }
@@ -883,7 +885,7 @@ fn update_cia_in_place_hashes(f: &mut File, kind: &ContainerKind, updated_smdh: 
             f.write_all(&smdh[..SMDH_SIZE])?;
         }
     }
-    if tmd_sz >= 0x140 + 0xC4 + 0x900 + 0x30 && tmd_off + tmd_sz <= file_len {
+    if tmd_sz >= 0x140 + 0xC4 + 0x900 + 0x30 && tmd_sz <= 16 * 1024 * 1024 && tmd_off.saturating_add(tmd_sz) <= file_len {
         let new_sha = hash_file_span(f, content_off, ncch_len, buf)?;
         let mut tmd = vec![0u8; tmd_sz as usize];
         f.seek(SeekFrom::Start(tmd_off))?;
@@ -922,8 +924,10 @@ pub fn patch_ncch_smdh_in_place_ext(
             let _ = fs::remove_file(&tmp_z);
             return Err(e);
         }
-        if rom_path.exists() { let _ = fs::remove_file(rom_path); }
-        fs::rename(&tmp_z, rom_path)?;
+        if let Err(e) = crate::storage::replace_file_atomically(&tmp_z, rom_path) {
+            let _ = fs::remove_file(&tmp_z);
+            return Err(e);
+        }
         return Ok(());
     }
 
@@ -1285,6 +1289,9 @@ fn finalize_ncch_in_container_streaming(
             copy_exact_streaming(&mut src, tik_off, &mut out, tik_sz, buf)?;
             write_zeros_streaming(&mut out, align_up(tik_sz, 64) - tik_sz)?;
 
+            if tmd_sz > 16 * 1024 * 1024 {
+                return Err(anyhow!("CIA TMD size exceeds 16 MiB cap: {tmd_sz}"));
+            }
             let mut tmd = vec![0u8; tmd_sz as usize];
             src.seek(SeekFrom::Start(tmd_off))?;
             src.read_exact(&mut tmd)?;
@@ -1306,10 +1313,7 @@ fn finalize_ncch_in_container_streaming(
         }
     }
 
-    if out_path.exists() {
-        let _ = fs::remove_file(out_path);
-    }
-    fs::rename(tmp_path, out_path)?;
+    crate::storage::replace_file_atomically(tmp_path, out_path)?;
     Ok(())
 }
 
@@ -1332,8 +1336,10 @@ pub fn patch_ncch_banner_audio_in_place(rom_path: &Path, bcwav_bytes: &[u8]) -> 
             let _ = fs::remove_file(&tmp_z);
             return Err(e);
         }
-        if rom_path.exists() { let _ = fs::remove_file(rom_path); }
-        fs::rename(&tmp_z, rom_path)?;
+        if let Err(e) = crate::storage::replace_file_atomically(&tmp_z, rom_path) {
+            let _ = fs::remove_file(&tmp_z);
+            return Err(e);
+        }
         return Ok(());
     }
 
@@ -1816,7 +1822,32 @@ fn extract_3ds_romfs_dir_streaming(
     buf: &mut [u8],
     count: &mut usize,
 ) -> Result<()> {
-    if dir_off + 0x18 > dmeta.len() {
+    let mut visited_dirs = std::collections::HashSet::new();
+    let mut visited_files = std::collections::HashSet::new();
+    extract_3ds_romfs_dir_streaming_inner(
+        f, romfs_abs_off, romfs_sz, dmeta, fmeta, data_off, dir_off, out_path, ctr3, buf, count,
+        &mut visited_dirs, &mut visited_files, 0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn extract_3ds_romfs_dir_streaming_inner(
+    f: &mut File,
+    romfs_abs_off: u64,
+    romfs_sz: u64,
+    dmeta: &[u8],
+    fmeta: &[u8],
+    data_off: u64,
+    dir_off: usize,
+    out_path: &Path,
+    ctr3: Option<(&[u8; 16], u64, u8)>,
+    buf: &mut [u8],
+    count: &mut usize,
+    visited_dirs: &mut std::collections::HashSet<usize>,
+    visited_files: &mut std::collections::HashSet<usize>,
+    depth: usize,
+) -> Result<()> {
+    if depth > 128 || dir_off + 0x18 > dmeta.len() || !visited_dirs.insert(dir_off) {
         return Ok(());
     }
     let first_child = read_u32_le(dmeta, dir_off + 0x08);
@@ -1825,9 +1856,10 @@ fn extract_3ds_romfs_dir_streaming(
     let mut foff = first_file;
     while foff != 0xFFFF_FFFF && (foff as usize) + 0x20 <= fmeta.len() {
         let fo = foff as usize;
+        if !visited_files.insert(fo) { break; }
         let next_sib = read_u32_le(fmeta, fo + 0x04);
-        let d_off = read_u64_le_local(fmeta, fo + 0x08);
-        let d_len = read_u64_le_local(fmeta, fo + 0x10);
+        let d_off = read_u64_le(fmeta, fo + 0x08);
+        let d_len = read_u64_le(fmeta, fo + 0x10);
         let n_len = read_u32_le(fmeta, fo + 0x1C) as usize;
         if fo + 0x20 + n_len <= fmeta.len() {
             let name = read_utf16_cstr(&fmeta[fo + 0x20..fo + 0x20 + n_len]);
@@ -1853,7 +1885,7 @@ fn extract_3ds_romfs_dir_streaming(
             if !safe.is_empty() && safe != "." && safe != ".." {
                 let sub = out_path.join(safe);
                 let _ = fs::create_dir_all(&sub);
-                extract_3ds_romfs_dir_streaming(
+                extract_3ds_romfs_dir_streaming_inner(
                     f,
                     romfs_abs_off,
                     romfs_sz,
@@ -1865,18 +1897,15 @@ fn extract_3ds_romfs_dir_streaming(
                     ctr3,
                     buf,
                     count,
+                    visited_dirs,
+                    visited_files,
+                    depth + 1,
                 )?;
             }
         }
         coff = next_sib;
     }
     Ok(())
-}
-
-fn read_u64_le_local(buf: &[u8], off: usize) -> u64 {
-    let mut b = [0u8; 8];
-    b.copy_from_slice(&buf[off..off + 8]);
-    u64::from_le_bytes(b)
 }
 
 fn read_utf16_exact(bytes: &[u8]) -> String {
@@ -1927,9 +1956,10 @@ fn ensure_romfs_dir(dirs: &mut BTreeMap<String, Vec<String>>, files: &mut BTreeM
             None => ("", dir_path),
         };
         ensure_romfs_dir(dirs, files, parent);
-        let children = dirs.get_mut(parent).unwrap();
-        if !children.iter().any(|c| c == name) {
-            children.push(name.to_string());
+        if let Some(children) = dirs.get_mut(parent) {
+            if !children.iter().any(|c| c == name) {
+                children.push(name.to_string());
+            }
         }
     }
 }
@@ -1963,7 +1993,13 @@ fn collect_existing_romfs_tree(
     let file_meta_len = read_u32_le(&l3_hdr, 0x20) as usize;
     let data_off = read_u32_le(&l3_hdr, 0x24) as u64;
     let max_l3 = romfs_sz.saturating_sub(0x1000);
-    if (dir_meta_off + dir_meta_len) as u64 > max_l3 || (file_meta_off + file_meta_len) as u64 > max_l3 {
+    let dir_end = dir_meta_off
+        .checked_add(dir_meta_len)
+        .ok_or_else(|| anyhow!("RomFS dir metadata table offset overflow"))?;
+    let file_end = file_meta_off
+        .checked_add(file_meta_len)
+        .ok_or_else(|| anyhow!("RomFS file metadata table offset overflow"))?;
+    if dir_end as u64 > max_l3 || file_end as u64 > max_l3 {
         return Err(anyhow!("RomFS metadata tables exceed partition bounds"));
     }
 
@@ -1983,8 +2019,11 @@ fn collect_existing_romfs_tree(
         rel_dir: &str,
         dirs: &mut BTreeMap<String, Vec<String>>,
         files: &mut BTreeMap<String, Vec<(String, RomfsFileSrc)>>,
+        visited_dirs: &mut std::collections::HashSet<usize>,
+        visited_files: &mut std::collections::HashSet<usize>,
+        depth: usize,
     ) {
-        if dir_off + 0x18 > dmeta.len() {
+        if depth > 128 || dir_off + 0x18 > dmeta.len() || !visited_dirs.insert(dir_off) {
             return;
         }
         ensure_romfs_dir(dirs, files, rel_dir);
@@ -1994,9 +2033,10 @@ fn collect_existing_romfs_tree(
         let mut foff = first_file;
         while foff != 0xFFFF_FFFF && (foff as usize) + 0x20 <= fmeta.len() {
             let fo = foff as usize;
+            if !visited_files.insert(fo) { break; }
             let next_sib = read_u32_le(fmeta, fo + 0x04);
-            let d_off = read_u64_le_local(fmeta, fo + 0x08);
-            let d_len = read_u64_le_local(fmeta, fo + 0x10);
+            let d_off = read_u64_le(fmeta, fo + 0x08);
+            let d_len = read_u64_le(fmeta, fo + 0x10);
             let n_len = read_u32_le(fmeta, fo + 0x1C) as usize;
             if fo + 0x20 + n_len <= fmeta.len() {
                 let name = read_utf16_exact(&fmeta[fo + 0x20..fo + 0x20 + n_len]);
@@ -2027,14 +2067,16 @@ fn collect_existing_romfs_tree(
                     } else {
                         format!("{rel_dir}/{name}")
                     };
-                    walk_dir(dmeta, fmeta, l3_abs, data_off, co, &child_rel, dirs, files);
+                    walk_dir(dmeta, fmeta, l3_abs, data_off, co, &child_rel, dirs, files, visited_dirs, visited_files, depth + 1);
                 }
             }
             coff = next_sib;
         }
     }
 
-    walk_dir(&dmeta, &fmeta, l3_abs, data_off, 0, "", dirs, files);
+    let mut visited_dirs = std::collections::HashSet::new();
+    let mut visited_files = std::collections::HashSet::new();
+    walk_dir(&dmeta, &fmeta, l3_abs, data_off, 0, "", dirs, files, &mut visited_dirs, &mut visited_files, 0);
     Ok(())
 }
 
@@ -2084,9 +2126,9 @@ fn write_romfs_ivfc_streaming(
     let mut dir_buckets = vec![0xFFFF_FFFFu32; dir_bucket_cnt];
     let mut dir_meta = vec![0u8; cur_dir_off as usize];
     for path in &dir_list {
-        let my_off = dir_offsets[path];
+        let my_off = dir_offsets.get(path).copied().unwrap_or(0);
         let parent_path = path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
-        let parent_off = if path.is_empty() { 0 } else { dir_offsets[parent_path] };
+        let parent_off = if path.is_empty() { 0 } else { dir_offsets.get(parent_path).copied().unwrap_or(0) };
         let name = if path.is_empty() {
             ""
         } else {
@@ -2149,7 +2191,7 @@ fn write_romfs_ivfc_streaming(
     let mut data_cursor = 0u64;
     let mut file_data_offsets: Vec<u64> = Vec::with_capacity(file_entries.len());
     for (idx, (dir_path, fname, my_off, fsrc)) in file_entries.iter().enumerate() {
-        let parent_off = dir_offsets[dir_path];
+        let parent_off = dir_offsets.get(dir_path).copied().unwrap_or(0);
         let name_u16: Vec<u16> = fname.encode_utf16().collect();
         let size = match fsrc {
             RomfsFileSrc::Existing { size, .. } => *size,
@@ -2827,10 +2869,10 @@ pub fn hard_patch_3ds_native(input_path: &Path, mod_dir: &Path, out_path: &Path)
             let _ = fs::remove_file(&tmp_z);
             return Err(e);
         }
-        if out_path.exists() {
-            let _ = fs::remove_file(out_path);
+        if let Err(e) = crate::storage::replace_file_atomically(&tmp_z, out_path) {
+            let _ = fs::remove_file(&tmp_z);
+            return Err(e);
         }
-        fs::rename(&tmp_z, out_path)?;
     }
     Ok(msg)
 }

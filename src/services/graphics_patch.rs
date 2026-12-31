@@ -97,6 +97,7 @@ pub fn apply_ips32_patch(target: &mut Vec<u8>, patch: &[u8]) -> Result<()> {
             let val = patch[pos + 2];
             pos += 3;
             let end = off.checked_add(rle_len).ok_or_else(|| anyhow!("IPS32 RLE offset overflow"))?;
+            check_alloc_cap(end, "IPS32 RLE target")?;
             if end > target.len() { target.resize(end, 0); }
             target[off..end].fill(val);
         } else {
@@ -104,6 +105,7 @@ pub fn apply_ips32_patch(target: &mut Vec<u8>, patch: &[u8]) -> Result<()> {
                 return Err(anyhow!("Truncated IPS32 data record"));
             }
             let end = off.checked_add(len).ok_or_else(|| anyhow!("IPS32 offset overflow"))?;
+            check_alloc_cap(end, "IPS32 target")?;
             if end > target.len() { target.resize(end, 0); }
             target[off..end].copy_from_slice(&patch[pos..pos + len]);
             pos += len;
@@ -111,6 +113,15 @@ pub fn apply_ips32_patch(target: &mut Vec<u8>, patch: &[u8]) -> Result<()> {
     }
     if is_nso0 {
         recalculate_nso0_segment_hashes(target);
+    }
+    Ok(())
+}
+
+const MAX_PATCH_OUTPUT_BYTES: usize = 512 * 1024 * 1024;
+
+fn check_alloc_cap(size: usize, label: &str) -> Result<()> {
+    if size > MAX_PATCH_OUTPUT_BYTES {
+        return Err(anyhow!("{label} size {size} exceeds {MAX_PATCH_OUTPUT_BYTES} byte safety cap"));
     }
     Ok(())
 }
@@ -147,11 +158,13 @@ pub fn decompress_nso0_segments(nso: &[u8]) -> Result<Vec<u8>> {
         if raw_sz == 0 {
             return Ok(Vec::new());
         }
+        check_alloc_cap(raw_sz, "NSO0 segment")?;
         let src_len = if is_comp { comp_sz } else { raw_sz };
-        if off + src_len > nso.len() {
+        let seg_end = off.checked_add(src_len).ok_or_else(|| anyhow!("NSO0 segment offset overflow"))?;
+        if seg_end > nso.len() {
             return Err(anyhow!("NSO0 segment out of bounds (off=0x{off:X}, len=0x{src_len:X})"));
         }
-        let slice = &nso[off..off + src_len];
+        let slice = &nso[off..seg_end];
         if is_comp {
             decompress_lz4_block(slice, raw_sz)
         } else {
@@ -183,8 +196,11 @@ pub fn decompress_nso0_segments(nso: &[u8]) -> Result<Vec<u8>> {
         new_data_off = new_ro_off + ro_size;
     }
 
-    let total_len = new_data_off + data_size;
-    let mut out = vec![0u8; total_len];
+    let total_len = new_data_off.checked_add(data_size).ok_or_else(|| anyhow!("NSO0 total size overflow"))?;
+    check_alloc_cap(total_len, "NSO0 output")?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(total_len).map_err(|e| anyhow!("NSO0 allocation failed: {e}"))?;
+    out.resize(total_len, 0);
     out[0..0x100].copy_from_slice(&nso[0..0x100]);
     if mod_name_size > 0
         && mod_name_off >= 0x100
@@ -330,10 +346,11 @@ pub fn apply_pchtxt_patch(target: &mut [u8], pchtxt: &str) -> Result<usize> {
         let Some(data) = crate::hac::hex_decode(bytes_hex) else {
             continue;
         };
-        let abs = off.saturating_add(shift);
+        let abs = off.checked_add(shift).ok_or_else(|| anyhow!("pchtxt offset overflow"))?;
+        let end = abs.checked_add(data.len()).ok_or_else(|| anyhow!("pchtxt end offset overflow"))?;
         let min_off = if is_nso0 { 0x100usize } else { 0usize };
-        if abs >= min_off && abs + data.len() <= target.len() {
-            target[abs..abs + data.len()].copy_from_slice(&data);
+        if abs >= min_off && end <= target.len() && end <= MAX_PATCH_OUTPUT_BYTES {
+            target[abs..end].copy_from_slice(&data);
             applied += 1;
         }
     }
@@ -349,22 +366,28 @@ pub fn decompress_lz4_block(input: &[u8], expected_size: usize) -> Result<Vec<u8
 
 fn read_bps_vlq(data: &[u8], pos: &mut usize) -> Result<u64> {
     let mut result = 0u64;
-    let mut shift = 0u64;
+    let mut shift = 0u32;
     loop {
         if *pos >= data.len() {
             return Err(anyhow!("Unexpected EOF in BPS varint"));
         }
         let b = data[*pos];
         *pos += 1;
-        result = result.wrapping_add(((b & 0x7F) as u64) << shift);
+        let part = ((b & 0x7F) as u64)
+            .checked_shl(shift)
+            .ok_or_else(|| anyhow!("BPS varint shift overflow"))?;
+        result = result.checked_add(part).ok_or_else(|| anyhow!("BPS varint overflow"))?;
         if (b & 0x80) != 0 {
             return Ok(result);
         }
-        shift += 7;
-        result = result.wrapping_add(1u64 << shift);
-        if shift > 63 {
+        if shift >= 56 {
             return Err(anyhow!("BPS varint overflow"));
         }
+        shift += 7;
+        let bias = 1u64
+            .checked_shl(shift)
+            .ok_or_else(|| anyhow!("BPS varint shift overflow"))?;
+        result = result.checked_add(bias).ok_or_else(|| anyhow!("BPS varint overflow"))?;
     }
 }
 
@@ -400,57 +423,73 @@ pub fn apply_bps_patch(source: &[u8], patch: &[u8]) -> Result<Vec<u8>> {
     }
     let mut pos = 4usize;
     let _src_size = read_bps_vlq(patch, &mut pos)? as usize;
-    let dst_size = read_bps_vlq(patch, &mut pos)? as usize;
-    let meta_size = read_bps_vlq(patch, &mut pos)? as usize;
+    let dst_size_u64 = read_bps_vlq(patch, &mut pos)?;
+    let dst_size = usize::try_from(dst_size_u64).map_err(|_| anyhow!("BPS target size overflow"))?;
+    check_alloc_cap(dst_size, "BPS target")?;
+    let meta_size = usize::try_from(read_bps_vlq(patch, &mut pos)?).map_err(|_| anyhow!("BPS metadata size overflow"))?;
     pos = pos.checked_add(meta_size).ok_or_else(|| anyhow!("BPS metadata overflow"))?;
     if pos > body_end {
         return Err(anyhow!("BPS metadata exceeds patch bounds"));
     }
 
-    let mut target = Vec::with_capacity(dst_size);
+    let mut target = Vec::new();
+    target.try_reserve(dst_size).map_err(|e| anyhow!("BPS target allocation failed: {e}"))?;
     let mut src_rel = 0isize;
     let mut dst_rel = 0isize;
 
     while pos < body_end {
         let data = read_bps_vlq(patch, &mut pos)?;
         let cmd = data & 3;
-        let len = ((data >> 2) + 1) as usize;
+        let len_u64 = (data >> 2).checked_add(1).ok_or_else(|| anyhow!("BPS command length overflow"))?;
+        let len = usize::try_from(len_u64).map_err(|_| anyhow!("BPS command length overflow"))?;
+        if target.len().checked_add(len).map(|n| n > dst_size).unwrap_or(true) {
+            return Err(anyhow!("BPS command exceeds declared target size"));
+        }
         match cmd {
             0 => {
                 // SourceRead
                 let start = target.len();
                 for i in 0..len {
-                    let b = source.get(start + i).copied().unwrap_or(0);
+                    let b = start.checked_add(i).and_then(|idx| source.get(idx)).copied().unwrap_or(0);
                     target.push(b);
                 }
             }
             1 => {
                 // TargetRead
-                if pos + len > body_end {
+                let end = pos.checked_add(len).ok_or_else(|| anyhow!("BPS TargetRead offset overflow"))?;
+                if end > body_end {
                     return Err(anyhow!("BPS TargetRead out of bounds"));
                 }
-                target.extend_from_slice(&patch[pos..pos + len]);
-                pos += len;
+                target.extend_from_slice(&patch[pos..end]);
+                pos = end;
             }
             2 => {
                 // SourceCopy
                 let raw = read_bps_vlq(patch, &mut pos)?;
-                let delta = (raw >> 1) as isize;
-                if (raw & 1) != 0 { src_rel -= delta; } else { src_rel += delta; }
+                let delta = isize::try_from(raw >> 1).map_err(|_| anyhow!("BPS SourceCopy delta overflow"))?;
+                src_rel = if (raw & 1) != 0 {
+                    src_rel.checked_sub(delta).ok_or_else(|| anyhow!("BPS SourceCopy offset underflow"))?
+                } else {
+                    src_rel.checked_add(delta).ok_or_else(|| anyhow!("BPS SourceCopy offset overflow"))?
+                };
                 for _ in 0..len {
                     if src_rel < 0 || src_rel as usize >= source.len() {
                         target.push(0);
                     } else {
                         target.push(source[src_rel as usize]);
                     }
-                    src_rel += 1;
+                    src_rel = src_rel.checked_add(1).ok_or_else(|| anyhow!("BPS SourceCopy offset overflow"))?;
                 }
             }
             3 => {
                 // TargetCopy
                 let raw = read_bps_vlq(patch, &mut pos)?;
-                let delta = (raw >> 1) as isize;
-                if (raw & 1) != 0 { dst_rel -= delta; } else { dst_rel += delta; }
+                let delta = isize::try_from(raw >> 1).map_err(|_| anyhow!("BPS TargetCopy delta overflow"))?;
+                dst_rel = if (raw & 1) != 0 {
+                    dst_rel.checked_sub(delta).ok_or_else(|| anyhow!("BPS TargetCopy offset underflow"))?
+                } else {
+                    dst_rel.checked_add(delta).ok_or_else(|| anyhow!("BPS TargetCopy offset overflow"))?
+                };
                 for _ in 0..len {
                     if dst_rel < 0 || dst_rel as usize >= target.len() {
                         target.push(0);
@@ -458,7 +497,7 @@ pub fn apply_bps_patch(source: &[u8], patch: &[u8]) -> Result<Vec<u8>> {
                         let b = target[dst_rel as usize];
                         target.push(b);
                     }
-                    dst_rel += 1;
+                    dst_rel = dst_rel.checked_add(1).ok_or_else(|| anyhow!("BPS TargetCopy offset overflow"))?;
                 }
             }
             _ => unreachable!(),
@@ -1136,5 +1175,20 @@ mod tests {
         assert_eq!(decoded.as_raw(), img.as_raw());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bps_vlq_overflow_and_ips32_oom_return_err_without_panic() {
+        let mut pos = 0usize;
+        let overflow_vlq = [0x00u8; 12];
+        assert!(read_bps_vlq(&overflow_vlq, &mut pos).is_err());
+
+        let mut target = vec![0u8; 16];
+        let mut bad_ips = b"IPS32".to_vec();
+        bad_ips.extend_from_slice(&0x3000_0000u32.to_be_bytes());
+        bad_ips.extend_from_slice(&4u16.to_be_bytes());
+        bad_ips.extend_from_slice(&[1, 2, 3, 4]);
+        bad_ips.extend_from_slice(b"EEOF");
+        assert!(apply_ips32_patch(&mut target, &bad_ips).is_err());
     }
 }

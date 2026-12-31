@@ -1,6 +1,7 @@
 //! 3DS AES-128 KeyScrambler, SeedDB SHA-256 KeyY1, and CTR partition decryption.
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use aes::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
@@ -292,97 +293,328 @@ pub struct DecryptSummary {
     pub decrypted_sections: usize,
 }
 
-/// Decrypts `.cxi`/`.ncch`, `.3ds`/`.cci` (all NCSD partitions), or `.cia` content NCCHs into `dst`.
-pub fn decrypt_3ds_container(src: &Path, dst: &Path, keys: &ThreeDsKeySet) -> Result<DecryptSummary> {
-    let mut raw = fs::read(src)?;
-    let mut summary = DecryptSummary::default();
+pub fn tmd_hdr_off_from_sig(sig: u32) -> usize {
+    match sig {
+        0x0001_0000 | 0x0001_0003 => 0x240,
+        0x0001_0001 | 0x0001_0004 => 0x140,
+        0x0001_0002 | 0x0001_0005 => 0x80,
+        _ => 0x140,
+    }
+}
 
-    if raw.len() >= 0x200 && &raw[0x100..0x104] == b"NCCH" {
-        summary.format = "NCCH".into();
-        summary.partitions_total = 1;
-        if decrypt_ncch_in_place(&mut raw, keys)? {
-            summary.decrypted_sections += 1;
-        }
-    } else if raw.len() >= 0x200 && &raw[0x100..0x104] == b"NCSD" {
-        summary.format = "NCSD".into();
-        for p in 0..8 {
-            let off = (read_u32_le(&raw, 0x120 + p * 8) as usize) * 0x200;
-            let sz = (read_u32_le(&raw, 0x124 + p * 8) as usize) * 0x200;
-            if sz < 0x200 || off + sz > raw.len() { continue; }
-            if &raw[off + 0x100..off + 0x104] == b"NCCH" {
-                summary.partitions_total += 1;
-                if decrypt_ncch_in_place(&mut raw[off..off + sz], keys)? {
-                    summary.decrypted_sections += 1;
-                }
-            }
-        }
-    } else if raw.len() >= 0x2020 && read_u32_le(&raw, 0x00) == 0x2020 {
-        summary.format = "CIA".into();
-        let hdr_sz = read_u32_le(&raw, 0x00) as usize;
-        let cert_sz = read_u32_le(&raw, 0x08) as usize;
-        let tik_sz = read_u32_le(&raw, 0x0C) as usize;
-        let tmd_sz = read_u32_le(&raw, 0x10) as usize;
-        let align64 = |n: usize| (n + 63) & !63;
-        let mut off = align64(hdr_sz);
-        off = align64(off + cert_sz);
-        off = align64(off + tik_sz);
-        let tmd_off = off;
-        off = align64(off + tmd_sz);
-        if tmd_off + 4 <= raw.len() && tmd_off + tmd_sz <= raw.len() {
-            let sig = u32::from_be_bytes([raw[tmd_off], raw[tmd_off + 1], raw[tmd_off + 2], raw[tmd_off + 3]]);
-            let tmd_hdr_offset = match sig {
-                0x0001_0000 | 0x0001_0003 => 0x240usize,
-                0x0001_0001 | 0x0001_0004 => 0x140usize,
-                0x0001_0002 | 0x0001_0005 => 0x80usize,
-                _ => 0x140usize,
-            };
-            let tmd_hdr = tmd_off + tmd_hdr_offset;
-            let chunks_start = tmd_hdr + 0xC4 + 0x900;
-            if tmd_hdr + 0xA0 <= tmd_off + tmd_sz {
-                let count = u16::from_be_bytes([raw[tmd_hdr + 0x9E], raw[tmd_hdr + 0x9F]]) as usize;
-                let mut cursor = off;
-                let mut any_chunk_updated = false;
-                for i in 0..count {
-                    let rec = chunks_start + i * 0x30;
-                    if rec + 0x30 > tmd_off + tmd_sz || rec + 0x30 > raw.len() {
-                        break;
-                    }
-                    let mut sz_b = [0u8; 8];
-                    sz_b.copy_from_slice(&raw[rec + 0x08..rec + 0x10]);
-                    let c_sz = u64::from_be_bytes(sz_b) as usize;
-                    if cursor.saturating_add(c_sz) <= raw.len()
-                        && c_sz >= 0x200
-                        && &raw[cursor + 0x100..cursor + 0x104] == b"NCCH"
-                    {
-                        summary.partitions_total += 1;
-                        if decrypt_ncch_in_place(&mut raw[cursor..cursor + c_sz], keys)? {
-                            summary.decrypted_sections += 1;
-                            any_chunk_updated = true;
-                        }
-                        // Clear TMD encrypted flag bit (0x0001) and recalculate chunk SHA-256
-                        let t = u16::from_be_bytes([raw[rec + 0x06], raw[rec + 0x07]]) & !0x0001;
-                        raw[rec + 0x06..rec + 0x08].copy_from_slice(&t.to_be_bytes());
-                        let chunk_sha: [u8; 32] = Sha256::digest(&raw[cursor..cursor + c_sz]).into();
-                        raw[rec + 0x10..rec + 0x30].copy_from_slice(&chunk_sha);
-                    }
-                    cursor = cursor.saturating_add(align64(c_sz));
-                }
-                if any_chunk_updated && chunks_start + count * 0x30 <= tmd_off + tmd_sz {
-                    let info_off = tmd_hdr + 0xC4;
-                    let chunks_hash: [u8; 32] = Sha256::digest(&raw[chunks_start..chunks_start + count * 0x30]).into();
-                    raw[info_off + 0x04..info_off + 0x24].copy_from_slice(&chunks_hash);
-                    let info_hash: [u8; 32] = Sha256::digest(&raw[info_off..info_off + 0x900]).into();
-                    raw[tmd_hdr + 0xA4..tmd_hdr + 0xC4].copy_from_slice(&info_hash);
-                }
-            }
-        }
+fn stream_xor_ctr_in_file(
+    file: &mut File,
+    abs_start: u64,
+    byte_len: u64,
+    key: &[u8; 16],
+    partition_id: u64,
+    section_type: u8,
+    initial_ctr_byte_offset: u64,
+    buf: &mut [u8],
+) -> Result<()> {
+    if byte_len == 0 {
+        return Ok(());
+    }
+    let iv = build_ncch_ctr(partition_id, section_type);
+    let mut cipher = Ctr128BE::<Aes128>::new(key.into(), (&iv).into());
+    if initial_ctr_byte_offset > 0 {
+        cipher.seek(initial_ctr_byte_offset);
+    }
+    let mut done = 0u64;
+    while done < byte_len {
+        let want = (byte_len - done).min(buf.len() as u64) as usize;
+        let pos = abs_start + done;
+        file.seek(SeekFrom::Start(pos))?;
+        file.read_exact(&mut buf[..want])?;
+        cipher.apply_keystream(&mut buf[..want]);
+        file.seek(SeekFrom::Start(pos))?;
+        file.write_all(&buf[..want])?;
+        done += want as u64;
+    }
+    Ok(())
+}
+
+fn sha256_file_span(file: &mut File, start: u64, len: u64, buf: &mut [u8]) -> Result<[u8; 32]> {
+    file.seek(SeekFrom::Start(start))?;
+    let mut hasher = Sha256::new();
+    let mut left = len;
+    while left > 0 {
+        let want = (left as usize).min(buf.len());
+        file.read_exact(&mut buf[..want])?;
+        hasher.update(&buf[..want]);
+        left -= want as u64;
+    }
+    Ok(hasher.finalize().into())
+}
+
+/// Streams NCCH decryption in-place inside `file` at `[base_off .. base_off + size]` using bounded RAM.
+pub fn decrypt_ncch_file_slice(
+    file: &mut File,
+    base_off: u64,
+    size: u64,
+    keys: &ThreeDsKeySet,
+    buf: &mut [u8],
+) -> Result<bool> {
+    if size < 0x200 {
+        return Ok(false);
+    }
+    let mut hdr = [0u8; 0x200];
+    file.seek(SeekFrom::Start(base_off))?;
+    file.read_exact(&mut hdr)?;
+    if &hdr[0x100..0x104] != b"NCCH" {
+        return Ok(false);
+    }
+    let flags7 = hdr[0x18F];
+    if flags7 & 0x04 != 0 {
+        return Ok(false); // Already decrypted (NoCrypto)
+    }
+    let is_fixed = (flags7 & 0x01) != 0;
+    let uses_seed = (flags7 & 0x20) != 0;
+    let part_id = read_u64_le(&hdr, 0x108);
+    let prog_id = read_u64_le(&hdr, 0x118);
+    let exhdr_sz = read_u32_le(&hdr, 0x180) as u64;
+    let exefs_off = (read_u32_le(&hdr, 0x1A0) as u64).saturating_mul(0x200);
+    let exefs_sz = (read_u32_le(&hdr, 0x1A4) as u64).saturating_mul(0x200);
+    let romfs_off = (read_u32_le(&hdr, 0x1B0) as u64).saturating_mul(0x200);
+    let romfs_sz = (read_u32_le(&hdr, 0x1B4) as u64).saturating_mul(0x200);
+
+    let mut key_y = [0u8; 16];
+    key_y.copy_from_slice(&hdr[0x00..0x10]);
+
+    let key0 = if is_fixed {
+        [0u8; 16]
     } else {
-        return Err(anyhow!("Unrecognized 3DS format for decryption"));
+        let &kx = keys.slot_keys_x.get(&0x2C).ok_or_else(|| {
+            anyhow!("Missing 3DS primary KeyX slot 0x2C in aes_keys.txt / boot9.bin")
+        })?;
+        derive_normal_key(kx, u128::from_be_bytes(key_y))
+    };
+
+    let slot_sec = ThreeDsKeySet::secondary_key_slot(hdr[0x18B]);
+    let key1 = if is_fixed {
+        [0u8; 16]
+    } else {
+        let key_y_sec = if uses_seed {
+            keys.compute_seed_key_y(prog_id, &key_y).ok_or_else(|| {
+                anyhow!("Missing 3DS seed in seeddb.bin for ProgramID {prog_id:016X}")
+            })?
+        } else {
+            key_y
+        };
+        if hdr[0x18B] != 0 {
+            let &kx = keys.slot_keys_x.get(&slot_sec).ok_or_else(|| {
+                anyhow!("Missing 3DS secondary KeyX slot 0x{slot_sec:02X} in aes_keys.txt / boot9.bin")
+            })?;
+            derive_normal_key(kx, u128::from_be_bytes(key_y_sec))
+        } else if uses_seed {
+            let &kx0 = keys.slot_keys_x.get(&0x2C).ok_or_else(|| {
+                anyhow!("Missing 3DS primary KeyX slot 0x2C in aes_keys.txt / boot9.bin")
+            })?;
+            derive_normal_key(kx0, u128::from_be_bytes(key_y_sec))
+        } else {
+            key0
+        }
+    };
+
+    if exhdr_sz > 0 && 0x200 + 0x800 <= size {
+        stream_xor_ctr_in_file(file, base_off + 0x200, 0x800, &key0, part_id, 1, 0, buf)?;
+    }
+    if exefs_sz >= 0x200 && exefs_off.saturating_add(exefs_sz) <= size {
+        if key1 == key0 {
+            stream_xor_ctr_in_file(file, base_off + exefs_off, exefs_sz, &key0, part_id, 2, 0, buf)?;
+        } else {
+            // Decrypt 0x200 ExeFS header with key0, then .code with key1 and other files with key0
+            let mut exefs_hdr = [0u8; 0x200];
+            file.seek(SeekFrom::Start(base_off + exefs_off))?;
+            file.read_exact(&mut exefs_hdr)?;
+            apply_ncch_ctr(&key0, part_id, 2, &mut exefs_hdr);
+            file.seek(SeekFrom::Start(base_off + exefs_off))?;
+            file.write_all(&exefs_hdr)?;
+            for i in 0..10 {
+                let eo = i * 16;
+                let name = std::str::from_utf8(&exefs_hdr[eo..eo + 8])
+                    .unwrap_or("")
+                    .trim_end_matches('\0');
+                if name.is_empty() {
+                    continue;
+                }
+                let file_off = read_u32_le(&exefs_hdr, eo + 8) as u64;
+                let file_sz = read_u32_le(&exefs_hdr, eo + 12) as u64;
+                if file_sz == 0 {
+                    continue;
+                }
+                let rel = 0x200u64.saturating_add(file_off);
+                let aligned_sz = align_up(file_sz, 0x200);
+                let end_rel = rel.saturating_add(aligned_sz).min(exefs_sz);
+                if rel < exefs_sz && end_rel > rel {
+                    let k = if name == ".code" { &key1 } else { &key0 };
+                    stream_xor_ctr_in_file(
+                        file,
+                        base_off + exefs_off + rel,
+                        end_rel - rel,
+                        k,
+                        part_id,
+                        2,
+                        rel,
+                        buf,
+                    )?;
+                }
+            }
+        }
+    }
+    if romfs_sz > 0 && romfs_off.saturating_add(romfs_sz) <= size {
+        stream_xor_ctr_in_file(file, base_off + romfs_off, romfs_sz, &key1, part_id, 3, 0, buf)?;
     }
 
-    if let Some(p) = dst.parent() { fs::create_dir_all(p)?; }
-    fs::write(dst, &raw)?;
-    Ok(summary)
+    hdr[0x18F] &= !(0x01 | 0x20);
+    hdr[0x18F] |= 0x04;
+    hdr[0x18B] = 0;
+    file.seek(SeekFrom::Start(base_off))?;
+    file.write_all(&hdr)?;
+    Ok(true)
+}
+
+/// Decrypts `.cxi`/`.ncch`, `.3ds`/`.cci` (all NCSD partitions), or `.cia` content NCCHs into `dst`
+/// using constant-RAM streaming file I/O (never loads multi-GB ROMs into RAM).
+pub fn decrypt_3ds_container(src: &Path, dst: &Path, keys: &ThreeDsKeySet) -> Result<DecryptSummary> {
+    if let Some(p) = dst.parent() {
+        if !p.as_os_str().is_empty() {
+            fs::create_dir_all(p)?;
+        }
+    }
+    let same = crate::storage::same_disk_path(src, dst);
+    let work_dst = if same {
+        dst.with_extension(format!("storm_dec_work.{}", rand::random::<u32>()))
+    } else {
+        dst.to_path_buf()
+    };
+
+    // Stream copy src -> work_dst in 1 MiB chunks
+    {
+        let mut r = File::open(src)?;
+        let mut w = File::create(&work_dst)?;
+        let mut copy_buf = vec![0u8; 1024 * 1024];
+        loop {
+            let n = r.read(&mut copy_buf)?;
+            if n == 0 {
+                break;
+            }
+            w.write_all(&copy_buf[..n])?;
+        }
+        w.flush()?;
+    }
+
+    let res = (|| -> Result<DecryptSummary> {
+        let mut file = OpenOptions::new().read(true).write(true).open(&work_dst)?;
+        let file_len = file.metadata()?.len();
+        let mut head = vec![0u8; file_len.min(0x2020) as usize];
+        file.read_exact(&mut head)?;
+        let mut buf = vec![0u8; 1024 * 1024];
+        let mut summary = DecryptSummary::default();
+
+        if head.len() >= 0x200 && &head[0x100..0x104] == b"NCCH" {
+            summary.format = "NCCH".into();
+            summary.partitions_total = 1;
+            if decrypt_ncch_file_slice(&mut file, 0, file_len, keys, &mut buf)? {
+                summary.decrypted_sections += 1;
+            }
+        } else if head.len() >= 0x200 && &head[0x100..0x104] == b"NCSD" {
+            summary.format = "NCSD".into();
+            for p in 0..8 {
+                let off = (read_u32_le(&head, 0x120 + p * 8) as u64).saturating_mul(0x200);
+                let sz = (read_u32_le(&head, 0x124 + p * 8) as u64).saturating_mul(0x200);
+                if sz < 0x200 || off.saturating_add(sz) > file_len {
+                    continue;
+                }
+                let mut magic = [0u8; 4];
+                file.seek(SeekFrom::Start(off + 0x100))?;
+                if file.read_exact(&mut magic).is_ok() && &magic == b"NCCH" {
+                    summary.partitions_total += 1;
+                    if decrypt_ncch_file_slice(&mut file, off, sz, keys, &mut buf)? {
+                        summary.decrypted_sections += 1;
+                    }
+                }
+            }
+        } else if head.len() >= 0x2020 && read_u32_le(&head, 0x00) == 0x2020 {
+            summary.format = "CIA".into();
+            let hdr_sz = read_u32_le(&head, 0x00) as u64;
+            let cert_sz = read_u32_le(&head, 0x08) as u64;
+            let tik_sz = read_u32_le(&head, 0x0C) as u64;
+            let tmd_sz = read_u32_le(&head, 0x10) as u64;
+            let mut off = align_up(hdr_sz, 64);
+            off = align_up(off + cert_sz, 64);
+            off = align_up(off + tik_sz, 64);
+            let tmd_off = off;
+            let content_off = align_up(tmd_off + tmd_sz, 64);
+            if tmd_sz >= 4 && tmd_sz <= 16 * 1024 * 1024 && tmd_off.saturating_add(tmd_sz) <= file_len {
+                let mut tmd = vec![0u8; tmd_sz as usize];
+                file.seek(SeekFrom::Start(tmd_off))?;
+                file.read_exact(&mut tmd)?;
+                let sig = u32::from_be_bytes([tmd[0], tmd[1], tmd[2], tmd[3]]);
+                let tmd_hdr = tmd_hdr_off_from_sig(sig);
+                let chunks_start = tmd_hdr + 0xC4 + 0x900;
+                if tmd_hdr + 0xA0 <= tmd.len() {
+                    let count = u16::from_be_bytes([tmd[tmd_hdr + 0x9E], tmd[tmd_hdr + 0x9F]]) as usize;
+                    let mut cursor = content_off;
+                    let mut any_chunk_updated = false;
+                    for i in 0..count {
+                        let rec = chunks_start + i * 0x30;
+                        if rec + 0x30 > tmd.len() {
+                            break;
+                        }
+                        let mut sz_b = [0u8; 8];
+                        sz_b.copy_from_slice(&tmd[rec + 0x08..rec + 0x10]);
+                        let c_sz = u64::from_be_bytes(sz_b);
+                        if cursor.saturating_add(c_sz) <= file_len && c_sz >= 0x200 {
+                            let mut magic = [0u8; 4];
+                            file.seek(SeekFrom::Start(cursor + 0x100))?;
+                            if file.read_exact(&mut magic).is_ok() && &magic == b"NCCH" {
+                                summary.partitions_total += 1;
+                                if decrypt_ncch_file_slice(&mut file, cursor, c_sz, keys, &mut buf)? {
+                                    summary.decrypted_sections += 1;
+                                    any_chunk_updated = true;
+                                }
+                                let t = u16::from_be_bytes([tmd[rec + 0x06], tmd[rec + 0x07]]) & !0x0001;
+                                tmd[rec + 0x06..rec + 0x08].copy_from_slice(&t.to_be_bytes());
+                                let chunk_sha = sha256_file_span(&mut file, cursor, c_sz, &mut buf)?;
+                                tmd[rec + 0x10..rec + 0x30].copy_from_slice(&chunk_sha);
+                            }
+                        }
+                        cursor = cursor.saturating_add(align_up(c_sz, 64));
+                    }
+                    if any_chunk_updated && chunks_start + count * 0x30 <= tmd.len() {
+                        let info_off = tmd_hdr + 0xC4;
+                        let chunks_hash: [u8; 32] = Sha256::digest(&tmd[chunks_start..chunks_start + count * 0x30]).into();
+                        tmd[info_off + 0x04..info_off + 0x24].copy_from_slice(&chunks_hash);
+                        let info_hash: [u8; 32] = Sha256::digest(&tmd[info_off..info_off + 0x900]).into();
+                        tmd[tmd_hdr + 0xA4..tmd_hdr + 0xC4].copy_from_slice(&info_hash);
+                        file.seek(SeekFrom::Start(tmd_off))?;
+                        file.write_all(&tmd)?;
+                    }
+                }
+            }
+        } else {
+            return Err(anyhow!("Unrecognized 3DS format for decryption"));
+        }
+        file.flush()?;
+        Ok(summary)
+    })();
+
+    match res {
+        Ok(summary) => {
+            if same {
+                if let Err(e) = crate::storage::replace_file_atomically(&work_dst, dst) {
+                    let _ = fs::remove_file(&work_dst);
+                    return Err(e);
+                }
+            }
+            Ok(summary)
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&work_dst);
+            Err(e)
+        }
+    }
 }
 
 pub fn discover_3ds_key_files(custom_path: Option<&Path>) -> (Option<PathBuf>, Option<PathBuf>) {

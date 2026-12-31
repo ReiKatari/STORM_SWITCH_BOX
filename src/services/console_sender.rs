@@ -49,7 +49,33 @@ pub fn start_http_sender(
     file_paths: Vec<PathBuf>,
     preferred_port: u16,
 ) -> Result<(u16, String, Vec<ConsoleFile>)> {
-    let ip = local_lan_ip();
+    start_http_sender_with_ip(state, file_paths, preferred_port, None)
+}
+
+fn validate_lan_ipv4_override(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let ip: std::net::Ipv4Addr = s.parse().ok()?;
+    if ip.is_loopback() || ip.is_unspecified() {
+        return None;
+    }
+    Some(ip.to_string())
+}
+
+pub fn start_http_sender_with_ip(
+    state: Arc<Mutex<ConsoleSenderState>>,
+    file_paths: Vec<PathBuf>,
+    preferred_port: u16,
+    local_ip_override: Option<&str>,
+) -> Result<(u16, String, Vec<ConsoleFile>)> {
+    let detected = local_lan_ip();
+    let ip = if detected == "127.0.0.1" {
+        validate_lan_ipv4_override(local_ip_override).unwrap_or(detected)
+    } else {
+        validate_lan_ipv4_override(local_ip_override).unwrap_or(detected)
+    };
     let listener = std::net::TcpListener::bind(("0.0.0.0", preferred_port))
         .or_else(|_| std::net::TcpListener::bind(("0.0.0.0", 0)))?;
     listener.set_nonblocking(true)?;
@@ -86,8 +112,12 @@ pub fn start_http_sender(
     }
 
     let served = files.clone();
+    let state_bg = state.clone();
     tokio::spawn(async move {
-        let Ok(async_listener) = tokio::net::TcpListener::from_std(listener) else { return; };
+        let Ok(async_listener) = tokio::net::TcpListener::from_std(listener) else {
+            state_bg.lock().unwrap_or_else(|e| e.into_inner()).running = false;
+            return;
+        };
         let app = axum::Router::new()
             .route("/", axum::routing::get({
                 let list = served.clone();
@@ -121,6 +151,11 @@ pub fn start_http_sender(
         let _ = axum::serve(async_listener, app)
             .with_graceful_shutdown(async move { let _ = stop_rx.await; })
             .await;
+        if let Ok(mut g) = state_bg.lock() {
+            if g.port == port {
+                g.running = false;
+            }
+        }
     });
 
     Ok((port, ip, files))
@@ -328,16 +363,21 @@ pub fn ftp_upload_file(host: &str, port: u16, remote_path: &str, local_path: &Pa
         return Err(anyhow!("FTP PASV failed ({pvc}): {}", pasv.trim()));
     }
     let nums_str = pasv.split('(').nth(1).and_then(|s| s.split(')').next()).ok_or_else(|| anyhow!("Invalid PASV reply"))?;
-    let nums: Vec<u16> = nums_str.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let nums: Vec<u8> = nums_str.split(',').filter_map(|x| x.trim().parse::<u8>().ok()).collect();
     if nums.len() != 6 { return Err(anyhow!("Invalid PASV tuple")); }
-    let data_port = nums[4] * 256 + nums[5];
+    let data_port = (nums[4] as u16) * 256 + (nums[5] as u16);
     let mut data_conn = connect_tcp_with_timeouts(host, data_port)?;
     let (sc, smsg) = send_cmd(&mut ctrl, &format!("STOR {remote_path}"))?;
     if sc != 150 && sc != 125 && !(200..300).contains(&sc) {
         return Err(anyhow!("FTP STOR rejected ({sc}): {}", smsg.trim()));
     }
     let mut f = std::fs::File::open(local_path)?;
-    std::io::copy(&mut f, &mut data_conn)?;
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 { break; }
+        data_conn.write_all(&buf[..n])?;
+    }
     drop(data_conn);
     let (fc, fmsg) = read_reply(&mut ctrl)?;
     if fc != 226 && fc != 250 {
@@ -363,70 +403,144 @@ pub fn scan_lan_consoles() -> Vec<serde_json::Value> {
             vec![(host.clone(), 5000u16, "Switch FTP"), (host, 21u16, "3DS/Switch FTP")]
         })
         .collect();
-    candidates
-        .into_par_iter()
-        .filter_map(|(host, port, label)| {
-            let addr: SocketAddr = (host.as_str(), port).to_socket_addrs().ok()?.next()?;
-            TcpStream::connect_timeout(&addr, Duration::from_millis(180)).ok()?;
-            Some(serde_json::json!({ "host": host, "port": port, "label": label }))
-        })
-        .collect()
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get().saturating_sub(1).clamp(1, 4))
+        .unwrap_or(2);
+    let work = || {
+        candidates
+            .into_par_iter()
+            .filter_map(|(host, port, label)| {
+                let addr: SocketAddr = (host.as_str(), port).to_socket_addrs().ok()?.next()?;
+                TcpStream::connect_timeout(&addr, Duration::from_millis(180)).ok()?;
+                Some(serde_json::json!({ "host": host, "port": port, "label": label }))
+            })
+            .collect::<Vec<_>>()
+    };
+    match rayon::ThreadPoolBuilder::new().num_threads(threads).build() {
+        Ok(tp) => tp.install(work),
+        Err(_) => work(),
+    }
 }
 
 /// Copies one or more NSP/NSZ/XCI/XCZ files to a connected Nintendo Switch running DBI MTP Responder
 /// (`5: MicroSD install` or `6: NAND install`) in a single Shell.Application batch session.
+/// Passes file paths via a UTF-8 manifest file + environment variables to a static PowerShell script
+/// (zero command-line interpolation / injection surface).
 pub fn dbi_usb_install_batch(local_paths: &[PathBuf], target: &str) -> Result<String> {
+    dbi_usb_install_batch_with_control(local_paths, target, None)
+}
+
+pub fn dbi_usb_install_batch_with_control(
+    local_paths: &[PathBuf],
+    target: &str,
+    ctl: Option<&crate::services::tasks::TaskControl>,
+) -> Result<String> {
     let valid: Vec<&PathBuf> = local_paths.iter().filter(|p| p.is_file()).collect();
     if valid.is_empty() {
         return Err(anyhow!("No valid files selected for DBI USB install"));
     }
     #[cfg(target_os = "windows")]
     {
-        let arr_items: Vec<String> = valid
+        struct ManifestGuard(PathBuf);
+        impl Drop for ManifestGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let manifest_path = std::env::temp_dir().join(format!(
+            "STORM_TMP_DBI_MANIFEST_{}.txt",
+            rand::random::<u32>()
+        ));
+        let manifest_body: String = valid
             .iter()
-            .map(|p| format!("'{}'", p.to_string_lossy().replace('\'', "''")))
-            .collect();
-        let files_ps = arr_items.join(", ");
+            .map(|p| p.to_string_lossy().replace(['\r', '\n'], ""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&manifest_path, manifest_body.as_bytes())?;
+        let _guard = ManifestGuard(manifest_path.clone());
+
         let is_nand = target.eq_ignore_ascii_case("nand") || target == "6";
-        let match_expr = if is_nand { "NAND install|6:" } else { "MicroSD install|5:" };
-        let label = if is_nand { "6: NAND install" } else { "5: MicroSD install" };
-        let count = valid.len();
-        let ps = format!(
-            "$ErrorActionPreference = 'Stop'; \
-             $shell = New-Object -ComObject Shell.Application; \
-             $pc = $shell.Namespace(17); \
-             if (-not $pc) {{ throw 'Windows Shell Computer namespace unavailable.' }}; \
-             $sw = $pc.Items() | Where-Object {{ $_.Name -match 'Switch|DBI' }} | Select-Object -First 1; \
-             if (-not $sw) {{ throw 'Switch DBI MTP device not found. Enable DBI -> Run MTP responder on console.' }}; \
-             $folder = $sw.GetFolder.Items() | Where-Object {{ $_.Name -match '{match_expr}' }} | Select-Object -First 1; \
-             if (-not $folder) {{ throw 'DBI {label} folder not found.' }}; \
-             $dest = $folder.GetFolder; \
-             if (-not $dest) {{ throw 'DBI {label} target folder is not accessible.' }}; \
-             foreach ($f in @({files_ps})) {{ \
-                 if (-not (Test-Path -LiteralPath $f)) {{ throw ('Source file missing: ' + $f) }}; \
-                 $Error.Clear(); \
-                 $dest.CopyHere($f, 20); \
-                 if ($Error.Count -gt 0) {{ throw ('CopyHere failed: ' + $Error[0].Exception.Message) }}; \
-             }}; \
-             $verifyItems = $dest.Items(); \
-             if ($null -eq $verifyItems) {{ throw 'DBI target folder became unreachable during transfer.' }}; \
-             Write-Output ('OK:' + $sw.Name + ' -> {label} ({count} file(s))')"
-        );
+        let target_env = if is_nand { "nand" } else { "sd" };
+
+        const STATIC_DBI_PS: &str = r#"$ErrorActionPreference = 'Stop'
+$manifest = $env:STORM_DBI_MANIFEST
+if (-not $manifest -or -not (Test-Path -LiteralPath $manifest)) { throw 'DBI manifest file missing.' }
+$files = @(Get-Content -LiteralPath $manifest -Encoding UTF8 | Where-Object { $_.Trim().Length -gt 0 })
+if ($files.Count -eq 0) { throw 'No files in DBI manifest.' }
+$isNand = ($env:STORM_DBI_TARGET -eq 'nand')
+$matchExpr = if ($isNand) { 'NAND install|6:' } else { 'MicroSD install|5:' }
+$label = if ($isNand) { '6: NAND install' } else { '5: MicroSD install' }
+$shell = New-Object -ComObject Shell.Application
+$pc = $shell.Namespace(17)
+if (-not $pc) { throw 'Windows Shell Computer namespace unavailable.' }
+$sw = $pc.Items() | Where-Object { $_.Name -match 'Switch|DBI' } | Select-Object -First 1
+if (-not $sw) { throw 'Switch DBI MTP device not found. Enable DBI -> Run MTP responder on console.' }
+$folder = $sw.GetFolder.Items() | Where-Object { $_.Name -match $matchExpr } | Select-Object -First 1
+if (-not $folder) { throw ('DBI ' + $label + ' folder not found.') }
+$dest = $folder.GetFolder
+if (-not $dest) { throw ('DBI ' + $label + ' target folder is not accessible.') }
+foreach ($f in $files) {
+    if (-not (Test-Path -LiteralPath $f)) { throw ('Source file missing: ' + $f) }
+    $Error.Clear()
+    $dest.CopyHere($f, 20)
+    if ($Error.Count -gt 0) { throw ('CopyHere failed: ' + $Error[0].Exception.Message) }
+}
+$verifyItems = $dest.Items()
+if ($null -eq $verifyItems) { throw 'DBI target folder became unreachable during transfer.' }
+Write-Output ('OK:' + $sw.Name + ' -> ' + $label + ' (' + $files.Count + ' file(s))')"#;
+
         use std::os::windows::process::CommandExt;
-        let out = std::process::Command::new("powershell")
+        let mut child = std::process::Command::new("powershell")
             .creation_flags(0x0800_0000)
-            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-            .output()?;
-        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        if !out.status.success() || !stdout.contains("OK:") {
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .env("STORM_DBI_MANIFEST", &manifest_path)
+            .env("STORM_DBI_TARGET", target_env)
+            .args(["-NoProfile", "-NonInteractive", "-Command", STATIC_DBI_PS])
+            .spawn()?;
+        let out_pipe = child.stdout.take();
+        let err_pipe = child.stderr.take();
+        let out_reader = std::thread::spawn(move || {
+            let mut v = Vec::new();
+            if let Some(mut s) = out_pipe { let _ = s.read_to_end(&mut v); }
+            v
+        });
+        let err_reader = std::thread::spawn(move || {
+            let mut v = Vec::new();
+            if let Some(mut s) = err_pipe { let _ = s.read_to_end(&mut v); }
+            v
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        let status = loop {
+            if let Some(c) = ctl {
+                if let Err(e) = c.check() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(e);
+                }
+            }
+            match child.try_wait()? {
+                Some(st) => break st,
+                None if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(anyhow!("DBI USB MTP transfer timed out after 600s"));
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(200)),
+            }
+        };
+        let stdout_b = out_reader.join().unwrap_or_default();
+        let stderr_b = err_reader.join().unwrap_or_default();
+        let stdout = String::from_utf8_lossy(&stdout_b).trim().to_string();
+        let stderr = String::from_utf8_lossy(&stderr_b).trim().to_string();
+        if !status.success() || !stdout.contains("OK:") {
             return Err(anyhow!("DBI USB error: {} {}", stdout, stderr));
         }
         return Ok(stdout);
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (valid, target);
+        let _ = (valid, target, ctl);
         Err(anyhow!(
             "DBI USB MTP install (5: MicroSD / 6: NAND) is Windows-only. On Android, use DBI Wi-Fi HTTP/Tinfoil streaming or USB-OTG SD copy (copy_to_drive / copy_to_sd_usb)."
         ))

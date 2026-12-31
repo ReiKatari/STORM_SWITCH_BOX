@@ -5,7 +5,7 @@ use anyhow::Result;
 #[cfg(target_os = "android")]
 use anyhow::anyhow;
 #[cfg(target_os = "android")]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(target_os = "android")]
 use std::sync::{Arc, OnceLock};
 #[cfg(target_os = "android")]
@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(target_os = "android")]
 use jni::objects::{GlobalRef, JClass, JObject, JString};
 #[cfg(target_os = "android")]
-use jni::sys::{jint, jstring};
+use jni::sys::{jboolean, jint, jstring};
 #[cfg(target_os = "android")]
 use jni::{JNIEnv, JavaVM};
 #[cfg(target_os = "android")]
@@ -47,6 +47,8 @@ static MAIN_ACTIVITY_CLASS: OnceLock<GlobalRef> = OnceLock::new();
 static SECRET_STORE_CLASS: OnceLock<GlobalRef> = OnceLock::new();
 #[cfg(target_os = "android")]
 static SECRETS_DIR: OnceLock<PathBuf> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_LOW_RAM: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "android")]
 struct AndroidHostBridge {
@@ -157,6 +159,52 @@ fn cache_secret_store_class(env: &mut JNIEnv) {
             let _ = SECRET_STORE_CLASS.set(gref);
         }
     }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_storm_switchbox_RustCore_setLowRamMode(
+    _env: JNIEnv,
+    _class: JClass,
+    low_ram: jboolean,
+) {
+    let enabled = low_ram != 0;
+    ANDROID_LOW_RAM.store(enabled, Ordering::Relaxed);
+    if enabled {
+        std::env::set_var("STORM_LOW_RAM", "1");
+    } else {
+        std::env::remove_var("STORM_LOW_RAM");
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_storm_switchbox_RustCore_isServerRunning(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    if SERVER.get().is_some() { 1 } else { 0 }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_storm_switchbox_RustCore_trimMemoryCaches(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    crate::services::catalog::invalidate_library_cache();
+}
+
+/// Returns true when the Android shell reported a Low-RAM or 32-bit device.
+#[cfg(target_os = "android")]
+pub fn is_android_low_ram() -> bool {
+    ANDROID_LOW_RAM.load(Ordering::Relaxed)
+        || std::env::var("STORM_LOW_RAM").ok().as_deref() == Some("1")
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn is_android_low_ram() -> bool {
+    std::env::var("STORM_LOW_RAM").ok().as_deref() == Some("1")
 }
 
 #[cfg(target_os = "android")]
@@ -455,7 +503,7 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onFilesPicked(
                     h.ctrl.push_state();
                 }
             }
-            "icon" | "audio" | "torrent" | "inspector" | "control_in" | "sender" | "multicart" | "mod" | "extract_dest" | "cat_cover_file" | "attach_mod" | "rt_local" | "cover_replace" => {
+            "icon" | "rt_slot_icon" | "audio" | "rt_slot_audio" | "torrent" | "inspector" | "control_in" | "sender" | "multicart" | "mod" | "extract_dest" | "cat_cover_file" | "attach_mod" | "rt_local" | "cover_replace" => {
                 h.ctrl.host.emit_event(UserEvent::Toast {
                     kind: "__PICKED__".into(),
                     text: json!({ "mode": m, "paths": paths }).to_string(),
@@ -499,6 +547,7 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onFolderPicked(
         _ => {}
     }
     let mut g = h.ctrl.inner.lock().unwrap_or_else(|e| e.into_inner());
+    let mut added_catalog = false;
     match t.as_str() {
         "output" => g.settings.output_folder = p,
         "output_switch2" => g.settings.output_folder_switch2 = p,
@@ -514,12 +563,16 @@ pub extern "system" fn Java_com_storm_switchbox_RustCore_onFolderPicked(
                 g.settings.catalog_folders.push(p.clone());
                 g.settings.catalog_recursive_folders.push(p);
             }
+            added_catalog = true;
         }
         _ => g.settings.output_folder = p,
     }
     let _ = crate::storage::save_settings(&g.paths, &g.settings);
     drop(g);
     h.ctrl.push_state();
+    if added_catalog {
+        h.ctrl.trigger_catalog_scan();
+    }
 }
 
 #[cfg(target_os = "android")]

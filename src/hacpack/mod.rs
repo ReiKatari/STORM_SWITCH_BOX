@@ -1,9 +1,11 @@
 //! Native Rust reverse-engineered hacPack: builds Program/Control/Meta/Data/PublicData/Manual NCAs,
 //! NSP/XCI/NSZ/XCZ containers, NRO->NSP forwarders, fast in-place Control NCA patching, and HardPatch.
-use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use sha2::{Digest, Sha256};
@@ -176,14 +178,15 @@ pub fn pack_control_nca_with_extras(
     let mut map: BTreeMap<String, RomFsInputSource> = BTreeMap::new();
     let mut existing_icon_keys: Vec<String> = Vec::new();
     for (k, v) in extra_files {
-        if k.eq_ignore_ascii_case("control.nacp") {
+        let k_norm = k.trim_start_matches('/').replace('\\', "/");
+        if k_norm.eq_ignore_ascii_case("control.nacp") {
             continue;
         }
-        let low = k.to_ascii_lowercase();
+        let low = k_norm.to_ascii_lowercase();
         if low.starts_with("icon_") && low.ends_with(".dat") {
-            existing_icon_keys.push(k.clone());
+            existing_icon_keys.push(k_norm.clone());
         }
-        map.insert(k, RomFsInputSource::Bytes(v));
+        map.insert(k_norm, RomFsInputSource::Bytes(v));
     }
     map.insert("control.nacp".to_string(), RomFsInputSource::Bytes(nacp_bytes));
     if let Some(icon) = icon_bytes {
@@ -440,12 +443,21 @@ pub fn pack_game_container(
         let _ = fs::remove_file(&tmp_base);
         res?;
     } else {
-        let mut f = File::create(&opts.output_path)?;
-        if fmt == "xci" {
-            write_xci_to_writer(&mut f, &sources, None)?;
-        } else {
-            write_pfs0_to_writer(&mut f, &sources, None)?;
+        let tmp_out = opts.output_path.with_extension(format!("{fmt}.part"));
+        {
+            let mut f = File::create(&tmp_out)?;
+            let res = if fmt == "xci" {
+                write_xci_to_writer(&mut f, &sources, None)
+            } else {
+                write_pfs0_to_writer(&mut f, &sources, None)
+            };
+            if let Err(e) = res {
+                let _ = fs::remove_file(&tmp_out);
+                return Err(e);
+            }
+            f.sync_all()?;
         }
+        crate::storage::replace_file_atomically(&tmp_out, &opts.output_path)?;
     }
     if let Some(cb) = on_progress { cb(5, 5); }
     Ok(())
@@ -491,8 +503,16 @@ pub fn pack_dlc_unlocker_nsp(
     if let Some(p) = output_path.parent() {
         fs::create_dir_all(p)?;
     }
-    let mut f = File::create(output_path)?;
-    write_pfs0_to_writer(&mut f, &sources, None)?;
+    let tmp_out = output_path.with_extension("nsp.part");
+    {
+        let mut f = File::create(&tmp_out)?;
+        if let Err(e) = write_pfs0_to_writer(&mut f, &sources, None) {
+            let _ = fs::remove_file(&tmp_out);
+            return Err(e);
+        }
+        f.sync_all()?;
+    }
+    crate::storage::replace_file_atomically(&tmp_out, output_path)?;
     Ok(())
 }
 
@@ -574,11 +594,30 @@ pub fn read_control_metadata_from_container(
         let low = name.to_ascii_lowercase();
         let nca_st: Option<Arc<dyn VirtualStorage>> = if low.ends_with(".nca") {
             Some(est.clone())
-        } else if low.ends_with(".ncz") && est.size() <= 64 * 1024 * 1024 {
-            let mut dec = Vec::new();
-            crate::hac::ncz::decompress_ncz_to_writer(est.as_ref(), &mut dec, None)
+        } else if low.ends_with(".ncz") && est.size() <= 64 * 1024 * 1024 && est.size() >= 0x4000 {
+            // Inspect uncompressed 0x4000 NCA header prefix before decompressing into memory
+            let prefix_hdr = est
+                .read_vec(0, 0x4000)
                 .ok()
-                .map(|_| Arc::new(crate::hac::storage::MemoryStorage::new(dec)) as Arc<dyn VirtualStorage>)
+                .and_then(|p| {
+                    let mem = crate::hac::storage::MemoryStorage::new(p);
+                    NcaHeader::parse_from_storage(&mem, &eff_keys).ok()
+                });
+            if let Some(ref ph) = prefix_hdr {
+                if ph.content_type == NcaContentType::Control && ph.content_size <= 64 * 1024 * 1024 {
+                    let mut dec = Vec::new();
+                    crate::hac::ncz::decompress_ncz_to_writer(est.as_ref(), &mut dec, None)
+                        .ok()
+                        .map(|_| Arc::new(crate::hac::storage::MemoryStorage::new(dec)) as Arc<dyn VirtualStorage>)
+                } else {
+                    if tid == 0 && ph.content_type == NcaContentType::Program {
+                        tid = ph.title_id;
+                    }
+                    None
+                }
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -674,16 +713,20 @@ pub fn patch_container_control_in_place_ext(
     badge_text: Option<&str>,
     keys: &SwitchKeySet,
 ) -> Result<()> {
-    let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(input_path)?);
-    let ext = input_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let is_xci = ext == "xci" || ext == "xcz";
-    let entries: Vec<(String, Arc<dyn VirtualStorage>)> = if is_xci {
-        let xci = OpenedXci::open(st)?;
-        let sec = xci.secure_hfs0.as_ref().ok_or_else(|| anyhow!("XCI missing secure HFS0"))?;
-        sec.entries.iter().map(|e| (e.name.clone(), sec.open_entry(xci.storage.clone(), e))).collect()
-    } else {
-        let pfs0 = Pfs0Header::parse(st.as_ref())?;
-        pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
+    let _path_guard = ActivePatchGuard::acquire(output_path)?;
+    let (is_xci, entries): (bool, Vec<(String, Arc<dyn VirtualStorage>)>) = {
+        let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(input_path)?);
+        let ext = input_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let is_x = ext == "xci" || ext == "xcz";
+        let list = if is_x {
+            let xci = OpenedXci::open(st)?;
+            let sec = xci.secure_hfs0.as_ref().ok_or_else(|| anyhow!("XCI missing secure HFS0"))?;
+            sec.entries.iter().map(|e| (e.name.clone(), sec.open_entry(xci.storage.clone(), e))).collect()
+        } else {
+            let pfs0 = Pfs0Header::parse(st.as_ref())?;
+            pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
+        };
+        (is_x, list)
     };
 
     let harvested_keys = crate::hac::ticket::harvest_tickets_into_keys(&entries, keys);
@@ -699,12 +742,21 @@ pub fn patch_container_control_in_place_ext(
         let low = name.to_ascii_lowercase();
         let nca_storage: Option<Arc<dyn VirtualStorage>> = if low.ends_with(".nca") {
             Some(est.clone())
-        } else if low.ends_with(".ncz") {
-            let mut dec = Vec::new();
-            if crate::hac::ncz::decompress_ncz_to_writer(est.as_ref(), &mut dec, None).is_ok() {
-                Some(Arc::new(crate::hac::storage::MemoryStorage::new(dec)))
-            } else {
-                None
+        } else if low.ends_with(".ncz") && est.size() >= 0x4000 && est.size() <= 64 * 1024 * 1024 {
+            let prefix_hdr = crate::hac::ncz::inspect_ncz_nca_header(est.as_ref(), keys);
+            match prefix_hdr {
+                Some(ref ph)
+                    if matches!(ph.content_type, NcaContentType::Control | NcaContentType::Meta)
+                        && ph.content_size <= 64 * 1024 * 1024 =>
+                {
+                    let mut dec = Vec::new();
+                    if crate::hac::ncz::decompress_ncz_to_writer_capped(est.as_ref(), &mut dec, 64 * 1024 * 1024, None).is_ok() {
+                        Some(Arc::new(crate::hac::storage::MemoryStorage::new(dec)))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
             }
         } else {
             None
@@ -719,16 +771,17 @@ pub fn patch_container_control_in_place_ext(
                 let mut extra_ctrl_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
                 if let Ok(romfs) = nca.open_romfs(0, None) {
                     if let Ok(mut raw_nacp) = romfs.read_file_by_path("control.nacp") {
-                        let _ = patch_nacp_in_place(&mut raw_nacp, new_title_en, new_title_ru, new_publisher, None, None);
+                        patch_nacp_in_place(&mut raw_nacp, new_title_en, new_title_ru, new_publisher, None, None)?;
                         patched_nacp = Some(raw_nacp);
                     }
                     if let Ok(list) = romfs.list_files() {
                         for f in list {
-                            if f.path.eq_ignore_ascii_case("control.nacp") {
+                            let f_norm = f.path.trim_start_matches('/').replace('\\', "/");
+                            if f_norm.eq_ignore_ascii_case("control.nacp") {
                                 continue;
                             }
                             if let Ok(b) = romfs.open_file(&f).read_vec(0, f.size as usize) {
-                                extra_ctrl_files.insert(f.path, b);
+                                extra_ctrl_files.insert(f_norm, b);
                             }
                         }
                     }
@@ -794,10 +847,15 @@ pub fn patch_container_control_in_place_ext(
     for mi in meta_indices {
         let m_low = entries[mi].0.to_ascii_lowercase();
         let m_st: Option<Arc<dyn VirtualStorage>> = if m_low.ends_with(".ncz") {
-            let mut dec = Vec::new();
-            crate::hac::ncz::decompress_ncz_to_writer(entries[mi].1.as_ref(), &mut dec, None)
-                .ok()
-                .map(|_| Arc::new(crate::hac::storage::MemoryStorage::new(dec)) as Arc<dyn VirtualStorage>)
+            match crate::hac::ncz::inspect_ncz_nca_header(entries[mi].1.as_ref(), keys) {
+                Some(ref ph) if ph.content_type == NcaContentType::Meta && ph.content_size <= 16 * 1024 * 1024 => {
+                    let mut dec = Vec::new();
+                    crate::hac::ncz::decompress_ncz_to_writer_capped(entries[mi].1.as_ref(), &mut dec, 16 * 1024 * 1024, None)
+                        .ok()
+                        .map(|_| Arc::new(crate::hac::storage::MemoryStorage::new(dec)) as Arc<dyn VirtualStorage>)
+                }
+                _ => None,
+            }
         } else {
             Some(entries[mi].1.clone())
         };
@@ -836,6 +894,230 @@ pub fn patch_container_control_in_place_ext(
         }
     }
 
+    let out_ext = output_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let out_is_xci = if out_ext.is_empty() { is_xci } else { out_ext == "xci" || out_ext == "xcz" };
+
+    let same = crate::storage::same_disk_path(input_path, output_path);
+    if same && !is_xci && !out_is_xci {
+        // Drop all read handles before attempting direct in-place PFS0 slot overwrite
+        drop(entries);
+        if try_patch_pfs0_slots_in_place(output_path, &ctrl_replacements, &meta_replacements)? {
+            return Ok(());
+        }
+        // Re-open entries cleanly for streaming temp-file fallback
+        let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(input_path)?);
+        let pfs0 = Pfs0Header::parse(st.as_ref())?;
+        let reopened: Vec<(String, Arc<dyn VirtualStorage>)> = pfs0
+            .entries
+            .iter()
+            .map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e)))
+            .collect();
+        return write_patched_container_via_fallback(
+            input_path,
+            output_path,
+            out_is_xci,
+            true,
+            reopened,
+            &ctrl_replacements,
+            &meta_replacements,
+        );
+    }
+
+    write_patched_container_via_fallback(
+        input_path,
+        output_path,
+        out_is_xci,
+        same,
+        entries,
+        &ctrl_replacements,
+        &meta_replacements,
+    )
+}
+
+static ACTIVE_PATCH_PATHS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+struct ActivePatchGuard(String);
+
+impl ActivePatchGuard {
+    fn acquire(path: &Path) -> Result<Self> {
+        let norm = fs::canonicalize(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        let set = ACTIVE_PATCH_PATHS.get_or_init(|| Mutex::new(HashSet::new()));
+        let mut g = set.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.insert(norm.clone()) {
+            return Err(anyhow!("File is already being patched: {}", path.display()));
+        }
+        Ok(Self(norm))
+    }
+}
+
+impl Drop for ActivePatchGuard {
+    fn drop(&mut self) {
+        if let Some(set) = ACTIVE_PATCH_PATHS.get() {
+            set.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        }
+    }
+}
+
+struct TempFileGuard(Option<PathBuf>);
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+fn try_patch_pfs0_slots_in_place(
+    path: &Path,
+    ctrl_replacements: &std::collections::HashMap<usize, BuiltNca>,
+    meta_replacements: &std::collections::HashMap<usize, BuiltNca>,
+) -> Result<bool> {
+    if ctrl_replacements.is_empty() && meta_replacements.is_empty() {
+        return Ok(false);
+    }
+    let (file_len, hdr_bytes, data_offset, entries, str_off, str_tbl_sz) = {
+        let st = FileStorage::open(path)?;
+        let flen = st.size();
+        if flen < 0x10 {
+            return Ok(false);
+        }
+        let h0 = st.read_vec(0, 0x10)?;
+        if &h0[0..4] != b"PFS0" {
+            return Ok(false);
+        }
+        let count = u32::from_le_bytes([h0[4], h0[5], h0[6], h0[7]]) as usize;
+        let stsz = u32::from_le_bytes([h0[8], h0[9], h0[10], h0[11]]) as usize;
+        let soff = 0x10u64 + (count as u64) * 0x18;
+        let doff = soff + stsz as u64;
+        if count > 65536 || doff > flen {
+            return Ok(false);
+        }
+        let raw_hdr = st.read_vec(0, doff as usize)?;
+        let pfs0 = Pfs0Header::parse(&st)?;
+        (flen, raw_hdr, doff, pfs0.entries, soff, stsz)
+    };
+
+    // Build sorted list of (orig_idx, offset) to compute exact slot capacity for each entry
+    let mut by_off: Vec<(usize, u64)> = entries.iter().enumerate().map(|(i, e)| (i, e.offset)).collect();
+    by_off.sort_by_key(|&(_, off)| off);
+    let mut slot_caps = vec![0u64; entries.len()];
+    for pos in 0..by_off.len() {
+        let (idx, off) = by_off[pos];
+        let next_off = if pos + 1 < by_off.len() {
+            by_off[pos + 1].1
+        } else {
+            file_len.saturating_sub(data_offset)
+        };
+        if next_off < off {
+            return Ok(false);
+        }
+        slot_caps[idx] = next_off - off;
+    }
+
+    let mut patches: Vec<(usize, &BuiltNca, usize)> = Vec::new();
+    for (&idx, nca) in ctrl_replacements.iter().chain(meta_replacements.iter()) {
+        if idx >= entries.len() {
+            return Ok(false);
+        }
+        let orig = &entries[idx];
+        if (nca.bytes.len() as u64) > slot_caps[idx] {
+            return Ok(false);
+        }
+        if nca.file_name.len() != orig.name.len() {
+            return Ok(false);
+        }
+        let epos = 0x10 + idx * 0x18;
+        let name_off = u32::from_le_bytes([
+            hdr_bytes[epos + 16],
+            hdr_bytes[epos + 17],
+            hdr_bytes[epos + 18],
+            hdr_bytes[epos + 19],
+        ]) as usize;
+        if name_off.saturating_add(orig.name.len()) > str_tbl_sz {
+            return Ok(false);
+        }
+        patches.push((idx, nca, name_off));
+    }
+
+    // Open read-write with short retry for transient Windows sharing locks (e.g. antivirus/scanner)
+    let mut last_err = None;
+    let mut file_opt = None;
+    for attempt in 0..6 {
+        match OpenOptions::new().read(true).write(true).open(path) {
+            Ok(f) => {
+                file_opt = Some(f);
+                break;
+            }
+            Err(e) => {
+                let code = e.raw_os_error();
+                last_err = Some(e);
+                if matches!(code, Some(32) | Some(33) | Some(5)) && attempt < 5 {
+                    std::thread::sleep(Duration::from_millis(150));
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    let mut f = match file_opt {
+        Some(f) => f,
+        None => {
+            if let Some(e) = last_err {
+                return Err(anyhow!("Failed to open {} for in-place write: {e}", path.display()));
+            }
+            return Ok(false);
+        }
+    };
+
+    for (idx, nca, name_off) in patches {
+        let orig = &entries[idx];
+        let abs_data_off = data_offset + orig.offset;
+        f.seek(SeekFrom::Start(abs_data_off))?;
+        f.write_all(&nca.bytes)?;
+        let written = nca.bytes.len() as u64;
+        if written < orig.size {
+            let mut rem = orig.size - written;
+            let zeros = vec![0u8; (rem as usize).min(65536)];
+            while rem > 0 {
+                let chunk = (rem as usize).min(zeros.len());
+                f.write_all(&zeros[..chunk])?;
+                rem -= chunk as u64;
+            }
+        }
+        // Update PFS0 entry size (offset 8 within 0x18-byte entry)
+        f.seek(SeekFrom::Start(0x10 + (idx as u64) * 0x18 + 8))?;
+        f.write_all(&written.to_le_bytes())?;
+        // Overwrite exact-length filename inside PFS0 string table
+        f.seek(SeekFrom::Start(str_off + name_off as u64))?;
+        f.write_all(nca.file_name.as_bytes())?;
+    }
+    f.flush()?;
+    f.sync_data()?;
+    Ok(true)
+}
+
+fn write_patched_container_via_fallback(
+    input_path: &Path,
+    output_path: &Path,
+    out_is_xci: bool,
+    same: bool,
+    entries: Vec<(String, Arc<dyn VirtualStorage>)>,
+    ctrl_replacements: &std::collections::HashMap<usize, BuiltNca>,
+    meta_replacements: &std::collections::HashMap<usize, BuiltNca>,
+) -> Result<()> {
     let mut out_sources = Vec::with_capacity(entries.len());
     for (i, (name, est)) in entries.into_iter().enumerate() {
         if let Some(nc) = ctrl_replacements.get(&i) {
@@ -847,12 +1129,9 @@ pub fn patch_container_control_in_place_ext(
         }
     }
 
-    let out_ext = output_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let out_is_xci = if out_ext.is_empty() { is_xci } else { out_ext == "xci" || out_ext == "xcz" };
-
-    let same = crate::storage::same_disk_path(input_path, output_path);
     let write_path = if same {
-        output_path.with_extension(format!("storm_tmp.{}", rand::random::<u32>()))
+        let parent = output_path.parent().unwrap_or_else(|| Path::new("."));
+        parent.join(format!(".storm_patch_{}.tmp", rand::random::<u32>()))
     } else {
         output_path.to_path_buf()
     };
@@ -861,19 +1140,36 @@ pub fn patch_container_control_in_place_ext(
             fs::create_dir_all(p)?;
         }
     }
-    let mut out_f = File::create(&write_path)?;
+    let mut tmp_guard = same.then(|| TempFileGuard::new(write_path.clone()));
+    let mut out_w = BufWriter::with_capacity(16 * 1024 * 1024, File::create(&write_path)?);
     if out_is_xci {
-        write_xci_to_writer(&mut out_f, &out_sources, None)?;
+        write_xci_to_writer(&mut out_w, &out_sources, None)?;
     } else {
-        write_pfs0_to_writer(&mut out_f, &out_sources, None)?;
+        write_pfs0_to_writer(&mut out_w, &out_sources, None)?;
     }
-    drop(out_f);
+    out_w.flush()?;
+    drop(out_w);
     drop(out_sources);
     if same {
-        if output_path.exists() {
-            let _ = fs::remove_file(output_path);
+        let mut last_err = None;
+        for attempt in 0..8 {
+            match crate::storage::replace_file_atomically(&write_path, output_path) {
+                Ok(()) => {
+                    if let Some(ref mut g) = tmp_guard {
+                        g.disarm();
+                    }
+                    return Ok(());
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt < 7 {
+                        std::thread::sleep(Duration::from_millis(200));
+                        continue;
+                    }
+                }
+            }
         }
-        fs::rename(&write_path, output_path)?;
+        return Err(last_err.unwrap_or_else(|| anyhow!("Failed to replace {}", input_path.display())));
     }
     Ok(())
 }
@@ -888,7 +1184,7 @@ pub fn pack_program_nca_streaming(
     out_nca_path: &Path,
     keys: &SwitchKeySet,
 ) -> Result<( [u8; 16], [u8; 32], u64, String )> {
-    use std::io::{Read, Seek, SeekFrom, Write};
+    use std::io::{Read, Write};
     let total_romfs: u64 = romfs_files.values().map(|s| s.size()).sum();
     if total_romfs <= 32 * 1024 * 1024 {
         let built = pack_program_nca(title_id, key_generation, exefs_files, romfs_files, keys)?;
@@ -919,10 +1215,9 @@ pub fn pack_program_nca_streaming(
         hdr[0x210..0x218].copy_from_slice(&title_id.to_le_bytes());
         for s in 0..4 { hdr[0x300 + s * 16..0x310 + s * 16].copy_from_slice(&enc_key); }
 
-        let mut out_f = File::create(out_nca_path)?;
-        out_f.write_all(&[0u8; NCA_HEADER_SIZE])?;
         let mut cur_sector = (NCA_HEADER_SIZE / 0x200) as u32;
         let mut sec_idx = 0usize;
+        let mut exefs_sec: Option<Vec<u8>> = None;
 
         if !exefs_files.is_empty() {
             let items: Vec<(String, Vec<u8>)> = exefs_files.into_iter().map(|(k, mut v)| {
@@ -939,7 +1234,7 @@ pub fn pack_program_nca_streaming(
             let abs_start = (cur_sector as u64) * 0x200;
             let mut upper = [0u8; 8]; upper.copy_from_slice(&fs_hdr[0x140..0x148]);
             apply_aes_ctr_at(&content_key, &build_section_ctr_iv(&upper, 0), abs_start, &mut sec);
-            out_f.write_all(&sec)?;
+            exefs_sec = Some(sec);
             let end_sector = cur_sector + (padded_len / 0x200) as u32;
             hdr[0x240 + sec_idx * 16..0x244 + sec_idx * 16].copy_from_slice(&cur_sector.to_le_bytes());
             hdr[0x244 + sec_idx * 16..0x248 + sec_idx * 16].copy_from_slice(&end_sector.to_le_bytes());
@@ -951,7 +1246,7 @@ pub fn pack_program_nca_streaming(
             sec_idx += 1;
         }
 
-        // Stream RomFS to temp file, then stream IVFC onto output NCA file
+        // Stream RomFS to temp file, build IVFC temp file, then finalize NCA header before single-pass write+SHA-256
         let raw_romfs_p = tmp_dir.join("romfs.bin");
         let mut rf_w = File::create(&raw_romfs_p)?;
         let rfs_len = crate::hac::romfs::write_romfs_streaming(&mut rf_w, romfs_files)?;
@@ -968,6 +1263,10 @@ pub fn pack_program_nca_streaming(
         drop(ivfc_w);
         let _ = fs::remove_file(&raw_romfs_p);
 
+        let ivfc_len = fs::metadata(&ivfc_tmp_p)?.len();
+        let ivfc_padded = align_up(ivfc_len, 0x200);
+        let end_sector = cur_sector + (ivfc_padded / 0x200) as u32;
+
         let mut fs_hdr = [0u8; 0x200];
         fs_hdr[0..2].copy_from_slice(&2u16.to_le_bytes());
         fs_hdr[2] = 0; fs_hdr[3] = 3; fs_hdr[4] = 3;
@@ -975,19 +1274,6 @@ pub fn pack_program_nca_streaming(
         let mut upper = [0u8; 8]; upper.copy_from_slice(&fs_hdr[0x140..0x148]);
         let base_iv = build_section_ctr_iv(&upper, 0);
 
-        let mut ivfc_r = File::open(&ivfc_tmp_p)?;
-        let mut chunk = vec![0u8; 4 * 1024 * 1024];
-        let mut rel = 0u64;
-        loop {
-            let n = ivfc_r.read(&mut chunk)?;
-            if n == 0 { break; }
-            apply_aes_ctr_at(&content_key, &base_iv, sec_start_abs + rel, &mut chunk[..n]);
-            out_f.write_all(&chunk[..n])?;
-            rel += n as u64;
-        }
-        let pad = align_up(rel, 0x200) - rel;
-        if pad > 0 { out_f.write_all(&vec![0u8; pad as usize])?; rel += pad; }
-        let end_sector = cur_sector + (rel / 0x200) as u32;
         hdr[0x240 + sec_idx * 16..0x244 + sec_idx * 16].copy_from_slice(&cur_sector.to_le_bytes());
         hdr[0x244 + sec_idx * 16..0x248 + sec_idx * 16].copy_from_slice(&end_sector.to_le_bytes());
         hdr[0x248 + sec_idx * 16..0x24C + sec_idx * 16].copy_from_slice(&1u32.to_le_bytes());
@@ -998,20 +1284,40 @@ pub fn pack_program_nca_streaming(
         let total_size = (end_sector as u64) * 0x200;
         hdr[0x208..0x210].copy_from_slice(&total_size.to_le_bytes());
         let enc_hdr = NcaHeader::encrypt_raw(&hdr, hk)?;
-        out_f.seek(SeekFrom::Start(0))?;
-        out_f.write_all(&enc_hdr)?;
-        out_f.flush()?;
-        drop(out_f);
 
-        // Hash final NCA
-        let mut h = Sha256::new();
-        let mut hr = File::open(out_nca_path)?;
-        loop {
-            let n = hr.read(&mut chunk)?;
-            if n == 0 { break; }
-            h.update(&chunk[..n]);
+        // Single-pass write + inline SHA-256 (zero seek-back, zero second multi-GB disk read)
+        struct HashWriter<W: Write> { inner: W, hasher: Sha256 }
+        impl<W: Write> Write for HashWriter<W> {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                let n = self.inner.write(buf)?;
+                self.hasher.update(&buf[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> std::io::Result<()> { self.inner.flush() }
         }
-        let sha256: [u8; 32] = h.finalize().into();
+        let mut out_w = HashWriter {
+            inner: std::io::BufWriter::with_capacity(4 * 1024 * 1024, File::create(out_nca_path)?),
+            hasher: Sha256::new(),
+        };
+        out_w.write_all(&enc_hdr)?;
+        if let Some(sec) = exefs_sec {
+            out_w.write_all(&sec)?;
+        }
+        let mut ivfc_r = File::open(&ivfc_tmp_p)?;
+        let mut chunk = vec![0u8; 4 * 1024 * 1024];
+        let mut rel = 0u64;
+        loop {
+            let n = ivfc_r.read(&mut chunk)?;
+            if n == 0 { break; }
+            apply_aes_ctr_at(&content_key, &base_iv, sec_start_abs + rel, &mut chunk[..n]);
+            out_w.write_all(&chunk[..n])?;
+            rel += n as u64;
+        }
+        let pad = ivfc_padded.saturating_sub(rel);
+        if pad > 0 { out_w.write_all(&vec![0u8; pad as usize])?; }
+        out_w.flush()?;
+        drop(out_w.inner);
+        let sha256: [u8; 32] = out_w.hasher.finalize().into();
         let mut nca_id = [0u8; 16];
         nca_id.copy_from_slice(&sha256[..16]);
         let fname = format!("{}.nca", hex_encode(&nca_id));
@@ -1559,9 +1865,18 @@ pub fn hard_patch_game_ext(
                 None,
             )?;
         } else {
-            let mut f = File::create(output_path)?;
-            if fmt == "xci" { write_xci_to_writer(&mut f, &sources, None)?; }
-            else { write_pfs0_to_writer(&mut f, &sources, None)?; }
+            let tmp_out = output_path.with_extension(format!("{fmt}.part"));
+            {
+                let mut f = File::create(&tmp_out)?;
+                let wres = if fmt == "xci" { write_xci_to_writer(&mut f, &sources, None) }
+                else { write_pfs0_to_writer(&mut f, &sources, None) };
+                if let Err(e) = wres {
+                    let _ = fs::remove_file(&tmp_out);
+                    return Err(e);
+                }
+                f.sync_all()?;
+            }
+            crate::storage::replace_file_atomically(&tmp_out, output_path)?;
         }
         if let Some(cb) = on_progress { cb(5, 5); }
         Ok(())
@@ -1573,6 +1888,87 @@ pub fn hard_patch_game_ext(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pfs0_fast_in_place_patch_updates_nacp_and_meta_without_rewrite() {
+        let mut ks = SwitchKeySet::default();
+        ks.header_key = Some([0x21u8; 32]);
+        ks.has_kaek_app[0] = true;
+        ks.key_area_key_application[0] = [0x43u8; 16];
+
+        let tmp = std::env::temp_dir().join(format!("storm_fast_inplace_{}.nsp", rand::random::<u32>()));
+        let mut romfs = BTreeMap::new();
+        romfs.insert("data/hello.txt".into(), RomFsInputSource::Bytes(b"STORM FAST INPLACE".to_vec()));
+        let nacp = crate::hac::nacp::build_nacp("Old EN", Some("Старое РУ"), "Old Pub", "1.0.0", 0x0100_5555_6666_0000);
+        pack_game_container(
+            &PackGameOptions {
+                title_id: 0x0100_5555_6666_0000,
+                version: 0,
+                key_generation: 1,
+                exefs_files: BTreeMap::new(),
+                romfs_files: romfs,
+                nacp_bytes: nacp,
+                icon_bytes: Some(vec![0xFF; 512]),
+                output_path: tmp.clone(),
+                output_format: "nsp".into(),
+                compress_level: 3,
+                rsv_cap: None,
+                strip_titlerights: true,
+                block_compression: true,
+                block_size_mb: 1,
+                threads: 0,
+            },
+            &ks,
+            None,
+        ).unwrap();
+
+        let size_before = fs::metadata(&tmp).unwrap().len();
+        patch_container_control_in_place(
+            &tmp,
+            &tmp,
+            Some("New EN Title"),
+            Some("Новое Русское"),
+            Some("New Pub"),
+            None,
+            &ks,
+        ).unwrap();
+        let size_after = fs::metadata(&tmp).unwrap().len();
+        assert_eq!(size_before, size_after, "in-place PFS0 slot overwrite must keep file size unchanged");
+
+        let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(&tmp).unwrap());
+        let pfs0 = Pfs0Header::parse(st.as_ref()).unwrap();
+        let mut ctrl_name = String::new();
+        let mut ctrl_bytes = Vec::new();
+        let mut meta_ref_id = None;
+        let mut meta_ref_sha = None;
+        for e in &pfs0.entries {
+            let est = pfs0.open_entry(st.clone(), e);
+            let nca = OpenedNca::open(est.clone(), &ks).unwrap();
+            if nca.header.content_type == NcaContentType::Control {
+                let (info, _) = nca.read_control_data().unwrap();
+                assert_eq!(info.primary_title(), "New EN Title");
+                assert_eq!(info.russian_title(), "Новое Русское");
+                assert_eq!(info.primary_publisher(), "New Pub");
+                ctrl_name = e.name.clone();
+                ctrl_bytes = est.read_vec(0, e.size as usize).unwrap();
+            } else if nca.header.content_type == NcaContentType::Meta {
+                let cnmt = nca.read_cnmt().unwrap();
+                for rec in cnmt.contents {
+                    if rec.content_type == CONTENT_CONTROL {
+                        meta_ref_id = Some(rec.nca_id);
+                        meta_ref_sha = Some(rec.hash);
+                    }
+                }
+            }
+        }
+        let actual_sha: [u8; 32] = Sha256::digest(&ctrl_bytes).into();
+        let actual_id: [u8; 16] = actual_sha[..16].try_into().unwrap();
+        assert_eq!(meta_ref_sha, Some(actual_sha), "Meta CNMT hash must match patched Control NCA");
+        assert_eq!(meta_ref_id, Some(actual_id), "Meta CNMT NCA ID must match patched Control NCA");
+        assert!(ctrl_name.starts_with(&hex_encode(&actual_id)), "PFS0 entry name must match new Control NCA ID");
+
+        let _ = fs::remove_file(&tmp);
+    }
 
     #[test]
     fn hacpack_pack_and_inspect_nsp_roundtrip() {

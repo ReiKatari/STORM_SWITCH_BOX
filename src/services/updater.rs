@@ -1,7 +1,7 @@
 //! Auto-updater checking STORM GAMES WORLD with GitHub Releases fallback, HTTPS allowlist,
 //! PE (`MZ`) / ZIP (`PK`) / APK magic checks, and SHA-256 verification.
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
@@ -103,6 +103,8 @@ fn parse_release(json: &Value, source: &str) -> Option<UpdateInfo> {
     if tag.is_empty() { return None; }
     let assets = rel.get("assets").and_then(|v| v.as_array()).map(|v| v.as_slice()).unwrap_or(&[]);
     let (asset_name, download_url, asset_size) = find_asset(assets);
+    let notes = rel.get("body").or_else(|| rel.get("notes")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let asset_sha = extract_sha256_for_asset(&notes, &asset_name).unwrap_or_default();
     let release_url = if source == "github" {
         format!("https://github.com/ReiKatari/STORM_SWITCH_BOX/releases/tag/{tag}")
     } else {
@@ -113,7 +115,7 @@ fn parse_release(json: &Value, source: &str) -> Option<UpdateInfo> {
         latest_version: tag.clone(),
         has_update: is_newer_version(&tag, APP_VERSION),
         title: rel.get("name").or_else(|| rel.get("title")).and_then(|v| v.as_str()).unwrap_or(&format!("STORM SWITCH BOX {tag}")).into(),
-        notes: rel.get("body").or_else(|| rel.get("notes")).and_then(|v| v.as_str()).unwrap_or("").into(),
+        notes,
         download_url: download_url.clone(),
         source: source.into(),
         asset_name: asset_name.clone(),
@@ -125,10 +127,12 @@ fn parse_release(json: &Value, source: &str) -> Option<UpdateInfo> {
         sgw_asset_name: if source == "stormgamesworld" { asset_name.clone() } else { String::new() },
         sgw_asset_size: if source == "stormgamesworld" { asset_size } else { 0 },
         sgw_release_url: if source == "stormgamesworld" { release_url.clone() } else { String::new() },
+        sgw_sha256: if source == "stormgamesworld" { asset_sha.clone() } else { String::new() },
         github_download_url: if source == "github" { download_url } else { String::new() },
         github_asset_name: if source == "github" { asset_name } else { String::new() },
         github_asset_size: if source == "github" { asset_size } else { 0 },
         github_release_url: if source == "github" { release_url } else { String::new() },
+        github_sha256: if source == "github" { asset_sha } else { String::new() },
         error: String::new(),
     })
 }
@@ -160,6 +164,7 @@ pub async fn check_for_updates() -> UpdateInfo {
             s.github_asset_name = g.github_asset_name;
             s.github_asset_size = g.github_asset_size;
             s.github_release_url = g.github_release_url;
+            s.github_sha256 = g.github_sha256;
             if is_newer_version(&g.latest_version, &s.latest_version) {
                 s.latest_version = g.latest_version;
                 s.has_update = g.has_update;
@@ -195,34 +200,106 @@ fn empty_err(msg: impl Into<String>) -> UpdateInfo {
         sgw_asset_name: String::new(),
         sgw_asset_size: 0,
         sgw_release_url: String::new(),
+        sgw_sha256: String::new(),
         github_download_url: String::new(),
         github_asset_name: String::new(),
         github_asset_size: 0,
         github_release_url: String::new(),
+        github_sha256: String::new(),
         error: msg.into(),
     }
 }
 
+/// Strictly extracts a 64-hex SHA-256 digest located on the SAME line as `file_name`
+/// (per-line `(?im)` only; never matches across newline boundaries).
 pub fn extract_sha256_for_asset(notes: &str, file_name: &str) -> Option<String> {
-    let hex_re = Regex::new(r"\b([0-9A-Fa-f]{64})\b").ok()?;
     let trimmed_name = file_name.trim();
-    if !trimmed_name.is_empty() {
-        let name_low = trimmed_name.to_ascii_lowercase();
-        for line in notes.lines() {
-            if line.to_ascii_lowercase().contains(&name_low) {
-                if let Some(cap) = hex_re.captures(line).and_then(|c| c.get(1)) {
-                    return Some(cap.as_str().to_ascii_uppercase());
-                }
-            }
+    if trimmed_name.is_empty() {
+        return None;
+    }
+    let esc = regex::escape(trimmed_name);
+    let pat_after = format!(r"(?im)^[^\r\n]*{esc}[^\r\n]*\b([0-9A-F]{{64}})\b");
+    if let Ok(re) = Regex::new(&pat_after) {
+        if let Some(cap) = re.captures(notes).and_then(|c| c.get(1)) {
+            return Some(cap.as_str().to_ascii_uppercase());
         }
-        let pat = format!(r"(?is){}.*?([0-9A-F]{{64}})", regex::escape(trimmed_name));
-        if let Ok(re) = Regex::new(&pat) {
-            if let Some(cap) = re.captures(notes).and_then(|c| c.get(1)) {
-                return Some(cap.as_str().to_ascii_uppercase());
-            }
+    }
+    let pat_before = format!(r"(?im)^[^\r\n]*\b([0-9A-F]{{64}})\b[^\r\n]*{esc}");
+    if let Ok(re) = Regex::new(&pat_before) {
+        if let Some(cap) = re.captures(notes).and_then(|c| c.get(1)) {
+            return Some(cap.as_str().to_ascii_uppercase());
         }
     }
     None
+}
+
+/// Verifies Windows Authenticode digital signature using `WinVerifyTrust` (`WINTRUST_ACTION_GENERIC_VERIFY_V2`).
+pub fn verify_windows_authenticode(path: &Path) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::core::GUID;
+        use windows_sys::Win32::Security::WinTrust::{
+            WinVerifyTrust, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
+            WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
+            WTD_UI_NONE,
+        };
+        if !path.is_file() {
+            return Err(anyhow!("File not found for Authenticode verification: {}", path.display()));
+        }
+        let mut wide_path: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut file_info: WINTRUST_FILE_INFO = unsafe { std::mem::zeroed() };
+        file_info.cbStruct = std::mem::size_of::<WINTRUST_FILE_INFO>() as u32;
+        file_info.pcwszFilePath = wide_path.as_mut_ptr();
+
+        let mut action_guid = GUID {
+            data1: 0x00AA_C56B,
+            data2: 0xCD44,
+            data3: 0x11D0,
+            data4: [0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE],
+        };
+
+        let mut data: WINTRUST_DATA = unsafe { std::mem::zeroed() };
+        data.cbStruct = std::mem::size_of::<WINTRUST_DATA>() as u32;
+        data.dwUIChoice = WTD_UI_NONE;
+        data.fdwRevocationChecks = WTD_REVOKE_NONE;
+        data.dwUnionChoice = WTD_CHOICE_FILE;
+        data.Anonymous = WINTRUST_DATA_0 { pFile: &mut file_info };
+        data.dwStateAction = WTD_STATEACTION_VERIFY;
+
+        let status = unsafe {
+            WinVerifyTrust(
+                -1isize as windows_sys::Win32::Foundation::HWND,
+                &mut action_guid,
+                &mut data as *mut _ as *mut _,
+            )
+        };
+        data.dwStateAction = WTD_STATEACTION_CLOSE;
+        unsafe {
+            let _ = WinVerifyTrust(
+                -1isize as windows_sys::Win32::Foundation::HWND,
+                &mut action_guid,
+                &mut data as *mut _ as *mut _,
+            );
+        }
+        if status != 0 {
+            return Err(anyhow!(
+                "Authenticode WinVerifyTrust failed for {} (status=0x{:08X})",
+                path.display(),
+                status as u32
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        Ok(())
+    }
 }
 
 pub fn verify_sha256_strict(dest: &std::path::Path, expected: &str) -> Result<String> {
@@ -287,7 +364,20 @@ pub async fn download_and_verify_asset_strict(
     let resp = client.get(url).send().await?.error_for_status()?;
     let total = resp.content_length().unwrap_or(0);
     if let Some(p) = dest.parent() { std::fs::create_dir_all(p)?; }
-    let mut f = std::fs::File::create(dest)?;
+    let part_name = format!(
+        "{}.{}.part",
+        dest.file_name().and_then(|s| s.to_str()).unwrap_or("update"),
+        std::process::id()
+    );
+    let part_path = dest.with_file_name(part_name);
+    struct PartCleanup(PathBuf);
+    impl Drop for PartCleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let cleanup = PartCleanup(part_path.clone());
+    let mut f = std::fs::File::create(&part_path)?;
     let mut stream = resp.bytes_stream();
     let mut done = 0u64;
     let mut hasher = Sha256::new();
@@ -308,18 +398,20 @@ pub async fn download_and_verify_asset_strict(
         on_progress(done, total, pct);
     }
     f.flush()?;
+    f.sync_all()?;
+    drop(f);
 
     // Verify PE (MZ) or ZIP/APK (PK) magic
     if magic != *b"MZ" && magic != *b"PK" {
-        let _ = std::fs::remove_file(dest);
         return Err(anyhow!("Downloaded update file failed MZ/PK signature check"));
     }
 
     let actual_sha = crate::hac::hex_encode_upper(&hasher.finalize());
     if expected != actual_sha {
-        let _ = std::fs::remove_file(dest);
         return Err(anyhow!("SHA-256 mismatch: expected {expected}, got {actual_sha}"));
     }
+    crate::storage::replace_file_atomically(&part_path, dest)?;
+    std::mem::forget(cleanup);
     Ok(dest.clone())
 }
 
@@ -358,6 +450,9 @@ mod tests {
         assert!(verify_sha256_strict(&tmp, &digest).is_ok());
         assert!(verify_sha256_strict(&tmp, &"F".repeat(64)).is_err());
         assert!(extract_sha256_for_asset("no hashes here", &fname).is_none());
+        // Cross-line matching must NEVER pair an asset name on line 1 with a hash on line 2
+        let cross_line = format!("{fname}\nother_file.zip: {}", "A".repeat(64));
+        assert!(extract_sha256_for_asset(&cross_line, &fname).is_none());
         let _ = std::fs::remove_file(&tmp);
     }
 

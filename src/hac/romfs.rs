@@ -1,5 +1,5 @@
 //! Streaming RomFS reader and builder (with directory build, hash table buckets, and HardPatch overlay).
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -11,6 +11,10 @@ use crate::hac::storage::{SubStorage, VirtualStorage};
 use crate::hac::{align_up, align_up_usize, read_u32_le, read_u64_le};
 
 const ROMFS_EMPTY_ENTRY: u32 = 0xFFFF_FFFF;
+const MAX_ROMFS_META_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ROMFS_FILES: usize = 250_000;
+const MAX_ROMFS_DIRS: usize = 100_000;
+const MAX_ROMFS_PATH_BYTES: usize = 4096;
 
 #[derive(Debug, Clone)]
 pub struct RomFsFileInfo {
@@ -44,8 +48,19 @@ impl RomFsReader {
         let file_meta_off = read_u64_le(&hdr, 0x38);
         let file_meta_sz = read_u64_le(&hdr, 0x40);
         let file_part_off = read_u64_le(&hdr, 0x48);
-        if dir_meta_off + dir_meta_sz > storage.size()
-            || file_meta_off + file_meta_sz > storage.size()
+        let dir_end = dir_meta_off
+            .checked_add(dir_meta_sz)
+            .ok_or_else(|| anyhow!("RomFS dir table offset overflow"))?;
+        let file_end = file_meta_off
+            .checked_add(file_meta_sz)
+            .ok_or_else(|| anyhow!("RomFS file table offset overflow"))?;
+        if dir_meta_sz > MAX_ROMFS_META_BYTES || file_meta_sz > MAX_ROMFS_META_BYTES {
+            return Err(anyhow!(
+                "RomFS metadata table exceeds safety limit ({dir_meta_sz} / {file_meta_sz} bytes)"
+            ));
+        }
+        if dir_end > storage.size()
+            || file_end > storage.size()
             || file_part_off > storage.size()
         {
             return Err(anyhow!("RomFS table offsets exceed storage size"));
@@ -68,62 +83,76 @@ impl RomFsReader {
             return Ok(results);
         }
         let mut stack: Vec<(u32, String)> = vec![(0, String::new())];
-        let mut visited_dirs = 0usize;
+        let mut visited_dirs: HashSet<u32> = HashSet::new();
+        let mut visited_files: HashSet<u32> = HashSet::new();
+        visited_dirs.insert(0);
+        let mut visited_count = 0usize;
         while let Some((dir_off, prefix)) = stack.pop() {
-            visited_dirs += 1;
-            if visited_dirs > 200_000 {
+            visited_count += 1;
+            if visited_count > MAX_ROMFS_DIRS || results.len() >= MAX_ROMFS_FILES {
                 break;
             }
             let d = dir_off as usize;
-            if d + 0x18 > dir_tbl.len() {
+            let Some(d_end) = d.checked_add(0x18) else { continue; };
+            if d_end > dir_tbl.len() {
                 continue;
             }
             let child_dir = read_u32_le(&dir_tbl, d + 0x08);
             let mut file_off = read_u32_le(&dir_tbl, d + 0x0C);
-            let mut file_guard = 0usize;
-            while file_off != ROMFS_EMPTY_ENTRY && file_guard < 500_000 {
-                file_guard += 1;
+            while file_off != ROMFS_EMPTY_ENTRY && results.len() < MAX_ROMFS_FILES {
+                if !visited_files.insert(file_off) {
+                    break;
+                }
                 let f = file_off as usize;
-                if f + 0x20 > file_tbl.len() {
+                let Some(f_hdr_end) = f.checked_add(0x20) else { break; };
+                if f_hdr_end > file_tbl.len() {
                     break;
                 }
                 let sibling = read_u32_le(&file_tbl, f + 0x04);
                 let data_off = read_u64_le(&file_tbl, f + 0x08);
                 let data_sz = read_u64_le(&file_tbl, f + 0x10);
                 let name_len = read_u32_le(&file_tbl, f + 0x1C) as usize;
-                if f + 0x20 + name_len <= file_tbl.len() {
-                    let name = String::from_utf8_lossy(&file_tbl[f + 0x20..f + 0x20 + name_len]).to_string();
-                    let full_path = if prefix.is_empty() {
-                        name
-                    } else {
-                        format!("{prefix}/{name}")
-                    };
-                    results.push(RomFsFileInfo {
-                        path: full_path,
-                        offset: data_off,
-                        size: data_sz,
-                    });
+                let Some(name_end) = f_hdr_end.checked_add(name_len) else { break; };
+                if name_end <= file_tbl.len() && name_len <= MAX_ROMFS_PATH_BYTES {
+                    let name = String::from_utf8_lossy(&file_tbl[f_hdr_end..name_end]).to_string();
+                    if prefix.len().saturating_add(1).saturating_add(name.len()) <= MAX_ROMFS_PATH_BYTES {
+                        let full_path = if prefix.is_empty() {
+                            name
+                        } else {
+                            format!("{prefix}/{name}")
+                        };
+                        results.push(RomFsFileInfo {
+                            path: full_path,
+                            offset: data_off,
+                            size: data_sz,
+                        });
+                    }
                 }
                 file_off = sibling;
             }
             let mut cdir = child_dir;
-            let mut dir_guard = 0usize;
-            while cdir != ROMFS_EMPTY_ENTRY && dir_guard < 200_000 {
-                dir_guard += 1;
+            while cdir != ROMFS_EMPTY_ENTRY && visited_dirs.len() < MAX_ROMFS_DIRS {
+                if !visited_dirs.insert(cdir) {
+                    break;
+                }
                 let cd = cdir as usize;
-                if cd + 0x18 > dir_tbl.len() {
+                let Some(cd_hdr_end) = cd.checked_add(0x18) else { break; };
+                if cd_hdr_end > dir_tbl.len() {
                     break;
                 }
                 let sibling = read_u32_le(&dir_tbl, cd + 0x04);
                 let name_len = read_u32_le(&dir_tbl, cd + 0x14) as usize;
-                if cd + 0x18 + name_len <= dir_tbl.len() {
-                    let name = String::from_utf8_lossy(&dir_tbl[cd + 0x18..cd + 0x18 + name_len]).to_string();
-                    let next_prefix = if prefix.is_empty() {
-                        name
-                    } else {
-                        format!("{prefix}/{name}")
-                    };
-                    stack.push((cdir, next_prefix));
+                let Some(name_end) = cd_hdr_end.checked_add(name_len) else { break; };
+                if name_end <= dir_tbl.len() && name_len <= MAX_ROMFS_PATH_BYTES {
+                    let name = String::from_utf8_lossy(&dir_tbl[cd_hdr_end..name_end]).to_string();
+                    if prefix.len().saturating_add(1).saturating_add(name.len()) <= MAX_ROMFS_PATH_BYTES {
+                        let next_prefix = if prefix.is_empty() {
+                            name
+                        } else {
+                            format!("{prefix}/{name}")
+                        };
+                        stack.push((cdir, next_prefix));
+                    }
                 }
                 cdir = sibling;
             }
@@ -135,7 +164,7 @@ impl RomFsReader {
     pub fn open_file(&self, info: &RomFsFileInfo) -> Arc<dyn VirtualStorage> {
         Arc::new(SubStorage::new(
             self.storage.clone(),
-            self.file_part_off + info.offset,
+            self.file_part_off.saturating_add(info.offset),
             info.size,
         ))
     }
@@ -147,21 +176,38 @@ impl RomFsReader {
             .into_iter()
             .find(|f| f.path.eq_ignore_ascii_case(&norm))
             .ok_or_else(|| anyhow!("File not found in RomFS: {norm}"))?;
+        if found.size > MAX_ROMFS_META_BYTES {
+            return Err(anyhow!(
+                "RomFS file exceeds in-memory read limit ({} > {} bytes): {}",
+                found.size,
+                MAX_ROMFS_META_BYTES,
+                found.path
+            ));
+        }
         let st = self.open_file(&found);
         st.read_vec(0, found.size as usize)
     }
 
     pub fn extract_all(&self, dest_dir: &Path) -> Result<usize> {
+        fs::create_dir_all(dest_dir)?;
+        let canon_dest = fs::canonicalize(dest_dir).unwrap_or_else(|_| dest_dir.to_path_buf());
         let files = self.list_files()?;
         let mut buf = vec![0u8; 4 * 1024 * 1024];
         let mut count = 0usize;
         for info in &files {
-            if info.path.contains("..") {
-                continue;
+            let rel = sanitize_romfs_rel_path(&info.path)
+                .ok_or_else(|| anyhow!("Unsafe RomFS entry path rejected: {}", info.path))?;
+            let target = dest_dir.join(&rel);
+            if !target.starts_with(dest_dir) {
+                return Err(anyhow!("RomFS entry escapes destination directory: {}", info.path));
             }
-            let target = dest_dir.join(info.path.replace('/', std::path::MAIN_SEPARATOR_STR));
             if let Some(p) = target.parent() {
                 fs::create_dir_all(p)?;
+                if let Ok(canon_parent) = fs::canonicalize(p) {
+                    if !canon_parent.starts_with(&canon_dest) {
+                        return Err(anyhow!("RomFS entry parent escapes destination directory: {}", info.path));
+                    }
+                }
             }
             let mut out = File::create(&target)?;
             let st = self.open_file(info);
@@ -179,6 +225,35 @@ impl RomFsReader {
         }
         Ok(count)
     }
+}
+
+/// Strictly validates a RomFS relative path using `Component::Normal` only,
+/// rejecting leading `/` or `\`, `..`, `.`, drive prefixes (`C:`), NTFS ADS (`:`), and NUL bytes.
+pub fn sanitize_romfs_rel_path(raw: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    if raw.is_empty() || raw.contains('\0') || raw.starts_with('/') || raw.starts_with('\\') {
+        return None;
+    }
+    if raw.as_bytes().get(1) == Some(&b':') {
+        return None;
+    }
+    let norm = raw.replace('\\', "/");
+    let mut clean = PathBuf::new();
+    for seg in norm.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains(':') {
+            return None;
+        }
+        clean.push(seg);
+    }
+    if clean.as_os_str().is_empty() {
+        return None;
+    }
+    for comp in clean.components() {
+        if !matches!(comp, Component::Normal(_)) {
+            return None;
+        }
+    }
+    Some(clean)
 }
 
 pub enum RomFsInputSource {
@@ -513,5 +588,41 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!(reader.read_file_by_path("sub/data.bin").unwrap(), b"STORM_ROMFS_OK");
         assert_eq!(reader.read_file_by_path("control.nacp").unwrap().len(), 0x4000);
+    }
+
+    #[test]
+    fn sanitize_romfs_rel_path_blocks_traversal_and_drive_prefixes() {
+        for bad in ["", "/etc/passwd", "\\windows\\win.ini", "../escape", "a/../b", "C:\\evil.bin", "C:/evil.bin", "a:ads", "a\0b"] {
+            assert!(sanitize_romfs_rel_path(bad).is_none(), "expected rejection for {bad:?}");
+        }
+        assert_eq!(sanitize_romfs_rel_path("sub/data.bin"), Some(PathBuf::from("sub").join("data.bin")));
+    }
+
+    #[test]
+    fn romfs_list_files_rejects_cyclic_dir_and_file_tables_without_oom() {
+        let mut raw = vec![0u8; 0x100];
+        // Valid 0x50 RomFS header
+        raw[0x00..0x08].copy_from_slice(&0x50u64.to_le_bytes());
+        raw[0x18..0x20].copy_from_slice(&0x50u64.to_le_bytes()); // dir_meta_off
+        raw[0x20..0x28].copy_from_slice(&0x20u64.to_le_bytes()); // dir_meta_sz
+        raw[0x38..0x40].copy_from_slice(&0x70u64.to_le_bytes()); // file_meta_off
+        raw[0x40..0x48].copy_from_slice(&0x30u64.to_le_bytes()); // file_meta_sz
+        raw[0x48..0x50].copy_from_slice(&0xA0u64.to_le_bytes()); // file_part_off
+        // Dir entry at 0x50 pointing to itself as child_dir (0) and file_off (0)
+        raw[0x50 + 0x00..0x50 + 0x04].copy_from_slice(&0u32.to_le_bytes());
+        raw[0x50 + 0x04..0x50 + 0x08].copy_from_slice(&0u32.to_le_bytes());
+        raw[0x50 + 0x08..0x50 + 0x0C].copy_from_slice(&0u32.to_le_bytes());
+        raw[0x50 + 0x0C..0x50 + 0x10].copy_from_slice(&0u32.to_le_bytes());
+        raw[0x50 + 0x14..0x50 + 0x18].copy_from_slice(&1u32.to_le_bytes());
+        raw[0x50 + 0x18] = b'd';
+        // File entry at 0x70 pointing to itself as sibling (0)
+        raw[0x70 + 0x04..0x70 + 0x08].copy_from_slice(&0u32.to_le_bytes());
+        raw[0x70 + 0x1C..0x70 + 0x20].copy_from_slice(&4u32.to_le_bytes());
+        raw[0x70 + 0x20..0x70 + 0x24].copy_from_slice(b"loop");
+
+        let reader = RomFsReader::open(Arc::new(MemoryStorage::new(raw))).unwrap();
+        let files = reader.list_files().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "loop");
     }
 }

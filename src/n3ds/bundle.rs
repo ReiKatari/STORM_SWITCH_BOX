@@ -182,10 +182,10 @@ pub fn create_3ds_bundle(
         let _ = fs::remove_file(&tmp_out);
         return Err(e);
     }
-    if output_path.exists() {
-        let _ = fs::remove_file(output_path);
+    if let Err(e) = crate::storage::replace_file_atomically(&tmp_out, output_path) {
+        let _ = fs::remove_file(&tmp_out);
+        return Err(e);
     }
-    fs::rename(&tmp_out, output_path)?;
     Ok(())
 }
 
@@ -249,16 +249,7 @@ pub fn create_3ds_bundle_smart(
         if !dep.is_file() {
             continue;
         }
-        let dep_ext = dep
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let dep_tgt = if b_ext == "bcia" || matches!(dep_ext.as_str(), "cia" | "zcia") {
-            "zcia"
-        } else {
-            "zcia"
-        };
+        let dep_tgt = "zcia";
         match prepare_sub(dep, dep_tgt, i + 1) {
             Ok(p) => staged_paths.push(p),
             Err(_) => {

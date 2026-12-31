@@ -30,6 +30,8 @@ const SCR_05: &[u8] = include_bytes!("../Assets/Screenshots/05_Settings_Keys.png
 
 const UI_INDEX_HTML: &str = include_str!("../ui/index.html");
 const UI_STYLES_CSS: &str = include_str!("../ui/styles.css");
+const UI_STORM_PRISM_CSS: &str = include_str!("../ui/storm_prism.css");
+const UI_STORM_PRISM_RUNTIME_JS: &str = include_str!("../ui/storm_prism_runtime.js");
 const UI_UNIFORM_GRID_JS: &str = include_str!("../ui/storm_uniform_icon_grid.js");
 const UI_ICONS_JS: &str = include_str!("../ui/icons.js");
 const UI_I18N_JS: &str = include_str!("../ui/i18n.js");
@@ -37,7 +39,7 @@ const UI_GUIDE_JS: &str = include_str!("../ui/guide.js");
 const UI_APP_JS: &str = include_str!("../ui/app.js");
 const UI_MODALS_JS: &str = include_str!("../ui/modals.js");
 
-const INDEX_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none';";
+const INDEX_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none';";
 
 #[derive(Clone)]
 pub struct WebState {
@@ -130,7 +132,7 @@ async fn security_middleware(
     next: Next,
 ) -> Response {
     let host = req.headers().get(HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
-    if !host.is_empty() && !host.eq_ignore_ascii_case(&st.expected_host) {
+    if host.is_empty() || !host.eq_ignore_ascii_case(&st.expected_host) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let path = req.uri().path();
@@ -142,18 +144,23 @@ async fn security_middleware(
             return StatusCode::UNAUTHORIZED.into_response();
         }
         let mut r = next.run(req).await;
+        r.headers_mut().insert("referrer-policy", axum::http::HeaderValue::from_static("no-referrer"));
         if let Ok(ck) = format!("storm_sid={}; Path=/; HttpOnly; SameSite=Strict", st.session_token).parse() {
             r.headers_mut().insert(SET_COOKIE, ck);
         }
         return r;
     }
     let is_public_asset = matches!(path, "/styles.css" | "/storm_uniform_icon_grid.js" | "/icons.js" | "/i18n.js" | "/guide.js" | "/app.js" | "/modals.js" | "/assets/icon.png" | "/favicon.ico")
-        || path.starts_with("/assets/guide/")
-        || path.starts_with("/api/icon/");
-    if !is_public_asset && !has_valid_token(req.headers(), &st.session_token) && !has_valid_query_token(req.uri().query(), &st.session_token) {
+        || path.starts_with("/assets/guide/");
+    let allow_query_token = path == "/api/events";
+    let auth_ok = has_valid_token(req.headers(), &st.session_token)
+        || (allow_query_token && has_valid_query_token(req.uri().query(), &st.session_token));
+    if !is_public_asset && !auth_ok {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    next.run(req).await
+    let mut resp = next.run(req).await;
+    resp.headers_mut().insert("referrer-policy", axum::http::HeaderValue::from_static("no-referrer"));
+    resp
 }
 
 async fn serve_index() -> Response {
@@ -161,6 +168,7 @@ async fn serve_index() -> Response {
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/html; charset=utf-8")
         .header("content-security-policy", INDEX_CSP)
+        .header("referrer-policy", "no-referrer")
         .header("x-content-type-options", "nosniff")
         .header(CACHE_CONTROL, "no-store")
         .body(Body::from(UI_INDEX_HTML))
@@ -216,16 +224,15 @@ async fn serve_cached_icon(State(st): State<Arc<WebState>>, AxumPath(name): Axum
     if let Some((ic, cv)) = dirs {
         for d in [ic, cv] {
             let p = d.join(&name);
-            if p.is_file() {
-                if let Ok(bytes) = std::fs::read(&p) {
-                    let mime = if name.ends_with(".png") { "image/png" } else if name.ends_with(".webp") { "image/webp" } else { "image/jpeg" };
-                    return Response::builder()
-                        .status(StatusCode::OK)
-                        .header(CONTENT_TYPE, mime)
-                        .header(CACHE_CONTROL, "public, max-age=86400")
-                        .body(Body::from(bytes))
-                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-                }
+            if let Ok(bytes) = tokio::fs::read(&p).await {
+                let mime = if name.ends_with(".png") { "image/png" } else if name.ends_with(".webp") { "image/webp" } else { "image/jpeg" };
+                return Response::builder()
+                    .status(StatusCode::OK)
+                    .header(CONTENT_TYPE, mime)
+                    .header("x-content-type-options", "nosniff")
+                    .header(CACHE_CONTROL, "public, max-age=86400")
+                    .body(Body::from(bytes))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
             }
         }
     }
@@ -365,6 +372,8 @@ pub fn start_server(
             .route("/", get(serve_index))
             .route("/index.html", get(serve_index))
             .route("/styles.css", get(|| async { resp_bytes(StatusCode::OK, "text/css; charset=utf-8", UI_STYLES_CSS.as_bytes()) }))
+            .route("/storm_prism.css", get(|| async { resp_bytes(StatusCode::OK, "text/css; charset=utf-8", UI_STORM_PRISM_CSS.as_bytes()) }))
+            .route("/storm_prism_runtime.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_STORM_PRISM_RUNTIME_JS.as_bytes()) }))
             .route("/storm_uniform_icon_grid.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_UNIFORM_GRID_JS.as_bytes()) }))
             .route("/icons.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_ICONS_JS.as_bytes()) }))
             .route("/i18n.js", get(|| async { resp_bytes(StatusCode::OK, "application/javascript; charset=utf-8", UI_I18N_JS.as_bytes()) }))
@@ -471,7 +480,7 @@ mod tests {
             .unwrap();
         assert_eq!(r3.status(), reqwest::StatusCode::FORBIDDEN);
 
-        // Index with query token sets CSP and HttpOnly cookie
+        // Index with query token sets strict CSP, Referrer-Policy, and HttpOnly cookie
         let r4 = client
             .get(format!("http://{addr}/?token=secret123"))
             .header(HOST, "127.0.0.1:4444")
@@ -479,9 +488,43 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r4.status(), reqwest::StatusCode::OK);
-        assert!(r4.headers().contains_key("content-security-policy"));
+        let csp = r4.headers().get("content-security-policy").and_then(|v| v.to_str().ok()).unwrap_or("");
+        assert!(INDEX_CSP.contains("script-src 'self';"));
+        assert!(!INDEX_CSP.contains("script-src 'self' 'unsafe-inline'"));
+        assert!(csp.contains("script-src 'self'"), "unexpected CSP: {csp:?}");
+        assert!(!csp.contains("script-src 'self' 'unsafe-inline'"), "unexpected unsafe-inline in CSP: {csp:?}");
+        assert_eq!(r4.headers().get("referrer-policy").and_then(|v| v.to_str().ok()), Some("no-referrer"));
         let sc = r4.headers().get("set-cookie").and_then(|v| v.to_str().ok()).unwrap_or("");
         assert!(sc.contains("storm_sid=secret123") && sc.contains("HttpOnly"));
+
+        // Empty Host header -> 403
+        let r5 = client
+            .get(format!("http://{addr}/api/cover"))
+            .header(HOST, "")
+            .header(COOKIE, "storm_sid=secret123")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r5.status(), reqwest::StatusCode::FORBIDDEN);
+
+        // Unauthenticated /api/icon/ -> 401 (no longer public asset)
+        let r6 = client
+            .get(format!("http://{addr}/api/icon/sample.png"))
+            .header(HOST, "127.0.0.1:4444")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r6.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+        // Query token on /api/ipc without cookie or header -> 401 (restricted to / and /api/events)
+        let r7 = client
+            .post(format!("http://{addr}/api/ipc?token=secret123"))
+            .header(HOST, "127.0.0.1:4444")
+            .json(&serde_json::json!({ "cmd": "get_state", "args": {} }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r7.status(), reqwest::StatusCode::UNAUTHORIZED);
 
         srv.abort();
     }

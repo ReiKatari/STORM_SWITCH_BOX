@@ -247,8 +247,13 @@ pub fn compress_to_z3ds(
 ) -> Result<()> {
     let ext = input_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let underlying = detect_underlying_magic(input_path, &ext);
+    let low_ram = crate::hac::ncz::is_low_ram_or_32bit();
     let is_cia = &underlying == b"CIA\0";
-    let frame_size = if is_cia { DEFAULT_CIA_FRAME_SIZE } else { DEFAULT_FRAME_SIZE };
+    let frame_size = if is_cia {
+        if low_ram { 4 * 1024 * 1024 } else { DEFAULT_CIA_FRAME_SIZE }
+    } else {
+        DEFAULT_FRAME_SIZE
+    };
 
     let mut meta = extract_container_metadata(input_path, &underlying, frame_size);
     if let Some(extra) = extra_meta {
@@ -270,8 +275,14 @@ pub fn compress_to_z3ds(
     use rayon::prelude::*;
     let mut seek_entries: Vec<(u32, u32)> = Vec::new();
     let mut comp_total = 0u64;
-    let batch_frames = if is_cia { 2usize } else { 32usize };
-    let lvl = level.clamp(1, 22);
+    let batch_frames = if low_ram {
+        1usize
+    } else if is_cia {
+        2usize
+    } else {
+        32usize
+    };
+    let lvl = if low_ram { level.clamp(1, 9) } else { level.clamp(1, 22) };
     loop {
         let mut chunks: Vec<Vec<u8>> = Vec::with_capacity(batch_frames);
         let mut eof = false;

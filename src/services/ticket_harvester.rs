@@ -117,18 +117,43 @@ pub fn merge_title_keys_into_file(target: &Path, pairs: &[(String, String)]) -> 
         return 0;
     }
     let needs_nl = !existing_text.is_empty() && !existing_text.ends_with('\n');
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(target) {
-        if needs_nl { let _ = f.write_all(b"\n"); }
-        for line in &to_add {
-            let _ = writeln!(f, "{line}");
+    let mut f = match OpenOptions::new().create(true).append(true).open(target) {
+        Ok(file) => file,
+        Err(e) => {
+            eprintln!("[ticket_harvester] open failed for {}: {e}", target.display());
+            return 0;
+        }
+    };
+    if needs_nl {
+        if let Err(e) = f.write_all(b"\n") {
+            eprintln!("[ticket_harvester] newline write failed: {e}");
+            return 0;
         }
     }
-    to_add.len()
+    let mut written = 0usize;
+    for line in &to_add {
+        if let Err(e) = writeln!(f, "{line}") {
+            eprintln!("[ticket_harvester] write failed: {e}");
+            break;
+        }
+        written += 1;
+    }
+    written
 }
 
 pub fn harvest_tickets_background(paths: Vec<PathBuf>, data_keys_dir: PathBuf) {
+    harvest_tickets_background_ext(paths, data_keys_dir, false);
+}
+
+pub fn harvest_tickets_background_ext(paths: Vec<PathBuf>, data_keys_dir: PathBuf, is_portable: bool) {
     let todo: Vec<PathBuf> = {
         let Ok(mut set) = processed_set().lock() else { return; };
+        if set.len() > 10_000 {
+            set.retain(|p| p.is_file());
+            if set.len() > 10_000 {
+                set.clear();
+            }
+        }
         paths
             .into_iter()
             .filter(|p| {
@@ -150,9 +175,11 @@ pub fn harvest_tickets_background(paths: Vec<PathBuf>, data_keys_dir: PathBuf) {
         }
         let Ok(_guard) = title_keys_lock().lock() else { return; };
         let _ = merge_title_keys_into_file(&data_keys_dir.join("title.keys"), &all_pairs);
-        if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-            let switch_tk = PathBuf::from(home).join(".switch").join("title.keys");
-            let _ = merge_title_keys_into_file(&switch_tk, &all_pairs);
+        if !is_portable {
+            if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+                let switch_tk = PathBuf::from(home).join(".switch").join("title.keys");
+                let _ = merge_title_keys_into_file(&switch_tk, &all_pairs);
+            }
         }
     });
 }

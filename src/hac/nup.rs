@@ -359,31 +359,64 @@ pub fn pack_multi_packages_to_nup(
     let mut file_recs: Vec<(u32, u32, u64, u64, u64, u8, [u8; 32])> = Vec::with_capacity(file_list.len());
     let mut blob_cursor = 0u64;
 
+    const STREAM_THRESHOLD: u64 = 64 * 1024 * 1024;
+    let mut copy_buf = vec![0u8; 256 * 1024];
     for (rel, fp) in &file_list {
-        let raw = fs::read(fp)?;
-        let sha: [u8; 32] = Sha256::digest(&raw).into();
-        let (data_off, stored_sz, codec) = if let Some(&existing) = dedup.get(&sha) {
-            existing
-        } else {
-            let comp = if raw.len() > 256 && zstd_level > 0 {
-                zstd::bulk::compress(&raw, zstd_level).ok().filter(|c| c.len() < raw.len())
+        let f_len = fs::metadata(fp)?.len();
+        let (sha, data_off, stored_sz, codec) = if f_len > STREAM_THRESHOLD {
+            let mut rf = File::open(fp)?;
+            let mut h = Sha256::new();
+            loop {
+                let n = rf.read(&mut copy_buf)?;
+                if n == 0 { break; }
+                h.update(&copy_buf[..n]);
+            }
+            let digest: [u8; 32] = h.finalize().into();
+            let (off, ssz, cdc) = if let Some(&existing) = dedup.get(&digest) {
+                existing
             } else {
-                None
+                rf.seek(SeekFrom::Start(0))?;
+                let off = blob_cursor;
+                let mut written = 0u64;
+                loop {
+                    let n = rf.read(&mut copy_buf)?;
+                    if n == 0 { break; }
+                    blob_f.write_all(&copy_buf[..n])?;
+                    written += n as u64;
+                }
+                blob_cursor += written;
+                let tuple = (off, written, 0u8);
+                dedup.insert(digest, tuple);
+                tuple
             };
-            let (payload, codec) = match comp {
-                Some(c) => (c, 1u8),
-                None => (raw.clone(), 0u8),
+            (digest, off, ssz, cdc)
+        } else {
+            let raw = fs::read(fp)?;
+            let digest: [u8; 32] = Sha256::digest(&raw).into();
+            let (off, ssz, cdc) = if let Some(&existing) = dedup.get(&digest) {
+                existing
+            } else {
+                let comp = if raw.len() > 256 && zstd_level > 0 {
+                    zstd::bulk::compress(&raw, zstd_level).ok().filter(|c| c.len() < raw.len())
+                } else {
+                    None
+                };
+                let (payload, cdc) = match comp {
+                    Some(c) => (c, 1u8),
+                    None => (raw, 0u8),
+                };
+                let off = blob_cursor;
+                blob_f.write_all(&payload)?;
+                blob_cursor += payload.len() as u64;
+                let tuple = (off, payload.len() as u64, cdc);
+                dedup.insert(digest, tuple);
+                tuple
             };
-            let off = blob_cursor;
-            blob_f.write_all(&payload)?;
-            blob_cursor += payload.len() as u64;
-            let tuple = (off, payload.len() as u64, codec);
-            dedup.insert(sha, tuple);
-            tuple
+            (digest, off, ssz, cdc)
         };
         let n_off = str_pool.len() as u32;
         str_pool.extend_from_slice(rel.as_bytes());
-        file_recs.push((n_off, rel.len() as u32, data_off, stored_sz, raw.len() as u64, codec, sha));
+        file_recs.push((n_off, rel.len() as u32, data_off, stored_sz, f_len, codec, sha));
     }
     blob_f.flush()?;
     drop(blob_f);
@@ -612,6 +645,9 @@ fn validate_nup_rel_path(rel: &str) -> Result<PathBuf> {
 /// Extracts all files from a NUP v1.0 container to `dest_dir`.
 pub fn extract_nup(nup_path: &Path, dest_dir: &Path) -> Result<usize> {
     let info = inspect_nup(nup_path)?;
+    if !info.toc_hash_valid {
+        return Err(anyhow!("NUP Table of Contents SHA-256 verification failed (tampered container)"));
+    }
     let mut f = File::open(nup_path)?;
     let mut count = 0usize;
     for rec in &info.files {
@@ -632,12 +668,22 @@ pub fn extract_nup(nup_path: &Path, dest_dir: &Path) -> Result<usize> {
         }
 
         f.seek(SeekFrom::Start(abs_off))?;
+        struct ShaWriter<W: Write> { inner: W, hasher: Sha256 }
+        impl<W: Write> Write for ShaWriter<W> {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                let n = self.inner.write(buf)?;
+                self.hasher.update(&buf[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> std::io::Result<()> { self.inner.flush() }
+        }
         let mut limited = BufReader::new((&mut f).take(rec.stored_size));
-        let mut out_w = BufWriter::new(File::create(&target)?);
+        let mut out_w = ShaWriter { inner: BufWriter::new(File::create(&target)?), hasher: Sha256::new() };
         if rec.codec == 1 {
             let dec = zstd::stream::read::Decoder::new(limited)?;
             let written = std::io::copy(&mut dec.take(rec.raw_size), &mut out_w)?;
             if written != rec.raw_size {
+                let _ = fs::remove_file(&target);
                 return Err(anyhow!(
                     "NUP Zstd entry size mismatch for {} (expected {}, got {})",
                     rec.rel_path,
@@ -648,6 +694,7 @@ pub fn extract_nup(nup_path: &Path, dest_dir: &Path) -> Result<usize> {
         } else {
             let written = std::io::copy(&mut limited, &mut out_w)?;
             if written != rec.stored_size {
+                let _ = fs::remove_file(&target);
                 return Err(anyhow!(
                     "NUP raw entry size mismatch for {} (expected {}, got {})",
                     rec.rel_path,
@@ -657,6 +704,15 @@ pub fn extract_nup(nup_path: &Path, dest_dir: &Path) -> Result<usize> {
             }
         }
         out_w.flush()?;
+        let actual_sha: [u8; 32] = out_w.hasher.finalize().into();
+        if rec.sha256.iter().all(|&b| b == 0) {
+            let _ = fs::remove_file(&target);
+            return Err(anyhow!("NUP entry missing SHA-256 digest for {}", rec.rel_path));
+        }
+        if actual_sha != rec.sha256 {
+            let _ = fs::remove_file(&target);
+            return Err(anyhow!("NUP SHA-256 verification failed for {}", rec.rel_path));
+        }
         count += 1;
     }
     Ok(count)
@@ -749,5 +805,50 @@ mod tests {
         assert!(validate_nup_rel_path("\\Windows\\System32").is_err());
         assert!(validate_nup_rel_path("C:\\evil.bin").is_err());
         assert!(validate_nup_rel_path("C:evil.bin").is_err());
+    }
+
+    #[test]
+    fn nup_extract_rejects_tampered_toc_and_zero_sha() {
+        let dir = std::env::temp_dir().join(format!("storm_nup_sec_{}", rand::random::<u32>()));
+        let _ = fs::create_dir_all(&dir);
+        let src_dir = dir.join("src");
+        let _ = fs::create_dir_all(src_dir.join("romfs"));
+        fs::write(src_dir.join("romfs/hello.bin"), b"STORM_NUP_TEST_PAYLOAD").unwrap();
+        let nup_path = dir.join("test.nup");
+        pack_directory_to_nup(
+            &src_dir,
+            &nup_path,
+            0x0400_4860_24DE_C000,
+            0,
+            "Test",
+            "STORM",
+            "1.0.0",
+            None,
+            3,
+        ).unwrap();
+
+        // Corrupt a byte in the ToC area (offset after 0x80 header)
+        let mut raw = fs::read(&nup_path).unwrap();
+        let tampered_path = dir.join("tampered.nup");
+        let mut bad = raw.clone();
+        if bad.len() > 0x90 { bad[0x88] ^= 0xFF; }
+        fs::write(&tampered_path, &bad).unwrap();
+        let out_dir = dir.join("out");
+        assert!(extract_nup(&tampered_path, &out_dir).is_err(), "tampered ToC must be rejected");
+
+        // Zero out record sha256 -> must fail closed
+        let info = inspect_nup(&nup_path).unwrap();
+        let toc_off = info.toc_offset as usize;
+        let toc_sz = info.toc_size as usize;
+        if toc_off + toc_sz <= raw.len() && toc_sz >= 0x40 {
+            let entry_sha_off = toc_off + 0x20;
+            for b in &mut raw[entry_sha_off..entry_sha_off.saturating_add(32).min(toc_off + toc_sz)] {
+                *b = 0;
+            }
+        }
+        let zero_sha_path = dir.join("zero_sha.nup");
+        fs::write(&zero_sha_path, &raw).unwrap();
+        assert!(extract_nup(&zero_sha_path, &out_dir).is_err(), "corrupted/zero sha entry must be rejected");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -4,7 +4,25 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 const STALE_PREFIXES: &[&str] = &[
-    "STORM_TMP_", "STORM_3DS_HP_", "STORM_UNPACK_SW_", "STORM_UNPACK_3DS_", "STORM_SB_STAGE_", "StormDecomp_", "StormSwitch2_", "STORM_SW2_", "storm_nup_test_", "storm_z3ds_",
+    "STORM_TMP_",
+    "STORM_3DS_HP_",
+    "STORM_3DS_CONV_",
+    "STORM_3DS_BUNDLE_",
+    "STORM_3DS_VRFY_",
+    "STORM_3DS_BMAIN_",
+    "STORM_3DS_ZSTAGE_",
+    "STORM_UNPACK_SW_",
+    "STORM_UNPACK_3DS_",
+    "STORM_SB_STAGE_",
+    "STORM_PACK_",
+    "STORM_MULTI_NCZ_",
+    "STORM_MOD_",
+    "_mod",
+    "StormDecomp_",
+    "StormSwitch2_",
+    "STORM_SW2_",
+    "storm_nup_test_",
+    "storm_z3ds_",
 ];
 
 pub fn purge_stale_temp_directories() -> usize {

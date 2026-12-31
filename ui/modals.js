@@ -1,4 +1,4 @@
-/* STORM SWITCH BOX 10.9.0 - Styled Modals, Custom Select Portal, 3-Pane RuTracker (Slots/Files/Login/Limits), Studio, Inspector, Sender, Auditor */
+/* STORM SWITCH BOX 11.0.0 - Styled Modals, Custom Select Portal, Unified Context Menu, FocusTrap, Esc LIFO Stack, RuTracker, Studio, Inspector, Sender, Auditor */
 (function () {
   "use strict";
 
@@ -11,6 +11,62 @@
     return (n / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2) + " " + u[i];
   };
   const fmtSpeed = (bps) => (Number(bps || 0) > 0 ? fmtBytes(bps) + "/s" : "0 B/s");
+  const debounce = (fn, ms) => {
+    let t = null;
+    return function (...args) {
+      if (t) clearTimeout(t);
+      t = setTimeout(() => { t = null; fn.apply(this, args); }, ms);
+    };
+  };
+  const bindMediaDropZone = (el, inputEl, exts, onFilePreview) => {
+    if (!el || !inputEl) return;
+    el.addEventListener("dragenter", (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add("drop-active"); });
+    el.addEventListener("dragover", (e) => { e.preventDefault(); e.stopPropagation(); el.classList.add("drop-active"); });
+    el.addEventListener("dragleave", (e) => {
+      if (!el.contains(e.relatedTarget)) el.classList.remove("drop-active");
+    });
+    el.addEventListener("drop", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      el.classList.remove("drop-active");
+      const ov = document.getElementById("dragOverlay");
+      if (ov) ov.classList.add("hidden");
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!f) return;
+      const name = String(f.path || f.name || "");
+      const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+      if (exts.length && !exts.includes(ext)) {
+        const app = window.STORM_APP;
+        if (app) app.toast("warn", `.${exts.join(", .")}`);
+        return;
+      }
+      if (f.path) {
+        inputEl.value = f.path;
+        inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+        inputEl.dispatchEvent(new Event("change", { bubbles: true }));
+      } else if (typeof FileReader === "function") {
+        // WebView2 drag-and-drop fallback: attach FileReader data URL directly so image/cover drops succeed
+        const frFallback = new FileReader();
+        frFallback.onload = () => {
+          if (typeof frFallback.result === "string") {
+            inputEl.value = frFallback.result;
+            inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+            inputEl.dispatchEvent(new Event("change", { bubbles: true }));
+            if (onFilePreview) onFilePreview(frFallback.result, name);
+          }
+        };
+        frFallback.onerror = (err) => { console.debug("FileReader fallback error", err); };
+        frFallback.readAsDataURL(f);
+        return;
+      }
+      if (onFilePreview && typeof FileReader === "function") {
+        const fr = new FileReader();
+        fr.onload = () => { if (typeof fr.result === "string") onFilePreview(fr.result, name); };
+        fr.onerror = (err) => { console.debug("FileReader preview error", err); };
+        fr.readAsDataURL(f);
+      }
+    });
+  };
   const tr = (key, ruFallback, enFallback) => {
     const app = window.STORM_APP;
     if (app && typeof app.t === "function") {
@@ -20,6 +76,95 @@
     const isRu = app && typeof app.lang === "function" && app.lang() === "ru";
     return isRu ? ruFallback : enFallback;
   };
+
+  // Unified Global Esc / Android Back LIFO Stack (Law 76)
+  const StormEscStack = (function () {
+    const stack = [];
+    function notifySnap() {
+      const app = window.STORM_APP;
+      if (app && typeof app.syncWinMaxBtnRect === "function") app.syncWinMaxBtnRect();
+    }
+    function push(id, closeFn) {
+      pop(id, true);
+      stack.push({ id, closeFn });
+      notifySnap();
+    }
+    function pop(id, silent) {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].id === id) {
+          stack.splice(i, 1);
+          break;
+        }
+      }
+      if (!silent) notifySnap();
+    }
+    function closeTop() {
+      if (!stack.length) return false;
+      const top = stack.pop();
+      try { if (top && typeof top.closeFn === "function") top.closeFn(); } catch (err) { console.debug("EscStack close error", err); }
+      notifySnap();
+      return true;
+    }
+    function hasAny() { return stack.length > 0; }
+    function size() { return stack.length; }
+    return { push, pop, closeTop, hasAny, size };
+  })();
+
+  // Reusable WCAG Keyboard Focus Trap with Focus Restoration (P1-018)
+  const StormFocusTrap = (function () {
+    const traps = new WeakMap();
+    const FOCUSABLE_SEL = 'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]):not([type="hidden"]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+    function getFocusables(el) {
+      return Array.from(el.querySelectorAll(FOCUSABLE_SEL)).filter((node) => {
+        if (node.offsetParent === null && getComputedStyle(node).position !== "fixed") return false;
+        return !node.closest(".hidden");
+      });
+    }
+    function attach(container) {
+      if (!container) return;
+      detach(container, true);
+      const prevFocus = document.activeElement;
+      const onKeyDown = (ev) => {
+        if (ev.key !== "Tab") return;
+        const nodes = getFocusables(container);
+        if (!nodes.length) return;
+        const first = nodes[0];
+        const last = nodes[nodes.length - 1];
+        if (ev.shiftKey) {
+          if (document.activeElement === first || !container.contains(document.activeElement)) {
+            ev.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (document.activeElement === last || !container.contains(document.activeElement)) {
+            ev.preventDefault();
+            first.focus();
+          }
+        }
+      };
+      container.addEventListener("keydown", onKeyDown);
+      traps.set(container, { onKeyDown, prevFocus });
+      setTimeout(() => {
+        if (!container.contains(document.activeElement)) {
+          const nodes = getFocusables(container);
+          if (nodes.length) {
+            try { nodes[0].focus(); } catch (err) { console.debug("FocusTrap initial focus failed", err); }
+          }
+        }
+      }, 20);
+    }
+    function detach(container, skipRestore) {
+      if (!container) return;
+      const info = traps.get(container);
+      if (!info) return;
+      container.removeEventListener("keydown", info.onKeyDown);
+      traps.delete(container);
+      if (!skipRestore && info.prevFocus && document.contains(info.prevFocus) && typeof info.prevFocus.focus === "function") {
+        try { info.prevFocus.focus(); } catch (err) { console.debug("FocusTrap restore focus failed", err); }
+      }
+    }
+    return { attach, detach };
+  })();
 
   // Web Audio gentle chime (zero external audio files, respects EnableSoundNotifications)
   function playChime() {
@@ -36,20 +181,24 @@
       gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.36);
-    } catch (_) {}
+    } catch (err) { console.debug("Audio chime unavailable", err); }
   }
 
   // Custom Centered Modal Select Portal (Laws #50 and #55)
   let _lastSelectTrigger = null;
   function closeSelectMenu() {
     const old = document.getElementById("stormSelectPortal");
-    if (old) old.remove();
+    if (old) {
+      StormFocusTrap.detach(old, true);
+      old.remove();
+    }
+    StormEscStack.pop("selectPortal");
     document.querySelectorAll(".storm-select-trigger.open").forEach((t) => {
       t.classList.remove("open");
       t.setAttribute("aria-expanded", "false");
     });
     if (_lastSelectTrigger && document.contains(_lastSelectTrigger)) {
-      try { _lastSelectTrigger.focus(); } catch (_) {}
+      try { _lastSelectTrigger.focus(); } catch (err) { console.debug("Select restore focus failed", err); }
     }
     _lastSelectTrigger = null;
   }
@@ -96,9 +245,43 @@
     head.appendChild(hClose);
     card.appendChild(head);
 
+    if ((sel.options || []).length > 5) {
+      const searchInp = document.createElement("input");
+      searchInp.type = "search";
+      searchInp.className = "storm-sel-search";
+      searchInp.placeholder = tr("search_ph", "Поиск...", "Search...");
+      searchInp.setAttribute("aria-label", tr("search_ph", "Поиск...", "Search..."));
+      searchInp.addEventListener("input", () => {
+        const q = searchInp.value.trim().toLowerCase();
+        listWrap.querySelectorAll(".ss-item").forEach((b) => {
+          const match = !q || (b.textContent || "").toLowerCase().includes(q);
+          b.style.display = match ? "" : "none";
+        });
+      });
+      card.appendChild(searchInp);
+    }
+
     const listWrap = document.createElement("div");
     listWrap.className = "ss-list";
     listWrap.setAttribute("role", "listbox");
+
+    function setOptLabel(el, opt) {
+      el.innerHTML = "";
+      if (!opt) return;
+      if (opt.dataset && opt.dataset.icon) {
+        const icWrap = document.createElement("span");
+        icWrap.style.display = "inline-flex";
+        icWrap.style.alignItems = "center";
+        icWrap.style.flexShrink = "0";
+        icWrap.innerHTML = ico(opt.dataset.icon);
+        el.appendChild(icWrap);
+      }
+      const txt = document.createElement("span");
+      txt.textContent = opt.textContent || "";
+      txt.style.overflow = "hidden";
+      txt.style.textOverflow = "ellipsis";
+      el.appendChild(txt);
+    }
 
     Array.from(sel.options || []).forEach((opt) => {
       const btn = document.createElement("button");
@@ -108,16 +291,24 @@
       if (opt.dataset.fontFamily) btn.style.fontFamily = opt.dataset.fontFamily;
       const sq = document.createElement("span");
       sq.className = "ss-mark";
+      btn.appendChild(sq);
+      if (opt.dataset && opt.dataset.icon) {
+        const icWrap = document.createElement("span");
+        icWrap.style.display = "inline-flex";
+        icWrap.style.alignItems = "center";
+        icWrap.style.flexShrink = "0";
+        icWrap.innerHTML = ico(opt.dataset.icon);
+        btn.appendChild(icWrap);
+      }
       const lbl = document.createElement("span");
       lbl.textContent = opt.textContent || "";
-      btn.appendChild(sq);
       btn.appendChild(lbl);
       btn.onclick = (ev) => {
         ev.stopPropagation();
         if (opt.disabled) return;
         sel.value = opt.value;
         const tLbl = trigger.querySelector(".ss-trig-label");
-        if (tLbl) tLbl.textContent = opt.textContent || "";
+        if (tLbl) setOptLabel(tLbl, opt);
         closeSelectMenu();
         sel.dispatchEvent(new Event("change", { bubbles: true }));
       };
@@ -159,12 +350,31 @@
       }
     });
     document.body.appendChild(portal);
+    StormEscStack.push("selectPortal", closeSelectMenu);
 
     const activeEl = listWrap.querySelector(".ss-item.active") || listWrap.querySelector(".ss-item:not(:disabled)");
     if (activeEl) {
       activeEl.scrollIntoView({ block: "nearest" });
-      try { activeEl.focus(); } catch (_) {}
+      try { activeEl.focus(); } catch (err) { console.debug("Select active item focus failed", err); }
     }
+  }
+
+  function paintSelectLabel(el, opt) {
+    el.innerHTML = "";
+    if (!opt) return;
+    if (opt.dataset && opt.dataset.icon) {
+      const icWrap = document.createElement("span");
+      icWrap.style.display = "inline-flex";
+      icWrap.style.alignItems = "center";
+      icWrap.style.flexShrink = "0";
+      icWrap.innerHTML = ico(opt.dataset.icon);
+      el.appendChild(icWrap);
+    }
+    const txt = document.createElement("span");
+    txt.textContent = opt.textContent || "";
+    txt.style.overflow = "hidden";
+    txt.style.textOverflow = "ellipsis";
+    el.appendChild(txt);
   }
 
   function syncSelects(root) {
@@ -174,7 +384,7 @@
         if (trig && trig.classList.contains("storm-select-trigger")) {
           const cur = sel.options[sel.selectedIndex];
           const lbl = trig.querySelector(".ss-trig-label");
-          if (lbl) lbl.textContent = cur ? cur.textContent : "";
+          if (lbl) paintSelectLabel(lbl, cur);
           trig.disabled = sel.disabled;
         }
         return;
@@ -197,7 +407,7 @@
       const cur = sel.options[sel.selectedIndex];
       const lbl = document.createElement("span");
       lbl.className = "ss-trig-label";
-      lbl.textContent = cur ? cur.textContent : "";
+      paintSelectLabel(lbl, cur);
 
       trig.appendChild(lbl);
       const spanChev = document.createElement("span");
@@ -213,6 +423,11 @@
       wrap.appendChild(sel);
       wrap.appendChild(trig);
       sel.classList.add("storm-select-native");
+      sel.addEventListener("change", () => {
+        const opt = sel.options[sel.selectedIndex];
+        paintSelectLabel(lbl, opt);
+        trig.disabled = sel.disabled;
+      });
       sel.tabIndex = -1;
       sel.setAttribute("aria-hidden", "true");
     });
@@ -222,58 +437,119 @@
     const min = Number(el.min || 0);
     const max = Number(el.max || 100);
     const val = Number(el.value || 0);
-    const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
-    el.style.setProperty("--range-pct", pct.toFixed(1) + "%");
+    const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+    const pctStr = pct.toFixed(1) + "%";
+    el.style.setProperty("--range-pct", pctStr);
+    el.style.setProperty("--st-pct", pctStr);
   }
 
   function syncRanges(root) {
-    (root || document).querySelectorAll('input[type="range"].storm-range').forEach((el) => {
+    (root || document).querySelectorAll('input[type="range"]').forEach((el) => {
+      if (!el.classList.contains("st-range")) el.classList.add("st-range");
       syncRange(el);
       if (!el.dataset.rngBound) {
         el.dataset.rngBound = "1";
         el.addEventListener("input", () => syncRange(el));
+        el.addEventListener("change", () => syncRange(el));
       }
     });
   }
 
-  // Context Menu
+  // Unified Context Menu Engine (Single SSOT at z-index 9650 with ARIA role="menu" & keyboard navigation)
+  let _ctxPrevFocus = null;
   function closeCtxMenu() {
-    const m = document.getElementById("ctxMenu");
-    if (m) m.classList.add("hidden");
+    const m = document.getElementById("stormCtxMenu");
+    if (m && !m.classList.contains("hidden")) {
+      m.classList.add("hidden");
+      StormEscStack.pop("ctxMenu");
+      if (_ctxPrevFocus && document.contains(_ctxPrevFocus) && typeof _ctxPrevFocus.focus === "function") {
+        try { _ctxPrevFocus.focus(); } catch (err) { console.debug("CtxMenu restore focus failed", err); }
+      }
+      _ctxPrevFocus = null;
+    }
   }
 
   function openCtxMenu(x, y, items) {
-    const m = document.getElementById("ctxMenu");
-    if (!m) return;
+    closeCtxMenu();
+    _ctxPrevFocus = document.activeElement;
+    let m = document.getElementById("stormCtxMenu");
+    if (!m) {
+      m = document.createElement("div");
+      m.id = "stormCtxMenu";
+      m.className = "storm-ctx-menu hidden";
+      m.setAttribute("role", "menu");
+      document.body.appendChild(m);
+    }
     m.innerHTML = "";
-    items.forEach((it) => {
+    const app = window.STORM_APP;
+    (items || []).forEach((it) => {
+      if (!it) return;
       if (it.sep) {
         const s = document.createElement("div");
-        s.className = "ctx-sep";
+        s.className = "storm-ctx-sep";
+        s.setAttribute("role", "separator");
         m.appendChild(s);
+        return;
+      }
+      if (it.hdr) {
+        const h = document.createElement("div");
+        h.className = "storm-ctx-hdr";
+        h.textContent = it.hdr;
+        m.appendChild(h);
         return;
       }
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "ctx-item" + (it.danger ? " danger" : "");
-      b.innerHTML = (it.icon ? ico(it.icon) : "") + `<span>${window.STORM_APP.esc(it.label)}</span>`;
-      b.onclick = () => { closeCtxMenu(); if (it.onClick) it.onClick(); };
+      b.setAttribute("role", "menuitem");
+      b.className = "storm-ctx-item" + (it.danger ? " danger" : "");
+      if (it.tip) b.setAttribute("data-tip", it.tip);
+      if (it.disabled) b.disabled = true;
+      b.innerHTML = (it.icon ? ico(it.icon) : "") + `<span>${app ? app.esc(it.label) : it.label}</span>`;
+      b.onclick = () => {
+        closeCtxMenu();
+        if (!it.disabled && it.onClick) it.onClick();
+      };
       m.appendChild(b);
     });
+    m.onkeydown = (ev) => {
+      const btns = Array.from(m.querySelectorAll(".storm-ctx-item:not(:disabled)"));
+      if (!btns.length) return;
+      const cur = btns.indexOf(document.activeElement);
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        btns[(cur + 1 + btns.length) % btns.length].focus();
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        btns[(cur - 1 + btns.length) % btns.length].focus();
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        btns[0].focus();
+      } else if (ev.key === "End") {
+        ev.preventDefault();
+        btns[btns.length - 1].focus();
+      }
+    };
     m.classList.remove("hidden");
     const rect = m.getBoundingClientRect();
     const px = Math.min(x, window.innerWidth - rect.width - 10);
     const py = Math.min(y, window.innerHeight - rect.height - 10);
     m.style.left = Math.max(8, px) + "px";
     m.style.top = Math.max(8, py) + "px";
+    StormEscStack.push("ctxMenu", closeCtxMenu);
+    const firstItem = m.querySelector(".storm-ctx-item:not(:disabled)");
+    if (firstItem) {
+      try { firstItem.focus(); } catch (err) { console.debug("CtxMenu initial focus failed", err); }
+    }
   }
 
   // Shared Modal Host
   let activePickerCallback = null;
+  let activeRtLocalDrop = null;
   function clearModalResize() {
     const card = document.getElementById("modalCard");
     if (!card) return;
     card.querySelectorAll(".m-resize").forEach((el) => el.remove());
+    card.classList.remove("is-custom-sized");
     card.style.width = "";
     card.style.height = "";
     card.style.maxWidth = "";
@@ -283,18 +559,15 @@
   function attachModalResize(card, resizableKey) {
     const app = window.STORM_APP;
     if (!resizableKey || (app && app.isMobileViewport && app.isMobileViewport())) return;
-    const maxW = Math.max(320, Math.floor(window.innerWidth * 0.98));
-    const maxH = Math.max(300, Math.floor(window.innerHeight * 0.96));
-    const minW = Math.min(860, maxW);
-    const minH = Math.min(540, maxH);
-    const s = (app && app.state && app.state.settings) || {};
-    const savedW = Number(s[resizableKey + "W"]) || 1240;
-    const savedH = Number(s[resizableKey + "H"]) || 800;
-    card.style.maxWidth = "98vw";
-    card.style.maxHeight = "96vh";
-    card.style.width = Math.max(minW, Math.min(maxW, savedW)) + "px";
-    card.style.height = Math.max(minH, Math.min(maxH, savedH)) + "px";
+    // Always open strictly at 90% x 90% of main window (STORM TORRENT restoreModalSize parity).
+    // Manual drag sets is-custom-sized for the current session only.
+    card.classList.remove("is-custom-sized");
+    card.style.width = "";
+    card.style.height = "";
+    card.style.maxWidth = "";
+    card.style.maxHeight = "";
 
+    const activeResizeCleanups = [];
     ["n", "s", "w", "e", "se"].forEach((dir) => {
       const g = document.createElement("div");
       g.className = `m-resize mrg-${dir}`;
@@ -309,17 +582,25 @@
         const curMaxH = Math.max(300, Math.floor(window.innerHeight * 0.96));
         const curMinW = Math.min(860, curMaxW);
         const curMinH = Math.min(540, curMaxH);
-        try { g.setPointerCapture(e.pointerId); } catch (_) {}
+        try { g.setPointerCapture(e.pointerId); } catch (err) { console.debug("Modal resize pointerCapture failed", err); }
         const onMove = (ev) => {
+          card.classList.add("is-custom-sized");
+          card.style.maxWidth = "98vw";
+          card.style.maxHeight = "96vh";
           if (dir.includes("e")) card.style.width = Math.max(curMinW, Math.min(curMaxW, rect.width + (ev.clientX - sx))) + "px";
           if (dir.includes("w")) card.style.width = Math.max(curMinW, Math.min(curMaxW, rect.width - (ev.clientX - sx))) + "px";
           if (dir.includes("s")) card.style.height = Math.max(curMinH, Math.min(curMaxH, rect.height + (ev.clientY - sy))) + "px";
           if (dir.includes("n")) card.style.height = Math.max(curMinH, Math.min(curMaxH, rect.height - (ev.clientY - sy))) + "px";
         };
-        const onUp = () => {
+        const cleanup = () => {
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
           window.removeEventListener("pointercancel", onUp);
+          const idx = activeResizeCleanups.indexOf(cleanup);
+          if (idx >= 0) activeResizeCleanups.splice(idx, 1);
+        };
+        const onUp = () => {
+          cleanup();
           const finalRect = card.getBoundingClientRect();
           if (app && app.state && app.state.settings) {
             app.state.settings[resizableKey + "W"] = Math.round(finalRect.width);
@@ -327,11 +608,17 @@
             app.ipc("save_settings", app.state.settings);
           }
         };
+        activeResizeCleanups.push(cleanup);
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp);
         window.addEventListener("pointercancel", onUp);
       });
     });
+    card._stormCleanupResize = () => {
+      while (activeResizeCleanups.length) {
+        try { activeResizeCleanups.pop()(); } catch (err) { console.debug("Resize cleanup err", err); }
+      }
+    };
   }
 
   function openModal(title, html, sizeClsOrOpts, footHtmlArg, iconNameArg) {
@@ -346,16 +633,24 @@
     const bd = document.getElementById("modalBackdrop");
     const card = document.getElementById("modalCard");
     const foot = document.getElementById("modalFoot");
+    if (card && typeof card._stormCleanupResize === "function") card._stormCleanupResize();
     clearModalResize();
     card.className = "modal-card " + sizeCls;
-    document.getElementById("modalTitle").innerHTML = (iconName ? ico(iconName) : "") + `<span>${app.esc(title)}</span>`;
-    document.getElementById("modalBody").innerHTML = html;
+    const setH = (el, h) => {
+      if (window.StormSafeHtml && typeof window.StormSafeHtml.setHtml === "function") {
+        window.StormSafeHtml.setHtml(el, h);
+      } else {
+        el.innerHTML = h;
+      }
+    };
+    setH(document.getElementById("modalTitle"), (iconName ? ico(iconName) : "") + `<span>${app.esc(title)}</span>`);
+    setH(document.getElementById("modalBody"), html);
     document.getElementById("btnModalClose").classList.toggle("hidden", !!footHtml);
     if (footHtml) {
-      foot.innerHTML = footHtml;
+      setH(foot, footHtml);
       foot.classList.remove("hidden");
     } else {
-      foot.innerHTML = "";
+      setH(foot, "");
       foot.classList.add("hidden");
     }
     bd.classList.remove("hidden");
@@ -364,13 +659,22 @@
     syncSelects(card);
     syncRanges(card);
     if (app && app.promoteTooltips) app.promoteTooltips(card);
+    StormFocusTrap.attach(card);
+    StormEscStack.push("sharedModal", closeModal);
     return document.getElementById("modalBody");
   }
 
   function closeModal() {
+    const card = document.getElementById("modalCard");
+    if (card) {
+      if (typeof card._stormCleanupResize === "function") card._stormCleanupResize();
+      StormFocusTrap.detach(card);
+    }
     clearModalResize();
     document.getElementById("modalBackdrop").classList.add("hidden");
+    StormEscStack.pop("sharedModal");
     activePickerCallback = null;
+    activeRtLocalDrop = null;
   }
 
   // Styled Async Dialogs (ZERO native alert/confirm/prompt!)
@@ -493,6 +797,8 @@
     const s = app.state.settings || {};
     let hits = [];
     let selectedTopic = null;
+    let inspectSeq = 0;
+    let userModifiedSlots = false;
     let selectedFileIdxs = new Set();
     let inspectedCloud = [];
     let gameSlots = [];
@@ -637,6 +943,8 @@
         badgePreset: String(r.badgePreset != null ? r.badgePreset : (r.BadgePreset != null ? r.BadgePreset : (r.badge_preset || ""))),
         badgeText: String(r.badgeText != null ? r.badgeText : (r.BadgeText != null ? r.BadgeText : (r.badge_text || ""))),
         audioPath: String(r.audioPath != null ? r.audioPath : (r.AudioPath != null ? r.AudioPath : (r.audio_path || ""))),
+        modNameRomFs: String(r.modNameRomFs != null ? r.modNameRomFs : (r.ModNameRomFs != null ? r.ModNameRomFs : (r.mod_name_romfs || r.customModTitle || r.CustomModTitle || ""))),
+        modNameExeFs: String(r.modNameExeFs != null ? r.modNameExeFs : (r.ModNameExeFs != null ? r.ModNameExeFs : (r.mod_name_exefs || ""))),
         fileIndices: Array.isArray(r.fileIndices) ? r.fileIndices : (Array.isArray(r.FileIndices) ? r.FileIndices : []),
         extraLinksMap: parsedLinks.map,
         extraLinksExtra: parsedLinks.extra,
@@ -675,23 +983,24 @@
             <button class="filter-pill" data-rttab="seeding" type="button">${app.esc(app.t("rt_seeding_tab"))}</button>
           </div>
           <div class="grow"></div>
-          <button class="btn-3d btn-sm btn-ghost" id="rtToggleAccess" type="button">${ico("key")}<span>${app.esc(app.t("rt_access_doh"))}</span></button>
+          <button class="btn-3d btn-sm btn-ghost" id="rtOpenNetSettings" type="button">${ico("settings")}<span>${app.esc(tr("open_net_settings", "Настройки сети", "Open Network Settings"))}</span></button>
           <button class="btn-3d btn-sm btn-amber" id="rtCfCheck" type="button">${ico("globe")}<span>${app.esc(app.t("rt_cf_check"))}</span></button>
           <button class="btn-3d btn-sm btn-ghost" id="rtImportTorrent" type="button">${ico("add_file")}<span>${app.esc(app.t("rt_import_torrent"))}</span></button>
         </div>
 
-        <div class="rt-access-box hidden" id="rtAccessBox">
-          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_username"))}</label><input class="storm-input" id="rtUser" value="${app.esc(s.RuTrackerUsername || "")}"/></div>
-          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_password"))}</label><input class="storm-input" type="password" id="rtPass" placeholder="***"/></div>
-          <div style="display:flex;align-items:end"><button class="btn-3d btn-sm btn-emerald" id="rtDoLogin" type="button">${ico("key")}<span>${app.esc(app.t("rt_login_btn"))}</span></button></div>
-          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_mirror"))}</label><input class="storm-input" id="rtMirror" value="${app.esc(s.RuTrackerMirror || "https://rutracker.org")}"/></div>
-          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_proxy"))}</label><input class="storm-input" id="rtProxy" value="${app.esc(s.RuTrackerProxy || "")}"/></div>
-          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_cookie"))}</label><input class="storm-input" type="password" id="rtCookie" value="${app.esc(s.RuTrackerCookie || "")}"/></div>
-          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_cf_token"))}</label><input class="storm-input" type="password" id="rtCfCookie" value="${app.esc(s.RuTrackerCfClearance || "")}"/></div>
-          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_dl_folder"))}</label><div class="field-row"><input class="storm-input" id="rtDlDir" value="${app.esc(s.RuTrackerDownloadFolder || "")}"/><button class="btn-3d btn-sm btn-ghost" id="rtPickDl" type="button">...</button></div></div>
-          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_max_dl"))}</label><input class="storm-input tabular" type="number" min="0" id="rtMaxDl" value="${s.RuTrackerMaxDownloadMbps || 0}"/></div>
-          <div class="field-block"><label class="field-label">${app.esc(app.t("rt_max_ul"))}</label><input class="storm-input tabular" type="number" min="0" id="rtMaxUl" value="${s.RuTrackerMaxUploadMbps || 0}"/></div>
-          <div style="display:flex;align-items:end;gap:8px"><button class="btn-3d btn-sm btn-primary" id="rtSaveAccess" type="button">${app.esc(app.t("btn_save"))}</button></div>
+        <div class="rt-access-banner" id="rtAccessBanner">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0">
+            <span class="badge info">${app.esc(s.RuTrackerMirror || "https://rutracker.org")}</span>
+            <span class="badge ${s.RuTrackerUsername || s.RuTrackerCookie ? "ok" : "warn"}">${app.esc(s.RuTrackerUsername ? s.RuTrackerUsername : (s.RuTrackerCookie ? "Cookie OK" : app.t("rt_login_btn")))}</span>
+            <span class="badge" id="rtSpeedBannerBadge">${app.esc((() => {
+              const m = s.RuTrackerSpeedLimitMode || "AutoHeadroom";
+              const mb = Number(s.RuTrackerGlobalSpeedLimitMbPerSec || 0);
+              return (m === "Manual" || m === "Custom") && mb > 0
+                ? `${app.t("rt_speed_manual")}: ${mb} ${app.t("rt_speed_mb_unit")}`
+                : (m === "Unlimited" ? app.t("rt_speed_unlim") : (m === "Manual" || m === "Custom" ? app.t("rt_speed_manual") : app.t("rt_speed_auto")));
+            })())}</span>
+            ${s.RuTrackerDownloadFolder ? `<span class="badge mono" style="max-width:240px;overflow:hidden;text-overflow:ellipsis">${app.esc(s.RuTrackerDownloadFolder)}</span>` : ""}
+          </div>
         </div>
 
         <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
@@ -741,7 +1050,7 @@
               <div class="rt-pane-toolbar">
                 <div class="rt-tb-group">
                   <button class="btn-3d btn-sm btn-ghost" id="rtViewToggle" type="button" data-tip="${app.esc(tr("rt_tip_view_toggle", "Переключить отображение: дерево категорий или плоский список", "Switch view between category tree and flat list"))}">${ico("multi")}<span>${app.esc(tr("rt_view_tree", "Дерево категорий", "Category tree"))}</span></button>
-                  <button class="btn-3d btn-sm btn-ghost" id="rtAddPc" type="button" data-tip="${app.esc(tr("rt_tip_add_pc", "Добавить локальные файлы или патчи с компьютера", "Add local files or patches from your computer"))}">${app.esc(app.t("rt_add_pc"))}</button>
+                  <button class="btn-3d btn-sm btn-ghost" id="rtAddPc" type="button" data-tip="${app.esc(tr("rt_tip_add_pc", "Добавить локальные файлы или патчи с компьютера", "Add local files or patches from your device"))}">${app.esc(document.documentElement.classList.contains("is-android") ? tr("rt_add_device", "+ с устройства", "+ from device") : app.t("rt_add_pc"))}</button>
                 </div>
                 <span class="rt-tb-sep"></span>
                 <div class="rt-tb-group">
@@ -781,6 +1090,15 @@
         <div id="rtQueueWrap" style="display:flex;flex-direction:column;gap:6px;flex-shrink:0">
           <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px">
             <strong style="font-size:12px;white-space:nowrap">${ico("download")} ${app.esc(app.t("rt_queue"))}</strong>
+            <select class="storm-select compact" id="rtSpeedMode" style="width:138px" title="${app.esc(app.t("rt_speed_mode"))}">
+              <option value="AutoHeadroom" ${(s.RuTrackerSpeedLimitMode || "AutoHeadroom") === "AutoHeadroom" ? "selected" : ""}>${app.esc(app.t("rt_speed_auto"))}</option>
+              <option value="Manual" ${(s.RuTrackerSpeedLimitMode === "Manual" || s.RuTrackerSpeedLimitMode === "Custom") ? "selected" : ""}>${app.esc(app.t("rt_speed_manual"))}</option>
+              <option value="Unlimited" ${s.RuTrackerSpeedLimitMode === "Unlimited" ? "selected" : ""}>${app.esc(app.t("rt_speed_unlim"))}</option>
+            </select>
+            <span id="rtSpeedManualWrap" class="${(s.RuTrackerSpeedLimitMode === "Manual" || s.RuTrackerSpeedLimitMode === "Custom") ? "" : "hidden"}" style="display:inline-flex;align-items:center;gap:4px">
+              <input class="storm-input tabular" id="rtSpeedManualMb" type="number" step="0.5" min="0" max="10000" value="${Number(s.RuTrackerGlobalSpeedLimitMbPerSec || 0) > 0 ? Number(s.RuTrackerGlobalSpeedLimitMbPerSec) : ""}" placeholder="${app.esc(app.t("rt_speed_mb_unit"))}" title="${app.esc(app.t("rt_speed_manual_mb"))}" style="width:76px;height:26px;font-size:11.4px"/>
+              <span style="font-size:11px;color:var(--muted);white-space:nowrap">${app.esc(app.t("rt_speed_mb_unit"))}</span>
+            </span>
             <div class="grow"></div>
             <button class="btn-3d btn-sm btn-emerald" id="rtKeepSeeding" type="button">${ico("refresh")}<span>${app.esc(tr("rt_keep_all_seeding", "Оставить всё на раздаче", "Keep all active queue for seeding"))}</span></button>
             <button class="btn-3d btn-sm btn-ghost" id="rtPauseAll" type="button">${ico("pause")}<span>${app.esc(app.t("btn_pause_all"))}</span></button>
@@ -824,8 +1142,44 @@
       renderTransfersDock(dock);
     }
 
+    function applyInspectPayload(targetTopic, data, isQuick) {
+      if (Array.isArray(data.files) && data.files.length) {
+        targetTopic.files = data.files;
+        selectedFileIdxs = new Set(data.files.map((_, idx) => idx));
+      }
+      if (data.torrentPath) targetTopic.torrent_path = data.torrentPath;
+      if (data.titleId) targetTopic.title_id = data.titleId;
+      if (data.displayVersion) targetTopic.display_version = data.displayVersion;
+      if (data.internalVersion != null && Number(data.internalVersion) > 0) {
+        targetTopic.internal_version = Number(data.internalVersion) || 0;
+      }
+      if (Array.isArray(data.dlcNames) && (data.dlcNames.length || !isQuick)) {
+        targetTopic.dlc_names = data.dlcNames;
+      }
+      if (!isQuick && Array.isArray(data.cloudLinks)) {
+        inspectedCloud = data.cloudLinks;
+      } else if (Array.isArray(data.cloudLinks) && data.cloudLinks.length) {
+        inspectedCloud = data.cloudLinks;
+      }
+      if (!userModifiedSlots && Array.isArray(data.slots) && data.slots.length) {
+        gameSlots = data.slots.map((sl, si) => normalizeSlot(sl, si));
+        fileSlotMap = buildSlotMapFromSlots(gameSlots, targetTopic.files || []);
+      } else if (gameSlots[0]) {
+        const s0 = (Array.isArray(data.slots) && data.slots[0]) || {};
+        if (!gameSlots[0].titleId) gameSlots[0].titleId = targetTopic.title_id || s0.titleId || "";
+        if (!gameSlots[0].displayVersion) gameSlots[0].displayVersion = targetTopic.display_version || s0.displayVersion || "";
+        if (!gameSlots[0].internalVersion) gameSlots[0].internalVersion = targetTopic.internal_version || Number(s0.internalVersion || 0);
+        if ((!gameSlots[0].dlcNames || !gameSlots[0].dlcNames.length) && Array.isArray(targetTopic.dlc_names)) gameSlots[0].dlcNames = targetTopic.dlc_names;
+        if (!gameSlots[0].iconUrl && s0.iconUrl) gameSlots[0].iconUrl = s0.iconUrl;
+      }
+      if (data.posterUrl) posterUrl = data.posterUrl;
+    }
+
     async function selectAndInspectTopic(topic) {
       if (!topic) return;
+      const mySeq = ++inspectSeq;
+      const reqTid = String(topic.topic_id || "");
+      userModifiedSlots = false;
       selectedTopic = topic;
       selectedFileIdxs = new Set((selectedTopic.files || []).map((_, idx) => idx));
       inspectedCloud = selectedTopic.cloud_links || [];
@@ -843,49 +1197,67 @@
       fileSlotMap = {};
       posterUrl = "";
       loadingFiles = true;
-      renderTopics();
+      // Preserve left-list scroll position by toggling .active in-place instead of resetting innerHTML
+      body.querySelectorAll("#rtTopicsList .rt-topic").forEach((b) => {
+        const idx = Number(b.dataset.rti);
+        const bt = (window.__rtSortedCache || [])[idx];
+        b.classList.toggle("active", !!(bt && bt.topic_id === reqTid));
+      });
       renderFiles();
       renderCloud();
-      const res = await app.ipc("rutracker_inspect_files", {
-        topicId: selectedTopic.topic_id,
-        infoHash: selectedTopic.info_hash || "",
-        title: selectedTopic.title || ""
+
+      // Phase 1: Instant zero-network cached metadata & TitleDB lookup (<5ms)
+      const qRes = await app.ipc("rutracker_quick_meta", {
+        topicId: reqTid,
+        infoHash: topic.info_hash || "",
+        title: topic.title || ""
       });
+      if (mySeq !== inspectSeq || !selectedTopic || String(selectedTopic.topic_id || "") !== reqTid) {
+        return;
+      }
+      if (qRes && qRes.ok && qRes.data) {
+        const prevDv = selectedTopic.display_version || "";
+        applyInspectPayload(selectedTopic, qRes.data, true);
+        if ((selectedTopic.display_version || "") !== prevDv) renderTopics();
+        if (qRes.data.fromCache === true) {
+          loadingFiles = false;
+          renderFiles();
+          renderCloud();
+          return;
+        }
+        renderFiles();
+        renderCloud();
+      }
+
+      // Phase 2: Parallel live HTML + torrent/filetree inspection with strict staleness guard
+      const res = await app.ipc("rutracker_inspect_files", {
+        topicId: reqTid,
+        infoHash: topic.info_hash || "",
+        title: topic.title || ""
+      });
+      if (mySeq !== inspectSeq || !selectedTopic || String(selectedTopic.topic_id || "") !== reqTid) {
+        return;
+      }
       loadingFiles = false;
-      if (res.ok && res.data) {
-        if (Array.isArray(res.data.files) && res.data.files.length) {
-          selectedTopic.files = res.data.files;
-          selectedFileIdxs = new Set(res.data.files.map((_, idx) => idx));
-        }
-        if (res.data.torrentPath) selectedTopic.torrent_path = res.data.torrentPath;
-        if (res.data.titleId) selectedTopic.title_id = res.data.titleId;
-        if (res.data.displayVersion) selectedTopic.display_version = res.data.displayVersion;
-        if (res.data.internalVersion != null) selectedTopic.internal_version = Number(res.data.internalVersion) || 0;
-        if (Array.isArray(res.data.dlcNames)) selectedTopic.dlc_names = res.data.dlcNames;
-        if (Array.isArray(res.data.cloudLinks)) inspectedCloud = res.data.cloudLinks;
-        if (Array.isArray(res.data.slots) && res.data.slots.length) {
-          gameSlots = res.data.slots.map((sl, si) => normalizeSlot(sl, si));
-          fileSlotMap = buildSlotMapFromSlots(gameSlots, selectedTopic.files || []);
-        } else if (gameSlots[0]) {
-          gameSlots[0].titleId = selectedTopic.title_id || gameSlots[0].titleId;
-          gameSlots[0].displayVersion = selectedTopic.display_version || gameSlots[0].displayVersion;
-          gameSlots[0].internalVersion = selectedTopic.internal_version || gameSlots[0].internalVersion;
-          if (Array.isArray(selectedTopic.dlc_names)) gameSlots[0].dlcNames = selectedTopic.dlc_names;
-        }
-        if (res.data.posterUrl) posterUrl = res.data.posterUrl;
+      if (res && res.ok && res.data) {
+        const prevDv2 = selectedTopic.display_version || "";
+        applyInspectPayload(selectedTopic, res.data, false);
+        if ((selectedTopic.display_version || "") !== prevDv2) renderTopics();
         if (res.data.cfChallenge) app.toast("warn", app.t("rt_cf_check"));
       }
       renderFiles();
       renderCloud();
     }
 
-    function renderTopics() {
+    function renderTopics(resetScroll) {
       const list = body.querySelector("#rtTopicsList");
+      const prevScroll = resetScroll ? 0 : (list ? list.scrollTop : 0);
       const fLow = topicFilterText.toLowerCase();
       const sorted = hits
         .filter((t) => !fLow || (t.title + " " + t.game_name + " " + t.title_id).toLowerCase().includes(fLow))
         .slice()
         .sort((a, b) => sortMode === "size" ? (b.size_bytes - a.size_bytes) : (b.seeds - a.seeds));
+      window.__rtSortedCache = sorted;
       body.querySelector("#rtCount").textContent = String(sorted.length);
       if (!sorted.length) {
         list.innerHTML = `<div style="color:var(--muted);text-align:center;padding:18px">${app.esc(app.t("rt_no_matches"))}</div>`;
@@ -902,6 +1274,7 @@
           </div>
         </button>
       `).join("");
+      list.scrollTop = prevScroll;
       list.querySelectorAll("[data-rti]").forEach((btn) => {
         btn.onclick = () => selectAndInspectTopic(sorted[Number(btn.dataset.rti)]);
       });
@@ -944,7 +1317,7 @@
         <div style="display:flex;flex-direction:column;gap:5px;padding-bottom:6px;border-bottom:1px solid var(--border)">
           <div style="font-size:11.2px;font-weight:800;color:var(--muted)">${app.esc(app.t("rt_slots_hdr"))} (${gameSlots.length})</div>
           ${gameSlots.map((sl, si) => {
-            const hasCustom = !!(sl.titleEn || sl.titleRu || sl.publisher || sl.iconPath || sl.badgePreset || sl.audioPath || sl.outputFilename);
+            const hasCustom = !!(sl.titleEn || sl.titleRu || sl.publisher || sl.iconPath || sl.badgePreset || sl.audioPath || sl.outputFilename || sl.modNameRomFs || sl.modNameExeFs);
             const xm = sl.extraLinksMap || { update: "", dlc: "", mod: "", rus: "" };
             const isCol = !!sl.collapsed;
             const slotFiles = gameSlots.length === 1
@@ -960,7 +1333,7 @@
             return `<div class="rt-slot-card${isCol ? " rt-slot-collapsed" : ""}" style="flex-wrap:wrap">
             <button class="storm-sq-btn storm-sq-xs" data-rtslot-col="${si}" type="button" title="${app.esc(isCol ? tr("rt_expand_slots", "Развернуть", "Expand") : tr("rt_collapse_slots", "Свернуть", "Collapse"))}"><span style="display:inline-flex;transform:rotate(${isCol ? "-90deg" : "0deg"})">${ico("chev_down")}</span></button>
             <input class="storm-check" type="checkbox" data-rtslot-en="${si}" ${sl.enabled !== false ? "checked" : ""}/>
-            ${sl.iconUrl ? `<img class="rt-slot-thumb" src="${app.esc(sl.iconUrl)}" alt=""/>` : ""}
+            ${sl.iconUrl ? `<img class="rt-slot-thumb" data-rtslot-cover="${si}" data-tip="${app.esc(tr("tip_zoom_cover", "Увеличить обложку", "Zoom cover"))}" src="${app.esc(sl.iconUrl)}" alt=""/>` : ""}
             <span class="badge ${hasCustom ? "ok" : "accent"}">${app.esc(app.t("rt_slot_prefix"))} #${si + 1}${hasCustom ? " *" : ""}</span>
             <input class="storm-input" data-rtslot-title="${si}" value="${app.esc(sl.title || "")}" placeholder="${app.esc(app.t("lbl_title_en"))}" style="flex:1;min-width:140px;height:28px;font-size:11.6px"/>
             ${!isCol ? `<select class="storm-select compact" data-rtslot-fmt="${si}" style="width:74px">
@@ -988,7 +1361,7 @@
           }).join("")}
         </div>` : "";
 
-      const localHtml = localFilesAdded.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px">${localFilesAdded.map((p, i) => `<span class="badge ok">${app.esc(p.split(/[\\/]/).pop())} <button style="border:0;background:none;color:inherit;cursor:pointer" data-rmlocal="${i}">x</button></span>`).join("")}</div>` : "";
+      const localHtml = localFilesAdded.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px">${localFilesAdded.map((p, i) => `<span class="badge ok">${app.esc(p.split(/[\\/]/).pop())} <button type="button" style="border:0;background:none;color:inherit;cursor:pointer;display:inline-flex;align-items:center" data-rmlocal="${i}" aria-label="${app.esc(app.t("btn_delete"))}">${ico("close")}</button></span>`).join("")}</div>` : "";
 
       const renderFileRow = (f, idx) => {
         const cls = f.kind === "BASE" ? "accent" : f.kind === "UPDATE" ? "info" : f.kind === "DLC" ? "warn" : f.kind === "MOD" ? "ok" : "";
@@ -1046,7 +1419,7 @@
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
             <div style="flex:1;min-width:140px;font-weight:800;font-size:12.4px">${app.esc(selectedTopic.game_name || selectedTopic.title)}</div>
           </div>
-          ${renderMetaBarHtml(topicMeta, "topic")}
+          ${gameSlots.length === 1 ? "" : renderMetaBarHtml(topicMeta, "topic")}
         </div>
         ${slotHtml}
         ${localHtml}
@@ -1099,7 +1472,15 @@
         };
       });
       const ff = fb.querySelector("#rtFilesFilter");
-      if (ff) ff.oninput = (e) => { fileFilterText = e.target.value; renderFiles(); };
+      if (ff) {
+        const applyFileFilter = debounce((val) => {
+          fileFilterText = val;
+          renderFiles();
+          const curFf = fb.querySelector("#rtFilesFilter");
+          if (curFf) { curFf.focus(); curFf.setSelectionRange(val.length, val.length); }
+        }, 120);
+        ff.oninput = (e) => applyFileFilter(e.target.value);
+      }
       fb.querySelectorAll("[data-rtf]").forEach((cb) => {
         cb.onchange = () => {
           const idx = Number(cb.dataset.rtf);
@@ -1127,9 +1508,10 @@
           sl.extraLinksMap[kind] = inp.value;
         };
       });
-      fb.querySelectorAll("[data-rtslot-title]").forEach((inp) => { inp.oninput = () => { const sl = gameSlots[Number(inp.dataset.rtslotTitle)]; sl.title = inp.value; sl.titleEn = inp.value; }; });
+      fb.querySelectorAll("[data-rtslot-title]").forEach((inp) => { inp.oninput = () => { userModifiedSlots = true; const sl = gameSlots[Number(inp.dataset.rtslotTitle)]; sl.title = inp.value; sl.titleEn = inp.value; }; });
       fb.querySelectorAll("[data-rtslot-outname]").forEach((inp) => {
         inp.oninput = () => {
+          userModifiedSlots = true;
           const clean = String(inp.value || "").replace(/[\r\n]+/g, " ");
           if (clean !== inp.value) inp.value = clean;
           gameSlots[Number(inp.dataset.rtslotOutname)].outputFilename = clean;
@@ -1139,6 +1521,7 @@
       fb.querySelectorAll("[data-rtslot-del]").forEach((btn) => {
         btn.onclick = () => {
           if (gameSlots.length <= 1) return;
+          userModifiedSlots = true;
           const delIdx = Number(btn.dataset.rtslotDel);
           gameSlots.splice(delIdx, 1);
           gameSlots.forEach((sl, idx) => { sl.slotIndex = idx + 1; });
@@ -1153,6 +1536,15 @@
           renderFiles();
         };
       });
+      fb.querySelectorAll("[data-rtslot-cover]").forEach((imgEl) => {
+        imgEl.onclick = (ev) => {
+          ev.stopPropagation();
+          const sl = gameSlots[Number(imgEl.dataset.rtslotCover)];
+          if (!sl || !sl.iconUrl) return;
+          const safeName = String(sl.title || (selectedTopic && selectedTopic.game_name) || "cover").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 60) || "cover";
+          openFullscreenGallery([sl.iconUrl], 0, `${safeName}.png`);
+        };
+      });
       fb.querySelectorAll("[data-rtslot-studio]").forEach((b) => {
         b.onclick = () => {
           const si = Number(b.dataset.rtslotStudio);
@@ -1162,34 +1554,85 @@
           if (old) old.remove();
           const box = document.createElement("div");
           box.id = "rtSlotStudioBox";
-          box.style.cssText = "margin-top:6px;padding:10px;border-radius:10px;border:1px solid var(--accent);background:var(--surface-2);display:grid;grid-template-columns:1fr 1fr;gap:8px";
+          box.className = "rt-slot-studio-box";
           box.innerHTML = `
             <div style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;font-weight:800;font-size:12px">
               <span>${app.esc(app.t("rt_slot_prefix"))} #${si + 1} - ${app.esc(app.t("tool_studio"))}</span>
               <button class="btn-3d btn-sm btn-ghost" id="rssClose" type="button">${app.esc(app.t("btn_close"))}</button>
             </div>
-            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Title EN<input class="storm-input" id="rssEn" value="${app.esc(sl.titleEn || sl.title || "")}"/></label>
-            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Title RU<input class="storm-input" id="rssRu" value="${app.esc(sl.titleRu || "")}"/></label>
-            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Publisher<input class="storm-input" id="rssPub" value="${app.esc(sl.publisher || "")}"/></label>
-            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Badge<select class="storm-select compact" id="rssBadge">
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">${app.esc(app.t("lbl_title_en"))}<input class="storm-input" id="rssEn" value="${app.esc(sl.titleEn || sl.title || "")}"/></label>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">${app.esc(app.t("lbl_title_ru"))}<input class="storm-input" id="rssRu" value="${app.esc(sl.titleRu || "")}"/></label>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">${app.esc(app.t("lbl_publisher"))}<input class="storm-input" id="rssPub" value="${app.esc(sl.publisher || "")}"/></label>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">${app.esc(app.t("cs_badge"))}<select class="storm-select compact" id="rssBadge">
               ${["", "RUS", "RUS+MOD", "60FPS", "HD", "FULL", "UPD", "DLC"].map((bg) => `<option value="${bg}" ${(sl.badgePreset || "") === bg ? "selected" : ""}>${bg || "-"}</option>`).join("")}
             </select></label>
-            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Icon path<input class="storm-input" id="rssIcon" value="${app.esc(sl.iconPath || "")}" placeholder="icon.png / jpg"/></label>
-            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">Banner audio<input class="storm-input" id="rssAudio" value="${app.esc(sl.audioPath || "")}" placeholder="audio.wav / bcwav"/></label>
+            <div class="rss-icon-drop" style="grid-column:1/-1" id="rssIconDrop" data-drop-role="icon_file" data-target-input="rssIcon" role="button" tabindex="0">
+              <div class="rss-icon-thumb" id="rssIconThumb">${ico("image")}</div>
+              <div style="flex:1;min-width:0;font-size:11.4px;display:flex;flex-direction:column;gap:2px">
+                <strong>${app.esc(app.t("cs_icon"))}</strong>
+                <span id="rssIconHint" style="color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${app.esc(sl.iconPath ? sl.iconPath.split(/[\\/]/).pop() : tr("rt_icon_drop_hint", "Нажмите или перетащите PNG / JPG / WEBP", "Click or drop PNG / JPG / WEBP"))}</span>
+              </div>
+              <button class="btn-3d btn-sm btn-ghost" id="rssPickIcon" type="button">${ico("image")}<span>${app.esc(app.t("btn_browse"))}</span></button>
+              <button class="btn-3d btn-sm btn-ghost" id="rssClearIcon" type="button" title="${app.esc(app.t("btn_clear"))}">${ico("trash")}</button>
+            </div>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">${app.esc(tr("lbl_icon_path", "Путь к иконке", "Icon path"))}<input class="storm-input" id="rssIcon" data-drop-role="icon_file" data-target-input="rssIcon" value="${app.esc(sl.iconPath || "")}" placeholder="icon.png / jpg"/></label>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">${app.esc(app.t("cs_audio"))}<div class="field-row"><input class="storm-input" id="rssAudio" data-drop-role="audio_file" data-target-input="rssAudio" value="${app.esc(sl.audioPath || "")}" placeholder="audio.wav / bcwav"/><button class="btn-3d btn-sm btn-ghost" id="rssPickAudio" type="button" title="${app.esc(app.t("btn_browse"))}">${ico("audio")}</button><button class="btn-3d btn-sm btn-ghost" id="rssClearAudio" type="button" title="${app.esc(app.t("btn_clear"))}">${ico("trash")}</button></div></label>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">${app.esc(tr("cs_mod_romfs", "Имя мода RomFS", "Mod name (RomFS)"))}<input class="storm-input" id="rssModRomFs" value="${app.esc(sl.modNameRomFs || "")}" placeholder="${app.esc(tr("cs_mod_romfs_ph", "Например: Russian Mod", "e.g. Russian Mod"))}"/></label>
+            <label style="font-size:11px;display:flex;flex-direction:column;gap:3px">${app.esc(tr("cs_mod_exefs", "Имя мода ExeFS", "Mod name (ExeFS)"))}<input class="storm-input" id="rssModExeFs" value="${app.esc(sl.modNameExeFs || "")}" placeholder="${app.esc(tr("cs_mod_exefs_ph", "Например: 60FPS Patch", "e.g. 60FPS Patch"))}"/></label>
             <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:6px">
               <button class="btn-3d btn-sm btn-primary" id="rssSave" type="button">${app.esc(app.t("btn_save"))}</button>
             </div>`;
           fb.prepend(box);
           window.StormUI.syncSelects(box);
+          const rssIconInp = box.querySelector("#rssIcon");
+          const rssAudioInp = box.querySelector("#rssAudio");
+          const rssIconDrop = box.querySelector("#rssIconDrop");
+          const rssIconHint = box.querySelector("#rssIconHint");
+          const rssIconThumb = box.querySelector("#rssIconThumb");
+          const syncRssIconLabel = () => {
+            const v = rssIconInp.value.trim();
+            if (rssIconHint) rssIconHint.textContent = v ? v.split(/[\\/]/).pop() : tr("rt_icon_drop_hint", "Нажмите или перетащите PNG / JPG / WEBP", "Click or drop PNG / JPG / WEBP");
+            if (!v && rssIconThumb) rssIconThumb.innerHTML = ico("image");
+          };
+          rssIconInp.addEventListener("input", syncRssIconLabel);
+          rssIconInp.addEventListener("change", syncRssIconLabel);
+          rssIconDrop.addEventListener("click", (ev) => {
+            if (ev.target && ev.target.closest("#rssClearIcon")) return;
+            app.ipc("pick_files", { mode: "rt_slot_icon" });
+          });
+          rssIconDrop.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); app.ipc("pick_files", { mode: "rt_slot_icon" }); }
+          });
+          box.querySelector("#rssPickIcon").onclick = (ev) => { ev.stopPropagation(); app.ipc("pick_files", { mode: "rt_slot_icon" }); };
+          box.querySelector("#rssClearIcon").onclick = (ev) => { ev.stopPropagation(); rssIconInp.value = ""; syncRssIconLabel(); };
+          box.querySelector("#rssPickAudio").onclick = () => app.ipc("pick_files", { mode: "rt_slot_audio" });
+          box.querySelector("#rssClearAudio").onclick = () => { rssAudioInp.value = ""; };
+          const showThumb = (dataUrl) => {
+            if (!rssIconThumb) return;
+            if (typeof dataUrl !== "string" || !/^data:image\/(png|jpeg|jpg|webp|bmp);base64,/i.test(dataUrl)) {
+              return;
+            }
+            rssIconThumb.textContent = "";
+            const im = document.createElement("img");
+            im.src = dataUrl;
+            im.alt = "";
+            rssIconThumb.appendChild(im);
+          };
+          bindMediaDropZone(rssIconDrop, rssIconInp, ["png", "jpg", "jpeg", "webp", "bmp"], showThumb);
+          bindMediaDropZone(rssIconInp, rssIconInp, ["png", "jpg", "jpeg", "webp", "bmp"], showThumb);
+          bindMediaDropZone(rssAudioInp, rssAudioInp, ["wav", "bcwav"], null);
           box.querySelector("#rssClose").onclick = () => box.remove();
           box.querySelector("#rssSave").onclick = () => {
+            userModifiedSlots = true;
             sl.titleEn = box.querySelector("#rssEn").value.trim();
             sl.title = sl.titleEn || sl.title;
             sl.titleRu = box.querySelector("#rssRu").value.trim();
             sl.publisher = box.querySelector("#rssPub").value.trim();
             sl.badgePreset = box.querySelector("#rssBadge").value;
-            sl.iconPath = box.querySelector("#rssIcon").value.trim();
-            sl.audioPath = box.querySelector("#rssAudio").value.trim();
+            sl.iconPath = rssIconInp.value.trim();
+            sl.audioPath = rssAudioInp.value.trim();
+            sl.modNameRomFs = box.querySelector("#rssModRomFs").value.trim();
+            sl.modNameExeFs = box.querySelector("#rssModExeFs").value.trim();
             box.remove();
             renderFiles();
             app.toast("ok", app.t("btn_saved"));
@@ -1216,7 +1659,7 @@
         return;
       }
       box.innerHTML = inspectedCloud.map((cl, idx) => `
-        <div style="display:flex;align-items:center;gap:6px;padding:7px 9px;border-radius:9px;border:1px solid var(--border);background:var(--surface-2)">
+        <div style="display:flex;align-items:center;gap:6px;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:var(--surface-2)">
           <span class="badge info">${app.esc(cl.provider || "CLOUD")}</span>
           <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.6px" title="${app.esc(cl.url)}">${app.esc(cl.label || cl.url)}</span>
           <button class="btn-3d btn-sm btn-primary" data-rtcl="${idx}" type="button">${ico("download")}</button>
@@ -1240,23 +1683,30 @@
     async function doSearch(live) {
       const q = body.querySelector("#rtQuery").value.trim();
       const cat = body.querySelector("#rtCat").value;
-      const r = await app.ipc(live ? "rutracker_live_search" : "rutracker_search", { query: q, category: cat });
-      if (r.ok && r.data) {
-        hits = r.data.hits || [];
-        renderTopics();
-        if (live && r.data.fallbackReason) app.toast("warn", r.data.fallbackReason);
+      const list = body.querySelector("#rtTopicsList");
+      if (list && !hits.length) {
+        list.innerHTML = `<div class="rt-err-box"><span class="storm-spin"></span><span>${app.esc(tr("cat_media_loading", "Загрузка...", "Loading..."))}</span></div>`;
       }
+      const cmd = live ? "rutracker_live_search" : "rutracker_search";
+      let r = await app.ipc(cmd, { query: q, category: cat }, 45000);
+      if (!r || !r.ok) {
+        await new Promise((res) => setTimeout(res, 350));
+        r = await app.ipc(cmd, { query: q, category: cat }, 45000);
+      }
+      if (r && r.ok && r.data) {
+        hits = r.data.hits || [];
+        renderTopics(true);
+        if (live && r.data.fallbackReason) app.toast("warn", r.data.fallbackReason);
+        return;
+      }
+      const errMsg = (r && r.error) || tr("err_server", "Ошибка связи с сервером", "Server communication error");
+      if (list) {
+        list.innerHTML = `<div class="rt-err-box"><div style="color:var(--rose);font-weight:700">${app.esc(errMsg)}</div><button class="btn-3d btn-sm btn-primary" id="rtRetryBtn" type="button">${ico("retry")}<span>${app.esc(tr("rt_retry", "Повторить", "Retry"))}</span></button></div>`;
+        const rb = list.querySelector("#rtRetryBtn");
+        if (rb) rb.onclick = () => doSearch(live);
+      }
+      app.toast("err", errMsg);
     }
-
-    window.StormModals.handleRuTrackerLocalDrop = (paths) => {
-      if (!Array.isArray(paths) || !paths.length) return false;
-      const bd = document.getElementById("modalBackdrop");
-      if (!bd || bd.classList.contains("hidden") || !document.getElementById("rtFilesBody")) return false;
-      paths.forEach((p) => { if (p && !localFilesAdded.includes(p)) localFilesAdded.push(p); });
-      renderFiles();
-      app.toast("ok", `+${paths.length}`);
-      return true;
-    };
 
     activePickerCallback = async (mode, paths) => {
       if (mode === "torrent" && paths[0]) {
@@ -1282,7 +1732,27 @@
       } else if (mode === "rt_local" && paths.length) {
         paths.forEach((p) => { if (!localFilesAdded.includes(p)) localFilesAdded.push(p); });
         renderFiles();
+      } else if (mode === "rt_slot_icon" && paths[0]) {
+        const inp = body.querySelector("#rssIcon");
+        if (inp) {
+          inp.value = paths[0];
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+          inp.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      } else if (mode === "rt_slot_audio" && paths[0]) {
+        const inp = body.querySelector("#rssAudio");
+        if (inp) {
+          inp.value = paths[0];
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+          inp.dispatchEvent(new Event("change", { bubbles: true }));
+        }
       }
+    };
+    activeRtLocalDrop = (paths) => {
+      if (!Array.isArray(paths) || !paths.length) return false;
+      paths.forEach((p) => { if (p && !localFilesAdded.includes(p)) localFilesAdded.push(p); });
+      renderFiles();
+      return true;
     };
 
     body.querySelectorAll("[data-rttab]").forEach((b) => {
@@ -1292,38 +1762,17 @@
         applyTabLayout();
       };
     });
-    body.querySelector("#rtToggleAccess").onclick = () => {
-      accessOpen = !accessOpen;
-      body.querySelector("#rtAccessBox").classList.toggle("hidden", !accessOpen);
+    const openNetSettings = () => {
+      closeModal();
+      app.settingsTab = "net";
+      app.openSettingsModal();
     };
-    body.querySelector("#rtDoLogin").onclick = async () => {
-      const u = body.querySelector("#rtUser").value.trim();
-      const pw = body.querySelector("#rtPass").value;
-      if (!u || !pw) return;
-      const r = await app.ipc("rutracker_login", { username: u, password: pw });
-      if (r.ok) { app.toast("ok", app.t("rt_login_ok")); body.querySelector("#rtCookie").value = "***"; }
-      else app.toast("err", r.error || "Login failed");
-    };
-    body.querySelector("#rtPickDl").onclick = () => app.ipc("pick_folder", { target: "rutracker_dl" });
-    body.querySelector("#rtSaveAccess").onclick = async () => {
-      const ns = Object.assign({}, app.state.settings, {
-        RuTrackerUsername: body.querySelector("#rtUser").value.trim(),
-        RuTrackerMirror: body.querySelector("#rtMirror").value.trim(),
-        RuTrackerProxy: body.querySelector("#rtProxy").value.trim(),
-        RuTrackerCookie: body.querySelector("#rtCookie").value.trim(),
-        RuTrackerCfClearance: body.querySelector("#rtCfCookie").value.trim(),
-        RuTrackerDownloadFolder: body.querySelector("#rtDlDir").value.trim(),
-        RuTrackerMaxDownloadMbps: Number(body.querySelector("#rtMaxDl").value || 0),
-        RuTrackerMaxUploadMbps: Number(body.querySelector("#rtMaxUl").value || 0),
-        RuTrackerAutoBuildTask: body.querySelector("#rtAutoBuild").checked,
-        RuTrackerDeleteSourceOnSuccess: body.querySelector("#rtDelSrc").checked,
-      });
-      await app.ipc("save_settings", ns);
-      app.toast("ok", app.t("btn_saved"));
-    };
-    body.querySelector("#rtCfCheck").onclick = () => app.ipc("open_turnstile", { url: body.querySelector("#rtMirror").value.trim() || "https://rutracker.org" });
+    const btnNet1 = body.querySelector("#rtOpenNetSettings");
+    if (btnNet1) btnNet1.onclick = openNetSettings;
+    body.querySelector("#rtCfCheck").onclick = () => app.ipc("open_turnstile", { url: (s.RuTrackerMirror || "https://rutracker.org").trim() });
     body.querySelector("#rtImportTorrent").onclick = () => app.ipc("pick_files", { mode: "torrent" });
     body.querySelector("#rtAddSlot").onclick = () => {
+      userModifiedSlots = true;
       gameSlots.push(normalizeSlot({ slotIndex: gameSlots.length + 1, title: `${app.t("rt_slot_prefix")} #${gameSlots.length + 1}`, format: "NSZ", fileIndices: [], enabled: true }, gameSlots.length));
       renderFiles();
     };
@@ -1335,6 +1784,7 @@
       });
       if (r.ok && r.data && Array.isArray(r.data.slots) && r.data.slots.length) {
         allSlotsCollapsed = false;
+        userModifiedSlots = true;
         gameSlots = r.data.slots.map((sl, si) => normalizeSlot(sl, si));
         fileSlotMap = buildSlotMapFromSlots(gameSlots, selectedTopic.files || []);
         renderFiles();
@@ -1378,11 +1828,12 @@
       }
     };
     body.querySelector("#rtAddPc").onclick = () => app.ipc("pick_files", { mode: "rt_local" });
-    body.querySelector("#rtTopicsFilter").oninput = (e) => { topicFilterText = e.target.value; renderTopics(); };
+    body.querySelector("#rtTopicsFilter").oninput = debounce((e) => { topicFilterText = e.target.value; renderTopics(true); }, 120);
     body.querySelector("#rtBtnSearch").onclick = () => doSearch(false);
     body.querySelector("#rtBtnLive").onclick = () => doSearch(true);
     body.querySelector("#rtQuery").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(false); });
-    body.querySelector("#rtSort").onchange = (e) => { sortMode = e.target.value; renderTopics(); };
+    body.querySelector("#rtCat").onchange = () => doSearch(false);
+    body.querySelector("#rtSort").onchange = (e) => { sortMode = e.target.value; renderTopics(true); };
     body.querySelectorAll("[data-rtchip]").forEach((b) => {
       b.onclick = () => { body.querySelector("#rtQuery").value = b.dataset.rtchip; doSearch(false); };
     });
@@ -1419,6 +1870,42 @@
     body.querySelector("#rtPauseAll").onclick = () => app.ipc("rutracker_queue_action", { action: "pause_all" });
     body.querySelector("#rtResumeAll").onclick = () => app.ipc("rutracker_queue_action", { action: "resume_all" });
     body.querySelector("#rtClearDone").onclick = () => app.ipc("rutracker_queue_action", { action: "clear_done" });
+    const rtSpeedModeEl = body.querySelector("#rtSpeedMode");
+    const rtSpeedManualWrap = body.querySelector("#rtSpeedManualWrap");
+    const rtSpeedManualEl = body.querySelector("#rtSpeedManualMb");
+    const rtSpeedBannerBadge = body.querySelector("#rtSpeedBannerBadge");
+    const syncRtSpeedUi = () => {
+      const m = rtSpeedModeEl ? rtSpeedModeEl.value : "AutoHeadroom";
+      const isMan = m === "Manual" || m === "Custom";
+      if (rtSpeedManualWrap) rtSpeedManualWrap.classList.toggle("hidden", !isMan);
+      const mb = rtSpeedManualEl ? Math.max(0, Number(rtSpeedManualEl.value || 0)) : 0;
+      if (rtSpeedBannerBadge) {
+        rtSpeedBannerBadge.textContent = isMan && mb > 0
+          ? `${app.t("rt_speed_manual")}: ${mb} ${app.t("rt_speed_mb_unit")}`
+          : (m === "Unlimited" ? app.t("rt_speed_unlim") : (isMan ? app.t("rt_speed_manual") : app.t("rt_speed_auto")));
+      }
+      if (window.StormUI && window.StormUI.syncSelects) window.StormUI.syncSelects(body);
+    };
+    const saveRtSpeedLimit = async () => {
+      if (!app.state.settings) return;
+      const m = rtSpeedModeEl ? rtSpeedModeEl.value : "AutoHeadroom";
+      const rawMb = rtSpeedManualEl ? Number(rtSpeedManualEl.value || 0) : 0;
+      const mb = Number.isFinite(rawMb) && rawMb > 0 ? Math.min(10000, rawMb) : 0;
+      app.state.settings.RuTrackerSpeedLimitMode = m;
+      app.state.settings.RuTrackerGlobalSpeedLimitMbPerSec = mb;
+      syncRtSpeedUi();
+      const res = await app.ipc("save_settings", app.state.settings);
+      if (res && !res.ok) app.toast("err", res.error || "Failed to save speed limit");
+    };
+    if (rtSpeedModeEl) rtSpeedModeEl.addEventListener("change", saveRtSpeedLimit);
+    if (rtSpeedManualEl) {
+      rtSpeedManualEl.addEventListener("change", saveRtSpeedLimit);
+      rtSpeedManualEl.addEventListener("blur", saveRtSpeedLimit);
+      rtSpeedManualEl.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") { ev.preventDefault(); saveRtSpeedLimit(); }
+      });
+    }
+    syncRtSpeedUi();
 
     document.getElementById("rtFootClose").onclick = closeModal;
     document.getElementById("rtFootOpen").onclick = () => {
@@ -1482,8 +1969,10 @@
           format: sl.format || "NSZ",
           iconPath: sl.iconPath || "",
           badgePreset: sl.badgePreset || "",
-          badgeText: sl.badgePreset || "",
+          badgeText: sl.badgeText || "",
           audioPath: sl.audioPath || "",
+          modNameRomFs: sl.modNameRomFs || "",
+          modNameExeFs: sl.modNameExeFs || "",
           extraLinks: serializeExtraLinks(sl),
           stitchDlcUnlocker: !!sl.stitchDlcUnlocker,
           appendAutoTags: sl.appendAutoTags !== false
@@ -1632,7 +2121,7 @@
         if ((!q || String(e.name || "").toLowerCase().includes(q)) && (sec === "ALL" || sec === "Container")) {
           rows.push(`<div class="insp-item ${activeEntry === e.name && !activeInner ? "active" : ""}" data-en="${app.esc(e.name)}" data-in="">
             <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ico("chip")} ${app.esc(e.name)}</span>
-            <span class="badge info">${app.esc(e.type || "Container")} · ${fmtBytes(e.size)}</span>
+            <span class="badge info">${app.esc(e.type || "Container")} | ${fmtBytes(e.size)}</span>
           </div>`);
         }
         (e.files || []).forEach((f) => {
@@ -1640,7 +2129,7 @@
           if (q && !String(f.path || "").toLowerCase().includes(q)) return;
           rows.push(`<div class="insp-item ${activeEntry === e.name && activeInner === f.path ? "active" : ""}" style="padding-left:22px" data-en="${app.esc(e.name)}" data-in="${app.esc(f.path)}">
             <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${app.esc(f.path)}</span>
-            <span class="tabular" style="font-size:10.5px;color:var(--muted)">${app.esc(f.section)} · ${fmtBytes(f.size)}</span>
+            <span class="tabular" style="font-size:10.5px;color:var(--text)">${app.esc(f.section)} | ${fmtBytes(f.size)}</span>
           </div>`);
         });
       });
@@ -1676,7 +2165,7 @@
       const r = await app.ipc("inspect_romfs", { path: fp });
       if (!r.ok) { app.toast("err", r.error || "Error"); return; }
       treeData = r.data;
-      body.querySelector("#inspMeta").textContent = `${treeData.container || ""} · ${(treeData.entries || []).length}`;
+      body.querySelector("#inspMeta").textContent = `${treeData.container || ""} | ${(treeData.entries || []).length}`;
       body.querySelector("#inspExtractFiltered").disabled = false;
       renderTree();
     }
@@ -1707,8 +2196,10 @@
   }
 
   // ==================== 3. NACP / SMDH AND VISUAL ICON BADGE STUDIO ====================
-  function openControlStudio(initialPath, initialEn, initialRu, initialPub) {
+  function openControlStudio(initialPath, initialEn, initialRu, initialPub, initialOpts) {
     const app = window.STORM_APP;
+    const initModRomFs = (initialOpts && initialOpts.modNameRomFs) || "";
+    const initModExeFs = (initialOpts && initialOpts.modNameExeFs) || "";
     const MULTI_BADGES = ["RUS", "MOD", "60FPS", "UPD", "DLC", "CHEATS"];
     const badgeColor = (lbl) => {
       const t = String(lbl || "").toUpperCase();
@@ -1725,70 +2216,80 @@
 
     const body = openModal(
       app.t("tool_studio"),
-      `<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">
-        <div style="width:140px;display:flex;flex-direction:column;align-items:center;gap:6px;flex-shrink:0">
-          <div id="csPreviewBox" style="width:136px;height:136px;border-radius:14px;border:1px solid var(--border);background:var(--bg-2);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden">
-            <canvas id="csPreviewCanvas" width="256" height="256" style="width:136px;height:136px;display:block"></canvas>
+      `<div class="cs-bento">
+        <div class="cs-section-card" style="align-items:center">
+          <div id="csPreviewBox" data-drop-role="icon_file" data-target-input="csIcon" style="width:192px;height:192px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-2);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;cursor:pointer">
+            <canvas id="csPreviewCanvas" width="256" height="256" style="width:192px;height:192px;display:block"></canvas>
             <img id="csPreviewImg" src="" alt="" style="display:none"/>
           </div>
-          <div id="csMetaInfo" class="mono" style="font-size:10.5px;color:var(--muted);text-align:center;word-break:break-all"></div>
+          <div id="csMetaInfo" class="mono" style="font-size:11px;color:var(--muted);text-align:center;word-break:break-all"></div>
+          <div class="inline-op-status hidden" id="csStatusBox" style="width:100%"><span class="storm-spin"></span><span id="csStatusText">${app.esc(tr("op_applying", "Применяю изменения без пересборки...", "Applying changes in-place..."))}</span></div>
         </div>
-        <div class="params-grid" style="flex:1;min-width:260px">
-          <div class="field-block span-2">
-            <label class="field-label">${app.esc(app.t("cs_in"))}</label>
-            <div class="field-row"><input class="storm-input" id="csIn" value="${app.esc(initialPath || "")}"/><button class="btn-3d btn-sm btn-ghost" id="csPickIn" type="button">${app.esc(app.t("btn_browse"))}</button><button class="btn-3d btn-sm btn-ghost" id="csReadMeta" type="button">${ico("retry")}</button></div>
+        <div class="cs-form-stack">
+          <div class="cs-section-card">
+            <div class="cat-det-card-head"><span class="cat-det-card-head-title">${ico("folder")}<span>${app.esc(tr("cat_blk_info", "Файлы и названия", "Files and titles"))}</span></span></div>
+            <div class="field-block">
+              <label class="field-label">${app.esc(app.t("cs_in"))}</label>
+              <div class="field-row"><input class="storm-input mono" id="csIn" value="${app.esc(initialPath || "")}"/><button class="btn-3d btn-sm btn-ghost" id="csPickIn" type="button">${app.esc(app.t("btn_browse"))}</button><button class="btn-3d btn-sm btn-ghost" id="csReadMeta" type="button">${ico("retry")}</button></div>
+            </div>
+            <div class="field-block">
+              <label class="field-label">${app.esc(app.t("cs_out"))}</label>
+              <input class="storm-input mono" id="csOut" value="${app.esc(initialPath || "")}"/>
+            </div>
+            <div class="cs-grid-2">
+              <div class="field-block">
+                <label class="field-label">${app.esc(app.t("lbl_title_en"))}</label>
+                <input class="storm-input" id="csEn" value="${app.esc(initialEn || "")}"/>
+              </div>
+              <div class="field-block">
+                <label class="field-label">${app.esc(app.t("lbl_title_ru"))}</label>
+                <input class="storm-input" id="csRu" value="${app.esc(initialRu || "")}"/>
+              </div>
+            </div>
+            <div class="field-block">
+              <label class="field-label">${app.esc(app.t("lbl_publisher"))}</label>
+              <input class="storm-input" id="csPub" value="${app.esc(initialPub || "")}"/>
+            </div>
           </div>
-          <div class="field-block span-2">
-            <label class="field-label">${app.esc(app.t("cs_out"))}</label>
-            <input class="storm-input" id="csOut" value="${app.esc(initialPath || "")}"/>
-          </div>
-          <div class="field-block">
-            <label class="field-label">${app.esc(app.t("lbl_title_en"))}</label>
-            <input class="storm-input" id="csEn" value="${app.esc(initialEn || "")}"/>
-          </div>
-          <div class="field-block">
-            <label class="field-label">${app.esc(app.t("lbl_title_ru"))}</label>
-            <input class="storm-input" id="csRu" value="${app.esc(initialRu || "")}"/>
-          </div>
-          <div class="field-block span-2">
-            <label class="field-label">${app.esc(app.t("lbl_publisher"))}</label>
-            <input class="storm-input" id="csPub" value="${app.esc(initialPub || "")}"/>
-          </div>
-          <div class="field-block">
-            <label class="field-label">${app.esc(tr("cs_mod_romfs", "Имя мода RomFS", "Mod name (RomFS)"))}</label>
-            <input class="storm-input" id="csModRomFs" placeholder="${app.esc(tr("cs_mod_romfs_ph", "Например: Russian Mod", "e.g. Russian Mod"))}"/>
-          </div>
-          <div class="field-block">
-            <label class="field-label">${app.esc(tr("cs_mod_exefs", "Имя мода ExeFS", "Mod name (ExeFS)"))}</label>
-            <input class="storm-input" id="csModExeFs" placeholder="${app.esc(tr("cs_mod_exefs_ph", "Например: 60FPS Patch", "e.g. 60FPS Patch"))}"/>
-          </div>
-          <div class="field-block">
-            <label class="field-label">${app.esc(app.t("cs_icon"))}</label>
-            <div class="field-row"><input class="storm-input" id="csIcon"/><button class="btn-3d btn-sm btn-ghost" id="csPickIcon" type="button">${ico("image")}</button></div>
-          </div>
-          <div class="field-block">
-            <label class="field-label">${app.esc(app.t("cs_audio"))}</label>
-            <div class="field-row"><input class="storm-input" id="csAudio"/><button class="btn-3d btn-sm btn-ghost" id="csPickAudio" type="button">${ico("audio")}</button></div>
-          </div>
-          <div class="field-block span-2">
-            <label class="field-label">${app.esc(tr("cs_multi_badges", "Комбинируемые бейджи на иконке", "Combinable icon badges"))}</label>
+          <div class="cs-section-card">
+            <div class="cat-det-card-head"><span class="cat-det-card-head-title">${ico("image")}<span>${app.esc(tr("cs_multi_badges", "Комбинируемые бейджи на иконке", "Combinable icon badges"))}</span></span></div>
+            <div class="cs-grid-2">
+              <div class="field-block">
+                <label class="field-label">${app.esc(tr("cs_mod_romfs", "Имя мода RomFS", "Mod name (RomFS)"))}</label>
+                <input class="storm-input" id="csModRomFs" value="${app.esc(initModRomFs)}" placeholder="${app.esc(tr("cs_mod_romfs_ph", "Например: Russian Mod", "e.g. Russian Mod"))}"/>
+              </div>
+              <div class="field-block">
+                <label class="field-label">${app.esc(tr("cs_mod_exefs", "Имя мода ExeFS", "Mod name (ExeFS)"))}</label>
+                <input class="storm-input" id="csModExeFs" value="${app.esc(initModExeFs)}" placeholder="${app.esc(tr("cs_mod_exefs_ph", "Например: 60FPS Patch", "e.g. 60FPS Patch"))}"/>
+              </div>
+              <div class="field-block">
+                <label class="field-label">${app.esc(app.t("cs_icon"))}</label>
+                <div class="field-row"><input class="storm-input" id="csIcon" data-drop-role="icon_file" data-target-input="csIcon"/><button class="btn-3d btn-sm btn-ghost" id="csPickIcon" type="button">${ico("image")}</button><button class="btn-3d btn-sm btn-ghost" id="csClearIcon" type="button" title="${app.esc(app.t("btn_clear"))}">${ico("trash")}</button></div>
+              </div>
+              <div class="field-block">
+                <label class="field-label">${app.esc(app.t("cs_audio"))}</label>
+                <div class="field-row"><input class="storm-input" id="csAudio" data-drop-role="audio_file" data-target-input="csAudio"/><button class="btn-3d btn-sm btn-ghost" id="csPickAudio" type="button">${ico("audio")}</button><button class="btn-3d btn-sm btn-ghost" id="csClearAudio" type="button" title="${app.esc(app.t("btn_clear"))}">${ico("trash")}</button></div>
+              </div>
+            </div>
             <div class="badge-multi-grid" id="csBadgeGrid">
               ${MULTI_BADGES.map((b) => `<label class="badge-chk-pill"><input class="storm-check cs-badge-chk" type="checkbox" value="${b}"/><span>${b}</span></label>`).join("")}
             </div>
-          </div>
-          <div class="field-block">
-            <label class="field-label">${app.esc(app.t("cs_badge"))}</label>
-            <input class="storm-input" id="csBadge" placeholder="${app.esc(tr("cs_badge_custom_ph", "Свой текст: HD, 4K, ENG", "Custom text: HD, 4K, ENG"))}"/>
-          </div>
-          <div class="field-block">
-            <label class="field-label">${app.esc(app.t("cs_badge_pos"))}</label>
-            <select class="storm-select" id="csBadgePos">
-              <option value="bottom">${app.esc(app.t("pos_bottom"))}</option>
-              <option value="tr">${app.esc(app.t("pos_tr"))}</option>
-              <option value="tl">${app.esc(app.t("pos_tl"))}</option>
-              <option value="br">${app.esc(app.t("pos_br"))}</option>
-              <option value="bl">${app.esc(app.t("pos_bl"))}</option>
-            </select>
+            <div class="cs-grid-2">
+              <div class="field-block">
+                <label class="field-label">${app.esc(app.t("cs_badge"))}</label>
+                <input class="storm-input" id="csBadge" placeholder="${app.esc(tr("cs_badge_custom_ph", "Свой текст: HD, 4K, ENG", "Custom text: HD, 4K, ENG"))}"/>
+              </div>
+              <div class="field-block">
+                <label class="field-label">${app.esc(app.t("cs_badge_pos"))}</label>
+                <select class="storm-select" id="csBadgePos">
+                  <option value="bottom">${app.esc(app.t("pos_bottom"))}</option>
+                  <option value="tr">${app.esc(app.t("pos_tr"))}</option>
+                  <option value="tl">${app.esc(app.t("pos_tl"))}</option>
+                  <option value="br">${app.esc(app.t("pos_br"))}</option>
+                  <option value="bl">${app.esc(app.t("pos_bl"))}</option>
+                </select>
+              </div>
+            </div>
           </div>
         </div>
       </div>`,
@@ -1950,33 +2451,56 @@
     body.querySelector("#csPickIn").onclick = () => app.ipc("pick_files", { mode: "control_in" });
     body.querySelector("#csPickIcon").onclick = () => app.ipc("pick_files", { mode: "icon" });
     body.querySelector("#csPickAudio").onclick = () => app.ipc("pick_files", { mode: "audio" });
+    const csIconInp = body.querySelector("#csIcon");
+    const csAudioInp = body.querySelector("#csAudio");
+    const csPreviewBox = body.querySelector("#csPreviewBox");
+    body.querySelector("#csClearIcon").onclick = () => { csIconInp.value = ""; img.src = ""; renderBadgePreview(); };
+    body.querySelector("#csClearAudio").onclick = () => { csAudioInp.value = ""; };
+    csPreviewBox.addEventListener("click", () => app.ipc("pick_files", { mode: "icon" }));
+    const onCsPreview = (dataUrl) => { img.src = dataUrl; img.onload = () => renderBadgePreview(); };
+    bindMediaDropZone(csPreviewBox, csIconInp, ["png", "jpg", "jpeg", "webp", "bmp"], onCsPreview);
+    bindMediaDropZone(csIconInp, csIconInp, ["png", "jpg", "jpeg", "webp", "bmp"], onCsPreview);
+    bindMediaDropZone(csAudioInp, csAudioInp, ["wav", "bcwav"], null);
     document.getElementById("csClose").onclick = closeModal;
-    document.getElementById("csApply").onclick = async () => {
-      const checkedBadges = Array.from(body.querySelectorAll(".cs-badge-chk:checked")).map((c) => c.value);
-      const customBadge = body.querySelector("#csBadge").value.trim();
-      const badgePos = body.querySelector("#csBadgePos").value || "bottom";
-      const badgesCsv = checkedBadges.join(",");
-      const badgesWithPos = checkedBadges.length && badgePos !== "br" ? `${badgePos},${badgesCsv}` : badgesCsv;
-      const badgePreset = checkedBadges.length ? `${badgePos},${badgesCsv}` : badgePos;
-      const modNameRomFs = body.querySelector("#csModRomFs").value.trim();
-      const modNameExeFs = body.querySelector("#csModExeFs").value.trim();
-      const r = await app.ipc("patch_control_inplace", {
-        inputPath: body.querySelector("#csIn").value.trim(),
-        outputPath: body.querySelector("#csOut").value.trim(),
-        titleEn: body.querySelector("#csEn").value.trim(),
-        titleRu: body.querySelector("#csRu").value.trim(),
-        publisher: body.querySelector("#csPub").value.trim(),
-        iconPath: body.querySelector("#csIcon").value.trim(),
-        badges: badgesWithPos,
-        badgePreset,
-        badgeText: customBadge,
-        badgePos,
-        modNameRomFs,
-        modNameExeFs,
-        bannerAudioPath: body.querySelector("#csAudio").value.trim(),
-      });
-      if (r.ok) { app.toast("ok", app.t("cs_ok")); closeModal(); }
-      else app.toast("err", r.error || "Patch failed");
+    const csApplyBtn = document.getElementById("csApply");
+    const csStatusBox = body.querySelector("#csStatusBox");
+    let csBusy = false;
+    csApplyBtn.onclick = async () => {
+      if (csBusy) return;
+      csBusy = true;
+      csApplyBtn.disabled = true;
+      if (csStatusBox) csStatusBox.classList.remove("hidden");
+      try {
+        const checkedBadges = Array.from(body.querySelectorAll(".cs-badge-chk:checked")).map((c) => c.value);
+        const customBadge = body.querySelector("#csBadge").value.trim();
+        const badgePos = body.querySelector("#csBadgePos").value || "bottom";
+        const badgesCsv = checkedBadges.join(",");
+        const badgesWithPos = checkedBadges.length && badgePos !== "br" ? `${badgePos},${badgesCsv}` : badgesCsv;
+        const badgePreset = checkedBadges.length ? `${badgePos},${badgesCsv}` : badgePos;
+        const modNameRomFs = body.querySelector("#csModRomFs").value.trim();
+        const modNameExeFs = body.querySelector("#csModExeFs").value.trim();
+        const r = await app.ipc("patch_control_inplace", {
+          inputPath: body.querySelector("#csIn").value.trim(),
+          outputPath: body.querySelector("#csOut").value.trim(),
+          titleEn: body.querySelector("#csEn").value.trim(),
+          titleRu: body.querySelector("#csRu").value.trim(),
+          publisher: body.querySelector("#csPub").value.trim(),
+          iconPath: body.querySelector("#csIcon").value.trim(),
+          badges: badgesWithPos,
+          badgePreset,
+          badgeText: customBadge,
+          badgePos,
+          modNameRomFs,
+          modNameExeFs,
+          bannerAudioPath: body.querySelector("#csAudio").value.trim(),
+        }, 600000);
+        if (r && r.ok) { app.toast("ok", app.t("cs_ok")); closeModal(); }
+        else app.toast("err", (r && r.error) || "Patch failed");
+      } finally {
+        csBusy = false;
+        if (csApplyBtn) csApplyBtn.disabled = false;
+        if (csStatusBox) csStatusBox.classList.add("hidden");
+      }
     };
   }
 
@@ -1996,8 +2520,8 @@
             <input class="storm-input tabular" id="sndPort" value="8765" style="max-width:95px"/>
             <button class="btn-3d btn-sm btn-primary" id="sndStart" type="button">${ico("qr")}<span>${app.esc(app.t("snd_start"))}</span></button>
             <button class="btn-3d btn-sm btn-danger" id="sndStop" type="button">${ico("stop")}<span>${app.esc(app.t("snd_stop"))}</span></button>
-            <select class="storm-select compact" id="sndDbiTarget" style="width:142px"><option value="microsd">5: MicroSD</option><option value="nand">6: NAND</option></select>
-            <button class="btn-3d btn-sm btn-amber" id="sndUsb" type="button">${ico("chip")}<span>DBI USB</span></button>
+            <select class="storm-select compact desktop-only" id="sndDbiTarget" style="width:142px"><option value="microsd">5: MicroSD</option><option value="nand">6: NAND</option></select>
+            <button class="btn-3d btn-sm btn-amber desktop-only" id="sndUsb" type="button">${ico("chip")}<span>DBI USB</span></button>
             <button class="btn-3d btn-sm btn-emerald" id="sndSdCopy" type="button">${ico("folder")}<span>SD / USB</span></button>
           </div>
           <div class="cat-progress-bar hidden" id="sndCopyProgWrap">
@@ -2021,7 +2545,7 @@
           </div>
         </div>
         <div class="setting-section" style="align-items:center;justify-content:center;text-align:center">
-          <div id="sndQr" style="background:#fff;padding:10px;border-radius:12px;min-width:200px;min-height:200px;display:flex;align-items:center;justify-content:center"></div>
+          <div id="sndQr" style="background:#fff;padding:10px;border-radius:8px;min-width:200px;min-height:200px;display:flex;align-items:center;justify-content:center"></div>
           <div class="mono selectable" id="sndUrl" style="font-size:11.5px;color:var(--cyan);word-break:break-all"></div>
         </div>
       </div>`,
@@ -2029,16 +2553,6 @@
       `<button class="btn-3d btn-ghost" id="sndClose" type="button">${app.esc(app.t("btn_close"))}</button>`,
       "sender"
     );
-
-    window.StormModals.handleRuTrackerLocalDrop = (paths) => {
-      if (!Array.isArray(paths) || !paths.length) return false;
-      const bd = document.getElementById("modalBackdrop");
-      if (!bd || bd.classList.contains("hidden") || !document.getElementById("rtFilesBody")) return false;
-      paths.forEach((p) => { if (p && !localFilesAdded.includes(p)) localFilesAdded.push(p); });
-      renderFiles();
-      app.toast("ok", `+${paths.length}`);
-      return true;
-    };
 
     activePickerCallback = async (mode, paths) => {
       if (mode === "sender") {
@@ -2055,7 +2569,11 @@
     body.querySelector("#sndPick").onclick = () => app.ipc("pick_files", { mode: "sender" });
     body.querySelector("#sndStart").onclick = async () => {
       const paths = body.querySelector("#sndPaths").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-      const r = await app.ipc("start_console_sender", { paths, port: Number(body.querySelector("#sndPort").value || 8765) });
+      const androidBridge = window.StormAndroid || window.AndroidBridge;
+      const localIp = (androidBridge && typeof androidBridge.getLocalIp === "function")
+        ? String(androidBridge.getLocalIp() || "").trim()
+        : "";
+      const r = await app.ipc("start_console_sender", { paths, port: Number(body.querySelector("#sndPort").value || 8765), localIp });
       if (r.ok && r.data) {
         body.querySelector("#sndQr").innerHTML = r.data.qrSvg || "";
         body.querySelector("#sndUrl").textContent = (r.data.files && r.data.files[0] && r.data.files[0].url) || `http://${r.data.ip}:${r.data.port}/`;
@@ -2198,13 +2716,13 @@
             <tbody>
               ${findings.length ? findings.map((f) => `
                 <tr>
-                  <td class="center"><input class="storm-check aud-cb" type="checkbox" data-ap="${app.esc(f.path)}" checked/></td>
-                  <td><span class="badge warn">${app.esc(catMap[f.category] ? app.t(catMap[f.category]) : f.category)}</span></td>
-                  <td class="mono" style="max-width:340px;overflow:hidden;text-overflow:ellipsis">${app.esc(f.path)}</td>
-                  <td>${app.esc(f.detail)}</td>
-                  <td class="num">${fmtBytes(f.est_savings)}</td>
+                  <td class="center" data-label="#"><input class="storm-check aud-cb" type="checkbox" data-ap="${app.esc(f.path)}" checked/></td>
+                  <td data-label="${app.esc(app.t("aud_cat"))}"><span class="badge warn">${app.esc(catMap[f.category] ? app.t(catMap[f.category]) : f.category)}</span></td>
+                  <td class="mono col-name" data-col="name" data-label="${app.esc(app.t("col_task"))}" style="max-width:340px;overflow:hidden;text-overflow:ellipsis">${app.esc(f.path)}</td>
+                  <td data-label="${app.esc(app.t("aud_detail"))}">${app.esc(f.detail)}</td>
+                  <td class="num" data-label="${app.esc(app.t("aud_save"))}">${fmtBytes(f.est_savings)}</td>
                 </tr>
-              `).join("") : `<tr><td colspan="5" class="center" style="padding:24px;color:var(--muted)">${app.esc(app.t("aud_none"))}</td></tr>`}
+              `).join("") : `<tr><td colspan="5" class="center" style="padding:24px;color:var(--text)">${app.esc(app.t("aud_none"))}</td></tr>`}
             </tbody>
           </table>
         </div>`;
@@ -2272,6 +2790,8 @@
   function openMultiCart() {
     const app = window.STORM_APP;
     let mcFormat = "xci";
+    const isAndroid = document.documentElement.classList.contains("is-android");
+    const mcPh = (ext) => isAndroid ? `MultiCart.${ext}` : `C:\\Games\\MultiCart.${ext}`;
     const body = openModal(
       app.t("tool_multicart"),
       `<div style="display:flex;flex-direction:column;gap:10px">
@@ -2288,7 +2808,7 @@
         <div class="field-block">
           <label class="field-label">${app.esc(app.t("lbl_output"))}</label>
           <div class="field-row">
-            <input class="storm-input grow" id="mcOut" placeholder="Q:\\MultiCart.xci"/>
+            <input class="storm-input grow" id="mcOut" placeholder="${app.esc(mcPh("xci"))}"/>
             <button class="btn-3d btn-sm btn-ghost" id="mcPickOut" type="button">${ico("folder")}<span>${app.esc(tr("mc_browse_out", "Папка вывода", "Browse output folder"))}</span></button>
           </div>
         </div>
@@ -2303,7 +2823,7 @@
       mcFormat = fmt === "xcz" ? "xcz" : "xci";
       body.querySelectorAll("[data-mcfmt]").forEach((b) => b.classList.toggle("active", b.dataset.mcfmt === mcFormat));
       const outEl = body.querySelector("#mcOut");
-      outEl.placeholder = `Q:\\MultiCart.${mcFormat}`;
+      outEl.placeholder = mcPh(mcFormat);
       const cur = outEl.value.trim();
       if (cur) {
         if (/\.(xci|xcz)$/i.test(cur)) outEl.value = cur.replace(/\.(xci|xcz)$/i, `.${mcFormat}`);
@@ -2447,15 +2967,21 @@
 
   function openMultiSelectMenu(title, options, selectedArr, onApply) {
     const app = window.STORM_APP;
+    const prevActive = document.activeElement;
     closeSelectMenu();
+    _lastSelectTrigger = (prevActive && prevActive !== document.body && document.contains(prevActive)) ? prevActive : null;
     const selSet = new Set(selectedArr || []);
     const portal = document.createElement("div");
     portal.id = "stormSelectPortal";
     portal.className = "ss-portal";
     const card = document.createElement("div");
+    card.id = "msPortal";
     card.className = "ss-menu";
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-modal", "true");
+    card.setAttribute("aria-label", title);
     card.style.minWidth = "290px";
-    card.innerHTML = `<div class="ss-head"><span class="ss-head-title">${app.esc(title)}</span><button type="button" class="storm-sq-btn storm-sq-sm storm-sq-close" id="msClose">${ico("close")}</button></div>
+    card.innerHTML = `<div class="ss-head"><span class="ss-head-title">${app.esc(title)}</span><button type="button" class="storm-sq-btn storm-sq-sm storm-sq-close" id="msClose" aria-label="${app.esc(app.t("btn_close"))}">${ico("close")}</button></div>
       <div style="padding:8px 10px">
         <input class="storm-input ms-portal-search" id="msSearch" placeholder="${app.esc(app.t("search_ph"))}"/>
         <div class="ss-list" id="msList" style="max-height:280px;overflow:auto"></div>
@@ -2468,11 +2994,13 @@
       </div>`;
     portal.appendChild(card);
     document.body.appendChild(portal);
+    StormFocusTrap.attach(portal);
+    StormEscStack.push("selectPortal", closeSelectMenu);
     const listEl = card.querySelector("#msList");
     const renderList = (q) => {
       const ql = (q || "").toLowerCase();
       const filtered = (options || []).filter((o) => !ql || String(o).toLowerCase().includes(ql)).slice(0, 200);
-      listEl.innerHTML = filtered.map((o) => `<label class="ms-row check-row"><input class="storm-check" type="checkbox" value="${app.esc(o)}" ${selSet.has(o) ? "checked" : ""}/><span>${app.esc(o)}</span></label>`).join("") || `<div style="padding:12px;color:var(--muted);text-align:center">-</div>`;
+      listEl.innerHTML = filtered.map((o) => `<label class="ms-row check-row"><input class="storm-check" type="checkbox" value="${app.esc(o)}" ${selSet.has(o) ? "checked" : ""}/><span>${app.esc(o)}</span></label>`).join("") || `<div style="padding:12px;color:var(--text);text-align:center">-</div>`;
       listEl.querySelectorAll("input[type=checkbox]").forEach((cb) => {
         cb.onchange = () => { if (cb.checked) selSet.add(cb.value); else selSet.delete(cb.value); };
       });
@@ -2486,7 +3014,7 @@
     portal.addEventListener("click", (ev) => { if (ev.target === portal) closeSelectMenu(); });
   }
 
-  function openFullscreenGallery(urls, startIdx) {
+  function openFullscreenGallery(urls, startIdx, saveBaseName) {
     const ov = document.getElementById("fsImgOverlay");
     const img = document.getElementById("fsImgEl");
     const cnt = document.getElementById("fsImgCounter");
@@ -2498,50 +3026,54 @@
     };
     paint();
     ov.classList.remove("hidden");
-    const close = () => { ov.classList.add("hidden"); document.removeEventListener("keydown", onKey); };
+    StormFocusTrap.attach(ov);
+    const close = () => {
+      StormFocusTrap.detach(ov);
+      ov.classList.add("hidden");
+      document.removeEventListener("keydown", onKey);
+      StormEscStack.pop("fsGallery");
+    };
     const onKey = (e) => {
-      if (e.key === "Escape") close();
-      else if (e.key === "ArrowRight") { idx = (idx + 1) % urls.length; paint(); }
+      if (e.key === "ArrowRight") { idx = (idx + 1) % urls.length; paint(); }
       else if (e.key === "ArrowLeft") { idx = (idx - 1 + urls.length) % urls.length; paint(); }
     };
     document.addEventListener("keydown", onKey);
+    StormEscStack.push("fsGallery", close);
     document.getElementById("fsImgPrev").onclick = () => { idx = (idx - 1 + urls.length) % urls.length; paint(); };
     document.getElementById("fsImgNext").onclick = () => { idx = (idx + 1) % urls.length; paint(); };
     document.getElementById("fsImgClose").onclick = close;
     document.getElementById("fsImgSave").onclick = async () => {
       const app = window.STORM_APP;
-      const r = await app.ipc("save_cover_image", { url: urls[idx], fileName: `screenshot_${idx + 1}.png` });
+      const fname = saveBaseName
+        ? (urls.length === 1 ? saveBaseName : `${saveBaseName.replace(/\.png$/i, "")}_${idx + 1}.png`)
+        : `screenshot_${idx + 1}.png`;
+      const r = await app.ipc("save_cover_image", { url: urls[idx], fileName: fname });
       app.toast(r.ok ? "ok" : "err", r.ok ? r.data.path : r.error);
     };
   }
 
   function open3dsFormatGuide() {
     const app = window.STORM_APP;
-    const isRu = app.lang() === "ru";
+    const fmtHdr = tr("dsg_col_format", "Формат", "Format");
+    const descHdr = tr("dsg_col_desc", "Описание", "Description");
+    const whereHdr = tr("dsg_col_where", "Применение", "Used in");
     const rows = [
-      ["BCCI", isRu ? "Бандл CCI (база + патч + DLC в одном TAR)" : "CCI bundle (Base + Update + DLC in one TAR)"],
-      ["BCXI", isRu ? "Бандл CXI (расшифрованный NCCH + DLC)" : "CXI bundle (decrypted NCCH + DLC)"],
-      ["ZCCI", isRu ? "Сжатый CCI (Z3DS v1 Seekable Zstd)" : "Compressed CCI (Z3DS v1 Seekable Zstd)"],
-      ["ZCXI", isRu ? "Сжатый CXI (Z3DS v1 Seekable Zstd)" : "Compressed CXI (Z3DS v1 Seekable Zstd)"],
-      ["BCIA", isRu ? "Бандл CIA для установки на консоль" : "CIA bundle for console install"],
-      ["ZCIA", isRu ? "Сжатый CIA (Z3DS v1)" : "Compressed CIA (Z3DS v1)"],
-      ["CCI", isRu ? "Образ картриджа (обрезанный)" : "Cartridge image (trimmed)"],
-      ["3DS", isRu ? "Образ картриджа Nintendo 3DS" : "Nintendo 3DS cartridge ROM"],
-      ["CXI", isRu ? "Исполняемый раздел NCCH" : "Executable NCCH partition"],
-      ["CIA", isRu ? "Установочный пакет 3DS" : "3DS installable archive"],
-      ["3DSX", isRu ? "Домашняя программа Homebrew" : "Homebrew executable"],
-      ["Z3DSX", isRu ? "Сжатый 3DSX (Z3DS v1)" : "Compressed 3DSX (Z3DS v1)"],
-      ["Z3DS", isRu ? "Сжатый ROM (Z3DS v1)" : "Compressed ROM (Z3DS v1)"],
-      ["Z3DS (Auto)", isRu ? "Автовыбор сжатого формата" : "Auto-selected Z3DS target"],
-      ["3DS + CIA", isRu ? "Двойной вывод: картридж + пакет" : "Dual output: trimmed ROM + CIA"],
-      ["3DS + ZCCI", isRu ? "Двойной вывод: картридж + сжатый" : "Dual output: trimmed ROM + ZCCI"],
+      ["3DS", tr("dsg_3ds_desc", "Стандартный образ картриджа Nintendo 3DS (CCI)", "Standard Nintendo 3DS cartridge image (CCI)"), tr("dsg_3ds_where", "Azahar, Citra, Lime3DS, флешкарты", "Azahar, Citra, Lime3DS, flashcards")],
+      ["CCI", tr("dsg_cci_desc", "Образ картриджа (рекомендуемое расширение для Azahar)", "Cartridge format (recommended extension for Azahar)"), tr("dsg_cci_where", "Azahar, Citra, Lime3DS", "Azahar, Citra, Lime3DS")],
+      ["CIA", tr("dsg_cia_desc", "Установочный пакет Nintendo 3DS (игры, обновления, DLC)", "Installable Nintendo 3DS archive (games, updates, DLC)"), tr("dsg_cia_where", "Консоль 3DS через FBI, Azahar/Citra", "Real 3DS via FBI, Azahar/Citra install")],
+      ["CXI", tr("dsg_cxi_desc", "Исполняемый раздел NCCH0 (удобен для модов)", "Single decrypted executable partition (NCCH0)"), tr("dsg_cxi_where", "Моддинг, RomFS/ExeFS, Citra", "Modding, RomFS/ExeFS extraction, Citra")],
+      ["Z3DS", tr("dsg_z3ds_desc", "Сжатый Zstandard образ картриджа .3ds (Z3DS v1)", "Zstandard-compressed .3ds cartridge image"), tr("dsg_z3ds_where", "Azahar, Lime3DS, Mandarine", "Azahar, Lime3DS, Mandarine")],
+      ["ZCCI", tr("dsg_zcci_desc", "Сжатый Zstandard образ .cci (лучшее сжатие без потерь)", "Zstandard-compressed .cci cartridge image (best lossless compression)"), tr("dsg_zcci_where", "Azahar, Lime3DS, Mandarine", "Azahar, Lime3DS, Mandarine")],
+      ["ZCIA", tr("dsg_zcia_desc", "Сжатый Zstandard пакет .cia", "Zstandard-compressed .cia archive"), tr("dsg_zcia_where", "Azahar, архивное хранение", "Azahar, archiving")],
+      ["ZCXI", tr("dsg_zcxi_desc", "Сжатый Zstandard раздел .cxi", "Zstandard-compressed .cxi executable partition"), tr("dsg_zcxi_where", "Azahar, компактное хранение", "Azahar, compact storage")],
+      ["BCCI / BCIA / BCXI", tr("dsg_bcci_desc", "Единый бандл (база, обновление и DLC в одном архиве)", "Combined .bcci/.bcia/.bcxi bundle with base, update and DLC"), tr("dsg_bcci_where", "STORM SWITCH BOX хранение и распаковка", "STORM SWITCH BOX unified storage and unpacking")],
     ];
     openModal(
-      isRu ? "Справочник форматов Nintendo 3DS (16 + 3)" : "Nintendo 3DS Format Guide (16 + 3)",
-      `<div class="storm-table-wrap"><table class="storm-table"><thead><tr><th>Format</th><th>${isRu ? "Назначение" : "Description"}</th></tr></thead><tbody>
-        ${rows.map(([f, d]) => `<tr><td class="mono"><strong>${app.esc(f)}</strong></td><td>${app.esc(d)}</td></tr>`).join("")}
+      tr("tip_3ds_guide", "Справочник форматов Nintendo 3DS", "Nintendo 3DS Format Guide"),
+      `<div class="storm-table-wrap"><table class="storm-table"><thead><tr><th>${app.esc(fmtHdr)}</th><th>${app.esc(descHdr)}</th><th>${app.esc(whereHdr)}</th></tr></thead><tbody>
+        ${rows.map(([f, d, w]) => `<tr><td class="mono" data-label="${app.esc(fmtHdr)}"><strong>${app.esc(f)}</strong></td><td data-label="${app.esc(descHdr)}">${app.esc(d)}</td><td data-label="${app.esc(whereHdr)}">${app.esc(w)}</td></tr>`).join("")}
       </tbody></table></div>
-      <div style="margin-top:10px;color:var(--muted);font-size:12px"><strong>${isRu ? "Только входные:" : "Input-only:"}</strong> APP, CFA, ELF</div>`,
+      <div style="margin-top:10px;color:var(--text);font-size:12px">${app.esc(tr("dsg_note", "Совет: для Azahar и современных эмуляторов оптимален ZCCI. Для реальной консоли Nintendo 3DS через FBI используйте CIA.", "Tip: For Azahar and modern 3DS emulators, ZCCI offers the best balance of speed and compression. For real Nintendo 3DS hardware via FBI, use CIA."))}</div>`,
       "modal-lg",
       `<button class="btn-3d btn-ghost" id="fgClose" type="button">${app.esc(app.t("btn_close"))}</button>`,
       "3ds_guide"
@@ -2549,15 +3081,24 @@
     document.getElementById("fgClose").onclick = closeModal;
   }
 
+  window.StormContextMenu = { open: openCtxMenu, close: closeCtxMenu };
   window.StormUI = {
     openSelectMenu, openMultiSelectMenu, closeSelectMenu, syncSelects, syncRange, syncRanges,
     openCtxMenu, closeCtxMenu, openModal, closeModal,
+    escStack: StormEscStack, focusTrap: StormFocusTrap,
     confirm: styledConfirm, prompt: styledPrompt,
     playChime, fmtBytes, fmtSpeed
   };
+  function handleRuTrackerLocalDrop(paths) {
+    if (typeof activeRtLocalDrop === "function") {
+      return !!activeRtLocalDrop(paths);
+    }
+    return false;
+  }
+
   window.StormModals = {
     openRuTracker, openInspector, openControlStudio, openSender, openAuditor,
     openMultiCart, openErrorCodes, openNroForwarder, open3dsFormatGuide, openFullscreenGallery,
-    handlePicked, updateTransfers, closeModal
+    handlePicked, handleRuTrackerLocalDrop, updateTransfers, closeModal
   };
 })();

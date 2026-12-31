@@ -77,6 +77,22 @@ fn write_cstr(dst: &mut [u8], s: &str) {
     dst[..take].copy_from_slice(&bytes[..take]);
 }
 
+pub fn is_sane_nacp_text(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut bad = 0usize;
+    let mut total = 0usize;
+    for ch in trimmed.chars() {
+        total += 1;
+        if ch == '\u{FFFD}' || ((ch as u32) < 0x20 && ch != '\t') || ch == '\x7f' {
+            bad += 1;
+        }
+    }
+    bad == 0 && total > 0
+}
+
 impl NacpInfo {
     pub fn parse(data: &[u8]) -> Result<Self> {
         if data.len() < NACP_SIZE {
@@ -84,42 +100,32 @@ impl NacpInfo {
         }
         let mut titles = Vec::with_capacity(NACP_LANG_COUNT);
         let mut publishers = Vec::with_capacity(NACP_LANG_COUNT);
-        let titles_fmt = data[0x302A];
-        if titles_fmt == 1 {
-            // NACP v2 (SDK 19+/20+): compressed title/publisher table (u16 LE size + raw deflate/zlib)
-            let comp_len = u16::from_le_bytes([data[0], data[1]]) as usize;
-            let comp_slice = &data[2..(2 + comp_len).min(0x3000)];
-            let decomp = flate2::read::DeflateDecoder::new(comp_slice);
-            let mut raw = Vec::new();
-            let ok = std::io::Read::read_to_end(&mut { decomp }, &mut raw).is_ok() && raw.len() >= 0x3000;
-            if ok {
-                for i in 0..NACP_LANG_COUNT {
-                    let base = i * 0x300;
-                    titles.push(read_cstr(&raw[base..base + 0x200]));
-                    publishers.push(read_cstr(&raw[base + 0x200..base + 0x300]));
-                }
-            } else {
-                let mut zdec = flate2::read::ZlibDecoder::new(comp_slice);
-                raw.clear();
-                if std::io::Read::read_to_end(&mut zdec, &mut raw).is_ok() && raw.len() >= 0x3000 {
-                    for i in 0..NACP_LANG_COUNT {
-                        let base = i * 0x300;
-                        titles.push(read_cstr(&raw[base..base + 0x200]));
-                        publishers.push(read_cstr(&raw[base + 0x200..base + 0x300]));
-                    }
-                } else {
-                    for i in 0..NACP_LANG_COUNT {
-                        let base = i * 0x300;
-                        titles.push(read_cstr(&data[base..base + 0x200]));
-                        publishers.push(read_cstr(&data[base + 0x200..base + 0x300]));
-                    }
-                }
-            }
+        // Switchbrew [21.0.0+]: TitlesDataFormat is at offset 0x3215 (0x302A is AddOnContentRegistrationType!).
+        let titles_fmt = data[0x3215];
+        let raw_table = if titles_fmt == 1 {
+            decompress_nacp_v2_titles(data).map(|(raw, _)| raw)
         } else {
-            for i in 0..NACP_LANG_COUNT {
-                let base = i * 0x300;
-                titles.push(read_cstr(&data[base..base + 0x200]));
-                publishers.push(read_cstr(&data[base + 0x200..base + 0x300]));
+            let probe = read_cstr(&data[0..0x200]);
+            if !probe.is_empty() && !is_sane_nacp_text(&probe) {
+                decompress_nacp_v2_titles(data)
+                    .filter(|(raw, _)| {
+                        let first = read_cstr(&raw[0..0x200]);
+                        is_sane_nacp_text(&first)
+                    })
+                    .map(|(raw, _)| raw)
+            } else {
+                None
+            }
+        };
+        let src: &[u8] = raw_table.as_deref().unwrap_or(data);
+        for i in 0..NACP_LANG_COUNT {
+            let base = i * 0x300;
+            if base + 0x300 <= src.len() {
+                titles.push(read_cstr(&src[base..base + 0x200]));
+                publishers.push(read_cstr(&src[base + 0x200..base + 0x300]));
+            } else {
+                titles.push(String::new());
+                publishers.push(String::new());
             }
         }
         // Switchbrew/LibHac spec: 0x3035 VideoCapture (0 = Disable, 1 = Manual, 2 = Enable).
@@ -148,27 +154,31 @@ impl NacpInfo {
     pub fn primary_title(&self) -> &str {
         for idx in [NACP_LANG_AMERICAN_ENGLISH, NACP_LANG_BRITISH_ENGLISH, NACP_LANG_JAPANESE, NACP_LANG_RUSSIAN] {
             if let Some(t) = self.titles.get(idx) {
-                if !t.is_empty() {
+                if is_sane_nacp_text(t) {
                     return t;
                 }
             }
         }
-        self.titles.iter().find(|t| !t.is_empty()).map(|s| s.as_str()).unwrap_or("")
+        self.titles.iter().find(|t| is_sane_nacp_text(t)).map(|s| s.as_str()).unwrap_or("")
     }
 
     pub fn russian_title(&self) -> &str {
-        self.titles.get(NACP_LANG_RUSSIAN).map(|s| s.as_str()).unwrap_or("")
+        self.titles
+            .get(NACP_LANG_RUSSIAN)
+            .filter(|t| is_sane_nacp_text(t))
+            .map(|s| s.as_str())
+            .unwrap_or("")
     }
 
     pub fn primary_publisher(&self) -> &str {
         for idx in [NACP_LANG_AMERICAN_ENGLISH, NACP_LANG_BRITISH_ENGLISH, NACP_LANG_RUSSIAN, NACP_LANG_JAPANESE] {
             if let Some(p) = self.publishers.get(idx) {
-                if !p.is_empty() {
+                if is_sane_nacp_text(p) {
                     return p;
                 }
             }
         }
-        self.publishers.iter().find(|p| !p.is_empty()).map(|s| s.as_str()).unwrap_or("")
+        self.publishers.iter().find(|p| is_sane_nacp_text(p)).map(|s| s.as_str()).unwrap_or("")
     }
 }
 
@@ -208,13 +218,12 @@ fn decompress_nacp_v2_titles(data: &[u8]) -> Option<(Vec<u8>, bool)> {
     let mut raw = Vec::new();
     let mut ddec = flate2::read::DeflateDecoder::new(comp_slice);
     if std::io::Read::read_to_end(&mut ddec, &mut raw).is_ok() && raw.len() >= 0x3000 {
-        raw.truncate(0x3000);
+        // Preserve full decompressed payload (e.g. 0x6000 for 32 languages) so recompression keeps extra slots
         return Some((raw, false));
     }
     raw.clear();
     let mut zdec = flate2::read::ZlibDecoder::new(comp_slice);
     if std::io::Read::read_to_end(&mut zdec, &mut raw).is_ok() && raw.len() >= 0x3000 {
-        raw.truncate(0x3000);
         return Some((raw, true));
     }
     None
@@ -284,8 +293,8 @@ pub fn patch_nacp_in_place(
         || publisher.map(|s| !s.trim().is_empty()).unwrap_or(false);
 
     if has_text_edits {
-        if data[0x302A] == 1 {
-            // NACP v2 (SDK 19+/20+ / Switch 2): decompress 0x3000 title table, patch, and recompress cleanly
+        if data[0x3215] == 1 {
+            // NACP v2 (SDK 21+ / Switch 2): TitlesDataFormat at 0x3215, decompress full title table, patch, recompress
             let (mut table, used_zlib) = decompress_nacp_v2_titles(data)
                 .ok_or_else(|| anyhow!("Failed to decompress NACP v2 title table"))?;
             apply_title_publisher_edits(&mut table, title_en, title_ru, publisher);
@@ -294,11 +303,11 @@ pub fn patch_nacp_in_place(
                 data[0..0x3000].fill(0);
                 data[0..2].copy_from_slice(&(comp.len() as u16).to_le_bytes());
                 data[2..2 + comp.len()].copy_from_slice(&comp);
-                data[0x302A] = 1;
+                data[0x3215] = 1;
             } else {
                 // Safe fallback to uncompressed v1 format if compressed payload exceeds 0x2FFE
                 data[0..0x3000].copy_from_slice(&table[..0x3000]);
-                data[0x302A] = 0;
+                data[0x3215] = 0;
             }
         } else {
             apply_title_publisher_edits(&mut data[0..0x3000], title_en, title_ru, publisher);
@@ -375,11 +384,11 @@ mod tests {
         v2[0..0x3000].fill(0);
         v2[0..2].copy_from_slice(&(comp.len() as u16).to_le_bytes());
         v2[2..2 + comp.len()].copy_from_slice(&comp);
-        v2[0x302A] = 1; // v2 compressed title format
+        v2[0x3215] = 1; // Switchbrew [21.0.0+] TitlesDataFormat = Format1 (Deflate compressed)
 
         // Patch only RU title + publisher + version (EN and JP titles must remain intact!)
         patch_nacp_in_place(&mut v2, None, Some("Свитч 2 Рус"), Some("STORM TEAM"), Some("2.0.0"), None).unwrap();
-        assert_eq!(v2[0x302A], 1);
+        assert_eq!(v2[0x3215], 1);
 
         let parsed = NacpInfo::parse(&v2).unwrap();
         assert_eq!(parsed.primary_title(), "Switch2 Base");
@@ -387,5 +396,14 @@ mod tests {
         assert_eq!(parsed.titles[NACP_LANG_JAPANESE], "スイッチ2タイトル");
         assert_eq!(parsed.primary_publisher(), "STORM TEAM");
         assert_eq!(parsed.display_version, "2.0.0");
+
+        // Regression test: v1 NACP with AddOnContentRegistrationType (0x302A) == 1 must stay v1 and patch cleanly!
+        let mut v1_aoc = build_nacp("LN3 Original", Some("LN3 Ориг"), "Bandai", "1.2.1", 0x0100_6610_1A55_A000);
+        v1_aoc[0x302A] = 1;
+        assert_eq!(v1_aoc[0x3215], 0);
+        patch_nacp_in_place(&mut v1_aoc, Some("Little Nightmares III"), Some("Маленькие кошмары III"), None, None, None).unwrap();
+        let p_aoc = NacpInfo::parse(&v1_aoc).unwrap();
+        assert_eq!(p_aoc.primary_title(), "Little Nightmares III");
+        assert_eq!(p_aoc.russian_title(), "Маленькие кошмары III");
     }
 }

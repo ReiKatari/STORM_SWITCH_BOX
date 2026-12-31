@@ -4,10 +4,13 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$env:PYTHONUTF8 = "1"
+$env:STORM_QA_SILENT_BG = "1"
 $env:RUSTC_WRAPPER = ""
 $env:CARGO_BUILD_RUSTC_WRAPPER = ""
 $env:CC_WRAPPER = ""
 $env:SCCACHE_DISABLE = "1"
+$env:CARGO_BUILD_JOBS = "2"
 $__proc = [System.Diagnostics.Process]::GetCurrentProcess()
 $__proc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
 $__cpus = [Environment]::ProcessorCount
@@ -17,7 +20,7 @@ $baseDir = $PSScriptRoot
 if (-not $baseDir) { $baseDir = "F:\STORM SWITCH BOX" }
 $outputDir = Join-Path $baseDir "installer\Output"
 $filesDir = Join-Path $baseDir "Files"
-$stageDir = Join-Path $env:TEMP ("STORM_SB_STAGE_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+$stageDir = Join-Path $outputDir ("_stage_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 $installerProjDir = Join-Path $baseDir "installer\StormInstaller"
 
 if (-not (Test-Path $outputDir)) { New-Item -ItemType Directory -Path $outputDir | Out-Null }
@@ -107,8 +110,6 @@ $certThumb = $cert.Thumbprint
 $payloadDir = Join-Path $installerProjDir "Payload"
 New-Item -ItemType Directory -Path $payloadDir -Force | Out-Null
 $cerPayload = Join-Path $payloadDir "STORM_CERTIFICATE.cer"
-$legacyCerPayload = Join-Path $payloadDir "STORM_SERTIFICATE.cer"
-if (Test-Path $legacyCerPayload) { Remove-Item $legacyCerPayload -Force -ErrorAction SilentlyContinue }
 [System.IO.File]::WriteAllBytes($cerPayload, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
 $cerInstaller = Join-Path $baseDir "installer\STORM_CERTIFICATE.cer"
 [System.IO.File]::WriteAllBytes($cerInstaller, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
@@ -194,9 +195,9 @@ try {
         Write-Host "[0/5] Running mandatory Rust test gate (lib + bin)..." -ForegroundColor Yellow
         Push-Location $baseDir
         try {
-            cargo test --lib --jobs 3
+            cargo --config 'build.rustc-wrapper=\"\"' test --lib --jobs 2
             if ($LASTEXITCODE -ne 0) { throw "cargo test --lib failed (exit $LASTEXITCODE)" }
-            cargo test --bin StormSwitchBox --jobs 3
+            cargo --config 'build.rustc-wrapper=\"\"' test --bin StormSwitchBox --jobs 2
             if ($LASTEXITCODE -ne 0) { throw "cargo test --bin StormSwitchBox failed (exit $LASTEXITCODE)" }
             $stormTeamCli = "F:\STORM TEAM\tools\storm_team_cli.py"
             if (Test-Path $stormTeamCli) {
@@ -213,11 +214,11 @@ try {
         Write-Host "[0/5] Skipping Rust test gate (-SkipTests specified)." -ForegroundColor DarkYellow
     }
 
-    # Step 1: Build Windows Rust release binary
+    # Step 1: Build Windows Rust release binary (respects Cargo.toml [profile.release] opt-level=3 / lto="thin")
     Write-Host "[1/5] Building Windows STORM SWITCH BOX.exe (Rust Release)..." -ForegroundColor Yellow
     Push-Location $baseDir
     try {
-        cargo rustc --release --bin StormSwitchBox --jobs 3 -- -C opt-level=2 -C codegen-units=16
+        cargo --config 'build.rustc-wrapper=\"\"' build --release --bin StormSwitchBox --jobs 2
         if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
     } finally {
         Pop-Location
@@ -226,8 +227,17 @@ try {
     $winExe = Join-Path $baseDir "target\release\StormSwitchBox.exe"
     if (-not (Test-Path $winExe)) { throw "StormSwitchBox.exe not found!" }
 
+    # Step 1b: Run headless --self-test on built Windows binary
+    Write-Host "[1/5] Verifying Windows binary via --self-test..." -ForegroundColor Yellow
+    $selfTestOut = (& $winExe --self-test 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $selfTestOut -notmatch "STORM_SWITCH_BOX_SELF_TEST_OK") {
+        throw "Windows binary --self-test failed (exit $LASTEXITCODE): $selfTestOut"
+    }
+    Write-Host "  Self-test OK: $selfTestOut" -ForegroundColor DarkGreen
+
     # Step 2: Stage clean binaries, pack CLEAN Payload.zip (NO .portable!), THEN add .portable for Portable.zip
     Write-Host "[2/5] Staging clean Standard Payload.zip and Portable package..." -ForegroundColor Yellow
+    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
     $stagedExe = Join-Path $stageDir "STORM SWITCH BOX.exe"
     Copy-Item $winExe $stagedExe -Force
     Copy-Item (Join-Path $baseDir "Assets") (Join-Path $stageDir "Assets") -Recurse -Force
@@ -308,13 +318,13 @@ try {
 
     Push-Location $baseDir
     try {
-        cargo rustc --release --lib --target aarch64-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
+        cargo --config 'build.rustc-wrapper=\"\"' build --release --lib --target aarch64-linux-android --jobs 2
         if ($LASTEXITCODE -ne 0) { throw "Android arm64 Rust build failed" }
-        cargo rustc --release --lib --target x86_64-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
+        cargo --config 'build.rustc-wrapper=\"\"' build --release --lib --target x86_64-linux-android --jobs 2
         if ($LASTEXITCODE -ne 0) { throw "Android x86_64 Rust build failed" }
-        cargo rustc --release --lib --target armv7-linux-androideabi --jobs 3 -- -C opt-level=2 -C codegen-units=16
+        cargo --config 'build.rustc-wrapper=\"\"' build --release --lib --target armv7-linux-androideabi --jobs 2
         if ($LASTEXITCODE -ne 0) { throw "Android armeabi-v7a Rust build failed" }
-        cargo rustc --release --lib --target i686-linux-android --jobs 3 -- -C opt-level=2 -C codegen-units=16
+        cargo --config 'build.rustc-wrapper=\"\"' build --release --lib --target i686-linux-android --jobs 2
         if ($LASTEXITCODE -ne 0) { throw "Android x86 Rust build failed" }
     } finally {
         Pop-Location

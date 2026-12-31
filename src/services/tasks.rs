@@ -19,10 +19,10 @@ use crate::hac::pfs0::{write_pfs0_to_writer, Pfs0Header, Pfs0WriteSource};
 use crate::hac::storage::{FileStorage, SubStorage, VirtualStorage};
 use crate::hac::switch2::{compile_switch2_to_container, is_dump_directory, Switch2CompileOptions};
 use crate::hac::xci::{split_fat32, trim_xci_file, write_xci_to_writer, OpenedXci};
-use crate::hacpack::{pack_nro_forwarder, patch_container_control_in_place_ext};
+use crate::hacpack::pack_nro_forwarder;
 use crate::models::{AppSettings, HistoryEntry, ProcessingTask};
 use crate::n3ds::bundle::{extract_3ds_bundle, is_3ds_bundle_extension};
-use crate::n3ds::crypto::{decrypt_ncch_in_place, discover_3ds_key_files, ThreeDsKeySet};
+use crate::n3ds::crypto::{decrypt_3ds_container, discover_3ds_key_files, ThreeDsKeySet};
 use crate::n3ds::formats::{
     extract_3ds_container, hard_patch_3ds_native, inspect_3ds_file, patch_ncch_banner_audio_in_place,
     patch_ncch_smdh_in_place_ext, trim_3ds_rom,
@@ -361,6 +361,27 @@ fn task_wants_control_patch(task: &ProcessingTask) -> bool {
         || !task.badge_preset.trim().is_empty()
         || !task.badge_text.trim().is_empty()
         || !task.audio_path.trim().is_empty()
+        || !task.mod_name_romfs.trim().is_empty()
+        || !task.mod_name_exefs.trim().is_empty()
+}
+
+fn fold_mod_badges(badge_preset: &str, mod_name_romfs: &str, mod_name_exefs: &str) -> Option<String> {
+    let mut tokens: Vec<String> = badge_preset
+        .split([',', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    if !mod_name_romfs.trim().is_empty() && !tokens.iter().any(|t| t.eq_ignore_ascii_case("MOD")) {
+        tokens.push("MOD".to_string());
+    }
+    if !mod_name_exefs.trim().is_empty() {
+        let ex_tok = if mod_name_exefs.to_ascii_lowercase().contains("60") { "60FPS" } else { "EXEFS" };
+        if !tokens.iter().any(|t| t.eq_ignore_ascii_case(ex_tok)) {
+            tokens.push(ex_tok.to_string());
+        }
+    }
+    (!tokens.is_empty()).then(|| tokens.join(","))
 }
 
 pub fn apply_switch_task_control_patch(
@@ -378,10 +399,20 @@ pub fn apply_switch_task_control_patch(
     let pub_s = (!task.publisher.trim().is_empty()).then_some(task.publisher.trim());
     let bp = (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim());
     let bt = (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim());
-    if en.is_none() && ru.is_none() && pub_s.is_none() && icon_bytes.is_none() && bp.is_none() && bt.is_none() {
+    let mr = task.mod_name_romfs.trim();
+    let me = task.mod_name_exefs.trim();
+    if en.is_none()
+        && ru.is_none()
+        && pub_s.is_none()
+        && icon_bytes.is_none()
+        && bp.is_none()
+        && bt.is_none()
+        && mr.is_empty()
+        && me.is_empty()
+    {
         return Ok(());
     }
-    patch_container_control_in_place_ext(
+    crate::hacpack::patch_container_control_with_mods(
         container_path,
         container_path,
         en,
@@ -390,6 +421,8 @@ pub fn apply_switch_task_control_patch(
         icon_bytes.as_deref(),
         bp,
         bt,
+        mr,
+        me,
         keys,
     )
 }
@@ -416,8 +449,33 @@ pub fn execute_task_with_control(
         .first()
         .ok_or_else(|| anyhow!("Task has no input paths"))?;
     let in_path = Path::new(primary_in);
-    let final_out_path = Path::new(&task.output_path);
     let tgt_low = task.target_format.trim().to_ascii_lowercase();
+    let wants_3ds_bundle = plat == "3ds"
+        && op != "unpack"
+        && op != "verify"
+        && (is_3ds_bundle_extension(&tgt_low)
+            || ((op == "multi" || op == "update") && task.input_paths.len() >= 2 && !settings.hard_patch3ds));
+    let normalized_final_out: PathBuf = if wants_3ds_bundle {
+        let b_ext = if is_3ds_bundle_extension(&tgt_low) {
+            tgt_low.as_str()
+        } else {
+            "bcci"
+        };
+        let raw_p = PathBuf::from(&task.output_path);
+        if raw_p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case(b_ext))
+            .unwrap_or(false)
+        {
+            raw_p
+        } else {
+            raw_p.with_extension(b_ext)
+        }
+    } else {
+        PathBuf::from(&task.output_path)
+    };
+    let final_out_path = normalized_final_out.as_path();
     let dual_exts: Option<(&str, &str)> = match tgt_low.as_str() {
         "nsp + nsz" => Some(("nsp", "nsz")),
         "xci + xcz" => Some(("xci", "xcz")),
@@ -643,7 +701,7 @@ pub fn execute_task_with_control(
                     append(&format!("Bundled {cnt} entries into {} (mode={effective_mode}, delta_strip={}, rsv_cap={}).", tgt.to_ascii_uppercase(), settings.remove_delta_nca, settings.enable_rsv_cap));
                 } else if matches!(tgt.as_str(), "nsp" | "xci" | "nsz" | "xcz") && in_ext == tgt && op == "pack" && (task_wants_control_patch(task) || !task.title_en.is_empty() || !task.title_ru.is_empty() || !task.publisher.is_empty()) {
                     let icon_bytes = (!task.custom_icon_path.trim().is_empty()).then(|| fs::read(task.custom_icon_path.trim()).ok()).flatten();
-                    patch_container_control_in_place_ext(
+                    crate::hacpack::patch_container_control_with_mods(
                         &active_in,
                         out_path,
                         (!task.title_en.is_empty()).then_some(task.title_en.as_str()),
@@ -652,9 +710,11 @@ pub fn execute_task_with_control(
                         icon_bytes.as_deref(),
                         (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
                         (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
+                        task.mod_name_romfs.trim(),
+                        task.mod_name_exefs.trim(),
                         &keys,
                     )?;
-                    append("Updated Control NCA (NACP/icon/badge) and Meta CNMT in-place without recompressing Program NCA.");
+                    append("Updated Control NCA (NACP/icon/badge/mods) and Meta CNMT in-place without recompressing Program NCA.");
                 } else if tgt == "nsp + nsz" || tgt == "xci + xcz" {
                     let is_xci = tgt.starts_with("xci");
                     let raw_out = out_path.with_extension(if is_xci { "xci" } else { "nsp" });
@@ -664,7 +724,7 @@ pub fn execute_task_with_control(
                     if in_ext == "nsz" || in_ext == "xcz" {
                         decompress_nsz_or_xcz_to_container(&active_in, &raw_out, is_xci, None)?;
                     } else {
-                        convert_nsp_xci_direct(&active_in, &raw_out, is_xci, settings, &keys)?;
+                        convert_nsp_xci_direct(&active_in, &raw_out, is_xci, settings, &keys, Some(ctl))?;
                     }
                     ctl.check()?;
                     if task_wants_control_patch(task) {
@@ -678,15 +738,24 @@ pub fn execute_task_with_control(
                     let level = settings.compression_level.clamp(1, 22);
                     let block = !settings.solid_compression;
                     let want_patch = task_wants_control_patch(task);
-                    if in_ext == "nsz" || in_ext == "xcz" || want_patch {
+                    let want_transform = settings.remove_titlerights
+                        || settings.enable_rsv_cap
+                        || settings.remove_delta_nca;
+                    if in_ext == "nsz" || in_ext == "xcz" || want_patch || want_transform {
                         let tmp = out_path.with_extension(if tgt == "xcz" { "xci.tmp" } else { "nsp.tmp" });
                         let mut stage_guard = TempOutputGuard::new();
                         stage_guard.track(tmp.clone());
                         ctl.check()?;
                         if in_ext == "nsz" || in_ext == "xcz" {
                             decompress_nsz_or_xcz_to_container(&active_in, &tmp, tgt == "xcz", None)?;
+                            if want_transform {
+                                let tmp2 = out_path.with_extension(if tgt == "xcz" { "xci.tr.tmp" } else { "nsp.tr.tmp" });
+                                stage_guard.track(tmp2.clone());
+                                convert_nsp_xci_direct(&tmp, &tmp2, tgt == "xcz", settings, &keys, Some(ctl))?;
+                                crate::storage::replace_file_atomically(&tmp2, &tmp)?;
+                            }
                         } else {
-                            convert_nsp_xci_direct(&active_in, &tmp, tgt == "xcz", settings, &keys)?;
+                            convert_nsp_xci_direct(&active_in, &tmp, tgt == "xcz", settings, &keys, Some(ctl))?;
                         }
                         ctl.check()?;
                         if want_patch {
@@ -701,15 +770,26 @@ pub fn execute_task_with_control(
                     }
                     append(&format!("Compressed to {} (level={level}, block={block}, threads={cores}).", tgt.to_ascii_uppercase()));
                 } else if tgt == "nsp" || tgt == "xci" {
+                    let want_transform = settings.remove_titlerights
+                        || settings.enable_rsv_cap
+                        || settings.remove_delta_nca;
                     ctl.check()?;
                     if in_ext == "nsz" || in_ext == "xcz" {
-                        decompress_nsz_or_xcz_to_container(&active_in, out_path, tgt == "xci", None)?;
+                        if want_transform {
+                            let tmp = out_path.with_extension(if tgt == "xci" { "xci.dec.tmp" } else { "nsp.dec.tmp" });
+                            let mut stage_guard = TempOutputGuard::new();
+                            stage_guard.track(tmp.clone());
+                            decompress_nsz_or_xcz_to_container(&active_in, &tmp, tgt == "xci", None)?;
+                            convert_nsp_xci_direct(&tmp, out_path, tgt == "xci", settings, &keys, Some(ctl))?;
+                        } else {
+                            decompress_nsz_or_xcz_to_container(&active_in, out_path, tgt == "xci", None)?;
+                        }
                         append(&format!("Decompressed to {}.", tgt.to_ascii_uppercase()));
-                    } else if in_ext == "xci" && tgt == "xci" && settings.trim_xci && !settings.remove_titlerights && !settings.enable_rsv_cap {
+                    } else if in_ext == "xci" && tgt == "xci" && settings.trim_xci && !want_transform {
                         let saved = trim_xci_file(&active_in, out_path)?;
                         append(&format!("Trimmed XCI (saved {saved} bytes)."));
                     } else {
-                        convert_nsp_xci_direct(&active_in, out_path, tgt == "xci", settings, &keys)?;
+                        convert_nsp_xci_direct(&active_in, out_path, tgt == "xci", settings, &keys, Some(ctl))?;
                         append(&format!("Converted {in_ext} -> {tgt}."));
                     }
                     ctl.check()?;
@@ -738,14 +818,6 @@ pub fn execute_task_with_control(
                 } else {
                     return Err(anyhow!("Unsupported target format: {tgt}"));
                 }
-
-                if settings.split_fat32 && out_path.is_file() {
-                    ctl.check()?;
-                    let parts = split_fat32(out_path, &out_path.with_extension("split"), tgt == "xci" || tgt == "xcz")?;
-                    if parts.len() > 1 {
-                        append(&format!("FAT32 split into {} parts.", parts.len()));
-                    }
-                }
             }
             _ => return Err(anyhow!("Unknown operation: {op}")),
         }
@@ -762,37 +834,36 @@ pub fn execute_task_with_control(
                 let stage_p = out_path.with_extension(ext);
                 let final_p = final_out_path.with_extension(ext);
                 if stage_p.exists() {
-                    if final_p.exists() {
-                        let bak = final_p.with_extension(format!("{ext}.storm_bak.{nonce}"));
-                        fs::rename(&final_p, &bak)?;
-                        if let Err(e) = fs::rename(&stage_p, &final_p) {
-                            let _ = fs::rename(&bak, &final_p);
-                            return Err(e.into());
-                        }
-                        let _ = fs::remove_file(&bak);
-                    } else {
-                        fs::rename(&stage_p, &final_p)?;
-                    }
+                    crate::storage::replace_file_atomically(&stage_p, &final_p)?;
                 }
             }
         } else if let Some(ref swp) = temp_swap_path {
             if swp.exists() {
-                if final_out_path.exists() {
-                    let ext = final_out_path.extension().and_then(|e| e.to_str()).unwrap_or("bin");
-                    let bak = final_out_path.with_extension(format!("{ext}.storm_bak.{nonce}"));
-                    fs::rename(final_out_path, &bak)?;
-                    if let Err(e) = fs::rename(swp, final_out_path) {
-                        let _ = fs::rename(&bak, final_out_path);
-                        return Err(e.into());
-                    }
-                    let _ = fs::remove_file(&bak);
-                } else {
-                    fs::rename(swp, final_out_path)?;
-                }
+                crate::storage::replace_file_atomically(swp, final_out_path)?;
             }
         }
     }
     out_guard.disarm();
+
+    // Run FAT32 split strictly AFTER atomic rename to final_out_path (P1-010)
+    if plat != "3ds"
+        && matches!(op.as_str(), "convert" | "pack" | "update" | "multi")
+        && settings.split_fat32
+        && final_out_path.is_file()
+    {
+        ctl.check()?;
+        let parts = split_fat32(
+            final_out_path,
+            &final_out_path.with_extension("split"),
+            tgt_low == "xci" || tgt_low == "xcz",
+        )?;
+        if parts.len() > 1 {
+            if !log.is_empty() {
+                log.push('\n');
+            }
+            log.push_str(&format!("FAT32 split into {} parts.", parts.len()));
+        }
+    }
 
     let out_size = if let Some((ext1, ext2)) = dual_exts {
         let p1 = final_out_path.with_extension(ext1);
@@ -910,6 +981,11 @@ fn execute_switch2_task(
             keys,
             None,
         )?;
+        if task_wants_control_patch(task) {
+            ctl.check()?;
+            apply_switch_task_control_patch(out_path, task, keys)?;
+            log.push_str(" Applied custom control metadata to Switch 2 HardPatch output.");
+        }
         log.push_str("Switch 2 HardPatch RomFS completed.");
     } else {
         let mods_dir = (!settings.switch2_mods_folder.trim().is_empty()).then(|| PathBuf::from(settings.switch2_mods_folder.trim()));
@@ -950,9 +1026,8 @@ fn execute_switch2_task(
         if matches!(ext.as_str(), "nsp" | "nsz" | "xci" | "xcz") {
             let (ok, rep) = verify_switch_container_with_control(out_path, keys, ctl)?;
             log.push_str(&format!("\nPost-build verify ok={ok}:\n{rep}"));
-            if ok && settings.switch2_delete_source_on_success && in_path.is_file() && out_path != in_path {
-                let _ = fs::remove_file(in_path);
-                log.push_str("\nSwitch 2 source removed after verified build.");
+            if !ok {
+                return Err(anyhow!("Switch 2 post-build verification failed:\n{rep}"));
             }
         }
     }
@@ -1014,13 +1089,14 @@ fn execute_3ds_task(
         let icon_bytes = (!task.custom_icon_path.trim().is_empty())
             .then(|| fs::read(task.custom_icon_path.trim()).ok())
             .flatten();
+        let folded_badges = fold_mod_badges(&task.badge_preset, &task.mod_name_romfs, &task.mod_name_exefs);
         let _ = patch_ncch_smdh_in_place_ext(
             target_file,
             (!task.title_en.trim().is_empty()).then_some(task.title_en.trim()),
             (!task.title_ru.trim().is_empty()).then_some(task.title_ru.trim()),
             (!task.publisher.trim().is_empty()).then_some(task.publisher.trim()),
             icon_bytes.as_deref(),
-            (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
+            folded_badges.as_deref(),
             (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
         )?;
         if !task.audio_path.trim().is_empty() {
@@ -1079,27 +1155,23 @@ fn execute_3ds_task(
         return Ok(());
     }
 
-    if op == "pack" || (!task.title_en.is_empty() && in_ext == "cxi") {
+    if op == "pack" {
         let tmp = out_path.to_path_buf();
-        if !crate::storage::same_disk_path(in_path, &tmp) {
-            fs::copy(in_path, &tmp)?;
-        }
         let ks = resolve_3ds_keys(settings);
-        if let Ok(mut raw) = fs::read(&tmp) {
-            let _ = decrypt_ncch_in_place(&mut raw, &ks);
-            let _ = fs::write(&tmp, raw);
-        }
+        // Stream 3DS decryption directly from in_path -> tmp (zero full-ROM RAM read; propagate errors)
+        let _ = decrypt_3ds_container(in_path, &tmp, &ks)?;
         if task_wants_control_patch(task) || !task.title_en.is_empty() || !task.title_ru.is_empty() || !task.publisher.is_empty() {
             let icon_bytes = (!task.custom_icon_path.trim().is_empty())
                 .then(|| fs::read(task.custom_icon_path.trim()).ok())
                 .flatten();
+            let folded_badges = fold_mod_badges(&task.badge_preset, &task.mod_name_romfs, &task.mod_name_exefs);
             let _ = patch_ncch_smdh_in_place_ext(
                 &tmp,
                 (!task.title_en.trim().is_empty()).then_some(task.title_en.trim()),
                 (!task.title_ru.trim().is_empty()).then_some(task.title_ru.trim()),
                 (!task.publisher.trim().is_empty()).then_some(task.publisher.trim()),
                 icon_bytes.as_deref(),
-                (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
+                folded_badges.as_deref(),
                 (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
             )?;
             if !task.audio_path.trim().is_empty() {
@@ -1199,13 +1271,14 @@ fn execute_3ds_task(
             let icon_bytes = (!task.custom_icon_path.trim().is_empty())
                 .then(|| fs::read(task.custom_icon_path.trim()).ok())
                 .flatten();
+            let folded_badges = fold_mod_badges(&task.badge_preset, &task.mod_name_romfs, &task.mod_name_exefs);
             let _ = patch_ncch_smdh_in_place_ext(
                 out_path,
                 (!task.title_en.trim().is_empty()).then_some(task.title_en.trim()),
                 (!task.title_ru.trim().is_empty()).then_some(task.title_ru.trim()),
                 (!task.publisher.trim().is_empty()).then_some(task.publisher.trim()),
                 icon_bytes.as_deref(),
-                (!task.badge_preset.trim().is_empty()).then_some(task.badge_preset.trim()),
+                folded_badges.as_deref(),
                 (!task.badge_text.trim().is_empty()).then_some(task.badge_text.trim()),
             )?;
             if !task.audio_path.trim().is_empty() {
@@ -1293,7 +1366,39 @@ fn verify_switch_container_with_control(path: &Path, keys: &SwitchKeySet, ctl: &
                     true
                 };
                 if hdr_ok {
-                    report.push(format!("[OK]   {name} (NCZ valid header, {} bytes)", est.size()));
+                    struct CancelCountSink<'a> {
+                        ctl: &'a TaskControl,
+                        bytes: u64,
+                        since_chk: u64,
+                    }
+                    impl<'a> Write for CancelCountSink<'a> {
+                        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                            self.since_chk += buf.len() as u64;
+                            if self.since_chk >= 4 * 1024 * 1024 {
+                                self.since_chk = 0;
+                                if let Err(e) = self.ctl.check() {
+                                    return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, e.to_string()));
+                                }
+                            }
+                            self.bytes += buf.len() as u64;
+                            Ok(buf.len())
+                        }
+                        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+                    }
+                    let mut sink = CancelCountSink { ctl, bytes: 0, since_chk: 0 };
+                    match crate::hac::ncz::decompress_ncz_to_writer(est.as_ref(), &mut sink, None) {
+                        Ok(dec_sz) => {
+                            report.push(format!("[OK]   {name} (NCZ verified stream, {dec_sz} bytes decompressed)"));
+                        }
+                        Err(e) if e.downcast_ref::<std::io::Error>().map(|io| io.kind()) == Some(std::io::ErrorKind::Interrupted) || ctl.cancelled.load(std::sync::atomic::Ordering::Relaxed) => {
+                            return Err(e);
+                        }
+                        Err(e) => {
+                            ctl.check()?;
+                            all_ok = false;
+                            report.push(format!("[FAIL] {name}: NCZ payload verification failed: {e}"));
+                        }
+                    }
                 } else {
                     all_ok = false;
                     report.push(format!("[FAIL] {name}: invalid encrypted NCA3/NCA2 header inside NCZ"));
@@ -1733,10 +1838,12 @@ fn maybe_transform_switch_entry(
     if settings.remove_delta_nca && low.contains("delta") {
         return None;
     }
-    if settings.enable_rsv_cap && low.ends_with(".cnmt.nca") && eff_keys.is_valid() {
+    if (settings.enable_rsv_cap || settings.remove_delta_nca) && low.ends_with(".cnmt.nca") && eff_keys.is_valid() {
         if let Ok(nca) = OpenedNca::open(est.clone(), eff_keys) {
             if let Ok(mut cnmt) = nca.read_cnmt() {
-                cnmt.cap_rsv(settings.rsv_cap as u32);
+                if settings.enable_rsv_cap {
+                    cnmt.cap_rsv(settings.rsv_cap as u32);
+                }
                 if settings.remove_delta_nca {
                     cnmt.strip_delta_contents();
                 }
@@ -1869,16 +1976,31 @@ fn bundle_multi_content_switch_with_control(
         let block = !settings.solid_compression;
         compress_container_to_nsz_or_xcz_ext(&tmp_raw, out_path, keys, is_xci, level, block, 1, settings.used_cores.max(0) as u32, true, None)?;
     } else {
-        let mut f = File::create(out_path)?;
+        let mut tmp_out = out_path.with_extension(format!("storm_b_{}.tmp", rand::random::<u32>()));
         if tgt == "xci" {
-            write_xci_to_writer(&mut f, &sources, None)?;
-        } else {
-            write_pfs0_to_writer(&mut f, &sources, None)?;
+            tmp_out.set_extension(format!("storm_b_{}.xci", rand::random::<u32>()));
         }
+        let mut f = File::create(&tmp_out)?;
+        let wr = if tgt == "xci" {
+            write_xci_to_writer(&mut f, &sources, None)
+        } else {
+            write_pfs0_to_writer(&mut f, &sources, None)
+        };
         drop(f);
         drop(sources);
+        if let Err(e) = wr {
+            let _ = fs::remove_file(&tmp_out);
+            return Err(e);
+        }
         if let Some(t) = task_meta.filter(|t| task_wants_control_patch(t)) {
-            apply_switch_task_control_patch(out_path, t, keys)?;
+            if let Err(e) = apply_switch_task_control_patch(&tmp_out, t, keys) {
+                let _ = fs::remove_file(&tmp_out);
+                return Err(e);
+            }
+        }
+        if let Err(e) = crate::storage::replace_file_atomically(&tmp_out, out_path) {
+            let _ = fs::remove_file(&tmp_out);
+            return Err(e);
         }
     }
     drop(ncz_guard);
@@ -1891,7 +2013,9 @@ fn convert_nsp_xci_direct(
     to_xci: bool,
     settings: &AppSettings,
     keys: &SwitchKeySet,
+    ctl: Option<&TaskControl>,
 ) -> Result<()> {
+    if let Some(c) = ctl { c.check()?; }
     let st: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(in_path)?);
     let ext = in_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let raw_entries: Vec<(String, Arc<dyn VirtualStorage>)> = if ext == "xci" || ext == "xcz" {
@@ -1902,16 +2026,27 @@ fn convert_nsp_xci_direct(
         let pfs0 = Pfs0Header::parse(st.as_ref())?;
         pfs0.entries.iter().map(|e| (e.name.clone(), pfs0.open_entry(st.clone(), e))).collect()
     };
+    if let Some(c) = ctl { c.check()?; }
     let eff_keys = crate::hac::ticket::harvest_tickets_into_keys(&raw_entries, keys);
     let entries: Vec<Pfs0WriteSource> = raw_entries
         .into_iter()
         .filter_map(|(name, est)| maybe_transform_switch_entry(name, est, settings, &eff_keys))
         .collect();
-    let mut f = File::create(out_path)?;
-    if to_xci {
-        write_xci_to_writer(&mut f, &entries, None)?;
+    let tmp_out = out_path.with_extension(format!("storm_c_{}.tmp", rand::random::<u32>()));
+    let mut f = File::create(&tmp_out)?;
+    let wr = if to_xci {
+        write_xci_to_writer(&mut f, &entries, None)
     } else {
-        write_pfs0_to_writer(&mut f, &entries, None)?;
+        write_pfs0_to_writer(&mut f, &entries, None)
+    };
+    drop(f);
+    if let Err(e) = wr {
+        let _ = fs::remove_file(&tmp_out);
+        return Err(e);
+    }
+    if let Err(e) = crate::storage::replace_file_atomically(&tmp_out, out_path) {
+        let _ = fs::remove_file(&tmp_out);
+        return Err(e);
     }
     Ok(())
 }
@@ -1928,6 +2063,7 @@ pub fn make_history_entry(task: &ProcessingTask, status: &str, out_size: u64, lo
         output_size: out_size,
         status: status.to_string(),
         output_path: task.output_path.clone(),
+        has_log: !logs.is_empty(),
         logs,
         finished_at: Utc::now().format("%d.%m.%Y %H:%M").to_string(),
         icon_base64: task.icon_base64.clone(),
@@ -2215,7 +2351,7 @@ mod tests {
         assert!(pfs.entries.iter().any(|e| e.name.to_ascii_lowercase().ends_with(".nca")));
 
         // Verify convert_nsp_xci_direct respects enable_rsv_cap
-        convert_nsp_xci_direct(&nsp_in, &xci_capped, true, &settings, &ks).unwrap();
+        convert_nsp_xci_direct(&nsp_in, &xci_capped, true, &settings, &ks, None).unwrap();
         let xst: Arc<dyn VirtualStorage> = Arc::new(FileStorage::open(&xci_capped).unwrap());
         let xci = OpenedXci::open(xst).unwrap();
         let sec = xci.secure_hfs0.as_ref().unwrap();
@@ -2230,5 +2366,16 @@ mod tests {
         }
         assert!(saw_capped);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fold_mod_badges_and_task_wants_control_patch_include_mod_names() {
+        let mut t = ProcessingTask::default();
+        assert!(!task_wants_control_patch(&t));
+        t.mod_name_romfs = "Russian Mod".into();
+        assert!(task_wants_control_patch(&t));
+        assert_eq!(fold_mod_badges("", "Russian Mod", "").as_deref(), Some("MOD"));
+        assert_eq!(fold_mod_badges("RUS", "Russian Mod", "60FPS Patch").as_deref(), Some("RUS,MOD,60FPS"));
+        assert_eq!(fold_mod_badges("RUS,MOD", "Russian Mod", "NoOutline Patch").as_deref(), Some("RUS,MOD,EXEFS"));
     }
 }

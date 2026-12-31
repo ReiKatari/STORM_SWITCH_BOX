@@ -9,6 +9,8 @@ fn main() {
     println!("cargo:rerun-if-changed=Assets/Screenshots/05_Settings_Keys.png");
     println!("cargo:rerun-if-changed=ui/index.html");
     println!("cargo:rerun-if-changed=ui/styles.css");
+    println!("cargo:rerun-if-changed=ui/storm_prism.css");
+    println!("cargo:rerun-if-changed=ui/storm_prism_runtime.js");
     println!("cargo:rerun-if-changed=ui/icons.js");
     println!("cargo:rerun-if-changed=ui/i18n.js");
     println!("cargo:rerun-if-changed=ui/guide.js");

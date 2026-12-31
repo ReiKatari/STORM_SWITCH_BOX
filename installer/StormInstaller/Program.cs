@@ -11,6 +11,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -45,15 +46,16 @@ namespace StormSwitchBox.Installer
             var g = pevent.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(13, 11, 24)));
+            InstallerForm.PaintOpticalDotGrid(g, this, IsDayTheme);
 
             int offset = _pressed ? 2 : (_hover ? -1 : 0);
             Rectangle rect = new Rectangle(1, 2 + Math.Max(0, offset), Width - 3, Height - 5);
-            using var path = InstallerForm.GetRoundedRectPath(rect, 9);
+            using var path = InstallerForm.GetRoundedRectPath(rect, 6);
 
             if (!_pressed)
             {
                 Rectangle shadowRect = new Rectangle(1, 4, Width - 3, Height - 5);
-                using var shadowPath = InstallerForm.GetRoundedRectPath(shadowRect, 9);
+                using var shadowPath = InstallerForm.GetRoundedRectPath(shadowRect, 6);
                 using var shadowBrush = new SolidBrush(IsDayTheme ? Color.FromArgb(32, 15, 23, 42) : Color.FromArgb(140, 0, 0, 0));
                 g.FillPath(shadowBrush, shadowPath);
             }
@@ -131,12 +133,13 @@ namespace StormSwitchBox.Installer
             var g = pevent.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(13, 11, 24)));
+            InstallerForm.PaintOpticalDotGrid(g, this, IsDayTheme);
 
             int boxSize = 16;
             int by = (Height - boxSize) / 2;
             bool rtl = RightToLeft == RightToLeft.Yes;
             var boxRect = rtl ? new Rectangle(Width - boxSize - 2, by, boxSize, boxSize) : new Rectangle(1, by, boxSize, boxSize);
-            using var boxPath = InstallerForm.GetRoundedRectPath(boxRect, 3);
+            using var boxPath = InstallerForm.GetRoundedRectPath(boxRect, 4);
 
             // Solid accent square with zero checkmarks (STORM Law)
             if (Checked)
@@ -190,6 +193,7 @@ namespace StormSwitchBox.Installer
             var g = pevent.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(13, 11, 24)));
+            InstallerForm.PaintOpticalDotGrid(g, this, IsDayTheme);
 
             int size = 16;
             int cy = (Height - size) / 2;
@@ -316,12 +320,13 @@ namespace StormSwitchBox.Installer
             var g = pevent.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(13, 11, 24)));
+            InstallerForm.PaintOpticalDotGrid(g, this, IsDayTheme);
 
             Rectangle rect = new Rectangle(1, 2, Width - 3, Height - 5);
-            using var path = InstallerForm.GetRoundedRectPath(rect, 9);
+            using var path = InstallerForm.GetRoundedRectPath(rect, 6);
 
             Rectangle shadowRect = new Rectangle(1, 4, Width - 3, Height - 5);
-            using (var shadowPath = InstallerForm.GetRoundedRectPath(shadowRect, 9))
+            using (var shadowPath = InstallerForm.GetRoundedRectPath(shadowRect, 6))
             using (var shadowBrush = new SolidBrush(IsDayTheme ? Color.FromArgb(22, 15, 23, 42) : Color.FromArgb(120, 0, 0, 0)))
             {
                 g.FillPath(shadowBrush, shadowPath);
@@ -579,6 +584,7 @@ namespace StormSwitchBox.Installer
 
             Color parentBg = InstallerForm.ResolveOpaqueBackColor(Parent, BackColor);
             g.Clear(parentBg);
+            InstallerForm.PaintOpticalDotGrid(g, this, IsDayTheme);
 
             if (Width < 8 || Height < 6) return;
 
@@ -1256,7 +1262,7 @@ namespace StormSwitchBox.Installer
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
         }
 
         public static FontFamily? TryGet(string name)
@@ -1295,17 +1301,32 @@ namespace StormSwitchBox.Installer
         string StepDone,
         string ErrPrefix,
         string UninstDone,
-        string UninstTitle);
+        string UninstTitle,
+        string WebView2Notice,
+        string PortableProgramFilesWarn,
+        string CancelInProgress,
+        string InstallCancelled);
+
+    internal sealed record ThemeDef(
+        string Id,
+        string DisplayName,
+        Color Swatch,
+        Color Bg,
+        Color Header,
+        Color Fg,
+        Color InputBg,
+        bool IsLight);
 
     public sealed class InstallerForm : Form
     {
         private const string AppDisplayName = "STORM SWITCH BOX";
-        private const string AppVersion = "10.9.0";
+        private const string AppVersion = "11.0.0";
         private const string AppFolderName = "STORM SWITCH BOX";
         private const string ExeName = "STORM SWITCH BOX.exe";
         private const string UninstallExeName = "Uninstall STORM SWITCH BOX.exe";
         internal const string UninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM SWITCH BOX";
         internal const string LegacyUninstallSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\STORM_SWITCH_BOX";
+        internal const string StormAppsSubKey = @"Software\STORM\Apps\STORM_SWITCH_BOX";
 
         private static readonly LangPack[] Languages = BuildLanguages();
 
@@ -1337,21 +1358,25 @@ namespace StormSwitchBox.Installer
         private readonly List<Font> _chromeFonts = new();
         private readonly Dictionary<int, Font> _dropdownFontCache = new();
         private int _committedLangIndex = 1;
-        private string _committedTheme = "MIDNIGHT";
+        private string _committedTheme = "midnight";
         private int _committedAccentIndex = 0;
         private string _committedFont = "Century Gothic";
 
         private StormProgressBar progressBar = null!;
         private Label lblStatus = null!;
         private Label lblPercent = null!;
+        private Label lblPrismFooter = null!;
         private VolumetricButton btnCancel = null!;
         private VolumetricButton btnInstall = null!;
 
         private Bitmap? _headerLogoBitmap;
+        private CancellationTokenSource? _installCts;
         private bool isInstalling = false;
         private bool isCompleted = false;
         private bool isDayTheme = false;
+        private bool _isRtl = false;
         private bool _langExplicitlyChosen = false;
+        private bool _userChangedAppearance = false;
         private bool _webView2Missing = false;
         private Color currentAccent = Color.FromArgb(139, 92, 246);
         private LangPack currentPack = Languages[1]; // en fallback
@@ -1409,7 +1434,7 @@ namespace StormSwitchBox.Installer
                 "Integrationsoptionen:",
                 $"Desktop-Verknüpfung erstellen ({AppDisplayName}.lnk)",
                 "Im Startmenü registrieren",
-                "Windows-Firewall-Ausnahmen hinzufügen (Inbound & Outbound)",
+                "Windows-Firewall-Ausnahmen hinzufügen (eingehend und ausgehend)",
                 "Zertifikat STORM CERTIFICATE (SIGNATURE) registrieren",
                 $"{AppDisplayName} nach der Installation starten",
                 "Abbrechen", "Schließen", "Installieren", "Fertig",
@@ -1421,21 +1446,25 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} wurde erfolgreich installiert!",
                 "Fehler: ",
                 $"{AppDisplayName} wurde erfolgreich deinstalliert.",
-                $"{AppDisplayName} - Deinstallation"),
+                $"{AppDisplayName} - Deinstallation",
+                "Hinweis: Microsoft Edge WebView2 Runtime nicht erkannt (für die Desktop-Oberfläche erforderlich).",
+                "Der portable Modus kann nicht in Program Files installiert werden. Es wurde ein beschreibbarer Benutzerordner gewählt.",
+                "Installation wird abgebrochen...",
+                "Installation vom Benutzer abgebrochen."),
 
             new LangPack("en", "English", false,
-                $"Setup Wizard - {AppVersion}",
-                "Installation Mode:",
-                $"Standard Installation to C:\\Program Files\\{AppFolderName}",
-                "Portable Mode (Creates .portable and data/ folder, zero registry writes)",
-                "Destination Folder (Drag-and-Drop from Explorer supported):",
+                $"Setup wizard - {AppVersion}",
+                "Installation mode:",
+                $"Standard installation to C:\\Program Files\\{AppFolderName}",
+                "Portable mode (creates .portable and data/ folder, zero registry writes)",
+                "Destination folder (drag-and-drop from Explorer supported):",
                 "Browse...",
                 "Drag and drop any folder from Windows Explorer directly into this window",
-                "System Integration Options:",
-                $"Create Desktop Shortcut ({AppDisplayName}.lnk)",
-                "Add to Windows Start Menu and Apps List",
-                "Add Windows Firewall Inbound & Outbound Exceptions",
-                "Register Unified Certificate STORM CERTIFICATE (SIGNATURE)",
+                "System integration options:",
+                $"Create desktop shortcut ({AppDisplayName}.lnk)",
+                "Add to Windows Start menu and apps list",
+                "Add Windows Firewall exceptions (inbound and outbound)",
+                "Register unified certificate STORM CERTIFICATE (SIGNATURE)",
                 $"Launch {AppDisplayName} after installation",
                 "Cancel", "Close", "Install", "Done",
                 "Stopping running processes...",
@@ -1446,7 +1475,11 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} installed successfully!",
                 "Error: ",
                 $"{AppDisplayName} has been uninstalled.",
-                $"{AppDisplayName} - Uninstall"),
+                $"{AppDisplayName} - Uninstall",
+                "Notice: Microsoft Edge WebView2 Runtime not detected (required for desktop UI).",
+                "Portable mode cannot target Program Files. Switched to a writable user folder.",
+                "Cancelling installation...",
+                "Installation cancelled by user."),
 
             new LangPack("es", "Español", false,
                 $"Asistente de instalación - {AppVersion}",
@@ -1459,7 +1492,7 @@ namespace StormSwitchBox.Installer
                 "Opciones de integración:",
                 $"Crear acceso directo en el Escritorio ({AppDisplayName}.lnk)",
                 "Añadir al menú Inicio de Windows",
-                "Añadir excepciones al Firewall de Windows (Inbound & Outbound)",
+                "Añadir excepciones al Firewall de Windows (entrada y salida)",
                 "Registrar certificado STORM CERTIFICATE (SIGNATURE)",
                 $"Iniciar {AppDisplayName} al finalizar",
                 "Cancelar", "Cerrar", "Instalar", "Listo",
@@ -1471,7 +1504,11 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} se instaló correctamente.",
                 "Error: ",
                 $"{AppDisplayName} ha sido desinstalado.",
-                $"{AppDisplayName} - Desinstalación"),
+                $"{AppDisplayName} - Desinstalación",
+                "Aviso: no se detectó Microsoft Edge WebView2 Runtime (necesario para la interfaz de escritorio).",
+                "El modo portátil no puede instalarse en Program Files. Se cambió a una carpeta de usuario escribible.",
+                "Cancelando la instalación...",
+                "Instalación cancelada por el usuario."),
 
             new LangPack("fr", "Français", false,
                 $"Assistant d'installation - {AppVersion}",
@@ -1484,7 +1521,7 @@ namespace StormSwitchBox.Installer
                 "Options d'intégration :",
                 $"Créer un raccourci sur le Bureau ({AppDisplayName}.lnk)",
                 "Ajouter au menu Démarrer de Windows",
-                "Ajouter les exceptions du Pare-feu Windows (Inbound & Outbound)",
+                "Ajouter les exceptions du Pare-feu Windows (entrant et sortant)",
                 "Enregistrer le certificat STORM CERTIFICATE (SIGNATURE)",
                 $"Lancer {AppDisplayName} après l'installation",
                 "Annuler", "Fermer", "Installer", "Terminé",
@@ -1496,7 +1533,11 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} a été installé avec succès !",
                 "Erreur : ",
                 $"{AppDisplayName} a été désinstallé.",
-                $"{AppDisplayName} - Désinstallation"),
+                $"{AppDisplayName} - Désinstallation",
+                "Avis : Microsoft Edge WebView2 Runtime non détecté (requis pour l'interface de bureau).",
+                "Le mode portable ne peut pas cibler Program Files. Basculé vers un dossier utilisateur accessible en écriture.",
+                "Annulation de l'installation...",
+                "Installation annulée par l'utilisateur."),
 
             new LangPack("it", "Italiano", false,
                 $"Procedura d'installazione - {AppVersion}",
@@ -1509,7 +1550,7 @@ namespace StormSwitchBox.Installer
                 "Opzioni di integrazione:",
                 $"Crea collegamento sul Desktop ({AppDisplayName}.lnk)",
                 "Aggiungi al menu Start di Windows",
-                "Aggiungi eccezioni a Windows Firewall (Inbound & Outbound)",
+                "Aggiungi eccezioni a Windows Firewall (in entrata e in uscita)",
                 "Registra certificato STORM CERTIFICATE (SIGNATURE)",
                 $"Avvia {AppDisplayName} dopo l'installazione",
                 "Annulla", "Chiudi", "Installa", "Fatto",
@@ -1521,7 +1562,11 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} installato correttamente!",
                 "Errore: ",
                 $"{AppDisplayName} è stato disinstallato.",
-                $"{AppDisplayName} - Disinstallazione"),
+                $"{AppDisplayName} - Disinstallazione",
+                "Avviso: Microsoft Edge WebView2 Runtime non rilevato (richiesto per l'interfaccia desktop).",
+                "La modalità portatile non può essere installata in Program Files. Selezionata una cartella utente scrivibile.",
+                "Annullamento dell'installazione...",
+                "Installazione annullata dall'utente."),
 
             new LangPack("pt-BR", "Português (Brasil)", false,
                 $"Assistente de instalação - {AppVersion}",
@@ -1534,7 +1579,7 @@ namespace StormSwitchBox.Installer
                 "Opções de integração:",
                 $"Criar atalho na Área de Trabalho ({AppDisplayName}.lnk)",
                 "Adicionar ao menu Iniciar do Windows",
-                "Adicionar exceções no Firewall do Windows (Inbound & Outbound)",
+                "Adicionar exceções no Firewall do Windows (entrada e saída)",
                 "Registrar certificado STORM CERTIFICATE (SIGNATURE)",
                 $"Iniciar {AppDisplayName} após a instalação",
                 "Cancelar", "Fechar", "Instalar", "Concluído",
@@ -1546,7 +1591,11 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} instalado com sucesso!",
                 "Erro: ",
                 $"{AppDisplayName} foi desinstalado.",
-                $"{AppDisplayName} - Desinstalação"),
+                $"{AppDisplayName} - Desinstalação",
+                "Aviso: Microsoft Edge WebView2 Runtime não detectado (necessário para a interface desktop).",
+                "O modo portátil não pode ser instalado em Program Files. Alterado para uma pasta gravável do usuário.",
+                "Cancelando a instalação...",
+                "Instalação cancelada pelo usuário."),
 
             new LangPack("vi", "Tiếng Việt", false,
                 $"Trình cài đặt - {AppVersion}",
@@ -1559,7 +1608,7 @@ namespace StormSwitchBox.Installer
                 "Tùy chọn tích hợp:",
                 $"Tạo lối tắt trên Màn hình nền ({AppDisplayName}.lnk)",
                 "Thêm vào menu Start của Windows",
-                "Thêm ngoại lệ Tường lửa Windows (Inbound & Outbound)",
+                "Thêm ngoại lệ Tường lửa Windows (vào và ra)",
                 "Đăng ký chứng chỉ STORM CERTIFICATE (SIGNATURE)",
                 $"Mở {AppDisplayName} sau khi cài đặt",
                 "Hủy", "Đóng", "Cài đặt", "Hoàn tất",
@@ -1571,7 +1620,11 @@ namespace StormSwitchBox.Installer
                 $"Đã cài đặt {AppDisplayName} thành công!",
                 "Lỗi: ",
                 $"Đã gỡ cài đặt {AppDisplayName}.",
-                $"{AppDisplayName} - Gỡ cài đặt"),
+                $"{AppDisplayName} - Gỡ cài đặt",
+                "Lưu ý: không tìm thấy Microsoft Edge WebView2 Runtime (cần thiết cho giao diện máy tính).",
+                "Chế độ di động không thể cài vào Program Files. Đã chuyển sang thư mục người dùng có thể ghi.",
+                "Đang hủy cài đặt...",
+                "Người dùng đã hủy cài đặt."),
 
             new LangPack("be", "Беларуская", false,
                 $"Майстар усталёўкі - {AppVersion}",
@@ -1584,7 +1637,7 @@ namespace StormSwitchBox.Installer
                 "Параметры інтэграцыі:",
                 $"Стварыць ярлык на Працоўным стале ({AppDisplayName}.lnk)",
                 "Дадаць у меню Пуск Windows",
-                "Дадаць выключэнні Брандмаўэра Windows (Inbound & Outbound)",
+                "Дадаць выключэнні Брандмаўэра Windows (уваходныя і выходныя)",
                 "Зарэгістраваць сертыфікат STORM CERTIFICATE (SIGNATURE)",
                 $"Запусціць {AppDisplayName} пасля ўсталёўкі",
                 "Адмена", "Закрыць", "Усталяваць", "Гатова",
@@ -1596,7 +1649,11 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} паспяхова ўсталяваны!",
                 "Памылка: ",
                 $"{AppDisplayName} выдалены.",
-                $"{AppDisplayName} - Выдаленне"),
+                $"{AppDisplayName} - Выдаленне",
+                "Увага: Microsoft Edge WebView2 Runtime не знойдзены (патрабуецца для інтэрфейсу).",
+                "Партатыўны рэжым нельга ўсталяваць у Program Files. Абрана даступная для запісу папка карыстальніка.",
+                "Адмена ўсталёўкі...",
+                "Усталёўка адменена карыстальнікам."),
 
             new LangPack("ru", "Русский", false,
                 $"Мастер установки - {AppVersion}",
@@ -1609,7 +1666,7 @@ namespace StormSwitchBox.Installer
                 "Параметры интеграции:",
                 $"Создать ярлык на Рабочем столе ({AppDisplayName}.lnk)",
                 "Добавить в меню Пуск и список приложений Windows",
-                "Добавить в исключения Брандмауэра Windows (Inbound & Outbound)",
+                "Добавить в исключения Брандмауэра Windows (входящие и исходящие)",
                 "Зарегистрировать единый сертификат STORM CERTIFICATE (SIGNATURE)",
                 $"Запустить {AppDisplayName} сразу после завершения установки",
                 "Отмена", "Закрыть", "Установить", "Готово",
@@ -1621,7 +1678,11 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} успешно установлен!",
                 "Ошибка: ",
                 $"{AppDisplayName} успешно удален.",
-                $"{AppDisplayName} - Удаление"),
+                $"{AppDisplayName} - Удаление",
+                "Примечание: среда Microsoft Edge WebView2 Runtime не обнаружена (требуется для интерфейса).",
+                "Портативный режим нельзя установить в Program Files. Выбрана доступная для записи папка пользователя.",
+                "Отмена установки...",
+                "Установка отменена пользователем."),
 
             new LangPack("uk", "Українська", false,
                 $"Майстер встановлення - {AppVersion}",
@@ -1634,7 +1695,7 @@ namespace StormSwitchBox.Installer
                 "Параметри інтеграції:",
                 $"Створити ярлик на Робочому столі ({AppDisplayName}.lnk)",
                 "Додати в меню Пуск Windows",
-                "Додати виключення Брандмауера Windows (Inbound & Outbound)",
+                "Додати виключення Брандмауера Windows (вхідні та вихідні)",
                 "Зареєструвати сертифікат STORM CERTIFICATE (SIGNATURE)",
                 $"Запустити {AppDisplayName} після встановлення",
                 "Скасувати", "Закрити", "Встановити", "Готово",
@@ -1646,7 +1707,11 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} успішно встановлено!",
                 "Помилка: ",
                 $"{AppDisplayName} успішно видалено.",
-                $"{AppDisplayName} - Видалення"),
+                $"{AppDisplayName} - Видалення",
+                "Примітка: Microsoft Edge WebView2 Runtime не виявлено (потрібно для інтерфейсу).",
+                "Портативний режим не можна встановити в Program Files. Обрано доступну для запису папку користувача.",
+                "Скасування встановлення...",
+                "Встановлення скасовано користувачем."),
 
             new LangPack("ur", "اردو", true,
                 $"سیٹ اپ وزرڈ - {AppVersion}",
@@ -1659,7 +1724,7 @@ namespace StormSwitchBox.Installer
                 "انضمام کے اختیارات:",
                 $"ڈیسک ٹاپ شارٹ کٹ بنائیں ({AppDisplayName}.lnk)",
                 "ونڈوز اسٹارٹ مینو میں شامل کریں",
-                "ونڈوز فائر وال استثناء شامل کریں (Inbound & Outbound)",
+                "ونڈوز فائر وال استثناء شامل کریں (اندرونی اور بیرونی)",
                 "سرٹیفکیٹ STORM CERTIFICATE (SIGNATURE) رجسٹر کریں",
                 $"تنصیب کے بعد {AppDisplayName} چلائیں",
                 "منسوخ", "بند کریں", "انسٹال کریں", "مکمل",
@@ -1671,7 +1736,11 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} کامیابی سے انسٹال ہو گیا!",
                 "خرابی: ",
                 $"{AppDisplayName} کو کامیابی سے ہٹا دیا گیا۔",
-                $"{AppDisplayName} - ان انسٹال"),
+                $"{AppDisplayName} - ان انسٹال",
+                "نوٹ: Microsoft Edge WebView2 Runtime نہیں ملا (ڈیسک ٹاپ انٹرفیس کے لیے درکار ہے)۔",
+                "پورٹ ایبل موڈ کو Program Files میں انسٹال نہیں کیا جا سکتا۔ قابل تحریر صارف فولڈر منتخب کیا گیا ہے۔",
+                "تنصیب منسوخ کی جا رہی ہے...",
+                "صارف کی جانب سے تنصیب منسوخ کر دی گئی۔"),
 
             new LangPack("ar", "العربية", true,
                 $"معالج التثبيت - {AppVersion}",
@@ -1684,7 +1753,7 @@ namespace StormSwitchBox.Installer
                 "خيارات التكامل:",
                 $"إنشاء اختصار على سطح المكتب ({AppDisplayName}.lnk)",
                 "إضافة إلى قائمة ابدأ في Windows",
-                "إضافة استثناءات جدار حماية Windows (Inbound & Outbound)",
+                "إضافة استثناءات جدار حماية Windows (الوارد والصادر)",
                 "تسجيل شهادة STORM CERTIFICATE (SIGNATURE)",
                 $"تشغيل {AppDisplayName} بعد التثبيت",
                 "إلغاء", "إغلاق", "تثبيت", "تم",
@@ -1696,7 +1765,11 @@ namespace StormSwitchBox.Installer
                 $"تم تثبيت {AppDisplayName} بنجاح!",
                 "خطأ: ",
                 $"تمت إزالة تثبيت {AppDisplayName}.",
-                $"{AppDisplayName} - إزالة التثبيت"),
+                $"{AppDisplayName} - إزالة التثبيت",
+                "ملاحظة: لم يتم اكتشاف Microsoft Edge WebView2 Runtime (مطلوب لواجهة سطح المكتب).",
+                "لا يمكن تثبيت الوضع المحمول داخل Program Files. تم التبديل إلى مجلد مستخدم قابل للكتابة.",
+                "جارٍ إلغاء التثبيت...",
+                "تم إلغاء التثبيت من قبل المستخدم."),
 
             new LangPack("hi", "हिन्दी", false,
                 $"सेटअप विज़ार्ड - {AppVersion}",
@@ -1709,7 +1782,7 @@ namespace StormSwitchBox.Installer
                 "एकीकरण विकल्प:",
                 $"डेस्कटॉप शॉर्टकट बनाएँ ({AppDisplayName}.lnk)",
                 "Windows स्टार्ट मेनू में जोड़ें",
-                "Windows फ़ायरवॉल अपवाद जोड़ें (Inbound & Outbound)",
+                "Windows फ़ायरवॉल अपवाद जोड़ें (इनबाउंड और आउटबाउंड)",
                 "प्रमाणपत्र STORM CERTIFICATE (SIGNATURE) पंजीकृत करें",
                 $"इंस्टॉलेशन के बाद {AppDisplayName} चलाएँ",
                 "रद्द करें", "बंद करें", "इंस्टॉल करें", "पूर्ण",
@@ -1721,7 +1794,11 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} सफलतापूर्वक इंस्टॉल हो गया!",
                 "त्रुटि: ",
                 $"{AppDisplayName} को सफलतापूर्वक हटा दिया गया।",
-                $"{AppDisplayName} - अनइंस्टॉल"),
+                $"{AppDisplayName} - अनइंस्टॉल",
+                "सूचना: Microsoft Edge WebView2 Runtime नहीं मिला (डेस्कटॉप UI के लिए आवश्यक)।",
+                "पोर्टेबल मोड को Program Files में इंस्टॉल नहीं किया जा सकता। लिखने योग्य उपयोगकर्ता फ़ोल्डर चुना गया है।",
+                "इंस्टॉलेशन रद्द किया जा रहा है...",
+                "उपयोगकर्ता द्वारा इंस्टॉलेशन रद्द किया गया।"),
 
             new LangPack("bn", "বাংলা", false,
                 $"সেটআপ উইজার্ড - {AppVersion}",
@@ -1734,7 +1811,7 @@ namespace StormSwitchBox.Installer
                 "ইন্টিগ্রেশন বিকল্প:",
                 $"ডেস্কটপ শর্টকাট তৈরি করুন ({AppDisplayName}.lnk)",
                 "Windows স্টার্ট মেনুতে যোগ করুন",
-                "Windows ফায়ারওয়াল ব্যতিক্রম যোগ করুন (Inbound & Outbound)",
+                "Windows ফায়ারওয়াল ব্যতিক্রম যোগ করুন (ইনবাউন্ড এবং আউটবাউন্ড)",
                 "STORM CERTIFICATE (SIGNATURE) সার্টিফিকেট নিবন্ধন করুন",
                 $"ইনস্টল শেষে {AppDisplayName} চালু করুন",
                 "বাতিল", "বন্ধ করুন", "ইনস্টল করুন", "সম্পন্ন",
@@ -1746,20 +1823,24 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} সফলভাবে ইনস্টল হয়েছে!",
                 "ত্রুটি: ",
                 $"{AppDisplayName} সফলভাবে আনইনস্টল হয়েছে।",
-                $"{AppDisplayName} - আনইনস্টল"),
+                $"{AppDisplayName} - আনইনস্টল",
+                "বিজ্ঞপ্তি: Microsoft Edge WebView2 Runtime শনাক্ত হয়নি (ডেস্কটপ UI-এর জন্য প্রয়োজন)।",
+                "পোর্টেবল মোড Program Files-এ ইনস্টল করা যাবে না। লেখার যোগ্য ব্যবহারকারীর ফোল্ডারে পরিবর্তন করা হয়েছে।",
+                "ইনস্টলেশন বাতিল করা হচ্ছে...",
+                "ব্যবহারকারীর দ্বারা ইনস্টলেশন বাতিল হয়েছে।"),
 
             new LangPack("ja", "日本語", false,
                 $"セットアップウィザード - {AppVersion}",
                 "インストールモード:",
                 $"標準インストール (C:\\Program Files\\{AppFolderName})",
                 "ポータブルモード (.portable と data/ を作成、レジストリ不使用)",
-                "インストール先フォルダ (ドラッグ＆ドロップ対応):",
+                "インストール先フォルダ (ドラッグとドロップ対応):",
                 "参照...",
                 "Windows エクスプローラーからフォルダをこのウィンドウにドロップできます",
                 "統合オプション:",
                 $"デスクトップにショートカットを作成 ({AppDisplayName}.lnk)",
                 "Windows スタートメニューに追加",
-                "Windows ファイアウォール例外を追加 (Inbound & Outbound)",
+                "Windows ファイアウォール例外を追加 (受信と送信)",
                 "証明書 STORM CERTIFICATE (SIGNATURE) を登録",
                 $"完了後に {AppDisplayName} を起動",
                 "キャンセル", "閉じる", "インストール", "完了",
@@ -1771,7 +1852,11 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} のインストールが完了しました！",
                 "エラー: ",
                 $"{AppDisplayName} をアンインストールしました。",
-                $"{AppDisplayName} - アンインストール"),
+                $"{AppDisplayName} - アンインストール",
+                "注意: Microsoft Edge WebView2 Runtime が見つかりません (デスクトップ UI に必要です)。",
+                "ポータブルモードは Program Files にインストールできません。書き込み可能なユーザーフォルダに変更しました。",
+                "インストールをキャンセルしています...",
+                "インストールがユーザーによってキャンセルされました。"),
 
             new LangPack("zh", "简体中文", false,
                 $"安装向导 - {AppVersion}",
@@ -1784,7 +1869,7 @@ namespace StormSwitchBox.Installer
                 "系统集成选项：",
                 $"创建桌面快捷方式 ({AppDisplayName}.lnk)",
                 "添加到 Windows 开始菜单",
-                "添加 Windows 防火墙例外规则 (Inbound & Outbound)",
+                "添加 Windows 防火墙例外规则 (入站和出站)",
                 "注册统一证书 STORM CERTIFICATE (SIGNATURE)",
                 $"安装完成后启动 {AppDisplayName}",
                 "取消", "关闭", "安装", "完成",
@@ -1796,18 +1881,22 @@ namespace StormSwitchBox.Installer
                 $"{AppDisplayName} 安装成功！",
                 "错误: ",
                 $"{AppDisplayName} 已卸载。",
-                $"{AppDisplayName} - 卸载")
+                $"{AppDisplayName} - 卸载",
+                "提示：未检测到 Microsoft Edge WebView2 Runtime（桌面界面需要此运行库）。",
+                "便携模式不能安装到 Program Files 目录，已自动切换到可写的用户目录。",
+                "正在取消安装...",
+                "安装已被用户取消。")
         };
 
         public InstallerForm()
         {
-            try { SetCurrentProcessExplicitAppUserModelID("STORM.SWITCH.BOX.INSTALLER"); } catch { }
+            try { SetCurrentProcessExplicitAppUserModelID("STORM.SWITCH.BOX.INSTALLER"); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
             detectedInstallLocation = DetectExistingInstall();
             LoadEmbeddedAssets();
             InitializeComponent();
             DetectAndApplyDefaultLanguage();
             ApplyFont("Century Gothic", isPreview: false);
-            ApplyTheme("MIDNIGHT", isPreview: false);
+            ApplyTheme("midnight", isPreview: false);
             ApplyAccent(0, isPreview: false);
             LoadEcosystemProfile();
             CheckWebView2Preflight();
@@ -1856,18 +1945,96 @@ namespace StormSwitchBox.Installer
             Color.FromArgb(226, 232, 240)
         };
 
-        private static readonly Color[] ThemeSwatches =
+        // 13 canonical STORM PRISM (5.0.0) themes (STORM MIDNIGHT default per DEF-038; exact light/dark polarity)
+        private static readonly ThemeDef[] CanonicalThemes =
         {
-            Color.FromArgb(13, 11, 24),   // MIDNIGHT
-            Color.FromArgb(4, 5, 8),      // NIGHT
-            Color.FromArgb(26, 29, 36),   // DARK
-            Color.FromArgb(241, 245, 249),// DAY
-            Color.FromArgb(45, 36, 78),   // FANTASY
-            Color.FromArgb(252, 238, 9),  // CYBERPUNK
-            Color.FromArgb(146, 114, 72), // WARHAMMER 40K
-            Color.FromArgb(25, 92, 112),  // ELEMENTAL
-            Color.FromArgb(26, 62, 138)   // STORM
+            new("day", "STORM DAY", Color.FromArgb(248, 250, 253), Color.FromArgb(248, 250, 253), Color.FromArgb(237, 242, 248), Color.FromArgb(0, 0, 0), Color.White, true),
+            new("night", "STORM NIGHT", Color.FromArgb(6, 7, 10), Color.FromArgb(6, 7, 10), Color.FromArgb(13, 16, 22), Color.White, Color.FromArgb(18, 22, 31), false),
+            new("midnight", "STORM MIDNIGHT", Color.FromArgb(10, 9, 28), Color.FromArgb(10, 9, 28), Color.FromArgb(18, 16, 48), Color.White, Color.FromArgb(24, 22, 62), false),
+            new("dream", "STORM DREAM", Color.FromArgb(228, 210, 252), Color.FromArgb(228, 210, 252), Color.FromArgb(214, 188, 249), Color.FromArgb(0, 0, 0), Color.FromArgb(247, 238, 255), true),
+            new("elements", "STORM ELEMENTS", Color.FromArgb(239, 237, 228), Color.FromArgb(239, 237, 228), Color.FromArgb(228, 225, 213), Color.FromArgb(0, 0, 0), Color.FromArgb(252, 251, 247), true),
+            new("gothic", "STORM GOTHIC", Color.FromArgb(16, 11, 20), Color.FromArgb(16, 11, 20), Color.FromArgb(26, 18, 33), Color.White, Color.FromArgb(33, 23, 43), false),
+            new("energy", "STORM ENERGY", Color.FromArgb(9, 18, 30), Color.FromArgb(9, 18, 30), Color.FromArgb(16, 30, 48), Color.White, Color.FromArgb(21, 39, 62), false),
+            new("blade", "STORM BLADE", Color.FromArgb(15, 18, 22), Color.FromArgb(15, 18, 22), Color.FromArgb(24, 28, 34), Color.White, Color.FromArgb(31, 37, 45), false),
+            new("electro", "STORM ELECTRO", Color.FromArgb(6, 21, 34), Color.FromArgb(6, 21, 34), Color.FromArgb(11, 34, 54), Color.White, Color.FromArgb(16, 45, 71), false),
+            new("fantasy", "STORM FANTASY", Color.FromArgb(19, 14, 36), Color.FromArgb(19, 14, 36), Color.FromArgb(29, 22, 54), Color.White, Color.FromArgb(37, 28, 69), false),
+            new("cyberpunk_2077", "STORM CYBERPUNK 2077", Color.FromArgb(8, 7, 12), Color.FromArgb(8, 7, 12), Color.FromArgb(20, 8, 14), Color.White, Color.FromArgb(29, 12, 20), false),
+            new("warhammer_40k", "STORM WARHAMMER 40K", Color.FromArgb(11, 9, 8), Color.FromArgb(11, 9, 8), Color.FromArgb(22, 16, 14), Color.White, Color.FromArgb(31, 22, 19), false),
+            new("city", "STORM CITY", Color.FromArgb(185, 195, 209), Color.FromArgb(185, 195, 209), Color.FromArgb(168, 180, 197), Color.FromArgb(0, 0, 0), Color.FromArgb(211, 220, 231), true)
         };
+
+        private static int TryResolveThemeIndex(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return -1;
+            string low = raw.Trim().ToLowerInvariant();
+            string mapped = low switch
+            {
+                "storm day" or "day" or "light" => "day",
+                "storm night" or "night" or "oled" or "storm dark" or "dark" => "night",
+                "storm midnight" or "midnight" => "midnight",
+                "storm dream" or "dream" => "dream",
+                "storm elements" or "elements" or "storm elemental" or "elemental" => "elements",
+                "storm gothic" or "gothic" => "gothic",
+                "storm energy" or "energy" or "storm" or "storm aurora" or "aurora" => "energy",
+                "storm blade" or "blade" => "blade",
+                "storm electro" or "electro" => "electro",
+                "storm fantasy" or "fantasy" => "fantasy",
+                "storm cyberpunk 2077" or "storm cyberpunk" or "cyberpunk_2077" or "cyberpunk 2077" or "cyberpunk" => "cyberpunk_2077",
+                "storm warhammer 40k" or "storm warhammer" or "warhammer_40k" or "warhammer 40k" or "warhammer" => "warhammer_40k",
+                "storm city" or "city" => "city",
+                _ => ""
+            };
+            if (string.IsNullOrEmpty(mapped)) return -1;
+            return Array.FindIndex(CanonicalThemes, t => t.Id.Equals(mapped, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static readonly string[] CanonicalFonts =
+        {
+            "Century Gothic", "Inter Variable", "Plus Jakarta Sans", "Geist Sans", "Manrope",
+            "Outfit", "Montserrat", "Rubik", "Orbitron", "JetBrains Mono", "Fira Code"
+        };
+
+        private static readonly HashSet<string> InstalledFontNames = BuildInstalledFontSet();
+
+        private static HashSet<string> BuildInstalledFontSet()
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using var col = new System.Drawing.Text.InstalledFontCollection();
+                foreach (var fam in col.Families) set.Add(fam.Name);
+            }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
+            return set;
+        }
+
+        private static string ResolveSystemFont(params string[] candidates)
+        {
+            foreach (var name in candidates)
+            {
+                if (InstalledFontNames.Contains(name)) return name;
+            }
+            return "Segoe UI";
+        }
+
+        private static (FontFamily? EmbeddedFamily, string SystemName) ResolveFontSpec(string fontLabel)
+        {
+            return fontLabel switch
+            {
+                "Century Gothic" => (null, ResolveSystemFont("Century Gothic", "Trebuchet MS")),
+                "Inter Variable" => (EmbeddedFonts.TryGet("Inter"), ResolveSystemFont("Inter", "Segoe UI")),
+                "Plus Jakarta Sans" => (null, ResolveSystemFont("Bahnschrift", "Trebuchet MS", "Segoe UI")),
+                "Geist Sans" => (EmbeddedFonts.TryGet("Geist"), ResolveSystemFont("Geist", "Calibri", "Segoe UI")),
+                "Manrope" => (EmbeddedFonts.TryGet("Manrope"), ResolveSystemFont("Manrope", "Corbel", "Segoe UI")),
+                "Outfit" => (null, ResolveSystemFont("Candara", "Georgia", "Segoe UI")),
+                "Montserrat" => (EmbeddedFonts.TryGet("Montserrat"), ResolveSystemFont("Montserrat", "Trebuchet MS", "Segoe UI")),
+                "Rubik" => (EmbeddedFonts.TryGet("Rubik"), ResolveSystemFont("Rubik", "Verdana", "Segoe UI")),
+                "Orbitron" => (null, ResolveSystemFont("Orbitron", "Franklin Gothic Medium", "Segoe UI")),
+                "JetBrains Mono" => (EmbeddedFonts.TryGet("JetBrains Mono"), ResolveSystemFont("JetBrains Mono", "Consolas", "Courier New")),
+                "Fira Code" => (null, ResolveSystemFont("Fira Code", "Cascadia Code", "Consolas", "Courier New")),
+                _ => (null, ResolveSystemFont("Century Gothic", "Segoe UI"))
+            };
+        }
 
         private Font? GetDropdownItemFont(int index)
         {
@@ -1890,55 +2057,6 @@ namespace StormSwitchBox.Installer
                 return f;
             }
             catch { return null; }
-        }
-
-        private static readonly string[] CanonicalFonts =
-        {
-            "Century Gothic", "Inter Variable", "Plus Jakarta Sans", "Geist Sans", "Manrope",
-            "Outfit", "Montserrat", "Rubik", "Rajdhani", "JetBrains Mono", "Cascadia Code"
-        };
-
-        private static readonly HashSet<string> InstalledFontNames = BuildInstalledFontSet();
-
-        private static HashSet<string> BuildInstalledFontSet()
-        {
-            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            try
-            {
-                using var col = new System.Drawing.Text.InstalledFontCollection();
-                foreach (var fam in col.Families) set.Add(fam.Name);
-            }
-            catch { }
-            return set;
-        }
-
-        private static string ResolveSystemFont(params string[] candidates)
-        {
-            foreach (var name in candidates)
-            {
-                if (InstalledFontNames.Contains(name)) return name;
-            }
-            return "Segoe UI";
-        }
-
-        private static (FontFamily? EmbeddedFamily, string SystemName) ResolveFontSpec(string fontLabel)
-        {
-            return fontLabel switch
-            {
-                "Century Gothic" => (null, ResolveSystemFont("Century Gothic", "Trebuchet MS")),
-                "Inter Variable" => (EmbeddedFonts.TryGet("Inter"), ResolveSystemFont("Inter", "Segoe UI")),
-                // Plus Jakarta Sans, Outfit, Rajdhani lack Cyrillic upstream -> use distinct full-Cyrillic Windows fonts in WinForms GDI
-                "Plus Jakarta Sans" => (null, ResolveSystemFont("Bahnschrift", "Trebuchet MS", "Segoe UI")),
-                "Geist Sans" => (EmbeddedFonts.TryGet("Geist"), ResolveSystemFont("Geist", "Calibri", "Segoe UI")),
-                "Manrope" => (EmbeddedFonts.TryGet("Manrope"), ResolveSystemFont("Manrope", "Corbel", "Segoe UI")),
-                "Outfit" => (null, ResolveSystemFont("Candara", "Georgia", "Segoe UI")),
-                "Montserrat" => (EmbeddedFonts.TryGet("Montserrat"), ResolveSystemFont("Montserrat", "Trebuchet MS", "Segoe UI")),
-                "Rubik" => (EmbeddedFonts.TryGet("Rubik"), ResolveSystemFont("Rubik", "Verdana", "Segoe UI")),
-                "Rajdhani" => (null, ResolveSystemFont("Franklin Gothic Medium", "Impact", "Segoe UI")),
-                "JetBrains Mono" => (EmbeddedFonts.TryGet("JetBrains Mono"), ResolveSystemFont("JetBrains Mono", "Consolas", "Courier New")),
-                "Cascadia Code" => (null, ResolveSystemFont("Cascadia Code", "Cascadia Mono", "Courier New")),
-                _ => (null, ResolveSystemFont("Century Gothic", "Segoe UI"))
-            };
         }
 
         private static string ResolveFontFamilyName(string fontLabel)
@@ -2017,7 +2135,7 @@ namespace StormSwitchBox.Installer
             return Languages[1]; // en
         }
 
-        private static string? DetectExistingInstall()
+        internal static string? DetectExistingInstall()
         {
             foreach (var root in new[] { Registry.CurrentUser, Registry.LocalMachine })
             {
@@ -2029,7 +2147,7 @@ namespace StormSwitchBox.Installer
                         var loc = k?.GetValue("InstallLocation") as string;
                         if (!string.IsNullOrWhiteSpace(loc)) return loc;
                     }
-                    catch { }
+                    catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
                 }
             }
             return null;
@@ -2047,7 +2165,7 @@ namespace StormSwitchBox.Installer
                 string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{stage}] exe=\"{exePath}\" error={ex}{Environment.NewLine}";
                 File.AppendAllText(logPath, line);
             }
-            catch { }
+            catch (Exception innerEx) { Trace.WriteLine("[StormInstaller] best-effort: " + innerEx.Message); }
         }
 
         internal static void LaunchAppDeElevated(string exePath, string workingDir)
@@ -2099,6 +2217,50 @@ namespace StormSwitchBox.Installer
             }
         }
 
+        internal static bool IsProtectedProgramFiles(string? dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return false;
+            string norm = dir.Trim().Replace('/', '\\').TrimEnd('\\').ToLowerInvariant();
+            foreach (var envKey in new[] { "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432" })
+            {
+                string? pf = Environment.GetEnvironmentVariable(envKey);
+                if (!string.IsNullOrWhiteSpace(pf))
+                {
+                    string pfn = pf.Trim().Replace('/', '\\').TrimEnd('\\').ToLowerInvariant();
+                    if (norm == pfn || norm.StartsWith(pfn + "\\", StringComparison.Ordinal))
+                        return true;
+                }
+            }
+            return norm.EndsWith("\\program files", StringComparison.Ordinal)
+                || norm.Contains("\\program files\\", StringComparison.Ordinal)
+                || norm.EndsWith("\\program files (x86)", StringComparison.Ordinal)
+                || norm.Contains("\\program files (x86)\\", StringComparison.Ordinal);
+        }
+
+        internal static string AppendAppFolderIfNeeded(string selectedDir)
+        {
+            string trimmed = selectedDir.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.IsNullOrEmpty(trimmed)) return GetDefaultStandardPath(null);
+            string leaf = Path.GetFileName(trimmed);
+            if (leaf.Equals(AppFolderName, StringComparison.OrdinalIgnoreCase))
+                return trimmed;
+            return Path.Combine(trimmed, AppFolderName);
+        }
+
+        internal static string GetDefaultPortablePath()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            if (!string.IsNullOrWhiteSpace(baseDir) && !IsProtectedProgramFiles(baseDir))
+            {
+                return AppendAppFolderIfNeeded(baseDir);
+            }
+            string localPrograms = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Programs",
+                AppFolderName);
+            return localPrograms;
+        }
+
         internal static string GetDefaultStandardPath(string? existing)
         {
             if (!string.IsNullOrWhiteSpace(existing)) return existing;
@@ -2135,7 +2297,7 @@ namespace StormSwitchBox.Installer
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -2146,7 +2308,7 @@ namespace StormSwitchBox.Installer
                 int dark = isDayTheme ? 0 : 1;
                 DwmSetWindowAttribute(this.Handle, 20, ref dark, sizeof(int));
                 // Law 71: Revoke OLE IDropTarget so elevated WM_DROPFILES delivery succeeds
-                try { _ = RevokeDragDrop(this.Handle); } catch { }
+                try { _ = RevokeDragDrop(this.Handle); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
                 this.AllowDrop = false;
                 DragAcceptFiles(this.Handle, true);
                 ChangeWindowMessageFilterEx(this.Handle, WM_DROPFILES, MSGFLT_ALLOW, IntPtr.Zero);
@@ -2156,7 +2318,7 @@ namespace StormSwitchBox.Installer
                 ChangeWindowMessageFilter(WM_COPYDATA, MSGFLT_ALLOW);
                 ChangeWindowMessageFilter(WM_COPYGLOBALDATA, MSGFLT_ALLOW);
             }
-            catch { }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
         }
 
         protected override void WndProc(ref Message m)
@@ -2174,13 +2336,60 @@ namespace StormSwitchBox.Installer
                     {
                         if (File.Exists(droppedPath))
                             droppedPath = Path.GetDirectoryName(droppedPath) ?? droppedPath;
-                        txtInstallPath.Text = Path.Combine(droppedPath, AppFolderName);
+                        txtInstallPath.Text = AppendAppFolderIfNeeded(droppedPath);
                     }
                 }
                 DragFinish(hDrop);
                 return;
             }
             base.WndProc(ref m);
+        }
+
+        public const int OpticalDotGridStepPx = 22;
+
+        public sealed class BufferedPanel : Panel
+        {
+            public BufferedPanel()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+            }
+        }
+
+        public static void PaintOpticalDotGrid(Graphics g, Control ctrl, bool isDayTheme)
+        {
+            try
+            {
+                if (ctrl == null || ctrl.Width <= 0 || ctrl.Height <= 0) return;
+                int step = OpticalDotGridStepPx;
+                int offX = 0;
+                int offY = 0;
+                var form = ctrl.FindForm();
+                if (form != null && form.IsHandleCreated && ctrl.IsHandleCreated)
+                {
+                    Point pForm = form.PointToScreen(Point.Empty);
+                    Point pCtrl = ctrl.PointToScreen(Point.Empty);
+                    offX = ((pCtrl.X - pForm.X) % step + step) % step;
+                    offY = ((pCtrl.Y - pForm.Y) % step + step) % step;
+                }
+                int startX = -offX + step / 2;
+                int startY = -offY + step / 2;
+                if (startX < 0) startX += step;
+                if (startY < 0) startY += step;
+                Color dotCol = isDayTheme
+                    ? Color.FromArgb(20, 15, 23, 42)
+                    : Color.FromArgb(24, 226, 232, 240);
+                using var brush = new SolidBrush(dotCol);
+                for (int y = startY; y < ctrl.Height; y += step)
+                {
+                    for (int x = startX; x < ctrl.Width; x += step)
+                    {
+                        g.FillRectangle(brush, x, y, 1, 1);
+                    }
+                }
+            }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] dot-grid: " + ex.Message); }
         }
 
         public static Color ResolveOpaqueBackColor(Control? control, Color fallback)
@@ -2205,6 +2414,13 @@ namespace StormSwitchBox.Installer
             return path;
         }
 
+        private Font CreateTrackedContentFont(string family, float size, FontStyle style)
+        {
+            var f = new Font(family, size, style);
+            _contentFonts.Add(f);
+            return f;
+        }
+
         private void InitializeComponent()
         {
             this.Text = AppDisplayName;
@@ -2222,8 +2438,9 @@ namespace StormSwitchBox.Installer
             this.BackColor = Color.FromArgb(13, 11, 24);
             this.ForeColor = Color.FromArgb(248, 250, 252);
             this.Font = new Font("Century Gothic", 9.3f, FontStyle.Regular);
+            _chromeFonts.Add(this.Font);
 
-            headerPanel = new Panel
+            headerPanel = new BufferedPanel
             {
                 Location = new Point(0, 0),
                 Size = new Size(840, 92),
@@ -2233,31 +2450,39 @@ namespace StormSwitchBox.Installer
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                PaintOpticalDotGrid(e.Graphics, headerPanel, isDayTheme);
                 if (_headerLogoBitmap != null)
                 {
-                    e.Graphics.DrawImage(_headerLogoBitmap, new Rectangle(20, 18, 54, 54));
+                    int logoX = _isRtl ? (headerPanel.Width - 20 - 54) : 20;
+                    e.Graphics.DrawImage(_headerLogoBitmap, new Rectangle(logoX, 18, 54, 54));
                 }
+                using var rim = new Pen(Color.FromArgb(isDayTheme ? 200 : 38, 255, 255, 255), 1f);
+                e.Graphics.DrawLine(rim, 0, 0, headerPanel.Width, 0);
                 using var p = new Pen(currentAccent, 2f);
                 e.Graphics.DrawLine(p, 0, headerPanel.Height - 1, headerPanel.Width, headerPanel.Height - 1);
             };
 
+            var fTitle = new Font("Century Gothic", 15.0f, FontStyle.Bold); _contentFonts.Add(fTitle);
             lblTitle = new Label
             {
                 Text = AppDisplayName,
-                Font = new Font("Century Gothic", 15.0f, FontStyle.Bold),
+                Font = fTitle,
                 ForeColor = Color.White,
-                AutoSize = true,
+                AutoSize = false,
+                Size = new Size(330, 28),
                 UseMnemonic = false,
                 Location = new Point(88, 18)
             };
             headerPanel.Controls.Add(lblTitle);
 
+            var fSubtitle = new Font("Century Gothic", 9.0f, FontStyle.Regular); _contentFonts.Add(fSubtitle);
             lblSubtitle = new Label
             {
-                Text = $"Setup Wizard - {AppVersion}",
-                Font = new Font("Century Gothic", 9.0f, FontStyle.Regular),
+                Text = $"Setup wizard - {AppVersion}",
+                Font = fSubtitle,
                 ForeColor = Color.FromArgb(167, 139, 250),
-                AutoSize = true,
+                AutoSize = false,
+                Size = new Size(330, 22),
                 UseMnemonic = false,
                 Location = new Point(90, 48)
             };
@@ -2277,6 +2502,7 @@ namespace StormSwitchBox.Installer
             {
                 _committedLangIndex = Math.Clamp(idx, 0, Languages.Length - 1);
                 _langExplicitlyChosen = true;
+                _userChangedAppearance = true;
                 ApplyLanguage(Languages[_committedLangIndex], isPreview: false);
             };
             cmbLang.PreviewReverted += _ =>
@@ -2289,15 +2515,20 @@ namespace StormSwitchBox.Installer
                 Size = new Size(188, 24),
                 BackColor = Color.FromArgb(30, 24, 56),
                 ForeColor = Color.White,
-                SwatchResolver = idx => (idx >= 0 && idx < ThemeSwatches.Length) ? ThemeSwatches[idx] : null
+                SwatchResolver = idx => (idx >= 0 && idx < CanonicalThemes.Length) ? CanonicalThemes[idx].Swatch : null
             };
-            cmbTheme.Items.AddRange(new object[] { "MIDNIGHT", "NIGHT", "DARK", "DAY", "FANTASY", "CYBERPUNK", "WARHAMMER 40K", "ELEMENTAL", "STORM" });
-            cmbTheme.SetCommittedIndex(0);
+            foreach (var td in CanonicalThemes) cmbTheme.Items.Add(td.DisplayName);
+            cmbTheme.SetCommittedIndex(2);
             cmbTheme.HoverPreviewChanged += idx =>
-                ApplyTheme(cmbTheme.Items[idx]?.ToString() ?? _committedTheme, isPreview: true);
+            {
+                int ci = Math.Clamp(idx, 0, CanonicalThemes.Length - 1);
+                ApplyTheme(CanonicalThemes[ci].Id, isPreview: true);
+            };
             cmbTheme.CommittedIndexChanged += idx =>
             {
-                _committedTheme = cmbTheme.Items[idx]?.ToString() ?? "MIDNIGHT";
+                int ci = Math.Clamp(idx, 0, CanonicalThemes.Length - 1);
+                _committedTheme = CanonicalThemes[ci].Id;
+                _userChangedAppearance = true;
                 ApplyTheme(_committedTheme, isPreview: false);
             };
             cmbTheme.PreviewReverted += _ =>
@@ -2325,6 +2556,7 @@ namespace StormSwitchBox.Installer
             cmbAccent.CommittedIndexChanged += idx =>
             {
                 _committedAccentIndex = Math.Clamp(idx, 0, AccentPalette.Length - 1);
+                _userChangedAppearance = true;
                 ApplyAccent(_committedAccentIndex, isPreview: false);
             };
             cmbAccent.PreviewReverted += _ => ApplyAccent(_committedAccentIndex, isPreview: false);
@@ -2345,6 +2577,7 @@ namespace StormSwitchBox.Installer
             cmbFont.CommittedIndexChanged += idx =>
             {
                 _committedFont = cmbFont.Items[idx]?.ToString() ?? "Century Gothic";
+                _userChangedAppearance = true;
                 ApplyFont(_committedFont, isPreview: false);
             };
             cmbFont.PreviewReverted += _ =>
@@ -2352,14 +2585,19 @@ namespace StormSwitchBox.Installer
             headerPanel.Controls.Add(cmbFont);
             this.Controls.Add(headerPanel);
 
-            bodyPanel = new Panel
+            bodyPanel = new BufferedPanel
             {
                 Location = new Point(22, 102),
                 Size = new Size(796, 408 + extraH),
                 BackColor = Color.FromArgb(13, 11, 24)
             };
+            bodyPanel.Paint += (s, e) =>
+            {
+                PaintOpticalDotGrid(e.Graphics, bodyPanel, isDayTheme);
+            };
 
-            lblModeTitle = new Label { Font = new Font("Century Gothic", 9.5f, FontStyle.Bold), Location = new Point(0, 0), UseMnemonic = false, AutoSize = false, Size = new Size(792, 22) };
+            var fSec = new Font("Century Gothic", 9.5f, FontStyle.Bold); _contentFonts.Add(fSec);
+            lblModeTitle = new Label { Font = fSec, Location = new Point(0, 0), UseMnemonic = false, AutoSize = false, Size = new Size(792, 22) };
             bodyPanel.Controls.Add(lblModeTitle);
 
             rbStandard = new StormRadioButton { Checked = true, Location = new Point(8, 24), Size = new Size(784, 24), BackColor = Color.FromArgb(13, 11, 24), ForeColor = Color.White };
@@ -2370,7 +2608,7 @@ namespace StormSwitchBox.Installer
             rbPortable.CheckedChanged += Mode_CheckedChanged;
             bodyPanel.Controls.Add(rbPortable);
 
-            lblPathTitle = new Label { Font = new Font("Century Gothic", 9.5f, FontStyle.Bold), Location = new Point(0, 82), UseMnemonic = false, AutoSize = false, Size = new Size(792, 22) };
+            lblPathTitle = new Label { Font = fSec, Location = new Point(0, 82), UseMnemonic = false, AutoSize = false, Size = new Size(792, 22) };
             bodyPanel.Controls.Add(lblPathTitle);
 
             txtInstallPath = new StormTextBox
@@ -2381,7 +2619,7 @@ namespace StormSwitchBox.Installer
                 BackColor = Color.FromArgb(13, 11, 24),
                 InputBackColor = Color.FromArgb(24, 20, 44),
                 ForeColor = Color.White,
-                Font = new Font("Century Gothic", 9.5f, FontStyle.Regular)
+                Font = CreateTrackedContentFont("Century Gothic", 9.5f, FontStyle.Regular)
             };
             bodyPanel.Controls.Add(txtInstallPath);
 
@@ -2389,10 +2627,10 @@ namespace StormSwitchBox.Installer
             btnBrowse.Click += BtnBrowse_Click;
             bodyPanel.Controls.Add(btnBrowse);
 
-            lblDropHint = new Label { Font = new Font("Century Gothic", 8.4f, FontStyle.Italic), Location = new Point(4, 138), UseMnemonic = false, AutoSize = false, Size = new Size(788, 20) };
+            lblDropHint = new Label { Font = CreateTrackedContentFont("Century Gothic", 8.4f, FontStyle.Italic), Location = new Point(4, 138), UseMnemonic = false, AutoSize = false, Size = new Size(788, 20) };
             bodyPanel.Controls.Add(lblDropHint);
 
-            lblOptionsTitle = new Label { Font = new Font("Century Gothic", 9.5f, FontStyle.Bold), Location = new Point(0, 164), UseMnemonic = false, AutoSize = false, Size = new Size(792, 22) };
+            lblOptionsTitle = new Label { Font = fSec, Location = new Point(0, 164), UseMnemonic = false, AutoSize = false, Size = new Size(792, 22) };
             bodyPanel.Controls.Add(lblOptionsTitle);
 
             // Single vertical column (STORM Law 62): canonical 5 options first, unique options strictly below
@@ -2424,7 +2662,8 @@ namespace StormSwitchBox.Installer
             };
             bodyPanel.Controls.Add(progressBar);
 
-            lblStatus = new Label { Text = "", Location = new Point(4, 360 + extraH), Size = new Size(708, 24), Font = new Font("Century Gothic", 9.0f, FontStyle.Bold), UseMnemonic = false, Visible = false };
+            var fStatus = new Font("Century Gothic", 9.0f, FontStyle.Bold); _contentFonts.Add(fStatus);
+            lblStatus = new Label { Text = "", Location = new Point(4, 360 + extraH), Size = new Size(708, 24), Font = fStatus, UseMnemonic = false, Visible = false };
             bodyPanel.Controls.Add(lblStatus);
 
             lblPercent = new Label
@@ -2432,7 +2671,7 @@ namespace StormSwitchBox.Installer
                 Text = "0%",
                 Location = new Point(712, 360 + extraH),
                 Size = new Size(80, 24),
-                Font = new Font("Century Gothic", 9.0f, FontStyle.Bold),
+                Font = fStatus,
                 TextAlign = ContentAlignment.TopRight,
                 UseMnemonic = false,
                 Visible = false
@@ -2444,15 +2683,55 @@ namespace StormSwitchBox.Installer
             };
             this.Controls.Add(bodyPanel);
 
-            bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.FromArgb(20, 16, 38) };
+            bottomPanel = new BufferedPanel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.FromArgb(20, 16, 38) };
+            bottomPanel.Paint += (s, e) =>
+            {
+                PaintOpticalDotGrid(e.Graphics, bottomPanel, isDayTheme);
+                using var sep = new Pen(Color.FromArgb(isDayTheme ? 48 : 34, isDayTheme ? 15 : 255, isDayTheme ? 23 : 255, isDayTheme ? 42 : 255), 1f);
+                e.Graphics.DrawLine(sep, 0, 0, bottomPanel.Width, 0);
+            };
+            lblPrismFooter = new Label
+            {
+                Text = $"STORM PRISM  |  {AppVersion}  |  STORM TEAM - All rights reserved",
+                Font = CreateTrackedContentFont("Century Gothic", 7.8f, FontStyle.Regular),
+                ForeColor = Color.FromArgb(160, 226, 232, 240),
+                Location = new Point(22, 23),
+                Size = new Size(478, 18),
+                UseMnemonic = false,
+                BackColor = Color.Transparent
+            };
+            bottomPanel.Controls.Add(lblPrismFooter);
             btnCancel = new VolumetricButton { Location = new Point(516, 13), Size = new Size(130, 38), ForeColor = Color.White };
-            btnCancel.Click += (s, e) => this.Close();
+            btnCancel.Click += (s, e) =>
+            {
+                if (isInstalling && !isCompleted)
+                {
+                    _installCts?.Cancel();
+                    btnCancel.Enabled = false;
+                    lblStatus.Text = currentPack.CancelInProgress;
+                    return;
+                }
+                this.Close();
+            };
             bottomPanel.Controls.Add(btnCancel);
 
-            btnInstall = new VolumetricButton { Location = new Point(658, 13), Size = new Size(160, 38), IsPrimary = true, ForeColor = Color.White, Font = new Font("Century Gothic", 9.8f, FontStyle.Bold) };
+            btnInstall = new VolumetricButton { Location = new Point(658, 13), Size = new Size(160, 38), IsPrimary = true, ForeColor = Color.White, Font = CreateTrackedContentFont("Century Gothic", 9.8f, FontStyle.Bold) };
             btnInstall.Click += BtnInstall_Click;
             bottomPanel.Controls.Add(btnInstall);
             this.Controls.Add(bottomPanel);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (isInstalling && !isCompleted)
+            {
+                _installCts?.Cancel();
+                btnCancel.Enabled = false;
+                lblStatus.Text = currentPack.CancelInProgress;
+                e.Cancel = true;
+                return;
+            }
+            base.OnFormClosing(e);
         }
 
         private void DetectAndApplyDefaultLanguage()
@@ -2468,7 +2747,10 @@ namespace StormSwitchBox.Installer
         private void ApplyLanguage(LangPack lp, bool isPreview = false)
         {
             if (!isPreview) currentPack = lp;
+            _isRtl = lp.Rtl;
             var rtl = lp.Rtl ? RightToLeft.Yes : RightToLeft.No;
+            if (this.RightToLeft != rtl) this.RightToLeft = rtl;
+
             lblSubtitle.Text = lp.Subtitle;
             lblModeTitle.Text = lp.ModeTitle;
             rbStandard.Text = lp.ModeStandard;
@@ -2485,20 +2767,63 @@ namespace StormSwitchBox.Installer
             btnCancel.Text = isCompleted ? lp.CloseBtn : lp.Cancel;
             btnInstall.Text = isCompleted ? lp.DoneBtn : lp.Install;
 
+            if (_webView2Missing && !isInstalling && !isCompleted)
+            {
+                lblStatus.Text = lp.WebView2Notice;
+            }
+
             foreach (Control c in new Control[]
             {
                 lblModeTitle, rbStandard, rbPortable, lblPathTitle, lblDropHint, lblOptionsTitle,
                 chkDesktop, chkStartMenu, chkFirewall, chkInstallCert, chkRunAfter, lblStatus,
-                lblPercent, progressBar, btnBrowse, btnCancel, btnInstall
+                lblPercent, progressBar, btnBrowse, btnCancel, btnInstall, lblTitle, lblSubtitle
             })
             {
                 if (c.RightToLeft != rtl) c.RightToLeft = rtl;
             }
-            lblStatus.Left = lp.Rtl ? 84 : 4;
-            lblPercent.Left = lp.Rtl ? 4 : 712;
-            lblPercent.TextAlign = lp.Rtl ? ContentAlignment.TopLeft : ContentAlignment.TopRight;
+
+            // Mirror header, path input/browse, progress row, and bottom buttons for RTL (ar/ur)
+            if (lp.Rtl)
+            {
+                lblTitle.Location = new Point(422, 18);
+                lblTitle.TextAlign = ContentAlignment.TopRight;
+                lblSubtitle.Location = new Point(422, 48);
+                lblSubtitle.TextAlign = ContentAlignment.TopRight;
+                cmbTheme.Location = new Point(20, 16);
+                cmbLang.Location = new Point(214, 16);
+                cmbFont.Location = new Point(20, 48);
+                cmbAccent.Location = new Point(214, 48);
+                btnBrowse.Location = new Point(4, 103);
+                txtInstallPath.Location = new Point(136, 103);
+                lblStatus.Left = 84;
+                lblPercent.Left = 4;
+                lblPercent.TextAlign = ContentAlignment.TopLeft;
+                btnInstall.Location = new Point(22, 13);
+                btnCancel.Location = new Point(194, 13);
+            }
+            else
+            {
+                lblTitle.Location = new Point(88, 18);
+                lblTitle.TextAlign = ContentAlignment.TopLeft;
+                lblSubtitle.Location = new Point(90, 48);
+                lblSubtitle.TextAlign = ContentAlignment.TopLeft;
+                cmbLang.Location = new Point(432, 16);
+                cmbTheme.Location = new Point(632, 16);
+                cmbAccent.Location = new Point(432, 48);
+                cmbFont.Location = new Point(632, 48);
+                txtInstallPath.Location = new Point(4, 103);
+                btnBrowse.Location = new Point(668, 103);
+                lblStatus.Left = 4;
+                lblPercent.Left = 712;
+                lblPercent.TextAlign = ContentAlignment.TopRight;
+                btnCancel.Location = new Point(516, 13);
+                btnInstall.Location = new Point(658, 13);
+            }
+
+            headerPanel.Invalidate();
+            bodyPanel.Invalidate();
+            bottomPanel.Invalidate();
             progressBar.Invalidate();
-            if (lblSubtitle.RightToLeft != rtl) lblSubtitle.RightToLeft = rtl;
             btnBrowse.Invalidate(); btnCancel.Invalidate(); btnInstall.Invalidate();
             rbStandard.Invalidate(); rbPortable.Invalidate();
             foreach (var cb in new[] { chkDesktop, chkStartMenu, chkFirewall, chkInstallCert, chkRunAfter })
@@ -2507,20 +2832,14 @@ namespace StormSwitchBox.Installer
 
         private void ApplyTheme(string theme, bool isPreview = false)
         {
-            if (!isPreview) _committedTheme = theme;
-            isDayTheme = string.Equals(theme, "DAY", StringComparison.OrdinalIgnoreCase);
-            (Color bg, Color hdr, Color fg, Color inputBg) = theme switch
-            {
-                "NIGHT" => (Color.FromArgb(4, 5, 8), Color.FromArgb(10, 13, 20), Color.White, Color.FromArgb(16, 20, 30)),
-                "DARK" => (Color.FromArgb(17, 19, 24), Color.FromArgb(24, 28, 36), Color.White, Color.FromArgb(30, 35, 45)),
-                "DAY" => (Color.FromArgb(241, 245, 249), Color.FromArgb(226, 232, 240), Color.FromArgb(15, 23, 42), Color.White),
-                "FANTASY" => (Color.FromArgb(14, 19, 36), Color.FromArgb(22, 30, 56), Color.FromArgb(254, 249, 195), Color.FromArgb(22, 30, 56)),
-                "CYBERPUNK" => (Color.FromArgb(11, 10, 16), Color.FromArgb(22, 16, 34), Color.FromArgb(252, 238, 9), Color.FromArgb(24, 18, 38)),
-                "WARHAMMER 40K" => (Color.FromArgb(12, 10, 8), Color.FromArgb(26, 19, 15), Color.FromArgb(254, 240, 138), Color.FromArgb(26, 19, 15)),
-                "ELEMENTAL" => (Color.FromArgb(9, 19, 24), Color.FromArgb(14, 30, 38), Color.White, Color.FromArgb(14, 30, 38)),
-                "STORM" => (Color.FromArgb(7, 11, 26), Color.FromArgb(16, 25, 54), Color.White, Color.FromArgb(16, 27, 56)),
-                _ => (Color.FromArgb(13, 11, 24), Color.FromArgb(20, 16, 38), Color.White, Color.FromArgb(24, 20, 44))
-            };
+            int idx = TryResolveThemeIndex(theme);
+            ThemeDef td = idx >= 0 ? CanonicalThemes[idx] : CanonicalThemes[0];
+            if (!isPreview) _committedTheme = td.Id;
+            isDayTheme = td.IsLight;
+            Color bg = td.Bg;
+            Color hdr = td.Header;
+            Color fg = td.Fg;
+            Color inputBg = td.InputBg;
             this.BackColor = bg;
             headerPanel.BackColor = hdr;
             bodyPanel.BackColor = bg;
@@ -2600,7 +2919,7 @@ namespace StormSwitchBox.Installer
             if (IsHandleCreated)
             {
                 int dark = isDayTheme ? 0 : 1;
-                try { DwmSetWindowAttribute(this.Handle, 20, ref dark, sizeof(int)); } catch { }
+                try { DwmSetWindowAttribute(this.Handle, 20, ref dark, sizeof(int)); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
             }
             headerPanel.Invalidate();
             bodyPanel.Invalidate();
@@ -2631,6 +2950,7 @@ namespace StormSwitchBox.Installer
             lblPercent.Font = lblStatus.Font;
             btnCancel.Font = CreateOwnedFont(nextContent, spec, 9.5f, FontStyle.Regular);
             btnInstall.Font = CreateOwnedFont(nextContent, spec, 9.8f, FontStyle.Bold);
+            if (lblPrismFooter != null) lblPrismFooter.Font = CreateOwnedFont(nextContent, spec, 7.8f, FontStyle.Regular);
             var renderF = CreateOwnedFont(nextContent, spec, 8.5f, FontStyle.Regular);
             foreach (var cmb in new[] { cmbLang, cmbTheme, cmbAccent, cmbFont })
                 cmb.RenderFont = renderF;
@@ -2701,8 +3021,8 @@ namespace StormSwitchBox.Installer
             if (isInstalling) return;
             if (rbPortable.Checked)
             {
-                // Clean path without PORTABLE or version suffix (Law #44)
-                txtInstallPath.Text = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, AppFolderName);
+                // Clean writable user path without PORTABLE or version suffix (never Program Files)
+                txtInstallPath.Text = GetDefaultPortablePath();
                 chkDesktop.Checked = false;
                 chkStartMenu.Checked = false;
             }
@@ -2719,7 +3039,7 @@ namespace StormSwitchBox.Installer
             if (isInstalling) return;
             using var fbd = new FolderBrowserDialog { Description = AppDisplayName, UseDescriptionForTitle = true };
             if (fbd.ShowDialog() == DialogResult.OK)
-                txtInstallPath.Text = Path.Combine(fbd.SelectedPath, AppFolderName);
+                txtInstallPath.Text = AppendAppFolderIfNeeded(fbd.SelectedPath);
         }
 
         private async void BtnInstall_Click(object? sender, EventArgs e)
@@ -2730,8 +3050,28 @@ namespace StormSwitchBox.Installer
                 return;
             }
             if (isInstalling) return;
+
+            string targetDir = txtInstallPath.Text.Trim();
+            bool portable = rbPortable.Checked;
+            if (string.IsNullOrEmpty(targetDir))
+                targetDir = portable ? GetDefaultPortablePath() : GetDefaultStandardPath(detectedInstallLocation);
+
+            if (portable && IsProtectedProgramFiles(targetDir))
+            {
+                txtInstallPath.Text = GetDefaultPortablePath();
+                lblStatus.ForeColor = isDayTheme ? Color.FromArgb(180, 83, 9) : Color.FromArgb(251, 191, 36);
+                lblStatus.Text = currentPack.PortableProgramFilesWarn;
+                lblStatus.Visible = true;
+                return;
+            }
+
             isInstalling = true;
             btnInstall.Enabled = false;
+            btnCancel.Enabled = true;
+            _installCts?.Dispose();
+            _installCts = new CancellationTokenSource();
+            var ct = _installCts.Token;
+
             progressBar.ResetInstant(0);
             progressBar.Visible = true;
             lblPercent.Text = "0%";
@@ -2742,13 +3082,9 @@ namespace StormSwitchBox.Installer
 
             try
             {
-                string targetDir = txtInstallPath.Text.Trim();
-                if (string.IsNullOrEmpty(targetDir)) targetDir = GetDefaultStandardPath(detectedInstallLocation);
-                bool portable = rbPortable.Checked;
-
                 lblStatus.Text = currentPack.StepStop;
                 progressBar.Value = 10;
-                await Task.Delay(60);
+                await Task.Delay(60, ct);
 
                 var opts = new InstallOptions(
                     targetDir,
@@ -2760,7 +3096,7 @@ namespace StormSwitchBox.Installer
 
                 await Task.Run(() => PerformInstall(opts, (pct, stepKey) =>
                 {
-                    if (!IsDisposed)
+                    if (!IsDisposed && IsHandleCreated)
                     {
                         this.Invoke(new Action(() =>
                         {
@@ -2775,10 +3111,14 @@ namespace StormSwitchBox.Installer
                             };
                         }));
                     }
-                }));
+                }, ct), ct);
 
                 string targetExe = Path.Combine(targetDir, ExeName);
-                SaveEcosystemProfile();
+                // DEF-013: ONLY write ecosystem_profile.json if the user explicitly changed appearance in this installer
+                if (_userChangedAppearance)
+                {
+                    SaveEcosystemProfile();
+                }
                 progressBar.IsCompleted = true;
                 await progressBar.WaitForSmoothReachAsync(100, 360);
                 lblPercent.Text = "100%";
@@ -2786,6 +3126,7 @@ namespace StormSwitchBox.Installer
                 lblStatus.ForeColor = lblPercent.ForeColor;
                 lblStatus.Text = currentPack.StepDone;
                 isCompleted = true;
+                isInstalling = false;
                 btnInstall.Text = currentPack.DoneBtn;
                 btnInstall.Enabled = false;
                 btnCancel.Text = currentPack.CloseBtn;
@@ -2804,12 +3145,30 @@ namespace StormSwitchBox.Installer
                 }
                 this.Close();
             }
+            catch (OperationCanceledException)
+            {
+                CleanupOldStormFiles(targetDir);
+                progressBar.ResetInstant(0);
+                progressBar.Visible = false;
+                lblPercent.Visible = false;
+                lblStatus.ForeColor = isDayTheme ? Color.FromArgb(180, 83, 9) : Color.FromArgb(251, 191, 36);
+                lblStatus.Text = currentPack.InstallCancelled;
+                isInstalling = false;
+                btnInstall.Enabled = true;
+                btnCancel.Enabled = true;
+            }
             catch (Exception ex)
             {
                 lblStatus.ForeColor = isDayTheme ? Color.FromArgb(190, 18, 60) : Color.FromArgb(244, 63, 94);
                 lblStatus.Text = currentPack.ErrPrefix + ex.Message;
-                btnInstall.Enabled = true;
                 isInstalling = false;
+                btnInstall.Enabled = true;
+                btnCancel.Enabled = true;
+            }
+            finally
+            {
+                _installCts?.Dispose();
+                _installCts = null;
             }
         }
 
@@ -2824,23 +3183,16 @@ namespace StormSwitchBox.Installer
                 if (!File.Exists(path)) return;
                 var node = JsonNode.Parse(File.ReadAllText(path));
                 if (node is not JsonObject obj) return;
+                // DEF-013: only adopt ecosystem appearance explicitly stamped by user action
+                string? changeSource = obj["change_source"]?.GetValue<string>();
+                if (!string.Equals(changeSource, "user_appearance", StringComparison.Ordinal)) return;
 
                 string? themeRaw = obj["theme"]?.GetValue<string>();
-                if (!string.IsNullOrWhiteSpace(themeRaw))
+                int tIdx = TryResolveThemeIndex(themeRaw);
+                if (tIdx >= 0)
                 {
-                    string cleanTheme = themeRaw.Trim();
-                    if (cleanTheme.StartsWith("STORM ", StringComparison.OrdinalIgnoreCase))
-                        cleanTheme = cleanTheme.Substring(6).Trim();
-                    for (int i = 0; i < cmbTheme.Items.Count; i++)
-                    {
-                        string item = cmbTheme.Items[i]?.ToString() ?? "";
-                        if (item.Equals(cleanTheme, StringComparison.OrdinalIgnoreCase))
-                        {
-                            cmbTheme.SetCommittedIndex(i);
-                            ApplyTheme(item, isPreview: false);
-                            break;
-                        }
-                    }
+                    cmbTheme.SetCommittedIndex(tIdx);
+                    ApplyTheme(CanonicalThemes[tIdx].Id, isPreview: false);
                 }
 
                 string? accentRaw = obj["accent"]?.GetValue<string>();
@@ -2865,8 +3217,8 @@ namespace StormSwitchBox.Installer
                     {
                         var s when s.Equals("Inter", StringComparison.OrdinalIgnoreCase) => "Inter Variable",
                         var s when s.Equals("Geist", StringComparison.OrdinalIgnoreCase) => "Geist Sans",
-                        var s when s.Equals("Orbitron", StringComparison.OrdinalIgnoreCase) => "Rajdhani",
-                        var s when s.Equals("Fira Code", StringComparison.OrdinalIgnoreCase) => "Cascadia Code",
+                        var s when s.Equals("Rajdhani", StringComparison.OrdinalIgnoreCase) => "Orbitron",
+                        var s when s.Equals("Cascadia Code", StringComparison.OrdinalIgnoreCase) => "Fira Code",
                         var s => s
                     };
                     int fIdx = Array.FindIndex(CanonicalFonts, f => f.Equals(mappedFont, StringComparison.OrdinalIgnoreCase));
@@ -2912,13 +3264,28 @@ namespace StormSwitchBox.Installer
                         if (JsonNode.Parse(File.ReadAllText(path)) is JsonObject existing)
                             obj = existing;
                     }
-                    catch { }
+                    catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
                 }
 
+                long prevRev = 0;
+                if (obj["appearance_rev"] is JsonValue revVal && revVal.TryGetValue<long>(out long parsedRev) && parsedRev > 0)
+                    prevRev = parsedRev;
+
+                string nowIso = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+                int accentIdx = Math.Clamp(_committedAccentIndex, 0, AccentKeys.Length - 1);
+
                 obj["theme"] = _committedTheme;
-                obj["accent"] = AccentHexes[Math.Clamp(_committedAccentIndex, 0, AccentHexes.Length - 1)];
+                obj["accent"] = AccentKeys[accentIdx];
                 obj["font"] = _committedFont;
                 obj["language"] = _langExplicitlyChosen ? Languages[Math.Clamp(_committedLangIndex, 0, Languages.Length - 1)].Code : "auto";
+                obj["approved_preset"] = "STORM PRISM";
+                obj["design_system_version"] = "5.0.0";
+                obj["change_source"] = "user_appearance";
+                obj["appearance_rev"] = prevRev + 1;
+                obj["source_app"] = "STORM SWITCH BOX Installer";
+                obj["updated_by"] = "STORM SWITCH BOX Installer";
+                obj["updated_at"] = nowIso;
+                obj["appearance_changed_at"] = nowIso;
 
                 string tmp = path + ".tmp";
                 File.WriteAllText(tmp, obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
@@ -2949,7 +3316,7 @@ namespace StormSwitchBox.Installer
                     if (!string.IsNullOrWhiteSpace(pv) && !pv.Trim().Equals("0.0.0.0", StringComparison.Ordinal))
                         return true;
                 }
-                catch { }
+                catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
             }
             return false;
         }
@@ -2961,7 +3328,7 @@ namespace StormSwitchBox.Installer
             {
                 Trace.WriteLine("[StormInstaller] Pre-flight check: Microsoft Edge WebView2 Runtime not detected in registry.");
                 lblStatus.ForeColor = isDayTheme ? Color.FromArgb(180, 83, 9) : Color.FromArgb(251, 191, 36);
-                lblStatus.Text = "Notice: Microsoft Edge WebView2 Runtime not detected (required for desktop UI).";
+                lblStatus.Text = currentPack.WebView2Notice;
                 lblStatus.Visible = true;
             }
         }
@@ -2973,10 +3340,10 @@ namespace StormSwitchBox.Installer
             {
                 foreach (var oldFile in Directory.EnumerateFiles(targetDir, "*.old_storm", SearchOption.AllDirectories))
                 {
-                    try { File.Delete(oldFile); } catch { }
+                    try { File.Delete(oldFile); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
                 }
             }
-            catch { }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
         }
 
         internal sealed record InstallOptions(
@@ -2987,8 +3354,24 @@ namespace StormSwitchBox.Installer
             bool FirewallRules,
             bool InstallCert);
 
-        internal static void PerformInstall(InstallOptions opts, Action<int, string>? onProgress = null)
+        private static void WriteUninstallRegistryEntry(RegistryKey root, string targetDir, string targetExe, string targetIco, string uninstExe)
         {
+            try { root.DeleteSubKeyTree(LegacyUninstallSubKey, throwOnMissingSubKey: false); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
+            using var key = root.CreateSubKey(UninstallSubKey);
+            key?.SetValue("DisplayName", AppDisplayName);
+            key?.SetValue("DisplayVersion", AppVersion);
+            key?.SetValue("Publisher", "STORM TEAM");
+            key?.SetValue("DisplayIcon", File.Exists(targetIco) ? $"{targetIco},0" : $"{targetExe},0");
+            key?.SetValue("InstallLocation", targetDir);
+            key?.SetValue("UninstallString", $"\"{uninstExe}\" --uninstall");
+        }
+
+        internal static void PerformInstall(InstallOptions opts, Action<int, string>? onProgress = null, CancellationToken ct = default)
+        {
+            if (opts.Portable && IsProtectedProgramFiles(opts.TargetDir))
+                throw new InvalidOperationException("Portable mode cannot be installed inside Program Files.");
+
+            ct.ThrowIfCancellationRequested();
             Directory.CreateDirectory(opts.TargetDir);
             CleanupOldStormFiles(opts.TargetDir);
             if (!IsWebView2RuntimeInstalled())
@@ -3001,20 +3384,18 @@ namespace StormSwitchBox.Installer
             {
                 foreach (var p in Process.GetProcessesByName(pName))
                 {
-                    try { p.Kill(); p.WaitForExit(4000); } catch { }
+                    try { p.Kill(); p.WaitForExit(4000); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
                 }
             }
 
+            ct.ThrowIfCancellationRequested();
             string targetExe = Path.Combine(opts.TargetDir, ExeName);
             string targetCer = Path.Combine(opts.TargetDir, "STORM_CERTIFICATE.cer");
 
             if (opts.InstallCert)
             {
                 onProgress?.Invoke(25, "cert");
-                if (!ExtractResource("STORM_CERTIFICATE.cer", targetCer))
-                {
-                    ExtractResource("STORM_SERTIFICATE.cer", targetCer);
-                }
+                ExtractResource("STORM_CERTIFICATE.cer", targetCer);
                 if (File.Exists(targetCer))
                 {
                     try
@@ -3024,10 +3405,11 @@ namespace StormSwitchBox.Installer
                         store.Open(OpenFlags.ReadWrite);
                         store.Add(cert);
                     }
-                    catch { }
+                    catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
                 }
             }
 
+            ct.ThrowIfCancellationRequested();
             onProgress?.Invoke(40, "extract");
             var asm = Assembly.GetExecutingAssembly();
             string root = Path.GetFullPath(opts.TargetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -3044,6 +3426,7 @@ namespace StormSwitchBox.Installer
                 int done = 0;
                 foreach (var entry in zip.Entries)
                 {
+                    ct.ThrowIfCancellationRequested();
                     string outPath = Path.GetFullPath(Path.Combine(opts.TargetDir, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
                     if (!outPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Blocked unsafe archive entry path: " + entry.FullName);
                     if (string.IsNullOrEmpty(entry.Name)) { Directory.CreateDirectory(outPath); continue; }
@@ -3068,8 +3451,9 @@ namespace StormSwitchBox.Installer
             if (!foundPayload) throw new InvalidOperationException("Embedded Payload.zip is missing!");
             if (!File.Exists(targetExe)) throw new FileNotFoundException("Main executable missing after extraction", targetExe);
 
+            ct.ThrowIfCancellationRequested();
             string targetIco = Path.Combine(opts.TargetDir, "AppIcon.ico");
-            if (!File.Exists(targetIco)) targetIco = Path.Combine(opts.TargetDir, "assets", "AppIcon.ico");
+            if (!File.Exists(targetIco)) targetIco = Path.Combine(opts.TargetDir, "Assets", "AppIcon.ico");
 
             if (opts.Portable)
             {
@@ -3085,17 +3469,18 @@ namespace StormSwitchBox.Installer
                         string mp = Path.Combine(opts.TargetDir, marker);
                         if (File.Exists(mp)) File.Delete(mp);
                     }
-                    catch { }
+                    catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
                 }
                 try
                 {
                     string legacyExe = Path.Combine(opts.TargetDir, "StormSwitchBox.exe");
                     if (File.Exists(legacyExe)) File.Delete(legacyExe);
                 }
-                catch { }
+                catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
             }
-            try { DeleteFileW(targetExe + ":Zone.Identifier"); } catch { }
+            try { DeleteFileW(targetExe + ":Zone.Identifier"); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
 
+            ct.ThrowIfCancellationRequested();
             onProgress?.Invoke(90, "integrate");
             if (opts.DesktopShortcut)
             {
@@ -3121,22 +3506,42 @@ namespace StormSwitchBox.Installer
                         File.Copy(selfExe, uninstExe, overwrite: true);
                     }
                 }
-                catch { }
+                catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
 
                 try
                 {
                     string legacyStartLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), $"{AppDisplayName}.lnk");
                     if (File.Exists(legacyStartLnk)) File.Delete(legacyStartLnk);
                 }
-                catch { }
-                try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallSubKey, throwOnMissingSubKey: false); } catch { }
-                using var key = Registry.CurrentUser.CreateSubKey(UninstallSubKey);
-                key?.SetValue("DisplayName", AppDisplayName);
-                key?.SetValue("DisplayVersion", AppVersion);
-                key?.SetValue("Publisher", "STORM TEAM");
-                key?.SetValue("DisplayIcon", File.Exists(targetIco) ? $"{targetIco},0" : $"{targetExe},0");
-                key?.SetValue("InstallLocation", opts.TargetDir);
-                key?.SetValue("UninstallString", $"\"{uninstExe}\" --uninstall");
+                catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
+
+                if (IsProtectedProgramFiles(opts.TargetDir))
+                {
+                    try
+                    {
+                        WriteUninstallRegistryEntry(Registry.LocalMachine, opts.TargetDir, targetExe, targetIco, uninstExe);
+                        try { Registry.CurrentUser.DeleteSubKeyTree(UninstallSubKey, throwOnMissingSubKey: false); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
+                        try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallSubKey, throwOnMissingSubKey: false); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
+                    }
+                    catch
+                    {
+                        WriteUninstallRegistryEntry(Registry.CurrentUser, opts.TargetDir, targetExe, targetIco, uninstExe);
+                    }
+                }
+                else
+                {
+                    WriteUninstallRegistryEntry(Registry.CurrentUser, opts.TargetDir, targetExe, targetIco, uninstExe);
+                }
+
+                try
+                {
+                    using var appKey = Registry.CurrentUser.CreateSubKey(StormAppsSubKey);
+                    appKey?.SetValue("DisplayName", AppDisplayName);
+                    appKey?.SetValue("Version", AppVersion);
+                    appKey?.SetValue("InstallLocation", opts.TargetDir);
+                    appKey?.SetValue("ExePath", targetExe);
+                }
+                catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
             }
 
             if (opts.FirewallRules)
@@ -3157,7 +3562,7 @@ namespace StormSwitchBox.Installer
             {
                 foreach (var p in Process.GetProcessesByName(pName))
                 {
-                    try { p.Kill(); p.WaitForExit(1500); } catch { }
+                    try { p.Kill(); p.WaitForExit(1500); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
                 }
             }
 
@@ -3167,33 +3572,30 @@ namespace StormSwitchBox.Installer
                 string desktopLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), $"{AppDisplayName}.lnk");
                 if (File.Exists(desktopLnk)) File.Delete(desktopLnk);
             }
-            catch { }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
             try
             {
                 string startDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppFolderName);
                 if (Directory.Exists(startDir)) Directory.Delete(startDir, recursive: true);
             }
-            catch { }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
             try
             {
                 Registry.CurrentUser.DeleteSubKeyTree(UninstallSubKey, throwOnMissingSubKey: false);
                 Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallSubKey, throwOnMissingSubKey: false);
+                Registry.CurrentUser.DeleteSubKeyTree(StormAppsSubKey, throwOnMissingSubKey: false);
                 Registry.LocalMachine.DeleteSubKeyTree(UninstallSubKey, throwOnMissingSubKey: false);
                 Registry.LocalMachine.DeleteSubKeyTree(LegacyUninstallSubKey, throwOnMissingSubKey: false);
                 string legacyStartLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), $"{AppDisplayName}.lnk");
                 if (File.Exists(legacyStartLnk)) File.Delete(legacyStartLnk);
             }
-            catch { }
-            try
-            {
-            }
-            catch { }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
 
             if (!string.IsNullOrWhiteSpace(installDir) && Directory.Exists(installDir))
             {
                 string full = Path.GetFullPath(installDir);
-                // Safe self-cleanup using ArgumentList (zero shell command injection)
-                string psScript = $"Start-Sleep -Milliseconds 900; Remove-Item -LiteralPath '{full.Replace("'", "''")}' -Recurse -Force -ErrorAction SilentlyContinue";
+                // Safe self-cleanup using env var + static PowerShell script (zero command injection via quotes/Unicode)
+                const string psScript = "Start-Sleep -Milliseconds 900; Remove-Item -LiteralPath $env:STORM_UNINST_DIR -Recurse -Force -ErrorAction SilentlyContinue";
                 var psi = new ProcessStartInfo
                 {
                     FileName = "powershell.exe",
@@ -3201,12 +3603,14 @@ namespace StormSwitchBox.Installer
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
+                psi.Environment["STORM_UNINST_DIR"] = full;
                 psi.ArgumentList.Add("-NoProfile");
+                psi.ArgumentList.Add("-NonInteractive");
                 psi.ArgumentList.Add("-WindowStyle");
                 psi.ArgumentList.Add("Hidden");
                 psi.ArgumentList.Add("-Command");
                 psi.ArgumentList.Add(psScript);
-                try { Process.Start(psi); } catch { }
+                try { Process.Start(psi); } catch (Exception ex) { Trace.WriteLine($"[StormInstaller] Uninstall self-cleanup spawn failed: {ex.Message}"); }
             }
 
             SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
@@ -3230,7 +3634,7 @@ namespace StormSwitchBox.Installer
                 using var p = Process.Start(psi);
                 p?.WaitForExit(4000);
             }
-            catch { }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
         }
 
         private static void AddFirewallRules(string exePath, string name)
@@ -3283,7 +3687,7 @@ namespace StormSwitchBox.Installer
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
             return false;
         }
 
@@ -3301,7 +3705,7 @@ namespace StormSwitchBox.Installer
                 sc.Description = desc;
                 sc.Save();
             }
-            catch { }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
         }
     }
 
@@ -3343,7 +3747,7 @@ namespace StormSwitchBox.Installer
                                 break;
                             }
                         }
-                        catch { }
+                        catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
                     }
                     if (!string.IsNullOrWhiteSpace(dir)) break;
                 }
@@ -3360,7 +3764,8 @@ namespace StormSwitchBox.Installer
             }
             if (silent || autoRun)
             {
-                string target = !string.IsNullOrWhiteSpace(customDir) ? customDir : InstallerForm.GetDefaultStandardPath(null);
+                string? existingDir = InstallerForm.DetectExistingInstall();
+                string target = !string.IsNullOrWhiteSpace(customDir) ? customDir : (!string.IsNullOrWhiteSpace(existingDir) ? existingDir : InstallerForm.GetDefaultStandardPath(null));
                 InstallerForm.PerformInstall(new InstallerForm.InstallOptions(target, false, true, true, true, true));
                 if (autoRun)
                 {

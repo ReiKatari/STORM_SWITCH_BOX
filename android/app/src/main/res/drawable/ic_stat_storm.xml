@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Monochrome status bar emblem: rounded box with STORM lightning bolt -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M5,3h14c1.1,0 2,0.9 2,2v14c0,1.1 -0.9,2 -2,2H5c-1.1,0 -2,-0.9 -2,-2V5c0,-1.1 0.9,-2 2,-2zM5,5v14h14V5H5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.2,6.5L8.2,13h3.3l-0.7,4.5L15.8,11h-3.3l0.7,-4.5z" />
+</vector>

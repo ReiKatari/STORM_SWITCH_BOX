@@ -1,22 +1,100 @@
-//! Shared data models matching STORM SWITCH BOX 9.0.1 settings schema for seamless migration.
+//! Shared data models for STORM SWITCH BOX 11.0.0 (with seamless legacy settings migration).
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct SnapMaxRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub visible: bool,
+}
+
+impl SnapMaxRect {
+    pub fn contains_client_point(&self, px: i32, py: i32) -> bool {
+        self.visible
+            && self.w > 0
+            && self.h > 0
+            && px >= self.x
+            && px < self.x + self.w
+            && py >= self.y
+            && py < self.y + self.h
+    }
+}
+
+pub const CANONICAL_THEMES: &[&str] = &[
+    "day",
+    "night",
+    "midnight",
+    "dream",
+    "elements",
+    "gothic",
+    "energy",
+    "blade",
+    "electro",
+    "fantasy",
+    "cyberpunk_2077",
+    "warhammer_40k",
+    "city",
+];
+
+pub fn normalize_theme_id(raw: &str) -> &'static str {
+    let low = raw.trim().to_ascii_lowercase();
+    match low.as_str() {
+        "storm day" | "day" | "light" => "day",
+        "storm night" | "night" | "oled" | "storm dark" | "dark" => "night",
+        "storm midnight" | "midnight" => "midnight",
+        "storm dream" | "dream" => "dream",
+        "storm elements" | "elements" | "storm elemental" | "elemental" => "elements",
+        "storm gothic" | "gothic" => "gothic",
+        "storm energy" | "energy" | "storm" | "storm aurora" | "aurora" => "energy",
+        "storm blade" | "blade" => "blade",
+        "storm electro" | "electro" => "electro",
+        "storm fantasy" | "fantasy" => "fantasy",
+        "storm cyberpunk 2077" | "storm cyberpunk" | "cyberpunk_2077" | "cyberpunk 2077" | "cyberpunk" => "cyberpunk_2077",
+        "storm warhammer 40k" | "storm warhammer" | "warhammer_40k" | "warhammer 40k" | "warhammer" => "warhammer_40k",
+        "storm city" | "city" => "city",
+        _ => "midnight",
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct AppSettings {
     pub version: String,
+    #[serde(rename = "SchemaVersion", default)]
+    pub schema_version: u32,
     pub language: String,
     pub window_width: i32,
     pub window_height: i32,
     pub window_x: Option<i32>,
     pub window_y: Option<i32>,
     pub window_maximized: bool,
+    #[serde(rename = "AppFont", alias = "Font")]
     pub app_font: String,
+    #[serde(rename = "AppTheme", alias = "Theme")]
     pub app_theme: String,
+    #[serde(rename = "AccentColorTheme", alias = "Accent")]
     pub accent_color_theme: String,
+    #[serde(rename = "NavStructure", alias = "NavigationStructure", default = "default_nav_structure")]
+    pub nav_structure: String,
+    #[serde(rename = "IconPack", default = "default_icon_pack")]
+    pub icon_pack: String,
+    #[serde(rename = "LayoutView", default = "default_layout_view")]
+    pub layout_view: String,
+    #[serde(rename = "IconOnlyNav", alias = "SidebarIconOnly", default = "default_false")]
+    pub icon_only_nav: bool,
+    #[serde(rename = "ReducedMotion", default = "default_false")]
+    pub reduced_motion: bool,
+    #[serde(rename = "FrostedGlass", default = "default_true")]
+    pub frosted_glass: bool,
+    #[serde(rename = "OpticalDotGrid", default = "default_true")]
+    pub optical_dot_grid: bool,
+    #[serde(rename = "GlassBlur", default = "default_glass_blur")]
+    pub glass_blur: i32,
     pub sync_ecosystem_profile: bool,
     pub enable_sound_notifications: bool,
     pub minimize_to_tray_on_close: bool,
@@ -39,6 +117,8 @@ pub struct AppSettings {
     pub trim_xci: bool,
     pub remove_titlerights: bool,
     pub remove_delta_nca: bool,
+    #[serde(default, rename = "UnpackStitched")]
+    pub unpack_stitched: bool,
     pub optimize_mod_assets: bool,
     pub split_fat32: bool,
     pub solid_compression: bool,
@@ -74,7 +154,7 @@ pub struct AppSettings {
     pub keys_path3ds: String,
     pub default_format3ds: String,
     pub hard_patch3ds: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub selected_format_index3ds: i32,
     pub watch_folder3ds: String,
     pub enable_watch_folder3ds: bool,
@@ -82,21 +162,24 @@ pub struct AppSettings {
     pub watch_folder_format3ds: String,
     pub output_folder3ds: String,
     // Platform & navigation
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub selected_platform_index: i32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub selected_settings_tab: i32,
     pub watch_folder_switch: String,
     pub enable_watch_folder_switch: bool,
     pub watch_folder_action_switch: String,
     pub watch_folder_format_switch: String,
     pub auto_download_covers: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub selected_format_index: i32,
     pub output_folder: String,
     pub sdmc_archive_folder: String,
     // Catalog
     pub catalog_folders: Vec<String>,
     pub catalog_recursive_folders: Vec<String>,
+    #[serde(default, rename = "LibraryEnabled")]
+    pub library_enabled: bool,
     #[serde(default)]
     pub version_overrides: HashMap<String, String>,
     pub skipped_ru_tracker_updates: HashMap<String, String>,
@@ -122,6 +205,8 @@ pub struct AppSettings {
     #[serde(default = "default_false")]
     pub ru_tracker_delete_source_on_success: bool,
     pub ru_tracker_speed_limit_mode: String,
+    #[serde(default, alias = "RuTrackerDownloadSpeedLimitMb")]
+    pub ru_tracker_global_speed_limit_mb_per_sec: f64,
     pub ru_tracker_reserve_mbps: f32,
     pub ru_tracker_max_download_mbps: i32,
     pub ru_tracker_max_upload_mbps: i32,
@@ -135,8 +220,14 @@ pub struct AppSettings {
 }
 
 fn default_false() -> bool { false }
+fn default_true() -> bool { true }
+fn default_glass_blur() -> i32 { 18 }
+fn is_zero_i32(v: &i32) -> bool { *v == 0 }
 fn default_rt_modal_w() -> i32 { 1240 }
 fn default_rt_modal_h() -> i32 { 800 }
+fn default_nav_structure() -> String { "s1".to_string() }
+fn default_icon_pack() -> String { "prism_crystal_3d".to_string() }
+fn default_layout_view() -> String { "flagship".to_string() }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -149,6 +240,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             version: APP_VERSION.to_string(),
+            schema_version: 11,
             language: "auto".to_string(),
             window_width: 1280,
             window_height: 800,
@@ -158,8 +250,16 @@ impl Default for AppSettings {
             app_font: "century".to_string(),
             app_theme: "midnight".to_string(),
             accent_color_theme: "violet".to_string(),
+            nav_structure: "s1".to_string(),
+            icon_pack: "prism_crystal_3d".to_string(),
+            layout_view: "flagship".to_string(),
+            icon_only_nav: false,
+            reduced_motion: false,
+            frosted_glass: true,
+            optical_dot_grid: true,
+            glass_blur: 18,
             sync_ecosystem_profile: true,
-            enable_sound_notifications: true,
+            enable_sound_notifications: false,
             minimize_to_tray_on_close: true,
             ui_scale: "auto".to_string(),
             sidebar_collapsed: false,
@@ -179,6 +279,7 @@ impl Default for AppSettings {
             trim_xci: true,
             remove_titlerights: false,
             remove_delta_nca: true,
+            unpack_stitched: false,
             optimize_mod_assets: false,
             split_fat32: false,
             solid_compression: false,
@@ -230,6 +331,7 @@ impl Default for AppSettings {
             sdmc_archive_folder: String::new(),
             catalog_folders: Vec::new(),
             catalog_recursive_folders: Vec::new(),
+            library_enabled: false,
             version_overrides: HashMap::new(),
             skipped_ru_tracker_updates: HashMap::new(),
             custom_title_overrides: HashMap::new(),
@@ -249,6 +351,7 @@ impl Default for AppSettings {
             ru_tracker_auto_build_task: true,
             ru_tracker_delete_source_on_success: false,
             ru_tracker_speed_limit_mode: "AutoHeadroom".to_string(),
+            ru_tracker_global_speed_limit_mb_per_sec: 0.0,
             ru_tracker_reserve_mbps: 2.0,
             ru_tracker_max_download_mbps: 0,
             ru_tracker_max_upload_mbps: 0,
@@ -318,6 +421,10 @@ pub struct ProcessingTask {
     pub badge_text: String,
     #[serde(default)]
     pub audio_path: String,
+    #[serde(default)]
+    pub mod_name_romfs: String,
+    #[serde(default)]
+    pub mod_name_exefs: String,
     #[serde(default)]
     pub rename_control: bool,
 }
@@ -398,6 +505,10 @@ pub struct RuTrackerSlotPlan {
     pub audio_wav_base64: String,
     #[serde(alias = "audioPath", alias = "audio_path")]
     pub audio_path: String,
+    #[serde(default, alias = "modNameRomFs", alias = "mod_name_romfs", alias = "customModTitle", alias = "CustomModTitle")]
+    pub mod_name_romfs: String,
+    #[serde(default, alias = "modNameExeFs", alias = "mod_name_exefs")]
+    pub mod_name_exefs: String,
     #[serde(default, alias = "extraLinks", alias = "extra_links")]
     pub extra_links: Vec<String>,
     #[serde(default, alias = "stitchDlcUnlocker", alias = "stitch_dlc_unlocker")]
@@ -441,6 +552,8 @@ pub struct HistoryEntry {
     pub finished_at: String,
     #[serde(default)]
     pub icon_base64: String,
+    #[serde(default)]
+    pub has_log: bool,
     #[serde(default)]
     pub input_paths: Vec<String>,
 }
@@ -506,6 +619,8 @@ pub struct CatalogItem {
     pub installed_dlc_ids: Vec<String>,
     #[serde(default)]
     pub missing_dlc_ids: Vec<String>,
+    #[serde(default)]
+    pub mtime_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -591,10 +706,14 @@ pub struct UpdateInfo {
     pub sgw_asset_name: String,
     pub sgw_asset_size: u64,
     pub sgw_release_url: String,
+    #[serde(default)]
+    pub sgw_sha256: String,
     pub github_download_url: String,
     pub github_asset_name: String,
     pub github_asset_size: u64,
     pub github_release_url: String,
+    #[serde(default)]
+    pub github_sha256: String,
     pub error: String,
 }
 
