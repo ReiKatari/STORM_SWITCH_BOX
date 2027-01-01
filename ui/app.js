@@ -136,6 +136,19 @@
     "warhammer-40k": "warhammer_40k",
     elemental: "elements",
     storm: "energy",
+    t01: "day",
+    t02: "night",
+    t03: "midnight",
+    t04: "dream",
+    t05: "elements",
+    t06: "gothic",
+    t07: "energy",
+    t08: "blade",
+    t09: "electro",
+    t10: "fantasy",
+    t11: "cyberpunk_2077",
+    t12: "warhammer_40k",
+    t13: "city",
   };
   const LIGHT_THEMES = new Set(["day", "dream", "elements", "city"]);
 
@@ -476,7 +489,7 @@
 
       // Sync meta color-scheme/theme-color (DEF-017) & Android system bars (RT-01: StormAndroid + AndroidBridge)
       try {
-        const themeObj = THEMES.find((t) => t[0] === theme) || THEMES[0];
+        const themeObj = THEMES.find((t) => t[0] === theme) || THEMES[2];
         const isLight = LIGHT_THEMES.has(theme);
         const csMeta = document.querySelector('meta[name="color-scheme"]');
         if (csMeta) csMeta.setAttribute("content", isLight ? "only light" : "only dark");
@@ -4024,7 +4037,7 @@
       });
       this.openHotkeyMapModal = () => {
         if (!window.StormUI || !window.StormUI.openModal) return;
-        const lang = this.resolveLang ? this.resolveLang() : "en";
+        const lang = typeof this.lang === "function" ? this.lang() : "en";
         const fsLabels = {
           ru: "Полноэкранный режим (переключение и восстановление окна)",
           en: "Toggle fullscreen and restore previous window state",
@@ -4064,7 +4077,9 @@
         window.StormUI.openModal(
           this.t("guide_kb_title") || "Keyboard shortcuts",
           html,
-          `<button class="btn-3d btn-primary" id="hkMapClose" type="button">${this.esc(this.t("btn_close") || "Close")}</button>`
+          "",
+          `<button class="btn-3d btn-primary" id="hkMapClose" type="button">${this.esc(this.t("btn_close") || "Close")}</button>`,
+          "keyboard"
         );
         const cb = document.getElementById("hkMapClose");
         if (cb) cb.onclick = () => window.StormModals && window.StormModals.closeModal();

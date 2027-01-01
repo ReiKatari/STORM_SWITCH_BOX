@@ -45,7 +45,7 @@ namespace StormSwitchBox.Installer
         {
             var g = pevent.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(13, 11, 24)));
+            g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(10, 9, 28)));
             InstallerForm.PaintOpticalDotGrid(g, this, IsDayTheme);
 
             int offset = _pressed ? 2 : (_hover ? -1 : 0);
@@ -110,7 +110,7 @@ namespace StormSwitchBox.Installer
     public sealed class StormCheckBox : CheckBox
     {
         public Color AccentColor { get; set; } = Color.FromArgb(139, 92, 246);
-        public Color InputBackColor { get; set; } = Color.FromArgb(24, 20, 44);
+        public Color InputBackColor { get; set; } = Color.FromArgb(24, 22, 62);
         public bool IsDayTheme { get; set; } = false;
         private bool _hover = false;
 
@@ -132,7 +132,7 @@ namespace StormSwitchBox.Installer
         {
             var g = pevent.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(13, 11, 24)));
+            g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(10, 9, 28)));
             InstallerForm.PaintOpticalDotGrid(g, this, IsDayTheme);
 
             int boxSize = 16;
@@ -170,7 +170,7 @@ namespace StormSwitchBox.Installer
     public sealed class StormRadioButton : RadioButton
     {
         public Color AccentColor { get; set; } = Color.FromArgb(139, 92, 246);
-        public Color InputBackColor { get; set; } = Color.FromArgb(24, 20, 44);
+        public Color InputBackColor { get; set; } = Color.FromArgb(24, 22, 62);
         public bool IsDayTheme { get; set; } = false;
         private bool _hover = false;
 
@@ -192,7 +192,7 @@ namespace StormSwitchBox.Installer
         {
             var g = pevent.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(13, 11, 24)));
+            g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(10, 9, 28)));
             InstallerForm.PaintOpticalDotGrid(g, this, IsDayTheme);
 
             int size = 16;
@@ -228,7 +228,7 @@ namespace StormSwitchBox.Installer
     public sealed class StormTextBox : Control
     {
         private readonly TextBox _inner;
-        private Color _inputBackColor = Color.FromArgb(22, 18, 42);
+        private Color _inputBackColor = Color.FromArgb(24, 22, 62);
         private bool _hover = false;
         private bool _focused = false;
 
@@ -319,7 +319,7 @@ namespace StormSwitchBox.Installer
         {
             var g = pevent.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(13, 11, 24)));
+            g.Clear(InstallerForm.ResolveOpaqueBackColor(Parent, IsDayTheme ? Color.FromArgb(241, 245, 249) : Color.FromArgb(10, 9, 28)));
             InstallerForm.PaintOpticalDotGrid(g, this, IsDayTheme);
 
             Rectangle rect = new Rectangle(1, 2, Width - 3, Height - 5);
@@ -371,7 +371,7 @@ namespace StormSwitchBox.Installer
         private float _phase = 0f;
         private bool _isCompleted = false;
         private Color _accentColor = Color.FromArgb(139, 92, 246);
-        private Color _trackBackColor = Color.FromArgb(24, 20, 44);
+        private Color _trackBackColor = Color.FromArgb(24, 22, 62);
         private bool _isDayTheme = false;
         private readonly System.Windows.Forms.Timer _animTimer;
 
@@ -841,7 +841,7 @@ namespace StormSwitchBox.Installer
         private const int LB_GETCURSEL = 0x0188;
         private const int LB_ITEMFROMPOINT = 0x01A9;
 
-        public Color PopupBackColor { get; set; } = Color.FromArgb(28, 24, 48);
+        public Color PopupBackColor { get; set; } = Color.FromArgb(24, 22, 62);
         public Color PopupTextColor { get; set; } = Color.White;
         public Color AccentColor { get; set; } = Color.FromArgb(139, 92, 246);
         public bool IsDayTheme { get; set; } = false;
@@ -1371,6 +1371,8 @@ namespace StormSwitchBox.Installer
 
         private Bitmap? _headerLogoBitmap;
         private CancellationTokenSource? _installCts;
+        private System.Windows.Forms.Timer? _openFadeTimer;
+        private Stopwatch? _openFadeWatch;
         private bool isInstalling = false;
         private bool isCompleted = false;
         private bool isDayTheme = false;
@@ -1403,12 +1405,6 @@ namespace StormSwitchBox.Installer
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint message, uint action, IntPtr pChangeFilterStruct);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool ChangeWindowMessageFilter(uint message, uint action);
-
-        [DllImport("shell32.dll")]
-        private static extern void SHChangeNotify(int wEventId, int uFlags, IntPtr dwItem1, IntPtr dwItem2);
-
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool DeleteFileW(string name);
@@ -1417,8 +1413,11 @@ namespace StormSwitchBox.Installer
         private const uint WM_DROPFILES = 0x0233;
         private const uint WM_COPYDATA = 0x004A;
         private const uint WM_COPYGLOBALDATA = 0x0049;
-        private const int SHCNE_ASSOCCHANGED = 0x08000000;
-        private const int SHCNF_IDLIST = 0x0000;
+        private const int WS_EX_COMPOSITED = 0x02000000;
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+        private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        private const int DWMWA_CAPTION_COLOR = 35;
+        private const int DWMWCP_ROUND = 2;
 
         private static LangPack[] BuildLanguages() => new[]
         {
@@ -1888,18 +1887,40 @@ namespace StormSwitchBox.Installer
                 "安装已被用户取消。")
         };
 
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= WS_EX_COMPOSITED;
+                return cp;
+            }
+        }
+
         public InstallerForm()
         {
             try { SetCurrentProcessExplicitAppUserModelID("STORM.SWITCH.BOX.INSTALLER"); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
-            detectedInstallLocation = DetectExistingInstall();
-            LoadEmbeddedAssets();
-            InitializeComponent();
-            DetectAndApplyDefaultLanguage();
-            ApplyFont("Century Gothic", isPreview: false);
-            ApplyTheme("midnight", isPreview: false);
-            ApplyAccent(0, isPreview: false);
-            LoadEcosystemProfile();
-            CheckWebView2Preflight();
+            this.DoubleBuffered = true;
+            this.SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+            this.Opacity = 0.0;
+            this.SuspendLayout();
+            try
+            {
+                detectedInstallLocation = DetectExistingInstall();
+                LoadEmbeddedAssets();
+                InitializeComponent();
+                DetectAndApplyDefaultLanguage();
+                ApplyFont("Century Gothic", isPreview: false);
+                ApplyTheme("midnight", isPreview: false);
+                ApplyAccent(0, isPreview: false);
+                LoadEcosystemProfile();
+                CheckWebView2Preflight();
+            }
+            finally
+            {
+                this.ResumeLayout(false);
+                this.PerformLayout();
+            }
         }
 
         private static readonly string[] AccentHexes =
@@ -1969,19 +1990,19 @@ namespace StormSwitchBox.Installer
             string low = raw.Trim().ToLowerInvariant();
             string mapped = low switch
             {
-                "storm day" or "day" or "light" => "day",
-                "storm night" or "night" or "oled" or "storm dark" or "dark" => "night",
-                "storm midnight" or "midnight" => "midnight",
-                "storm dream" or "dream" => "dream",
-                "storm elements" or "elements" or "storm elemental" or "elemental" => "elements",
-                "storm gothic" or "gothic" => "gothic",
-                "storm energy" or "energy" or "storm" or "storm aurora" or "aurora" => "energy",
-                "storm blade" or "blade" => "blade",
-                "storm electro" or "electro" => "electro",
-                "storm fantasy" or "fantasy" => "fantasy",
-                "storm cyberpunk 2077" or "storm cyberpunk" or "cyberpunk_2077" or "cyberpunk 2077" or "cyberpunk" => "cyberpunk_2077",
-                "storm warhammer 40k" or "storm warhammer" or "warhammer_40k" or "warhammer 40k" or "warhammer" => "warhammer_40k",
-                "storm city" or "city" => "city",
+                "t01" or "storm day" or "day" or "light" => "day",
+                "t02" or "storm night" or "night" or "oled" or "storm dark" or "dark" => "night",
+                "t03" or "storm midnight" or "midnight" => "midnight",
+                "t04" or "storm dream" or "dream" => "dream",
+                "t05" or "storm elements" or "elements" or "storm elemental" or "elemental" => "elements",
+                "t06" or "storm gothic" or "gothic" => "gothic",
+                "t07" or "storm energy" or "energy" or "storm" or "storm aurora" or "aurora" => "energy",
+                "t08" or "storm blade" or "blade" => "blade",
+                "t09" or "storm electro" or "electro" => "electro",
+                "t10" or "storm fantasy" or "fantasy" => "fantasy",
+                "t11" or "storm cyberpunk 2077" or "storm cyberpunk" or "cyberpunk_2077" or "cyberpunk 2077" or "cyberpunk" => "cyberpunk_2077",
+                "t12" or "storm warhammer 40k" or "storm warhammer" or "warhammer_40k" or "warhammer 40k" or "warhammer" => "warhammer_40k",
+                "t13" or "storm city" or "city" => "city",
                 _ => ""
             };
             if (string.IsNullOrEmpty(mapped)) return -1;
@@ -2094,6 +2115,12 @@ namespace StormSwitchBox.Installer
         {
             if (disposing)
             {
+                if (_openFadeTimer != null)
+                {
+                    _openFadeTimer.Stop();
+                    _openFadeTimer.Dispose();
+                    _openFadeTimer = null;
+                }
                 foreach (var f in _contentFonts) f.Dispose();
                 _contentFonts.Clear();
                 foreach (var f in _chromeFonts) f.Dispose();
@@ -2300,13 +2327,36 @@ namespace StormSwitchBox.Installer
             catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
         }
 
+        private void ApplyDwmWindowChrome(Color headerColor)
+        {
+            if (!IsHandleCreated) return;
+            try
+            {
+                int dark = isDayTheme ? 0 : 1;
+                DwmSetWindowAttribute(this.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+            }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] dwm dark: " + ex.Message); }
+            try
+            {
+                int round = DWMWCP_ROUND;
+                DwmSetWindowAttribute(this.Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+            }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] dwm corners: " + ex.Message); }
+            try
+            {
+                int colorRef = (headerColor.B << 16) | (headerColor.G << 8) | headerColor.R;
+                DwmSetWindowAttribute(this.Handle, DWMWA_CAPTION_COLOR, ref colorRef, sizeof(int));
+            }
+            catch (Exception ex) { Trace.WriteLine("[StormInstaller] dwm caption: " + ex.Message); }
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
             try
             {
-                int dark = isDayTheme ? 0 : 1;
-                DwmSetWindowAttribute(this.Handle, 20, ref dark, sizeof(int));
+                Color hdrColor = headerPanel != null ? headerPanel.BackColor : Color.FromArgb(18, 16, 48);
+                ApplyDwmWindowChrome(hdrColor);
                 // Law 71: Revoke OLE IDropTarget so elevated WM_DROPFILES delivery succeeds
                 try { _ = RevokeDragDrop(this.Handle); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
                 this.AllowDrop = false;
@@ -2314,11 +2364,45 @@ namespace StormSwitchBox.Installer
                 ChangeWindowMessageFilterEx(this.Handle, WM_DROPFILES, MSGFLT_ALLOW, IntPtr.Zero);
                 ChangeWindowMessageFilterEx(this.Handle, WM_COPYDATA, MSGFLT_ALLOW, IntPtr.Zero);
                 ChangeWindowMessageFilterEx(this.Handle, WM_COPYGLOBALDATA, MSGFLT_ALLOW, IntPtr.Zero);
-                ChangeWindowMessageFilter(WM_DROPFILES, MSGFLT_ALLOW);
-                ChangeWindowMessageFilter(WM_COPYDATA, MSGFLT_ALLOW);
-                ChangeWindowMessageFilter(WM_COPYGLOBALDATA, MSGFLT_ALLOW);
             }
             catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            this.PerformLayout();
+            this.Update();
+            if (SystemInformation.HighContrast)
+            {
+                this.Opacity = 1.0;
+                return;
+            }
+            const double durationMs = 160.0;
+            _openFadeWatch = Stopwatch.StartNew();
+            _openFadeTimer?.Stop();
+            _openFadeTimer?.Dispose();
+            _openFadeTimer = new System.Windows.Forms.Timer { Interval = 12 };
+            _openFadeTimer.Tick += (_, _) =>
+            {
+                if (IsDisposed || _openFadeWatch == null)
+                {
+                    _openFadeTimer?.Stop();
+                    return;
+                }
+                double t = Math.Clamp(_openFadeWatch.Elapsed.TotalMilliseconds / durationMs, 0.0, 1.0);
+                double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
+                this.Opacity = eased;
+                if (t >= 1.0)
+                {
+                    this.Opacity = 1.0;
+                    _openFadeTimer?.Stop();
+                    _openFadeTimer?.Dispose();
+                    _openFadeTimer = null;
+                    _openFadeWatch = null;
+                }
+            };
+            _openFadeTimer.Start();
         }
 
         protected override void WndProc(ref Message m)
@@ -2435,7 +2519,7 @@ namespace StormSwitchBox.Installer
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.AllowDrop = false;
-            this.BackColor = Color.FromArgb(13, 11, 24);
+            this.BackColor = Color.FromArgb(10, 9, 28);
             this.ForeColor = Color.FromArgb(248, 250, 252);
             this.Font = new Font("Century Gothic", 9.3f, FontStyle.Regular);
             _chromeFonts.Add(this.Font);
@@ -2444,7 +2528,7 @@ namespace StormSwitchBox.Installer
             {
                 Location = new Point(0, 0),
                 Size = new Size(840, 92),
-                BackColor = Color.FromArgb(20, 16, 38)
+                BackColor = Color.FromArgb(18, 16, 48)
             };
             headerPanel.Paint += (s, e) =>
             {
@@ -2492,7 +2576,7 @@ namespace StormSwitchBox.Installer
             {
                 Location = new Point(432, 16),
                 Size = new Size(194, 24),
-                BackColor = Color.FromArgb(30, 24, 56),
+                BackColor = Color.FromArgb(24, 22, 62),
                 ForeColor = Color.White
             };
             foreach (var lp in Languages) cmbLang.Items.Add(lp.Endonym);
@@ -2513,7 +2597,7 @@ namespace StormSwitchBox.Installer
             {
                 Location = new Point(632, 16),
                 Size = new Size(188, 24),
-                BackColor = Color.FromArgb(30, 24, 56),
+                BackColor = Color.FromArgb(24, 22, 62),
                 ForeColor = Color.White,
                 SwatchResolver = idx => (idx >= 0 && idx < CanonicalThemes.Length) ? CanonicalThemes[idx].Swatch : null
             };
@@ -2539,7 +2623,7 @@ namespace StormSwitchBox.Installer
             {
                 Location = new Point(432, 48),
                 Size = new Size(194, 24),
-                BackColor = Color.FromArgb(30, 24, 56),
+                BackColor = Color.FromArgb(24, 22, 62),
                 ForeColor = Color.White,
                 SwatchIsCircle = true,
                 SwatchResolver = idx => (idx >= 0 && idx < AccentPalette.Length) ? AccentPalette[idx] : null
@@ -2566,7 +2650,7 @@ namespace StormSwitchBox.Installer
             {
                 Location = new Point(632, 48),
                 Size = new Size(188, 24),
-                BackColor = Color.FromArgb(30, 24, 56),
+                BackColor = Color.FromArgb(24, 22, 62),
                 ForeColor = Color.White,
                 ItemFontResolver = GetDropdownItemFont
             };
@@ -2589,7 +2673,7 @@ namespace StormSwitchBox.Installer
             {
                 Location = new Point(22, 102),
                 Size = new Size(796, 408 + extraH),
-                BackColor = Color.FromArgb(13, 11, 24)
+                BackColor = Color.FromArgb(10, 9, 28)
             };
             bodyPanel.Paint += (s, e) =>
             {
@@ -2600,11 +2684,11 @@ namespace StormSwitchBox.Installer
             lblModeTitle = new Label { Font = fSec, Location = new Point(0, 0), UseMnemonic = false, AutoSize = false, Size = new Size(792, 22) };
             bodyPanel.Controls.Add(lblModeTitle);
 
-            rbStandard = new StormRadioButton { Checked = true, Location = new Point(8, 24), Size = new Size(784, 24), BackColor = Color.FromArgb(13, 11, 24), ForeColor = Color.White };
+            rbStandard = new StormRadioButton { Checked = true, Location = new Point(8, 24), Size = new Size(784, 24), BackColor = Color.FromArgb(10, 9, 28), ForeColor = Color.White };
             rbStandard.CheckedChanged += Mode_CheckedChanged;
             bodyPanel.Controls.Add(rbStandard);
 
-            rbPortable = new StormRadioButton { Checked = false, Location = new Point(8, 50), Size = new Size(784, 24), BackColor = Color.FromArgb(13, 11, 24), ForeColor = Color.White };
+            rbPortable = new StormRadioButton { Checked = false, Location = new Point(8, 50), Size = new Size(784, 24), BackColor = Color.FromArgb(10, 9, 28), ForeColor = Color.White };
             rbPortable.CheckedChanged += Mode_CheckedChanged;
             bodyPanel.Controls.Add(rbPortable);
 
@@ -2616,14 +2700,14 @@ namespace StormSwitchBox.Installer
                 Text = GetDefaultStandardPath(detectedInstallLocation),
                 Location = new Point(4, 103),
                 Size = new Size(656, 32),
-                BackColor = Color.FromArgb(13, 11, 24),
-                InputBackColor = Color.FromArgb(24, 20, 44),
+                BackColor = Color.FromArgb(10, 9, 28),
+                InputBackColor = Color.FromArgb(24, 22, 62),
                 ForeColor = Color.White,
                 Font = CreateTrackedContentFont("Century Gothic", 9.5f, FontStyle.Regular)
             };
             bodyPanel.Controls.Add(txtInstallPath);
 
-            btnBrowse = new VolumetricButton { Location = new Point(668, 103), Size = new Size(124, 32), BackColor = Color.FromArgb(13, 11, 24), ForeColor = Color.White };
+            btnBrowse = new VolumetricButton { Location = new Point(668, 103), Size = new Size(124, 32), BackColor = Color.FromArgb(10, 9, 28), ForeColor = Color.White };
             btnBrowse.Click += BtnBrowse_Click;
             bodyPanel.Controls.Add(btnBrowse);
 
@@ -2647,7 +2731,7 @@ namespace StormSwitchBox.Installer
             {
                 allOptions[i].Location = new Point(8, OptionStartY + i * OptionStepY);
                 allOptions[i].Size = new Size(784, OptionHeight);
-                allOptions[i].BackColor = Color.FromArgb(13, 11, 24);
+                allOptions[i].BackColor = Color.FromArgb(10, 9, 28);
                 bodyPanel.Controls.Add(allOptions[i]);
             }
 
@@ -2655,8 +2739,8 @@ namespace StormSwitchBox.Installer
             {
                 Location = new Point(4, 340 + extraH),
                 Size = new Size(788, 16),
-                BackColor = Color.FromArgb(13, 11, 24),
-                TrackBackColor = Color.FromArgb(24, 20, 44),
+                BackColor = Color.FromArgb(10, 9, 28),
+                TrackBackColor = Color.FromArgb(24, 22, 62),
                 AccentColor = currentAccent,
                 Visible = false
             };
@@ -2683,7 +2767,7 @@ namespace StormSwitchBox.Installer
             };
             this.Controls.Add(bodyPanel);
 
-            bottomPanel = new BufferedPanel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.FromArgb(20, 16, 38) };
+            bottomPanel = new BufferedPanel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.FromArgb(18, 16, 48) };
             bottomPanel.Paint += (s, e) =>
             {
                 PaintOpticalDotGrid(e.Graphics, bottomPanel, isDayTheme);
@@ -2833,7 +2917,7 @@ namespace StormSwitchBox.Installer
         private void ApplyTheme(string theme, bool isPreview = false)
         {
             int idx = TryResolveThemeIndex(theme);
-            ThemeDef td = idx >= 0 ? CanonicalThemes[idx] : CanonicalThemes[0];
+            ThemeDef td = idx >= 0 ? CanonicalThemes[idx] : CanonicalThemes[2];
             if (!isPreview) _committedTheme = td.Id;
             isDayTheme = td.IsLight;
             Color bg = td.Bg;
@@ -2853,7 +2937,7 @@ namespace StormSwitchBox.Installer
             txtInstallPath.AccentColor = currentAccent;
             txtInstallPath.ForeColor = fg;
             txtInstallPath.Invalidate();
-            Color cbBg = isDayTheme ? Color.White : Color.FromArgb(28, 24, 48);
+            Color cbBg = isDayTheme ? Color.White : Color.FromArgb(24, 22, 62);
             foreach (var cmb in new[] { cmbLang, cmbTheme, cmbAccent, cmbFont })
             {
                 cmb.PopupBackColor = cbBg;
@@ -2918,8 +3002,7 @@ namespace StormSwitchBox.Installer
             }
             if (IsHandleCreated)
             {
-                int dark = isDayTheme ? 0 : 1;
-                try { DwmSetWindowAttribute(this.Handle, 20, ref dark, sizeof(int)); } catch (Exception ex) { Trace.WriteLine("[StormInstaller] best-effort: " + ex.Message); }
+                ApplyDwmWindowChrome(hdr);
             }
             headerPanel.Invalidate();
             bodyPanel.Invalidate();
@@ -3550,7 +3633,6 @@ namespace StormSwitchBox.Installer
                 AddFirewallRules(targetExe, AppDisplayName);
             }
 
-            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
             CleanupOldStormFiles(opts.TargetDir);
         }
 
@@ -3613,7 +3695,6 @@ namespace StormSwitchBox.Installer
                 try { Process.Start(psi); } catch (Exception ex) { Trace.WriteLine($"[StormInstaller] Uninstall self-cleanup spawn failed: {ex.Message}"); }
             }
 
-            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
             if (!silent)
             {
                 MessageBox.Show(lp.UninstDone, lp.UninstTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);

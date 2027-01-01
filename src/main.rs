@@ -1057,13 +1057,33 @@ fn drag_overlay_js(show: bool) -> String {
     )
 }
 
+fn theme_initial_bg_rgba(theme: &str) -> (u8, u8, u8, u8) {
+    match storm_switch_core::models::normalize_theme_id(theme) {
+        "day" => (248, 250, 253, 255),
+        "night" => (6, 7, 10, 255),
+        "dream" => (228, 210, 252, 255),
+        "elements" => (239, 237, 228, 255),
+        "gothic" => (16, 11, 20, 255),
+        "energy" => (9, 18, 30, 255),
+        "blade" => (15, 18, 22, 255),
+        "electro" => (6, 21, 34, 255),
+        "fantasy" => (19, 14, 36, 255),
+        "cyberpunk_2077" => (8, 7, 12, 255),
+        "warhammer_40k" => (11, 9, 8, 255),
+        "city" => (185, 195, 209, 255),
+        _ => (10, 9, 28, 255), // STORM MIDNIGHT default (DEF-038)
+    }
+}
+
 fn build_main_webview(
     web_ctx: &mut WebContext,
     url: &str,
     ctrl: AppController,
     window: &tao::window::Window,
+    init_theme: &str,
 ) -> wry::Result<wry::WebView> {
     WebViewBuilder::new_with_web_context(web_ctx)
+        .with_background_color(theme_initial_bg_rgba(init_theme))
         .with_url(url)
         .with_drag_drop_handler(move |ev| {
             match ev {
@@ -1704,14 +1724,14 @@ fn main() {
     let mut web_ctx = WebContext::new(Some(wv2_dir));
     let url = format!("http://127.0.0.1:{port}/?token={token}");
 
-    let webview = match build_main_webview(&mut web_ctx, &url, ctrl.clone(), &window) {
+    let webview = match build_main_webview(&mut web_ctx, &url, ctrl.clone(), &window, &init_settings.app_theme) {
         Ok(wv) => wv,
         Err(first_err) => {
             append_startup_log(&format!("Primary WebView2 build failed: {first_err}"));
             let fallback_dir = std::env::temp_dir().join(format!("STORM_SWITCH_BOX_WebView2_{}", std::process::id()));
             let _ = std::fs::create_dir_all(&fallback_dir);
             let mut fallback_ctx = WebContext::new(Some(fallback_dir));
-            match build_main_webview(&mut fallback_ctx, &url, ctrl.clone(), &window) {
+            match build_main_webview(&mut fallback_ctx, &url, ctrl.clone(), &window, &init_settings.app_theme) {
                 Ok(wv) => wv,
                 Err(second_err) => {
                     let msg = format!(

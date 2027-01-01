@@ -646,7 +646,7 @@
     };
     setH(document.getElementById("modalTitle"), (iconName ? ico(iconName) : "") + `<span>${app.esc(title)}</span>`);
     setH(document.getElementById("modalBody"), html);
-    document.getElementById("btnModalClose").classList.toggle("hidden", !!footHtml);
+    document.getElementById("btnModalClose").classList.remove("hidden");
     if (footHtml) {
       setH(foot, footHtml);
       foot.classList.remove("hidden");
@@ -1000,7 +1000,7 @@
                 ? `${app.t("rt_speed_manual")}: ${mb} ${app.t("rt_speed_mb_unit")}`
                 : (m === "Unlimited" ? app.t("rt_speed_unlim") : (m === "Manual" || m === "Custom" ? app.t("rt_speed_manual") : app.t("rt_speed_auto")));
             })())}</span>
-            ${s.RuTrackerDownloadFolder ? `<span class="badge mono" style="max-width:240px;overflow:hidden;text-overflow:ellipsis">${app.esc(s.RuTrackerDownloadFolder)}</span>` : ""}
+            ${s.RuTrackerDownloadFolder ? `<span class="badge mono" title="${app.esc(s.RuTrackerDownloadFolder)}" style="display:inline-block;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle">${app.esc(s.RuTrackerDownloadFolder)}</span>` : ""}
           </div>
         </div>
 
@@ -1053,7 +1053,6 @@
                   <button class="btn-3d btn-sm btn-ghost" id="rtViewToggle" type="button" data-tip="${app.esc(tr("rt_tip_view_toggle", "Переключить отображение: дерево категорий или плоский список", "Switch view between category tree and flat list"))}">${ico("multi")}<span>${app.esc(tr("rt_view_tree", "Дерево категорий", "Category tree"))}</span></button>
                   <button class="btn-3d btn-sm btn-ghost" id="rtAddPc" type="button" data-tip="${app.esc(tr("rt_tip_add_pc", "Добавить локальные файлы или патчи с компьютера", "Add local files or patches from your device"))}">${app.esc(document.documentElement.classList.contains("is-android") ? tr("rt_add_device", "+ с устройства", "+ from device") : app.t("rt_add_pc"))}</button>
                 </div>
-                <span class="rt-tb-sep"></span>
                 <div class="rt-tb-group">
                   <button class="btn-3d btn-sm btn-ghost" id="rtSelAll" type="button" data-tip="${app.esc(tr("rt_tip_sel_all", "Выбрать все файлы в раздаче", "Select all files in release"))}">${app.esc(app.t("rt_all_files"))}</button>
                   <button class="btn-3d btn-sm btn-ghost" id="rtSelMods" type="button" data-tip="${app.esc(tr("rt_tip_sel_mods", "Выбрать только обновления, DLC и моды", "Select only updates, DLC, and mods"))}">${app.esc(app.t("rt_mods_only"))}</button>
@@ -1069,19 +1068,21 @@
             <div class="rt-pane-body" id="rtCloudBody">
               <div id="rtPosterWrap" class="rt-poster-box hidden"></div>
               <div id="rtCloudLinks" style="display:flex;flex-direction:column;gap:6px"></div>
-              <div class="setting-section" style="margin-top:auto">
+              <div class="setting-section rt-cloud-card">
                 <div class="field-block">
                   <label class="field-label">${app.esc(app.t("rt_manual_cloud"))}</label>
                   <input class="storm-input" id="rtManualCloud" placeholder="https://disk.yandex.ru/..."/>
                 </div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <div class="rt-cloud-actions">
                   <button class="btn-3d btn-sm btn-ghost" id="rtResolveCloud" type="button">${app.esc(app.t("rt_resolve"))}</button>
                   <button class="btn-3d btn-sm btn-primary" id="rtDlCloud" type="button">${app.esc(app.t("rt_dl_mods_bind"))}</button>
                 </div>
-                <label class="check-row"><input class="storm-check" type="checkbox" id="rtAutoBuild" ${s.RuTrackerAutoBuildTask ? "checked" : ""}/><span>${app.esc(app.t("rt_auto_build"))}</span></label>
-                <label class="check-row"><input class="storm-check" type="checkbox" id="rtDelSrc" ${s.RuTrackerDeleteSourceOnSuccess ? "checked" : ""}/><span>${app.esc(app.t("lbl_del_src"))}</span></label>
-                <label class="check-row"><input class="storm-check" type="checkbox" id="rtDefaultStitchDlc"/><span>${app.esc(tr("rt_stitch_dlc", "Вшить DLC unlocker по умолчанию", "Stitch DLC unlocker by default"))}</span></label>
-                <label class="check-row"><input class="storm-check" type="checkbox" id="rtDefaultAutoTags" checked/><span>${app.esc(tr("rt_auto_tags", "Добавлять авто-теги по умолчанию", "Append auto-tags by default"))}</span></label>
+                <div class="rt-cloud-checks">
+                  <label class="check-row"><input class="storm-check" type="checkbox" id="rtAutoBuild" ${s.RuTrackerAutoBuildTask ? "checked" : ""}/><span>${app.esc(app.t("rt_auto_build"))}</span></label>
+                  <label class="check-row"><input class="storm-check" type="checkbox" id="rtDelSrc" ${s.RuTrackerDeleteSourceOnSuccess ? "checked" : ""}/><span>${app.esc(app.t("lbl_del_src"))}</span></label>
+                  <label class="check-row"><input class="storm-check" type="checkbox" id="rtDefaultStitchDlc"/><span>${app.esc(tr("rt_stitch_dlc", "Вшить DLC unlocker по умолчанию", "Stitch DLC unlocker by default"))}</span></label>
+                  <label class="check-row"><input class="storm-check" type="checkbox" id="rtDefaultAutoTags" checked/><span>${app.esc(tr("rt_auto_tags", "Добавлять авто-теги по умолчанию", "Append auto-tags by default"))}</span></label>
+                </div>
                 <div id="rtCloudResult" class="mono selectable" style="font-size:11px;color:var(--cyan);word-break:break-all"></div>
               </div>
             </div>
@@ -1656,7 +1657,7 @@
       }
       const box = body.querySelector("#rtCloudLinks");
       if (!inspectedCloud.length) {
-        box.innerHTML = `<div style="color:var(--muted);font-size:12px;padding:8px;text-align:center">${app.esc(app.t("rt_no_cloud_links"))}</div>`;
+        box.innerHTML = `<div style="color:var(--muted);font-size:11px;padding:2px 6px;text-align:center">${app.esc(app.t("rt_no_cloud_links"))}</div>`;
         return;
       }
       box.innerHTML = inspectedCloud.map((cl, idx) => `

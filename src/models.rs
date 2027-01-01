@@ -44,19 +44,19 @@ pub const CANONICAL_THEMES: &[&str] = &[
 pub fn normalize_theme_id(raw: &str) -> &'static str {
     let low = raw.trim().to_ascii_lowercase();
     match low.as_str() {
-        "storm day" | "day" | "light" => "day",
-        "storm night" | "night" | "oled" | "storm dark" | "dark" => "night",
-        "storm midnight" | "midnight" => "midnight",
-        "storm dream" | "dream" => "dream",
-        "storm elements" | "elements" | "storm elemental" | "elemental" => "elements",
-        "storm gothic" | "gothic" => "gothic",
-        "storm energy" | "energy" | "storm" | "storm aurora" | "aurora" => "energy",
-        "storm blade" | "blade" => "blade",
-        "storm electro" | "electro" => "electro",
-        "storm fantasy" | "fantasy" => "fantasy",
-        "storm cyberpunk 2077" | "storm cyberpunk" | "cyberpunk_2077" | "cyberpunk 2077" | "cyberpunk" => "cyberpunk_2077",
-        "storm warhammer 40k" | "storm warhammer" | "warhammer_40k" | "warhammer 40k" | "warhammer" => "warhammer_40k",
-        "storm city" | "city" => "city",
+        "t01" | "storm day" | "day" | "light" => "day",
+        "t02" | "storm night" | "night" | "oled" | "storm dark" | "dark" => "night",
+        "t03" | "storm midnight" | "midnight" => "midnight",
+        "t04" | "storm dream" | "dream" => "dream",
+        "t05" | "storm elements" | "elements" | "storm elemental" | "elemental" => "elements",
+        "t06" | "storm gothic" | "gothic" => "gothic",
+        "t07" | "storm energy" | "energy" | "storm" | "storm aurora" | "aurora" => "energy",
+        "t08" | "storm blade" | "blade" => "blade",
+        "t09" | "storm electro" | "electro" => "electro",
+        "t10" | "storm fantasy" | "fantasy" => "fantasy",
+        "t11" | "storm cyberpunk 2077" | "storm cyberpunk" | "cyberpunk_2077" | "cyberpunk 2077" | "cyberpunk" => "cyberpunk_2077",
+        "t12" | "storm warhammer 40k" | "storm warhammer" | "warhammer_40k" | "warhammer 40k" | "warhammer" => "warhammer_40k",
+        "t13" | "storm city" | "city" => "city",
         _ => "midnight",
     }
 }

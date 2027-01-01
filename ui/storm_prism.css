@@ -200,7 +200,7 @@ html[data-theme="t13"], .app-win[data-theme="t13"] { --st-specular-rim: rgba(255
 .storm-cmdk-backdrop {
   position: fixed; inset: 0; z-index: 9000;
   display: flex; align-items: center; justify-content: center;
-  padding: 16px;
+  padding: 0;
   background: rgba(4, 6, 14, 0.56);
   backdrop-filter: blur(16px) saturate(145%);
   -webkit-backdrop-filter: blur(16px) saturate(145%);
@@ -208,14 +208,17 @@ html[data-theme="t13"], .app-win[data-theme="t13"] { --st-specular-rim: rgba(255
 .storm-dialog-backdrop[hidden],
 .storm-cmdk-backdrop[hidden] { display: none !important; }
 .storm-dialog-box {
-  width: min(520px, 92vw); max-height: 90vh; overflow-y: auto;
+  width: 90%; height: 90%; max-width: 90%; max-height: 90%;
+  display: flex; flex-direction: column; box-sizing: border-box;
+  overflow-y: auto;
   border-radius: 8px; border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.42));
   background: var(--t-surf, #18163e); color: var(--t-fg, #ffffff);
   padding: 16px; box-shadow: inset 0 1px 0 var(--st-specular-rim), 0 24px 60px -20px rgba(0, 0, 0, 0.85);
 }
-.storm-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.storm-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 14px; flex-wrap: wrap; }
 .storm-cmdk {
-  width: min(600px, 92vw); max-height: 76vh; display: flex; flex-direction: column;
+  width: 90%; height: 90%; max-width: 90%; max-height: 90%;
+  display: flex; flex-direction: column; box-sizing: border-box;
   border-radius: 8px; border: 1px solid var(--st-line-hi, rgba(148, 163, 184, 0.42));
   background: var(--t-surf, #18163e); color: var(--t-fg, #ffffff);
   overflow: hidden; box-shadow: inset 0 1px 0 var(--st-specular-rim), 0 24px 64px -20px rgba(0, 0, 0, 0.88);
@@ -227,7 +230,7 @@ html[data-theme="t13"], .app-win[data-theme="t13"] { --st-specular-rim: rgba(255
   font-family: inherit; font-size: 13px; font-weight: 600;
 }
 .storm-cmdk-input:focus { outline: none; }
-.storm-cmdk-list { padding: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; max-height: 360px; }
+.storm-cmdk-list { padding: 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; max-height: none; }
 .storm-cmdk-item {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 8px 10px; border-radius: 6px; border: 1px solid transparent;
@@ -511,14 +514,24 @@ body.low-ram .cmdk-backdrop {
   backdrop-filter: blur(10px) !important;
   -webkit-backdrop-filter: blur(10px) !important;
 }
-/* Law 80 exception: keep small confirm/prompt modals compact */
-.modal-backdrop > .modal-card.modal-sm,
-#exitConfirmModal > #exitCard,
-#updateModal > #updateCard,
-.modal-card.storm-upd-modal {
-  width: min(520px, 92vw) !important;
-  height: auto !important;
-  max-height: 85vh !important;
+/* Law 80 (DEF-030): EVERY modal/dialog strictly 90% width x 90% height of main window */
+.modal-backdrop > .modal-card:not(.is-custom-sized),
+#settingsModal > #settingsCard:not(.is-custom-sized),
+#exitConfirmModal > #exitCard:not(.is-custom-sized),
+#updateModal > #updateCard:not(.is-custom-sized),
+.modal-card.modal-sm:not(.is-custom-sized),
+.modal-card.modal-lg:not(.is-custom-sized),
+.modal-card.modal-xl:not(.is-custom-sized),
+.modal-card.modal-settings:not(.is-custom-sized),
+.modal-card.storm-upd-modal:not(.is-custom-sized),
+.cmdk-backdrop > .cmdk-card:not(.is-custom-sized) {
+  width: 90% !important;
+  height: 90% !important;
+  max-width: 90% !important;
+  max-height: 90% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  box-sizing: border-box !important;
 }
 /* GPU-composited shimmer instead of CPU background-position */
 @keyframes sv-shimmer-gpu {

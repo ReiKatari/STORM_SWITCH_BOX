@@ -2744,8 +2744,8 @@ body.theme-city .modal-backdrop{ background: rgba(15, 23, 42, 0.36); }
 }
 
 /* RuTracker 3-Pane Bento (<= 8px panels, <= 6px controls) */
-.rt-shell { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; }
-.rt-bento { display: grid; grid-template-columns: minmax(260px, 0.92fr) minmax(300px, 1.15fr) minmax(240px, 0.93fr); gap: 10px; flex: 1; min-height: 0; overflow: hidden; }
+.rt-shell { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
+.rt-bento { display: grid; grid-template-columns: minmax(245px, 0.88fr) minmax(290px, 1.04fr) minmax(310px, 1.08fr); gap: 8px; flex: 1; min-height: 0; overflow: hidden; }
 .rt-pane {
   display: flex; flex-direction: column; border-radius: 8px; border: 1px solid var(--border);
   background: var(--surface); overflow: hidden; min-height: 0;
@@ -2795,7 +2795,16 @@ body.theme-city .modal-backdrop{ background: rgba(15, 23, 42, 0.36); }
   width: 100%; padding: 5px 8px; border-radius: 6px;
   background: var(--surface-2); border: 1px solid var(--border); gap: 7px;
 }
-.rt-pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.rt-pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+#rtCloudBody { padding: 6px 8px 10px; gap: 6px; }
+#rtCloudLinks:empty { display: none; }
+#rtCloudBody .rt-cloud-card { flex-shrink: 0; gap: 6px; padding: 8px 10px; }
+#rtCloudBody .rt-cloud-card .field-label { font-size: 11px; line-height: 1.25; }
+#rtCloudBody .rt-cloud-card .storm-input { height: 28px; font-size: 11.5px; }
+#rtCloudBody .rt-cloud-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+#rtCloudBody .rt-cloud-actions .btn-3d { flex: 1 1 auto; justify-content: center; height: 26px; padding: 0 8px; font-size: 11px; white-space: nowrap; }
+#rtCloudBody .rt-cloud-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; }
+#rtCloudBody .rt-cloud-checks .check-row { font-size: 11px; line-height: 1.25; align-items: flex-start; gap: 5px; }
 .rt-topic {
   padding: 8px 10px; border-radius: 6px; border: 1.5px solid var(--border); background: var(--surface-2);
   cursor: pointer; display: flex; flex-direction: column; gap: 4px; text-align: left;
@@ -2810,10 +2819,10 @@ body.theme-city .modal-backdrop{ background: rgba(15, 23, 42, 0.36); }
 .rt-topic-title { font-size: 12px; font-weight: 700; color: var(--text); line-height: 1.3; }
 .rt-dock {
   max-height: 145px; overflow-y: auto; border-radius: 8px;
-  border: 1px solid var(--border); background: var(--surface); padding: 8px 10px; flex-shrink: 0;
+  border: 1px solid var(--border); background: var(--surface); padding: 5px 10px; flex-shrink: 0;
 }
 .rt-access-banner {
-  padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2);
+  padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2);
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; flex-shrink: 0;
 }
 
@@ -4079,19 +4088,23 @@ body.low-ram .ss-portal {
   -webkit-backdrop-filter: none !important;
 }
 
-/* 2. Opening Windows Strictly 90% Width x 90% Height of Main Program Window (Law 80; small confirms compact) */
-.modal-backdrop > .modal-card:not(.is-custom-sized):not(.modal-sm):not(.storm-upd-modal),
+/* 2. Opening Windows Strictly 90% Width x 90% Height of Main Program Window (Law 80 - DEF-030) */
+.modal-backdrop > .modal-card:not(.is-custom-sized),
 #settingsModal > #settingsCard:not(.is-custom-sized),
+#updateModal > #updateCard:not(.is-custom-sized),
+#exitConfirmModal > #exitCard:not(.is-custom-sized),
+.modal-card.modal-sm:not(.is-custom-sized),
 .modal-card.modal-lg:not(.is-custom-sized),
 .modal-card.modal-xl:not(.is-custom-sized),
 .modal-card.modal-settings:not(.is-custom-sized),
+.modal-card.storm-upd-modal:not(.is-custom-sized),
 .cmdk-backdrop > .cmdk-card:not(.is-custom-sized) {
   width: 90% !important;
   height: 90% !important;
-  max-width: calc(100% - 16px) !important;
-  max-height: calc(100% - 16px) !important;
-  min-width: min(320px, 90%) !important;
-  min-height: min(240px, 90%) !important;
+  max-width: 90% !important;
+  max-height: 90% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
   box-sizing: border-box !important;
 }
 .modal-card,
@@ -4103,12 +4116,33 @@ body.low-ram .ss-portal {
 }
 .modal-card > .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .modal-card > .modal-foot { margin-top: auto; flex-shrink: 0; }
-.modal-card.modal-sm > .modal-body,
-.modal-card.storm-upd-modal > .modal-body {
+.modal-card.modal-sm > .modal-body {
   justify-content: center;
+  align-items: center;
+  text-align: center;
   width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
+}
+.modal-card.modal-sm > .modal-body > p {
+  max-width: 560px;
+}
+.modal-card.modal-sm > .modal-body .storm-input,
+.modal-card.modal-sm > .modal-body input,
+.modal-card.modal-sm > .modal-body select,
+.modal-card.modal-sm > .modal-body textarea {
+  max-width: 480px;
+  width: 100%;
+}
+.modal-card.storm-upd-modal > .modal-body {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.modal-card.storm-upd-modal .upd-md {
+  flex: 1 1 auto;
+  max-height: none;
+  min-height: 160px;
 }
 .cmdk-card .cmdk-list { flex: 1 1 auto; max-height: none; }
 
