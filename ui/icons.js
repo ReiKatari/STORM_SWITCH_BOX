@@ -74,7 +74,14 @@ window.StormIcons = (function () {
     download: "download",
     upload: "cloud",
     bell: "bell",
-    logs: "terminal"
+    logs: "terminal",
+    "3ds_guide": "ds_guide",
+    errors: "errors",
+    image: "image",
+    watch: "watch",
+    bolt: "minerva",
+    chip: "cpu",
+    retry: "sync"
   };
   let _activePack = "prism_crystal_3d";
 

@@ -1411,7 +1411,7 @@ body.theme-city .titlebar{
   background: rgba(var(--accent-rgb), 0.12);
   background: color-mix(in srgb, var(--accent) 12%, var(--surface-solid));
 }
-.tb-chip .s-ico, .tb-chip .storm-ico { width: 15px; height: 15px; }
+.tb-chip .s-ico, .tb-chip .storm-ico { width: 16px; height: 16px; }
 .tb-chip.upd-pill { background: linear-gradient(145deg, #047857, #065f46); border-color: rgba(255,255,255,0.28); color: #ffffff; }
 .tb-chip.upd-pill .s-ico, .tb-chip.upd-pill .s-ico * { stroke: #ffffff !important; color: #ffffff !important; }
 .tb-kbd {
@@ -2207,7 +2207,7 @@ body[data-layout-view="cybergrid"] .setting-section {
   flex-shrink: 0; overflow-x: auto; overflow-y: hidden;
 }
 .toolbar .btn-3d { height: 30px; padding: 0 8px; font-size: 11.2px; gap: 5px; }
-.toolbar .btn-3d .s-ico, .toolbar .btn-3d .storm-ico { width: 15px; height: 15px; }
+.toolbar .btn-3d .s-ico, .toolbar .btn-3d .storm-ico { width: 16px; height: 16px; }
 .toolbar .storm-sq-btn { width: 28px; height: 28px; min-width: 28px; }
 .toolbar .storm-select-trigger { height: 30px; font-size: 11.2px; padding: 0 7px; min-width: 68px; }
 .toolbar .storm-input.search { height: 30px; min-width: 90px; max-width: 190px; font-size: 11.4px; padding: 0 8px; }
@@ -2215,7 +2215,7 @@ body[data-layout-view="cybergrid"] .setting-section {
 @media (max-width: 1380px) {
   .toolbar { gap: 4px; padding: 5px 6px; flex-wrap: wrap; overflow-x: visible; }
   .toolbar .btn-3d { padding: 0 7px; font-size: 10.8px; gap: 4px; }
-  .toolbar .btn-3d .s-ico, .toolbar .btn-3d .storm-ico { width: 13.5px; height: 13.5px; }
+  .toolbar .btn-3d .s-ico, .toolbar .btn-3d .storm-ico { width: 14px; height: 14px; }
   .toolbar .storm-sq-btn { width: 28px; height: 28px; min-width: 28px; }
   .toolbar .storm-select-wrap.tb-sel-plat { width: 176px; }
   .toolbar .storm-select-wrap.tb-sel-fmt { width: 76px; }
@@ -3318,7 +3318,7 @@ body.theme-city .modal-backdrop{ background: rgba(15, 23, 42, 0.36); }
   border-color: var(--accent);
 }
 .storm-ctx-item:disabled { opacity: 0.45; cursor: not-allowed; }
-.storm-ctx-item .s-ico, .storm-ctx-item .storm-ico { width: 15px; height: 15px; flex-shrink: 0; }
+.storm-ctx-item .s-ico, .storm-ctx-item .storm-ico { width: 16px; height: 16px; flex-shrink: 0; }
 .storm-ctx-item.danger { color: var(--rose); }
 .storm-ctx-item.danger:hover {
   background: rgba(244, 63, 94, 0.16);
@@ -4271,3 +4271,5 @@ body.low-ram .ss-portal {
 .storm-sq-btn .s-ico, .storm-sq-btn .storm-ico { width: 16px; height: 16px; }
 .setting-section h4 .storm-ico, .setting-section h4 .s-ico,
 .modal-head h3 .storm-ico, .modal-head h3 .s-ico { width: 18px; height: 18px; }
+.hv-btn .s-ico, .hv-btn .storm-ico { width: 16px; height: 16px; }
+.hv-icon-well .storm-ico { width: 18px; height: 18px; }
