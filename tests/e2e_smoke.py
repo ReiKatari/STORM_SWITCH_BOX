@@ -305,7 +305,7 @@ def run_smoke(exe_path: pathlib.Path, timeout: float) -> None:
             drawer_closed = page.evaluate("() => document.body.classList.contains('sidebar-collapsed')")
             assert drawer_closed, "Mobile drawer did not close on #sidebarScrim click"
 
-            # 9. STORM PRISM (5.0.0, Laws 79-89 / DEF-029..DEF-043) contract (13 themes, 4 canonical settings tabs, 5 structures, 8 volumetric icon packs, 4 views, Ctrl+K, LED meter, skip-link, legal footer, low-ram modal blur >=10px)
+            # 9. STORM PRISM (5.0.0, Laws 79-89 / DEF-029..DEF-047) contract (13 themes, 4 canonical settings tabs, 5 structures, 5 restored STORM MONOLITH icon packs, 4 views, Ctrl+K, LED meter, skip-link, legal footer, low-ram modal blur >=10px)
             page.set_viewport_size({"width": 1280, "height": 800})
             page.click('[data-testid="nav-settings"]')
             page.wait_for_selector("#appearancePreview", state="visible", timeout=5000)
@@ -381,9 +381,9 @@ def run_smoke(exe_path: pathlib.Path, timeout: float) -> None:
             assert hyp_check["firstFont"] == "century" and hyp_check["fontCount"] == 11, f"Expected 11 fonts starting with Century Gothic, got {hyp_check}"
             assert hyp_check["settingsTabCount"] == 4, f"Expected 4 canonical settings tabs, got {hyp_check['settingsTabCount']}"
             assert hyp_check["themeCount"] == 13, f"Expected 13 STORM PRISM themes, got {hyp_check['themeCount']}"
-            assert hyp_check["structCount"] == 5 and hyp_check["iconPackCount"] == 8 and hyp_check["layoutViewCount"] == 4, f"Expected 5 structures / 8 icon packs / 4 views, got {hyp_check}"
+            assert hyp_check["structCount"] == 5 and hyp_check["iconPackCount"] == 5 and hyp_check["layoutViewCount"] == 4, f"Expected 5 structures / 5 STORM MONOLITH icon packs / 4 views, got {hyp_check}"
             assert hyp_check["prismName"] == "STORM PRISM" and hyp_check["prismVer"] == "5.0.0", f"Expected STORM PRISM 5.0.0 API, got {hyp_check}"
-            assert hyp_check["defaultPack"] == "prism_crystal_3d" and hyp_check["icoCatalogLen"] >= 32, f"Expected prism_crystal_3d with >=32 icons, got {hyp_check}"
+            assert hyp_check["defaultPack"] == "studio_3d" and hyp_check["icoCatalogLen"] >= 32, f"Expected studio_3d with >=32 icons, got {hyp_check}"
             assert hyp_check["stormIcoCount"] > 0 and hyp_check["hasSkipLink"] and hyp_check["hasLegalFooter"], f"Missing Law 85-89 DOM elements: {hyp_check}"
             assert hyp_check["ecoFloor"] >= 10 and "blur(10px)" in hyp_check["lowRamModalBlur"], f"Expected Law 88 modal blur floor >=10px under low-ram, got {hyp_check['lowRamModalBlur']!r}"
             assert hyp_check["flagshipText"] and not any(ch.isdigit() for ch in hyp_check["flagshipText"]), f"Flagship view must have zero digits, got {hyp_check['flagshipText']!r}"
@@ -602,8 +602,8 @@ def run_smoke(exe_path: pathlib.Path, timeout: float) -> None:
             page.wait_for_timeout(180)
             prism_checks = page.evaluate("""() => {
                 const app = window.STORM_APP;
-                const prevPack = (app.state.settings && app.state.settings.IconPack) || 'prism_crystal_3d';
-                const pickPacks = ['prism_crystal_3d', 'cyber_hologram_tube', 'horology_microgear'];
+                const prevPack = (app.state.settings && app.state.settings.IconPack) || 'studio_3d';
+                const pickPacks = ['studio_3d', 'minimal', 'neo_enamel', 'vector_ink', 'duotone_pro'];
                 const results = {};
                 for (const pk of pickPacks) {
                     app.state.settings.IconPack = pk;

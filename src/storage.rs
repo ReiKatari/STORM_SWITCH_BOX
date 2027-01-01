@@ -380,15 +380,12 @@ pub fn normalize_nav_structure(raw: &str) -> String {
 
 pub fn normalize_icon_pack(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "prism_crystal_3d" => "prism_crystal_3d".to_string(),
-        "isometric_diorama_3d" => "isometric_diorama_3d".to_string(),
-        "candy_lacquer_studio" => "candy_lacquer_studio".to_string(),
-        "stained_glass_facets" => "stained_glass_facets".to_string(),
-        "cyber_hologram_tube" => "cyber_hologram_tube".to_string(),
-        "tactile_clay_soft3d" => "tactile_clay_soft3d".to_string(),
-        "horology_microgear" => "horology_microgear".to_string(),
-        "obsidian_plasma_core" => "obsidian_plasma_core".to_string(),
-        _ => "prism_crystal_3d".to_string(),
+        "minimal" => "minimal".to_string(),
+        "studio_3d" => "studio_3d".to_string(),
+        "neo_enamel" => "neo_enamel".to_string(),
+        "vector_ink" => "vector_ink".to_string(),
+        "duotone_pro" => "duotone_pro".to_string(),
+        _ => "studio_3d".to_string(),
     }
 }
 
@@ -1249,7 +1246,7 @@ mod tests {
         parsed.as_object_mut().unwrap().insert("sibling_custom_key".into(), serde_json::json!("keep_me"));
         fs::write(&prof_path, serde_json::to_vec_pretty(&parsed).unwrap()).unwrap();
         s.nav_structure = "s3".into();
-        s.icon_pack = "cyber_hologram_tube".into();
+        s.icon_pack = "neo_enamel".into();
         s.layout_view = "compact".into();
         s.icon_only_nav = true;
         s.reduced_motion = true;
@@ -1266,7 +1263,7 @@ mod tests {
         assert_eq!(s2.language, "ru");
         assert_eq!(s2.ui_scale, "110");
         assert_eq!(s2.nav_structure, "s3");
-        assert_eq!(s2.icon_pack, "cyber_hologram_tube");
+        assert_eq!(s2.icon_pack, "neo_enamel");
         assert_eq!(s2.layout_view, "compact");
         assert!(s2.icon_only_nav);
         assert!(s2.reduced_motion);
@@ -1366,20 +1363,17 @@ mod tests {
     #[test]
     fn monolith_icon_packs_layout_views_glass_and_lkm_secret_roundtrip() {
         for pack in [
-            "prism_crystal_3d",
-            "isometric_diorama_3d",
-            "candy_lacquer_studio",
-            "stained_glass_facets",
-            "cyber_hologram_tube",
-            "tactile_clay_soft3d",
-            "horology_microgear",
-            "obsidian_plasma_core",
+            "minimal",
+            "studio_3d",
+            "neo_enamel",
+            "vector_ink",
+            "duotone_pro",
         ] {
             assert_eq!(normalize_icon_pack(pack), pack);
         }
-        assert_eq!(normalize_icon_pack("minimal"), "prism_crystal_3d");
-        assert_eq!(normalize_icon_pack("studio_3d"), "prism_crystal_3d");
-        assert_eq!(normalize_icon_pack("sovereign_3d"), "prism_crystal_3d");
+        assert_eq!(normalize_icon_pack("prism_crystal_3d"), "studio_3d");
+        assert_eq!(normalize_icon_pack("isometric_diorama_3d"), "studio_3d");
+        assert_eq!(normalize_icon_pack("sovereign_3d"), "studio_3d");
         for view in ["flagship", "compact", "minimal", "cybergrid"] {
             assert_eq!(normalize_layout_view(view), view);
         }

@@ -1,20 +1,17 @@
-//! Unique, multi-colored semantic 24x24 vector SVG icons for STORM SWITCH BOX 11.0.0 (Law 61 / Law 74 / STORM HYPERION 2026 3.0.0).
+//! STORM MONOLITH 5-pack (studio_3d default) semantic 24x24 vector SVG icons for STORM SWITCH BOX 11.0.0 (Law 61 / Law 89).
 // Every UI icon uses 2-3 semantic var(--ico-*) tokens directly inside the SVG, unique path geometry, and zero inline gradient IDs.
 window.StormIcons = (function () {
   "use strict";
 
   const PACKS = [
-    { id: "prism_crystal_3d", label: "1. Prism Crystal 3D" },
-    { id: "isometric_diorama_3d", label: "2. Isometric Diorama 3D" },
-    { id: "candy_lacquer_studio", label: "3. Candy Lacquer Studio" },
-    { id: "stained_glass_facets", label: "4. Stained Glass Facets" },
-    { id: "cyber_hologram_tube", label: "5. Cyber Hologram Tube" },
-    { id: "tactile_clay_soft3d", label: "6. Tactile Clay Soft 3D" },
-    { id: "horology_microgear", label: "7. Horology Microgear" },
-    { id: "obsidian_plasma_core", label: "8. Obsidian Plasma Core" }
+    { id: "minimal", label: "1. Minimal" },
+    { id: "studio_3d", label: "2. Studio 3D" },
+    { id: "neo_enamel", label: "3. Neo Enamel" },
+    { id: "vector_ink", label: "4. Vector Ink" },
+    { id: "duotone_pro", label: "5. Duotone Pro" }
   ];
 
-  // Map app icon keys to canonical Law 89 volumetric animated StormPrismIcons (32+ icons, unique gradient IDs)
+  // Map ALL app icon keys to canonical 5-pack STORM MONOLITH StormPrismIcons (53 catalog icons, studio_3d default)
   const PRISM_KEY_MAP = {
     update: "sync",
     unpack: "archive",
@@ -81,9 +78,21 @@ window.StormIcons = (function () {
     watch: "watch",
     bolt: "minerva",
     chip: "cpu",
-    retry: "sync"
+    retry: "sync",
+    burger: "burger",
+    check: "check",
+    close: "close",
+    copy: "copy",
+    paste: "paste",
+    external: "external",
+    qr: "qr",
+    plus: "plus",
+    minus: "minus",
+    tray: "tray",
+    audio: "music",
+    add_files: "add_file"
   };
-  let _activePack = "prism_crystal_3d";
+  let _activePack = "studio_3d";
 
   const MAP = {
     // Sidebar Operations (100% unique geometry + 2-3 var(--ico-*) stops per icon)
@@ -232,9 +241,9 @@ window.StormIcons = (function () {
 
   function get(name, extraCls) {
     const key = LAW61_ALIASES[name] || name;
-    const isExempt = key.startsWith("plat_") || key.startsWith("flag_") || key.startsWith("win_") || key === "chev_down" || key === "burger" || key === "close" || key === "check" || key === "plus" || key === "minus" || key === "tray" || key === "copy" || key === "external";
+    const isExempt = key.startsWith("plat_") || key.startsWith("flag_") || key.startsWith("win_") || key === "chev_down";
     if (!isExempt && window.StormPrismIcons && typeof window.StormPrismIcons.render === "function" && PRISM_KEY_MAP[key]) {
-      const svg = window.StormPrismIcons.render(PRISM_KEY_MAP[key], 18, _activePack);
+      const svg = window.StormPrismIcons.render(PRISM_KEY_MAP[key], 18, _activePack, false);
       if (svg) {
         if (!extraCls) return svg;
         return svg.replace('class="storm-ico', `class="storm-ico ${extraCls}`);
@@ -258,7 +267,7 @@ window.StormIcons = (function () {
   }
 
   function setPack(packId) {
-    const valid = PACKS.some((p) => p.id === packId) ? packId : "prism_crystal_3d";
+    const valid = PACKS.some((p) => p.id === packId) ? packId : "studio_3d";
     _activePack = valid;
     if (document.body) document.body.setAttribute("data-icon-pack", valid);
     return valid;

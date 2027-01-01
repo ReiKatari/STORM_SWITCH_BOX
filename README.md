@@ -85,7 +85,7 @@
 - **Нативные Rust-движки и крейты**: storm_switch_core (собственная реализация LibHac, hacPack, NCZ, Switch 2 NUP, 3DS CCI/CIA/BLZ/Z3DS), oxipng, sevenz-rust2, unrar, zip, axum, tokio, tao, wry, librqbit, reqwest, zstd, rayon, image, qrcode.
 - **Технологии и платформы**: Rust, WebView2, Kotlin, Android JNI, Android ForegroundService, .NET Windows Forms.
 - **Эмуляторы и базы данных**: STORM SWITCH, STORM 3DS, Eden, Citron, Eglantine, PokeDinner, Selevet, Sudachi, Yuzu, Ryujinx, Suyu, Torzu, Citra, Lime3DS, Azahar, Switchbrew, 3DBrew, TitleDB, NUTDB.
-- **Дизайн-система и локализация**: STORM READER, STORM TORRENT, STORM LIMITS, единая система оформления STORM PRISM (5.0.0) и стиль иконок pbr_miniature_3d от STORM TEAM и тестировщики сообщества.
+- **Дизайн-система и локализация**: STORM READER, STORM TORRENT, STORM LIMITS, единая система оформления STORM PRISM (5.0.0), 5 восстановленных наборов UI-иконок STORM MONOLITH (studio_3d по умолчанию) и утвержденный стиль внешних иконок программ studio_sculpture_3d (Вариант 5, 9-слойный AppIcon.ico) от STORM TEAM и тестировщики сообщества.
 
 ## **Локализация и описание на 16 языках**
 

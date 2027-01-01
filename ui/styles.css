@@ -1282,7 +1282,7 @@ button, input, select, textarea, optgroup, option { font-family: var(--font-fami
   zoom: var(--ui-scale);
 }
 
-/* Colored Semantic SVG Icons (Law 61 --ico-* + 8 STORM PRISM Icon Packs) */
+/* Colored Semantic SVG Icons (Law 61 --ico-* + 5 STORM MONOLITH Icon Packs) */
 [data-icon] { display: inline-flex; align-items: center; justify-content: center; line-height: 0; flex-shrink: 0; vertical-align: middle; }
 .s-ico { width: 16px; height: 16px; flex-shrink: 0; display: inline-block; vertical-align: middle; pointer-events: none; transition: filter 0.14s ease, transform 0.14s ease; }
 .ico-violet { color: var(--ico-violet); }
@@ -1299,14 +1299,17 @@ button, input, select, textarea, optgroup, option { font-family: var(--font-fami
 .ico-blue { color: var(--ico-sky); }
 .ico-slate { color: var(--text); }
 
-/* 8 STORM PRISM Icon Pack Rendering Modes */
+/* 5 Restored STORM MONOLITH Icon Pack Rendering Modes (studio_3d default) */
 body[data-icon-pack="minimal"] .s-ico [fill-opacity] { fill-opacity: 0.06; }
 body[data-icon-pack="studio_3d"] .s-ico { filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.22)); }
-body[data-icon-pack="neon_prism"] .s-ico { filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.55)) saturate(1.3); }
-body[data-icon-pack="jewel_craft"] .s-ico [fill-opacity] { fill-opacity: 0.42; }
-body[data-icon-pack="jewel_craft"] .s-ico { filter: contrast(1.12) saturate(1.22); }
-body[data-icon-pack="aurora_glass"] .s-ico [fill-opacity] { fill-opacity: 0.30; }
-body[data-icon-pack="aurora_glass"] .s-ico { filter: drop-shadow(0 0 3px rgba(56, 189, 248, 0.38)); }
+body[data-icon-pack="neo_enamel"] .s-ico { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.28)); }
+body[data-icon-pack="vector_ink"] .s-ico { filter: contrast(1.06) saturate(1.12); }
+body[data-icon-pack="duotone_pro"] .s-ico [fill-opacity] { fill-opacity: 0.22; }
+.ipack-btn { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 7px 6px; min-height: 52px; }
+.ipack-swatches { display: inline-flex; align-items: center; justify-content: center; gap: 5px; line-height: 0; }
+.ipack-swatches .storm-ico { width: 18px; height: 18px; }
+.ipack-lbl { font-size: 11px; line-height: 1.2; text-align: center; }
+.ap-preview-tag { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-left: 6px; background: rgba(var(--accent-rgb), 0.2); border: 1px solid var(--accent); color: var(--text); }
 
 /* Native Desktop Only Chrome (DEF-010 & DEF-014): hide strictly on Android & WebUI browsers */
 html.is-android .win-controls,
@@ -3499,7 +3502,7 @@ body.theme-city .modal-backdrop{ background: rgba(15, 23, 42, 0.36); }
 }
 .sim-drop-chip:hover { border-color: var(--rose); }
 .sim-drop-x { display: inline-flex; align-items: center; }
-.sim-drop-x .s-ico { width: 12px; height: 12px; }
+.sim-drop-x .s-ico, .sim-drop-x .storm-ico { width: 12px; height: 12px; }
 .sim-results {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
@@ -4273,3 +4276,4 @@ body.low-ram .ss-portal {
 .modal-head h3 .storm-ico, .modal-head h3 .s-ico { width: 18px; height: 18px; }
 .hv-btn .s-ico, .hv-btn .storm-ico { width: 16px; height: 16px; }
 .hv-icon-well .storm-ico { width: 18px; height: 18px; }
+#btnSidebarToggle .storm-ico, .modal-close .storm-ico, .btn-close .storm-ico { width: 16px; height: 16px; }

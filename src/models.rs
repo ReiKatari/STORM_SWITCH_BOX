@@ -226,7 +226,7 @@ fn is_zero_i32(v: &i32) -> bool { *v == 0 }
 fn default_rt_modal_w() -> i32 { 1240 }
 fn default_rt_modal_h() -> i32 { 800 }
 fn default_nav_structure() -> String { "s1".to_string() }
-fn default_icon_pack() -> String { "prism_crystal_3d".to_string() }
+fn default_icon_pack() -> String { "studio_3d".to_string() }
 fn default_layout_view() -> String { "flagship".to_string() }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -251,7 +251,7 @@ impl Default for AppSettings {
             app_theme: "midnight".to_string(),
             accent_color_theme: "violet".to_string(),
             nav_structure: "s1".to_string(),
-            icon_pack: "prism_crystal_3d".to_string(),
+            icon_pack: "studio_3d".to_string(),
             layout_view: "flagship".to_string(),
             icon_only_nav: false,
             reduced_motion: false,

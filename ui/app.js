@@ -1,4 +1,4 @@
-/* STORM SWITCH BOX 11.0.0 - STORM PRISM (5.0.0) Unified Frontend Controller (13 Themes, 13 Accents, 11 Offline Fonts, 5 Structures, 8 Icon Packs, 4 Views, 16 Langs + Auto) */
+/* STORM SWITCH BOX 11.0.0 - STORM PRISM (5.0.0) Unified Frontend Controller (13 Themes, 13 Accents, 11 Offline Fonts, 5 Structures, 5 STORM MONOLITH Icon Packs, 4 Views, 16 Langs + Auto) */
 (function () {
   "use strict";
 
@@ -195,14 +195,11 @@
   ];
 
   const ICON_PACKS = [
-    ["prism_crystal_3d", "ipack_prism_crystal_3d", "1. Prism Crystal 3D"],
-    ["isometric_diorama_3d", "ipack_isometric_diorama_3d", "2. Isometric Diorama 3D"],
-    ["candy_lacquer_studio", "ipack_candy_lacquer_studio", "3. Candy Lacquer Studio"],
-    ["stained_glass_facets", "ipack_stained_glass_facets", "4. Stained Glass Facets"],
-    ["cyber_hologram_tube", "ipack_cyber_hologram_tube", "5. Cyber Hologram Tube"],
-    ["tactile_clay_soft3d", "ipack_tactile_clay_soft3d", "6. Tactile Clay Soft 3D"],
-    ["horology_microgear", "ipack_horology_microgear", "7. Horology Microgear"],
-    ["obsidian_plasma_core", "ipack_obsidian_plasma_core", "8. Obsidian Plasma Core"],
+    ["minimal", "ipack_minimal", "1. Minimal"],
+    ["studio_3d", "ipack_studio_3d", "2. Studio 3D"],
+    ["neo_enamel", "ipack_neo_enamel", "3. Neo Enamel"],
+    ["vector_ink", "ipack_vector_ink", "4. Vector Ink"],
+    ["duotone_pro", "ipack_duotone_pro", "5. Duotone Pro"],
   ];
 
   const LAYOUT_VIEWS = [
@@ -405,7 +402,7 @@
       const lang = this.lang();
       const scale = s.UiScale || "auto";
       const navStruct = NAV_STRUCTURES.some((n) => n[0] === s.NavStructure) ? s.NavStructure : "s1";
-      const iconPack = ICON_PACKS.some((p) => p[0] === s.IconPack) ? s.IconPack : "prism_crystal_3d";
+      const iconPack = ICON_PACKS.some((p) => p[0] === s.IconPack) ? s.IconPack : "studio_3d";
       if (window.StormIcons && typeof window.StormIcons.setPack === "function") {
         window.StormIcons.setPack(iconPack);
       }
@@ -2297,6 +2294,9 @@
       this.renderSettingsTab();
       if (window.StormUI && window.StormUI.focusTrap) window.StormUI.focusTrap.attach(card);
       if (window.StormUI && window.StormUI.escStack) window.StormUI.escStack.push("settingsModal", () => this.closeSettingsModal());
+      if (window.StormModalStack && typeof window.StormModalStack.push === "function") {
+        window.StormModalStack.push("settingsModal", () => this.closeSettingsModal());
+      }
       this.syncWinMaxBtnRect();
     },
 
@@ -2306,6 +2306,9 @@
       if (card && window.StormUI && window.StormUI.focusTrap) window.StormUI.focusTrap.detach(card);
       if (m) m.classList.add("hidden");
       if (window.StormUI && window.StormUI.escStack) window.StormUI.escStack.pop("settingsModal");
+      if (window.StormModalStack && typeof window.StormModalStack.remove === "function") {
+        window.StormModalStack.remove("settingsModal");
+      }
       this.syncWinMaxBtnRect();
     },
 
@@ -2377,7 +2380,11 @@
         const curFontKey = FONT_ALIASES[s.AppFont || "century"] || s.AppFont || "century";
         const curFontObj = FONTS.find((x) => x[0] === curFontKey) || FONTS[0];
         const curStruct = NAV_STRUCTURES.some((n) => n[0] === s.NavStructure) ? s.NavStructure : "s1";
-        const curPack = ICON_PACKS.some((p) => p[0] === s.IconPack) ? s.IconPack : "prism_crystal_3d";
+        const curPack = ICON_PACKS.some((p) => p[0] === s.IconPack) ? s.IconPack : "studio_3d";
+        const renderPackSwatches = (pk) => {
+          if (!window.StormPrismIcons || typeof window.StormPrismIcons.render !== "function") return "";
+          return ["home", "layers", "shield"].map((ik) => window.StormPrismIcons.render(ik, 18, pk, false)).join("");
+        };
         const curView = LAYOUT_VIEWS.some((v) => v[0] === s.LayoutView) ? s.LayoutView : "flagship";
         body.innerHTML = `
           <div class="setting-section">
@@ -2424,7 +2431,7 @@
             <div class="hyp-option-grid cols-5" id="navStructGrid">${NAV_STRUCTURES.map(([k, iKey, fb]) => `<button class="hyp-opt-btn ${curStruct === k ? "active" : ""}" data-nstruct="${k}" type="button">${this.esc(tr(iKey, fb))}</button>`).join("")}</div>
           </div>
           <div class="setting-section"><h4>${ico("spark")}<span>${this.esc(tr("set_icon_pack", "Icon Pack"))}</span></h4>
-            <div class="hyp-option-grid cols-4" id="iconPackGrid">${ICON_PACKS.map(([k, iKey, fb]) => `<button class="hyp-opt-btn ${curPack === k ? "active" : ""}" data-ipack="${k}" type="button">${this.esc(tr(iKey, fb))}</button>`).join("")}</div>
+            <div class="hyp-option-grid cols-5" id="iconPackGrid">${ICON_PACKS.map(([k, iKey, fb]) => `<button class="hyp-opt-btn ipack-btn ${curPack === k ? "active" : ""}" data-ipack="${k}" type="button"><span class="ipack-swatches" aria-hidden="true">${renderPackSwatches(k)}</span><span class="ipack-lbl">${this.esc(tr(iKey, fb))}</span></button>`).join("")}</div>
           </div>
           <div class="setting-section"><h4>${ico("eye")}<span>${this.esc(tr("set_layout_view", "Layout View"))}</span></h4>
             <div class="hyp-option-grid cols-4" id="layoutViewGrid">${LAYOUT_VIEWS.map(([k, iKey, fb]) => `<button class="hyp-opt-btn ${curView === k ? "active" : ""}" data-lview="${k}" type="button">${this.esc(tr(iKey, fb))}</button>`).join("")}</div>
@@ -2447,22 +2454,62 @@
               </div>
             </div>
           </div>`;
-        const syncPreviewMeta = () => {
-          const tk = resolveThemeKey(s.AppTheme || "midnight");
-          const tObj = THEMES.find((x) => x[0] === tk) || THEMES[0];
-          const fk = FONT_ALIASES[s.AppFont || "century"] || s.AppFont || "century";
+        const syncPreviewMeta = (overrides) => {
+          const ov = overrides || {};
+          const tk = resolveThemeKey(ov.theme || s.AppTheme || "midnight");
+          const tObj = THEMES.find((x) => x[0] === tk) || THEMES[2];
+          const fk = FONT_ALIASES[ov.font || s.AppFont || "century"] || ov.font || s.AppFont || "century";
           const fObj = FONTS.find((x) => x[0] === fk) || FONTS[0];
+          const ak = ov.accent || s.AccentColorTheme || "violet";
+          const aObj = ACCENTS.find((x) => x[0] === ak) || ACCENTS[0];
+          const pk = ov.pack || (ICON_PACKS.some((p) => p[0] === s.IconPack) ? s.IconPack : "studio_3d");
+          const card = body.querySelector("#appearancePreview");
           const m = body.querySelector("#apThemeMeta");
-          if (m) m.textContent = `${tObj[1]} / ${fObj[1]}`;
+          if (m) {
+            m.textContent = `${tObj[1]} / ${fObj[1]}${ov.isPreview ? " (preview)" : ""}`;
+          }
+          if (card) {
+            card.style.fontFamily = fObj[2];
+            card.style.setProperty("--accent", aObj[1]);
+            card.style.setProperty("--accent-rgb", aObj[2]);
+            card.style.setProperty("--t-accent", aObj[1]);
+            card.style.setProperty("--t-accent-rgb", aObj[2]);
+            card.setAttribute("data-preview-theme", tObj[3] || "t03");
+            card.setAttribute("data-preview-pack", pk);
+            card.classList.toggle("is-live-preview", !!ov.isPreview);
+            if (window.StormPrismIcons && typeof window.StormPrismIcons.render === "function") {
+              const wells = card.querySelectorAll(".hv-icon-well");
+              const wellKeys = ["palette", "shield", "cloud"];
+              wells.forEach((w, idx) => {
+                if (wellKeys[idx]) w.innerHTML = window.StormPrismIcons.render(wellKeys[idx], 18, pk, false);
+              });
+            }
+          }
         };
+        const bindHoverPreview = (selector, makeOv) => {
+          body.querySelectorAll(selector).forEach((btn) => {
+            const onEnter = () => syncPreviewMeta(Object.assign({ isPreview: true }, makeOv(btn)));
+            const onLeave = () => syncPreviewMeta();
+            btn.addEventListener("mouseenter", onEnter);
+            btn.addEventListener("focus", onEnter);
+            btn.addEventListener("mouseleave", onLeave);
+            btn.addEventListener("blur", onLeave);
+          });
+        };
+        bindHoverPreview("[data-theme]", (b) => ({ theme: b.dataset.theme }));
+        bindHoverPreview("[data-accent]", (b) => ({ accent: b.dataset.accent }));
+        bindHoverPreview("[data-font]", (b) => ({ font: b.dataset.font }));
+        bindHoverPreview("[data-nstruct]", (b) => ({ struct: b.dataset.nstruct }));
+        bindHoverPreview("[data-ipack]", (b) => ({ pack: b.dataset.ipack }));
+        bindHoverPreview("[data-lview]", (b) => ({ view: b.dataset.lview }));
         body.querySelector("#setLang").onchange = (e) => { s.Language = e.target.value; this.applyTheme(); this.renderSettingsTabs(); this.renderSettingsTab(); };
         body.querySelector("#setScale").onchange = (e) => { s.UiScale = e.target.value; this.applyTheme(); };
         body.querySelectorAll("[data-theme]").forEach((b) => { b.onclick = () => { s.AppTheme = b.dataset.theme; this.applyTheme(); syncPreviewMeta(); body.querySelectorAll("[data-theme]").forEach((x) => { x.classList.toggle("active", x === b); x.classList.toggle("selected", x === b); }); }; });
-        body.querySelectorAll("[data-accent]").forEach((b) => { b.onclick = () => { s.AccentColorTheme = b.dataset.accent; this.applyTheme(); body.querySelectorAll("[data-accent]").forEach((x) => x.classList.toggle("active", x === b)); }; });
+        body.querySelectorAll("[data-accent]").forEach((b) => { b.onclick = () => { s.AccentColorTheme = b.dataset.accent; this.applyTheme(); syncPreviewMeta(); body.querySelectorAll("[data-accent]").forEach((x) => x.classList.toggle("active", x === b)); }; });
         body.querySelectorAll("[data-font]").forEach((b) => { b.onclick = () => { s.AppFont = b.dataset.font; this.applyTheme(); syncPreviewMeta(); body.querySelectorAll("[data-font]").forEach((x) => x.classList.toggle("active", x === b)); if (window.StormUniformIconGrid) { const g = body.querySelector("#themeChips"); if (g) window.StormUniformIconGrid.sync(g, { maxLines: 3, minContentWidth: 74 }); } }; });
-        body.querySelectorAll("[data-nstruct]").forEach((b) => { b.onclick = () => { s.NavStructure = b.dataset.nstruct; this.applyTheme(); body.querySelectorAll("[data-nstruct]").forEach((x) => x.classList.toggle("active", x === b)); }; });
-        body.querySelectorAll("[data-ipack]").forEach((b) => { b.onclick = () => { s.IconPack = b.dataset.ipack; this.applyTheme(); body.querySelectorAll("[data-ipack]").forEach((x) => x.classList.toggle("active", x === b)); }; });
-        body.querySelectorAll("[data-lview]").forEach((b) => { b.onclick = () => { s.LayoutView = b.dataset.lview; this.applyTheme(); body.querySelectorAll("[data-lview]").forEach((x) => x.classList.toggle("active", x === b)); }; });
+        body.querySelectorAll("[data-nstruct]").forEach((b) => { b.onclick = () => { s.NavStructure = b.dataset.nstruct; this.applyTheme(); syncPreviewMeta(); body.querySelectorAll("[data-nstruct]").forEach((x) => x.classList.toggle("active", x === b)); }; });
+        body.querySelectorAll("[data-ipack]").forEach((b) => { b.onclick = () => { s.IconPack = b.dataset.ipack; this.applyTheme(); syncPreviewMeta(); body.querySelectorAll("[data-ipack]").forEach((x) => x.classList.toggle("active", x === b)); }; });
+        body.querySelectorAll("[data-lview]").forEach((b) => { b.onclick = () => { s.LayoutView = b.dataset.lview; this.applyTheme(); syncPreviewMeta(); body.querySelectorAll("[data-lview]").forEach((x) => x.classList.toggle("active", x === b)); }; });
         ["IconOnlyNav", "ReducedMotion", "FrostedGlass", "OpticalDotGrid"].forEach((k) => {
           const inp = body.querySelector(`[data-sk="${k}"]`);
           if (inp) inp.addEventListener("change", () => { s[k] = inp.checked; this.applyTheme(); });
@@ -4224,7 +4271,7 @@
         }
         window.StormUI.openCtxMenu(e.clientX, e.clientY, [
           { hdr: "STORM SWITCH BOX" },
-          { icon: "add_files", label: trLoc("btn_add_files", "Добавить файлы", "Add files"), onClick: () => { const b = document.getElementById("btnAddFiles"); if (b) b.click(); } },
+          { icon: "add_file", label: trLoc("btn_add_files", "Добавить файлы", "Add files"), onClick: () => { const b = document.getElementById("btnAddFiles"); if (b) b.click(); } },
           { icon: "add_folder", label: trLoc("btn_add_folder", "Добавить папку", "Add folder"), onClick: () => { const b = document.getElementById("btnAddFolder"); if (b) b.click(); } },
           { icon: "rutracker", label: trLoc("tool_rutracker", "RuTracker", "RuTracker"), onClick: () => window.StormModals && window.StormModals.openRuTracker() },
           { icon: "search", label: trLoc("cmdk_title", "Палитра команд", "Smart Search"), onClick: () => this.openCommandPalette() },
@@ -4354,7 +4401,7 @@
     DESIGN_BADGE_TEXT: "STORM PRISM",
     DEFAULT_THEME_ID: "t03",
     DEFAULT_THEME_NAME: "STORM MIDNIGHT",
-    DEFAULT_ICON_PACK: "prism_crystal_3d",
+    DEFAULT_ICON_PACK: "studio_3d",
     version: "5.0.0",
     preset: "STORM PRISM",
     legacyPredecessorPreset: "STORM MONOLITH",

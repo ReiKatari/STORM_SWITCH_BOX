@@ -6291,7 +6291,7 @@ mod tests {
         assert_eq!(def.app_theme, "midnight");
         assert!(!def.enable_sound_notifications);
         assert_eq!(def.nav_structure, "s1");
-        assert_eq!(def.icon_pack, "prism_crystal_3d");
+        assert_eq!(def.icon_pack, "studio_3d");
         assert_eq!(def.layout_view, "flagship");
         assert!(!def.icon_only_nav);
         assert!(!def.reduced_motion);

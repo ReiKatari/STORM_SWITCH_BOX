@@ -529,6 +529,7 @@
         btns[btns.length - 1].focus();
       }
     };
+    m.hidden = false;
     m.classList.remove("hidden");
     const rect = m.getBoundingClientRect();
     const px = Math.min(x, window.innerWidth - rect.width - 10);

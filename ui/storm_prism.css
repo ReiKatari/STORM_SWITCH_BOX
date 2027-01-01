@@ -6,7 +6,7 @@
    - Law 86 (DEF-040): Legal 152-FZ/GDPR, Context Help, WCAG AAA Dual Status
    - Law 87 (DEF-041): Defense-in-Depth, Trusted Types, DLP Watermark, Lock
    - Law 88 (DEF-042): 120 FPS VirtualList, Eco-Perf (Modal blur>=10px), CrashShield
-   - Law 89 (DEF-043): Volumetric 32+ Animated SVG Icons (prism_crystal_3d)
+   - Law 89 (DEF-043): 5 Restored STORM MONOLITH Icon Packs (studio_3d default, 53 icons)
    Strict ASCII '-', radii <=6px controls / <=8px panels, pure #fff/#000 contrast
    ========================================================================= */
 
@@ -453,17 +453,6 @@ html[data-theme="t13"], .app-win[data-theme="t13"] .storm-tooltip {
   transition: none !important;
 }
 
-/* STORM PRISM (5.0.0) - 8 approved volumetric icon packs GPU rules */
-.storm-ico.si-pack-prism_crystal_3d,
-.storm-ico.si-pack-isometric_diorama_3d,
-.storm-ico.si-pack-candy_lacquer_studio,
-.storm-ico.si-pack-stained_glass_facets,
-.storm-ico.si-pack-cyber_hologram_tube,
-.storm-ico.si-pack-tactile_clay_soft3d,
-.storm-ico.si-pack-horology_microgear,
-.storm-ico.si-pack-obsidian_plasma_core {
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
-}
 button:hover > .storm-ico, .sv-ico-card:hover .storm-ico, .ico-tile:hover .storm-ico {
   transform: scale(1.06);
 }
@@ -581,4 +570,47 @@ body.theme-city .storm-sel-search {
   background: #ffffff;
   color: #000000;
   border-color: rgba(0, 0, 0, 0.2);
+}
+/* STORM MONOLITH - 5 restored icon packs GPU rules (Law 89 / DEF-043) */
+.storm-ico.si-pack-minimal,
+.storm-ico.si-pack-studio_3d,
+.storm-ico.si-pack-neo_enamel,
+.storm-ico.si-pack-vector_ink,
+.storm-ico.si-pack-duotone_pro {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+}
+.storm-ico.si-pack-minimal,
+.storm-ico.si-pack-duotone_pro {
+  color: var(--text, #ffffff);
+}
+.storm-ico.si-pack-duotone_pro {
+  --t-accent: var(--accent, #8b5cf6);
+}
+.btn-primary .storm-ico.si-pack-minimal,
+.btn-primary .storm-ico.si-pack-duotone_pro,
+.btn-emerald .storm-ico.si-pack-minimal,
+.btn-emerald .storm-ico.si-pack-duotone_pro,
+.btn-amber .storm-ico.si-pack-minimal,
+.btn-amber .storm-ico.si-pack-duotone_pro,
+.btn-danger .storm-ico.si-pack-minimal,
+.btn-danger .storm-ico.si-pack-duotone_pro {
+  color: #ffffff;
+}
+.storm-pack-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.storm-live-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  button:hover > .storm-ico, .sv-ico-card:hover .storm-ico, .ico-tile:hover .storm-ico { transform: none !important; }
 }
