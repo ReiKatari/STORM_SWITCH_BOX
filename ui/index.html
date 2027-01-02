@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/styles.css"/>
   <link rel="stylesheet" href="/storm_prism.css"/>
 </head>
-<body class="theme-midnight font-century" data-struct="s1" data-icon-pack="studio_3d" data-layout-view="flagship" data-theme="t03">
+<body class="theme-midnight font-century" data-struct="s1" data-icon-pack="sculpted_toy_hd" data-layout-view="flagship" data-theme="t03">
   <a class="storm-skip-link" href="#mainView" data-i18n="skip_to_main">Skip to main content</a>
 
   <div class="resize-grip n" data-resize="resize_n"></div>
@@ -26,8 +26,8 @@
       <div class="titlebar-left">
         <button class="storm-sq-btn storm-sq-sm" id="btnToggleSidebar" type="button" data-i18n-title="tip_toggle_sidebar" aria-label="Toggle sidebar" data-icon="burger"></button>
         <img src="/assets/icon.png" alt="STORM" class="title-icon"/>
-        <span class="title-text">STORM SWITCH BOX</span>
-        <span class="storm-version-badge tabular" id="tbVer">11.0.0</span>
+        <span class="title-text storm-brand-title">STORM SWITCH BOX</span>
+        <span class="storm-version-badge tabular" id="tbVer" data-app-version="11.0.0">11.0.0</span>
         <button class="tb-chip upd-pill hidden" id="btnUpdatePill" type="button" aria-label="Update available"><span data-icon="download"></span><span id="updPillText"></span></button>
       </div>
       <div class="tb-drag" data-drag="1"></div>
@@ -86,7 +86,7 @@
           </div>
         </div>
       </aside>
-      <div class="sidebar-resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" aria-valuemin="224" aria-valuemax="420" aria-valuenow="272" aria-label="Resize sidebar" tabindex="0" data-i18n-title="tip_resize_sidebar"></div>
+      <div class="sidebar-resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" aria-valuemin="224" aria-valuemax="420" aria-valuenow="224" aria-label="Resize sidebar" tabindex="0" data-i18n-title="tip_resize_sidebar"></div>
 
       <main class="main-view" id="mainView">
         <!-- TASKS PAGE -->
@@ -261,9 +261,13 @@
       <div class="sb-led-slot desktop-only" id="sbLedMeter"></div>
       <div class="sb-right" id="sbRight"></div>
     </footer>
-    <div class="storm-legal-footer" id="stormLegalFooter">
-      <span data-i18n="legal_footer_rights">STORM TEAM - All rights reserved</span>
-    </div>
+    <footer class="storm-legal-footer" id="stormLegalFooter" role="contentinfo" aria-label="Правовая информация STORM TEAM">
+      <span class="storm-legal-copy">STORM SWITCH BOX 11.0.0 | Разработано STORM TEAM | <span class="storm-copyright-sign" data-no-emoji-replace="1">©</span> 2027 STORM TEAM. Все права защищены.</span>
+      <div class="storm-legal-links">
+        <button type="button" class="storm-legal-link" data-legal-action="privacy">Конфиденциальность</button>
+        <button type="button" class="storm-legal-link" data-legal-action="terms">Условия</button>
+      </div>
+    </footer>
   </div>
 
   <!-- Shared Modal Host -->

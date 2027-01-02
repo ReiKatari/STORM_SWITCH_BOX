@@ -380,12 +380,17 @@ pub fn normalize_nav_structure(raw: &str) -> String {
 
 pub fn normalize_icon_pack(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "minimal" => "minimal".to_string(),
-        "studio_3d" => "studio_3d".to_string(),
-        "neo_enamel" => "neo_enamel".to_string(),
-        "vector_ink" => "vector_ink".to_string(),
-        "duotone_pro" => "duotone_pro".to_string(),
-        _ => "studio_3d".to_string(),
+        "sculpted_toy_hd" => "sculpted_toy_hd".to_string(),
+        "ultra_gloss_3d" => "ultra_gloss_3d".to_string(),
+        "jewel_enamel_chrome" => "jewel_enamel_chrome".to_string(),
+        "hyper_vector_25d" => "hyper_vector_25d".to_string(),
+        "studio_cel_vivid" => "studio_cel_vivid".to_string(),
+        "anodized_neon_precision" => "anodized_neon_precision".to_string(),
+        "crisp_optical_glass" => "crisp_optical_glass".to_string(),
+        "vivid_porcelain_3d" => "vivid_porcelain_3d".to_string(),
+        "premium_ink_vivid" => "premium_ink_vivid".to_string(),
+        "luxe_electro_3d" => "luxe_electro_3d".to_string(),
+        _ => "sculpted_toy_hd".to_string(),
     }
 }
 
@@ -1246,7 +1251,7 @@ mod tests {
         parsed.as_object_mut().unwrap().insert("sibling_custom_key".into(), serde_json::json!("keep_me"));
         fs::write(&prof_path, serde_json::to_vec_pretty(&parsed).unwrap()).unwrap();
         s.nav_structure = "s3".into();
-        s.icon_pack = "neo_enamel".into();
+        s.icon_pack = "jewel_enamel_chrome".into();
         s.layout_view = "compact".into();
         s.icon_only_nav = true;
         s.reduced_motion = true;
@@ -1263,7 +1268,7 @@ mod tests {
         assert_eq!(s2.language, "ru");
         assert_eq!(s2.ui_scale, "110");
         assert_eq!(s2.nav_structure, "s3");
-        assert_eq!(s2.icon_pack, "neo_enamel");
+        assert_eq!(s2.icon_pack, "jewel_enamel_chrome");
         assert_eq!(s2.layout_view, "compact");
         assert!(s2.icon_only_nav);
         assert!(s2.reduced_motion);
@@ -1320,9 +1325,9 @@ mod tests {
     #[test]
     fn app_settings_sidebar_width_default_and_roundtrip() {
         let def = AppSettings::default();
-        assert_eq!(def.sidebar_width, 272);
+        assert_eq!(def.sidebar_width, 224);
         let json = serde_json::to_string(&def).unwrap();
-        assert!(json.contains(r#""SidebarWidth":272"#));
+        assert!(json.contains(r#""SidebarWidth":224"#));
         let mut custom = def.clone();
         custom.sidebar_width = 336;
         let json_custom = serde_json::to_string(&custom).unwrap();
@@ -1361,19 +1366,26 @@ mod tests {
     }
 
     #[test]
-    fn monolith_icon_packs_layout_views_glass_and_lkm_secret_roundtrip() {
+    fn prism_icon_packs_layout_views_glass_and_lkm_secret_roundtrip() {
         for pack in [
-            "minimal",
-            "studio_3d",
-            "neo_enamel",
-            "vector_ink",
-            "duotone_pro",
+            "sculpted_toy_hd",
+            "ultra_gloss_3d",
+            "jewel_enamel_chrome",
+            "hyper_vector_25d",
+            "studio_cel_vivid",
+            "anodized_neon_precision",
+            "crisp_optical_glass",
+            "vivid_porcelain_3d",
+            "premium_ink_vivid",
+            "luxe_electro_3d",
         ] {
             assert_eq!(normalize_icon_pack(pack), pack);
         }
-        assert_eq!(normalize_icon_pack("prism_crystal_3d"), "studio_3d");
-        assert_eq!(normalize_icon_pack("isometric_diorama_3d"), "studio_3d");
-        assert_eq!(normalize_icon_pack("sovereign_3d"), "studio_3d");
+        assert_eq!(normalize_icon_pack("studio_3d"), "sculpted_toy_hd");
+        assert_eq!(normalize_icon_pack("minimal"), "sculpted_toy_hd");
+        assert_eq!(normalize_icon_pack("prism_crystal_3d"), "sculpted_toy_hd");
+        assert_eq!(normalize_icon_pack("isometric_diorama_3d"), "sculpted_toy_hd");
+        assert_eq!(normalize_icon_pack("sovereign_3d"), "sculpted_toy_hd");
         for view in ["flagship", "compact", "minimal", "cybergrid"] {
             assert_eq!(normalize_layout_view(view), view);
         }

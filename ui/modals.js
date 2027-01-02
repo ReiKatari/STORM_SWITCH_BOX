@@ -77,7 +77,7 @@
     return isRu ? ruFallback : enFallback;
   };
 
-  // Unified Global Esc / Android Back LIFO Stack (Law 76)
+  // Unified Global Esc / Android Back LIFO Stack (DEF-047: delegates strictly to StormModalStack)
   const StormEscStack = (function () {
     const stack = [];
     function notifySnap() {
@@ -87,6 +87,13 @@
     function push(id, closeFn) {
       pop(id, true);
       stack.push({ id, closeFn });
+      if (window.StormModalStack && typeof window.StormModalStack.push === "function") {
+        window.StormModalStack.push(id, () => {
+          pop(id, true);
+          try { if (typeof closeFn === "function") closeFn(); } catch (err) { console.debug("ModalStack close error", err); }
+          notifySnap();
+        });
+      }
       notifySnap();
     }
     function pop(id, silent) {
@@ -96,17 +103,34 @@
           break;
         }
       }
+      if (!silent && window.StormModalStack && typeof window.StormModalStack.remove === "function") {
+        window.StormModalStack.remove(id);
+      }
       if (!silent) notifySnap();
     }
     function closeTop() {
+      if (window.StormModalStack && typeof window.StormModalStack.popTop === "function" && window.StormModalStack.peek && window.StormModalStack.peek()) {
+        const res = window.StormModalStack.popTop();
+        notifySnap();
+        return !!res;
+      }
       if (!stack.length) return false;
       const top = stack.pop();
       try { if (top && typeof top.closeFn === "function") top.closeFn(); } catch (err) { console.debug("EscStack close error", err); }
       notifySnap();
       return true;
     }
-    function hasAny() { return stack.length > 0; }
-    function size() { return stack.length; }
+    function hasAny() {
+      if (window.StormModalStack && typeof window.StormModalStack.peek === "function" && window.StormModalStack.peek()) return true;
+      return stack.length > 0;
+    }
+    function size() {
+      if (window.StormModalStack && typeof window.StormModalStack.getStack === "function") {
+        const ms = window.StormModalStack.getStack();
+        if (Array.isArray(ms) && ms.length > 0) return ms.length;
+      }
+      return stack.length;
+    }
     return { push, pop, closeTop, hasAny, size };
   })();
 
@@ -461,6 +485,7 @@
     const m = document.getElementById("stormCtxMenu");
     if (m && !m.classList.contains("hidden")) {
       m.classList.add("hidden");
+      m.hidden = true;
       StormEscStack.pop("ctxMenu");
       if (_ctxPrevFocus && document.contains(_ctxPrevFocus) && typeof _ctxPrevFocus.focus === "function") {
         try { _ctxPrevFocus.focus(); } catch (err) { console.debug("CtxMenu restore focus failed", err); }

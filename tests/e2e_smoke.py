@@ -124,7 +124,7 @@ def run_smoke(exe_path: pathlib.Path, timeout: float) -> None:
                     return { sbWidth, multiText, multiScroll, multiClient };
                 }"""
             )
-            assert sidebar_check["sbWidth"] >= 240, f"Sidebar width too narrow: {sidebar_check}"
+            assert sidebar_check["sbWidth"] >= 224, f"Sidebar width too narrow: {sidebar_check}"
             assert sidebar_check["multiText"] == "Мульти-контент", f"Expected Russian nav-multi label, got {sidebar_check['multiText']!r}"
             assert sidebar_check["multiScroll"] <= sidebar_check["multiClient"] + 1, f"Nav label truncated: {sidebar_check}"
             page.evaluate("() => { const s = document.getElementById('selPlatform'); s.value = 'switch'; s.dispatchEvent(new Event('change', { bubbles: true })); }")
@@ -381,9 +381,9 @@ def run_smoke(exe_path: pathlib.Path, timeout: float) -> None:
             assert hyp_check["firstFont"] == "century" and hyp_check["fontCount"] == 11, f"Expected 11 fonts starting with Century Gothic, got {hyp_check}"
             assert hyp_check["settingsTabCount"] == 4, f"Expected 4 canonical settings tabs, got {hyp_check['settingsTabCount']}"
             assert hyp_check["themeCount"] == 13, f"Expected 13 STORM PRISM themes, got {hyp_check['themeCount']}"
-            assert hyp_check["structCount"] == 5 and hyp_check["iconPackCount"] == 5 and hyp_check["layoutViewCount"] == 4, f"Expected 5 structures / 5 STORM MONOLITH icon packs / 4 views, got {hyp_check}"
+            assert hyp_check["structCount"] == 5 and hyp_check["iconPackCount"] == 10 and hyp_check["layoutViewCount"] == 4, f"Expected 5 structures / 10 crisp STORM PRISM icon packs / 4 views, got {hyp_check}"
             assert hyp_check["prismName"] == "STORM PRISM" and hyp_check["prismVer"] == "5.0.0", f"Expected STORM PRISM 5.0.0 API, got {hyp_check}"
-            assert hyp_check["defaultPack"] == "studio_3d" and hyp_check["icoCatalogLen"] >= 32, f"Expected studio_3d with >=32 icons, got {hyp_check}"
+            assert hyp_check["defaultPack"] == "sculpted_toy_hd" and hyp_check["icoCatalogLen"] >= 32, f"Expected sculpted_toy_hd with >=32 icons, got {hyp_check}"
             assert hyp_check["stormIcoCount"] > 0 and hyp_check["hasSkipLink"] and hyp_check["hasLegalFooter"], f"Missing Law 85-89 DOM elements: {hyp_check}"
             assert hyp_check["ecoFloor"] >= 10 and "blur(10px)" in hyp_check["lowRamModalBlur"], f"Expected Law 88 modal blur floor >=10px under low-ram, got {hyp_check['lowRamModalBlur']!r}"
             assert hyp_check["flagshipText"] and not any(ch.isdigit() for ch in hyp_check["flagshipText"]), f"Flagship view must have zero digits, got {hyp_check['flagshipText']!r}"
@@ -456,7 +456,7 @@ def run_smoke(exe_path: pathlib.Path, timeout: float) -> None:
             mob_day_ok = page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth && getComputedStyle(document.getElementById('mobBottomNav')).display !== 'none'")
             assert mob_day_ok, "DAY theme 390x844 overflow or missing #mobBottomNav"
 
-            # 10. Law 75: #sidebarResizer drag resize (224..420px) + dblclick reset to 272px
+            # 10. Law 75: #sidebarResizer drag resize (224..420px) + dblclick reset to 224px (DEF-024)
             page.set_viewport_size({"width": 1280, "height": 800})
             page.evaluate("() => { window.STORM_APP.mobileDrawerOpen = false; if (window.STORM_APP.state && window.STORM_APP.state.settings) window.STORM_APP.state.settings.SidebarCollapsed = false; window.STORM_APP.applyTheme(); }")
             page.wait_for_timeout(220)
@@ -477,11 +477,11 @@ def run_smoke(exe_path: pathlib.Path, timeout: float) -> None:
             assert abs(dragged_sb_w - init_sb_w) >= 30, f"Dragging #sidebarResizer did not resize sidebar: {init_sb_w} -> {dragged_sb_w}"
             resizer.dblclick()
             page.wait_for_function(
-                "() => Math.abs(document.getElementById('sidebar').getBoundingClientRect().width - 272) <= 2",
+                "() => Math.abs(document.getElementById('sidebar').getBoundingClientRect().width - 224) <= 2",
                 timeout=5000,
             )
             reset_sb_w = page.locator("#sidebar").bounding_box()["width"]
-            assert abs(reset_sb_w - 272) <= 2, f"Expected #sidebarResizer dblclick reset to 272px (+/-2px), got {reset_sb_w}"
+            assert abs(reset_sb_w - 224) <= 2, f"Expected #sidebarResizer dblclick reset to 224px (+/-2px), got {reset_sb_w}"
 
             # 10. Proportional 90% x 90% modals + lush blurred backdrop + centered table data (except Name) - STORM TORRENT parity
             for vw, vh in ((1280, 800), (1440, 900), (390, 844)):
@@ -602,8 +602,8 @@ def run_smoke(exe_path: pathlib.Path, timeout: float) -> None:
             page.wait_for_timeout(180)
             prism_checks = page.evaluate("""() => {
                 const app = window.STORM_APP;
-                const prevPack = (app.state.settings && app.state.settings.IconPack) || 'studio_3d';
-                const pickPacks = ['studio_3d', 'minimal', 'neo_enamel', 'vector_ink', 'duotone_pro'];
+                const prevPack = (app.state.settings && app.state.settings.IconPack) || 'sculpted_toy_hd';
+                const pickPacks = ['sculpted_toy_hd', 'ultra_gloss_3d', 'jewel_enamel_chrome', 'hyper_vector_25d', 'studio_cel_vivid', 'anodized_neon_precision', 'crisp_optical_glass', 'vivid_porcelain_3d', 'premium_ink_vivid', 'luxe_electro_3d'];
                 const results = {};
                 for (const pk of pickPacks) {
                     app.state.settings.IconPack = pk;

@@ -876,7 +876,7 @@
   --storm-ui-scale: 1;
   --ctrl-r: 6px;
   --panel-r: 8px;
-  --sidebar-width: 272px;
+  --sidebar-width: 224px;
   --sidebar-min-width: 224px;
   --sidebar-max-width: 420px;
   --ime-inset: 0px;
@@ -1305,10 +1305,10 @@ body[data-icon-pack="studio_3d"] .s-ico { filter: drop-shadow(0 1px 1.5px rgba(0
 body[data-icon-pack="neo_enamel"] .s-ico { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.28)); }
 body[data-icon-pack="vector_ink"] .s-ico { filter: contrast(1.06) saturate(1.12); }
 body[data-icon-pack="duotone_pro"] .s-ico [fill-opacity] { fill-opacity: 0.22; }
-.ipack-btn { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 7px 6px; min-height: 52px; }
+.ipack-btn { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 7px 6px; min-height: 62px; height: auto; }
 .ipack-swatches { display: inline-flex; align-items: center; justify-content: center; gap: 5px; line-height: 0; }
 .ipack-swatches .storm-ico { width: 18px; height: 18px; }
-.ipack-lbl { font-size: 11px; line-height: 1.2; text-align: center; }
+.ipack-lbl { font-size: 11px; line-height: 1.24; text-align: center; white-space: normal; word-break: normal; overflow-wrap: break-word; }
 .ap-preview-tag { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-left: 6px; background: rgba(var(--accent-rgb), 0.2); border: 1px solid var(--accent); color: var(--text); }
 
 /* Native Desktop Only Chrome (DEF-010 & DEF-014): hide strictly on Android & WebUI browsers */
@@ -1524,7 +1524,7 @@ body.icon-only-nav .horiz-nav-bar .nav-pill { width: 34px; padding: 0; justify-c
   border-right: 1px solid var(--border);
   display: flex; flex-direction: column;
   padding: 10px 8px; gap: 8px;
-  transition: width 0.18s var(--ease-smooth), min-width 0.18s var(--ease-smooth), padding 0.18s var(--ease-smooth);
+  transition: padding 0.14s var(--ease-smooth);
   overflow-x: hidden; overflow-y: hidden; flex-shrink: 0;
 }
 body.theme-day .sidebar,
@@ -2591,6 +2591,9 @@ body.theme-city .statusbar{ background: var(--surface); }
   padding: max(18px, env(safe-area-inset-top, 0px), var(--cutout-top, 0px)) max(18px, env(safe-area-inset-right, 0px), var(--cutout-right, 0px)) max(18px, env(safe-area-inset-bottom, 0px), var(--cutout-bottom, 0px), var(--ime-inset, 0px)) max(18px, env(safe-area-inset-left, 0px), var(--cutout-left, 0px));
   animation: stormFadeIn 0.14s ease both;
 }
+#modalBackdrop { z-index: 9300; }
+#updateModal, #exitConfirmModal { z-index: 9350; }
+.storm-ctx-menu[hidden] { display: none !important; }
 body.theme-day .modal-backdrop,
 body.theme-dream .modal-backdrop,
 body.theme-elements .modal-backdrop,
@@ -2917,7 +2920,7 @@ body.theme-city .modal-backdrop{ background: rgba(15, 23, 42, 0.36); }
 }
 .guide-step-card h4 { font-size: 11.6px; color: var(--text); margin-bottom: 1px; line-height: 1.2; }
 .guide-step-card p { font-size: 10.6px; color: var(--text); opacity: 0.88; line-height: 1.24; }
-.guide-nav-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; padding-top: 2px; }
+.guide-nav-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding-top: 4px; }
 
 /* Settings 2-column grouping and 3-block zero-void About Tab */
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px 14px; align-items: center; }
@@ -3099,6 +3102,10 @@ body.theme-city .modal-backdrop{ background: rgba(15, 23, 42, 0.36); }
   .hyp-option-grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
+  .storm-legal-footer {
+    margin-bottom: 66px;
+    margin-bottom: calc(66px + max(env(safe-area-inset-bottom, 0px), var(--cutout-bottom, 0px)));
+  }
   .titlebar {
     height: 44px;
     min-height: 44px;
@@ -3439,6 +3446,7 @@ body.theme-city .modal-backdrop{ background: rgba(15, 23, 42, 0.36); }
 
 /* Guide drag-and-drop grouping simulator */
 .sim-board {
+  margin-top: 12px;
   display: flex; flex-direction: column; gap: 11px; flex-shrink: 0;
   padding: 14px; border-radius: 8px;
   border: 1px solid var(--border);

@@ -487,23 +487,77 @@ button:hover > .storm-ico, .sv-ico-card:hover .storm-ico, .ico-tile:hover .storm
 .storm-legal-footer {
   position: static !important;
   flex-shrink: 0;
-  margin-top: 6px;
+  margin-top: 0;
+  min-height: 28px;
   padding: 4px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
   font-size: 11px;
-  border-top: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  font-weight: 600;
+  border-top: 1px solid var(--border, rgba(186, 198, 255, 0.22));
+  background: var(--bg-2, #121030);
+  color: #ffffff;
+}
+.storm-legal-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  color: inherit;
+}
+.storm-copyright-sign {
+  font-family: "Segoe UI Symbol", "Arial", sans-serif;
+  font-weight: 700;
+  display: inline;
+}
+.storm-legal-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.storm-legal-link {
+  border: 1px solid var(--border, rgba(186, 198, 255, 0.26));
+  border-radius: 6px;
   background: transparent;
-  color: var(--muted, var(--text, #ffffff));
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.storm-legal-link:hover,
+.storm-legal-link:focus-visible {
+  border-color: var(--accent, #8b5cf6);
+  background: rgba(var(--accent-rgb, 139, 92, 246), 0.18);
+  outline: none;
 }
 body.theme-day .storm-legal-footer,
 body.theme-dream .storm-legal-footer,
 body.theme-elements .storm-legal-footer,
 body.theme-city .storm-legal-footer {
   color: #000000;
-  border-top-color: rgba(0, 0, 0, 0.14);
+  border-top-color: rgba(0, 0, 0, 0.16);
+}
+.storm-shield-active {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.storm-shield-active input,
+.storm-shield-active textarea,
+.storm-shield-active select,
+.storm-shield-active [contenteditable="true"],
+.storm-shield-active pre,
+.storm-shield-active code,
+.storm-shield-active [data-allow-copy="1"],
+.storm-shield-active .selectable {
+  -webkit-user-select: text;
+  user-select: text;
 }
 .storm-btn, .card, .panel, .nav-item, .storm-select {
   box-shadow: inset 0 1px 0 var(--st-specular-rim, rgba(255, 255, 255, 0.14)), var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.12));
@@ -584,30 +638,38 @@ body.theme-city .storm-sel-search {
   color: #000000;
   border-color: rgba(0, 0, 0, 0.2);
 }
-/* STORM MONOLITH - 5 restored icon packs GPU rules (Law 89 / DEF-043) */
-.storm-ico.si-pack-minimal,
-.storm-ico.si-pack-studio_3d,
-.storm-ico.si-pack-neo_enamel,
-.storm-ico.si-pack-vector_ink,
-.storm-ico.si-pack-duotone_pro {
+/* STORM PRISM (5.0.0) - 10 crisp unboxed icon packs GPU rules (Law 89 / DEF-043 / DEF-049, 0 blur) */
+.storm-ico[class*="si-pack-"] {
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  filter: none;
 }
-.storm-ico.si-pack-minimal,
-.storm-ico.si-pack-duotone_pro {
-  color: var(--text, #ffffff);
+#iconPackGrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
 }
-.storm-ico.si-pack-duotone_pro {
-  --t-accent: var(--accent, #8b5cf6);
+@media (max-width: 900px) {
+  #iconPackGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.btn-primary .storm-ico.si-pack-minimal,
-.btn-primary .storm-ico.si-pack-duotone_pro,
-.btn-emerald .storm-ico.si-pack-minimal,
-.btn-emerald .storm-ico.si-pack-duotone_pro,
-.btn-amber .storm-ico.si-pack-minimal,
-.btn-amber .storm-ico.si-pack-duotone_pro,
-.btn-danger .storm-ico.si-pack-minimal,
-.btn-danger .storm-ico.si-pack-duotone_pro {
-  color: #ffffff;
+#iconPackGrid .ipack-btn {
+  height: auto;
+  min-height: 66px;
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 6px;
+}
+#iconPackGrid .ipack-lbl {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  text-align: center;
+  line-height: 1.24;
+  font-size: 11.2px;
+  font-weight: 700;
 }
 .storm-pack-swatches {
   display: inline-flex;

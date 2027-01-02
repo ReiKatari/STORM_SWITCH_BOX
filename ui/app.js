@@ -208,11 +208,16 @@
   ];
 
   const ICON_PACKS = [
-    ["minimal", "ipack_minimal", "1. Minimal"],
-    ["studio_3d", "ipack_studio_3d", "2. Studio 3D"],
-    ["neo_enamel", "ipack_neo_enamel", "3. Neo Enamel"],
-    ["vector_ink", "ipack_vector_ink", "4. Vector Ink"],
-    ["duotone_pro", "ipack_duotone_pro", "5. Duotone Pro"],
+    ["sculpted_toy_hd", "ipack_sculpted_toy_hd", "1. Точеная 3D-Миниатюра HD"],
+    ["ultra_gloss_3d", "ipack_ultra_gloss_3d", "2. Ультра-четкий Нео-3D Глянец"],
+    ["jewel_enamel_chrome", "ipack_jewel_enamel_chrome", "3. Ювелирная Эмаль и Хром"],
+    ["hyper_vector_25d", "ipack_hyper_vector_25d", "4. Кристальный Гипер-Вектор 2.5D"],
+    ["studio_cel_vivid", "ipack_studio_cel_vivid", "5. Нео-Поп Цел-Шейдинг 3D"],
+    ["anodized_neon_precision", "ipack_anodized_neon_precision", "6. Анодированный Титан и Неон"],
+    ["crisp_optical_glass", "ipack_crisp_optical_glass", "7. Оптический Кристалл"],
+    ["vivid_porcelain_3d", "ipack_vivid_porcelain_3d", "8. Глазурованная 3D-Керамика HD"],
+    ["premium_ink_vivid", "ipack_premium_ink_vivid", "9. Премиум Иллюстрация (Ink & Vivid)"],
+    ["luxe_electro_3d", "ipack_luxe_electro_3d", "10. Кибер-Золото и Электро"],
   ];
 
   const LAYOUT_VIEWS = [
@@ -415,7 +420,7 @@
       const lang = this.lang();
       const scale = s.UiScale || "auto";
       const navStruct = NAV_STRUCTURES.some((n) => n[0] === s.NavStructure) ? s.NavStructure : "s1";
-      const iconPack = ICON_PACKS.some((p) => p[0] === s.IconPack) ? s.IconPack : "studio_3d";
+      const iconPack = ICON_PACKS.some((p) => p[0] === s.IconPack) ? s.IconPack : "sculpted_toy_hd";
       if (window.StormIcons && typeof window.StormIcons.setPack === "function") {
         window.StormIcons.setPack(iconPack);
       }
@@ -484,7 +489,7 @@
       })();
       const sbWidth = (s.SidebarWidth && Number(s.SidebarWidth) > 0)
         ? s.SidebarWidth
-        : (lsSidebarW > 0 ? lsSidebarW : 272);
+        : (lsSidebarW > 0 ? lsSidebarW : 224);
       this.applySidebarWidth(sbWidth);
 
       // Sync meta color-scheme/theme-color (DEF-017) & Android system bars (RT-01: StormAndroid + AndroidBridge)
@@ -697,7 +702,7 @@
       const raw = Number(widthPx);
       const w = (Number.isFinite(raw) && raw > 0)
         ? Math.max(224, Math.min(420, Math.round(raw)))
-        : 272;
+        : 224;
       document.documentElement.style.setProperty("--sidebar-width", `${w}px`);
       const resizer = document.getElementById("sidebarResizer");
       if (resizer) resizer.setAttribute("aria-valuenow", String(w));
@@ -2393,7 +2398,7 @@
         const curFontKey = FONT_ALIASES[s.AppFont || "century"] || s.AppFont || "century";
         const curFontObj = FONTS.find((x) => x[0] === curFontKey) || FONTS[0];
         const curStruct = NAV_STRUCTURES.some((n) => n[0] === s.NavStructure) ? s.NavStructure : "s1";
-        const curPack = ICON_PACKS.some((p) => p[0] === s.IconPack) ? s.IconPack : "studio_3d";
+        const curPack = ICON_PACKS.some((p) => p[0] === s.IconPack) ? s.IconPack : "sculpted_toy_hd";
         const renderPackSwatches = (pk) => {
           if (!window.StormPrismIcons || typeof window.StormPrismIcons.render !== "function") return "";
           return ["home", "layers", "shield"].map((ik) => window.StormPrismIcons.render(ik, 18, pk, false)).join("");
@@ -2475,7 +2480,7 @@
           const fObj = FONTS.find((x) => x[0] === fk) || FONTS[0];
           const ak = ov.accent || s.AccentColorTheme || "violet";
           const aObj = ACCENTS.find((x) => x[0] === ak) || ACCENTS[0];
-          const pk = ov.pack || (ICON_PACKS.some((p) => p[0] === s.IconPack) ? s.IconPack : "studio_3d");
+          const pk = ov.pack || (ICON_PACKS.some((p) => p[0] === s.IconPack) ? s.IconPack : "sculpted_toy_hd");
           const card = body.querySelector("#appearancePreview");
           const m = body.querySelector("#apThemeMeta");
           if (m) {
@@ -3475,18 +3480,18 @@
         });
         sbResizer.addEventListener("dblclick", (e) => {
           e.preventDefault();
-          persistSidebarWidth(272);
+          persistSidebarWidth(224);
         });
         sbResizer.addEventListener("keydown", (e) => {
           const isRtl = document.documentElement.dir === "rtl";
-          const cur = Number(sbResizer.getAttribute("aria-valuenow")) || (this.state && this.state.settings && this.state.settings.SidebarWidth) || 272;
+          const cur = Number(sbResizer.getAttribute("aria-valuenow")) || (this.state && this.state.settings && this.state.settings.SidebarWidth) || 224;
           if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
             e.preventDefault();
             const step = (e.key === "ArrowRight" ? 1 : -1) * (isRtl ? -16 : 16);
             persistSidebarWidth(cur + step);
           } else if (e.key === "Home") {
             e.preventDefault();
-            persistSidebarWidth(272);
+            persistSidebarWidth(224);
           }
         });
       }
@@ -4110,6 +4115,7 @@
           return;
         }
         if (e.key === "Escape" || code === "Escape") {
+          if (e._stormEscHandled || e.defaultPrevented) return;
           if (window.StormUI && window.StormUI.escStack && window.StormUI.escStack.closeTop()) {
             e.preventDefault();
             return;
@@ -4305,6 +4311,43 @@
       const isWebui = !isAndroid && !isDesktop;
       document.documentElement.classList.toggle("is-android", isAndroid);
       document.documentElement.classList.toggle("is-webui", isWebui);
+      // Law 84 / DEF-037 / DEF-049: Wire legal footer buttons & activate StormSiteShield (preserving inputs/code/downloads/DnD)
+      this.openLegalModal = (kind) => {
+        if (!window.StormUI || !window.StormUI.openModal) return;
+        const isPrivacy = kind === "privacy";
+        const isRu = typeof this.lang === "function" && this.lang() === "ru";
+        const title = isPrivacy
+          ? (isRu ? "Политика конфиденциальности STORM TEAM" : "STORM TEAM Privacy Policy")
+          : (isRu ? "Условия использования STORM TEAM" : "STORM TEAM Terms of Use");
+        const body = isPrivacy
+          ? (isRu
+              ? "STORM SWITCH BOX хранит настройки темы, языка, шрифта, масштаба, комплекта иконок и локальной библиотеки исключительно на вашем устройстве. Передача персональных данных третьим лицам не выполняется."
+              : "STORM SWITCH BOX stores theme, language, font, scale, icon pack, and local library settings strictly on your device. No personal data is sent to third parties.")
+          : (isRu
+              ? "Интерфейс, иконки, шаблоны и модули STORM PRISM разработаны STORM TEAM. Все права защищены. Копирование оформления без разрешения запрещено; работа с файлами и скачивание доступны без ограничений."
+              : "UI, icons, templates, and STORM PRISM modules are developed by STORM TEAM. All rights reserved. Copying interface design without permission is prohibited; file workflows and downloads are unrestricted.");
+        window.StormUI.openModal(
+          title,
+          `<div style="max-width:720px;margin:auto;text-align:center;line-height:1.6;font-size:13.5px;color:var(--text)" data-allow-copy="1"><p>${this.esc(body)}</p></div>`,
+          "modal-sm",
+          `<button class="btn-3d btn-primary" id="legalModalOk" type="button">${this.esc(this.t("btn_close") || "Close")}</button>`,
+          "shield_check"
+        );
+        const okBtn = document.getElementById("legalModalOk");
+        if (okBtn) okBtn.onclick = () => window.StormUI.closeModal();
+      };
+      document.querySelectorAll("#stormLegalFooter [data-legal-action]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const act = btn.getAttribute("data-legal-action");
+          if (act === "privacy" || act === "terms") this.openLegalModal(act);
+        });
+      });
+      if (window.StormSiteShield && typeof window.StormSiteShield.enable === "function") {
+        try {
+          window.StormSiteShield.enable({ hostEl: document.documentElement, allowAppSave: true, allowDevtools: false });
+        } catch (err) { console.debug("StormSiteShield init skipped", err); }
+      }
+
       if (window.StormIcons) window.StormIcons.hydrate(document);
       this.initTooltips();
       this.bindEvents();
@@ -4410,13 +4453,17 @@
     }
   };
   const _basePrism = (window.STORM_PRISM && typeof window.STORM_PRISM === "object") ? window.STORM_PRISM : {};
+  const _prismPackObjects = Array.isArray(_basePrism.ICON_PACKS) && _basePrism.ICON_PACKS.length === 10
+    ? _basePrism.ICON_PACKS
+    : ICON_PACKS.map(([id, , name]) => ({ id, name, desc: name }));
   const _stormPrismAppApi = Object.assign(_basePrism, {
     DESIGN_SYSTEM_NAME: "STORM PRISM",
     DESIGN_SYSTEM_VERSION: "5.0.0",
     DESIGN_BADGE_TEXT: "STORM PRISM",
     DEFAULT_THEME_ID: "t03",
     DEFAULT_THEME_NAME: "STORM MIDNIGHT",
-    DEFAULT_ICON_PACK: "studio_3d",
+    DEFAULT_ICON_PACK: "sculpted_toy_hd",
+    APP_ICON_STYLE: "sculpted_toy_hd",
     version: "5.0.0",
     preset: "STORM PRISM",
     legacyPredecessorPreset: "STORM MONOLITH",
@@ -4425,7 +4472,8 @@
     ACCENTS,
     FONTS,
     NAV_STRUCTURES,
-    ICON_PACKS,
+    ICON_PACKS: _prismPackObjects,
+    APP_ICON_PACK_TUPLES: ICON_PACKS,
     LAYOUT_VIEWS,
     StudioTactile: _monolithStudioTactile
   });

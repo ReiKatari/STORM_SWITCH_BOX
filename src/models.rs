@@ -226,7 +226,7 @@ fn is_zero_i32(v: &i32) -> bool { *v == 0 }
 fn default_rt_modal_w() -> i32 { 1240 }
 fn default_rt_modal_h() -> i32 { 800 }
 fn default_nav_structure() -> String { "s1".to_string() }
-fn default_icon_pack() -> String { "studio_3d".to_string() }
+fn default_icon_pack() -> String { "sculpted_toy_hd".to_string() }
 fn default_layout_view() -> String { "flagship".to_string() }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -251,7 +251,7 @@ impl Default for AppSettings {
             app_theme: "midnight".to_string(),
             accent_color_theme: "violet".to_string(),
             nav_structure: "s1".to_string(),
-            icon_pack: "studio_3d".to_string(),
+            icon_pack: "sculpted_toy_hd".to_string(),
             layout_view: "flagship".to_string(),
             icon_only_nav: false,
             reduced_motion: false,
@@ -263,7 +263,7 @@ impl Default for AppSettings {
             minimize_to_tray_on_close: true,
             ui_scale: "auto".to_string(),
             sidebar_collapsed: false,
-            sidebar_width: 272,
+            sidebar_width: 224,
             settings_modal_w: 920,
             settings_modal_h: 650,
             skipped_app_update_version: String::new(),

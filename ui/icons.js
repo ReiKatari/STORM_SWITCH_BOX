@@ -1,17 +1,22 @@
-//! STORM MONOLITH 5-pack (studio_3d default) semantic 24x24 vector SVG icons for STORM SWITCH BOX 11.0.0 (Law 61 / Law 89).
-// Every UI icon uses 2-3 semantic var(--ico-*) tokens directly inside the SVG, unique path geometry, and zero inline gradient IDs.
+//! STORM PRISM (5.0.0) 10-pack crisp unboxed (sculpted_toy_hd default) semantic 32x32 vector SVG icons for STORM SWITCH BOX 11.0.0 (Law 61 / Law 89).
+// Zero feGaussianBlur, zero backing tiles, unique per-instance gradient IDs via StormPrismIcons.
 window.StormIcons = (function () {
   "use strict";
 
   const PACKS = [
-    { id: "minimal", label: "1. Minimal" },
-    { id: "studio_3d", label: "2. Studio 3D" },
-    { id: "neo_enamel", label: "3. Neo Enamel" },
-    { id: "vector_ink", label: "4. Vector Ink" },
-    { id: "duotone_pro", label: "5. Duotone Pro" }
+    { id: "sculpted_toy_hd", label: "1. Точеная 3D-Миниатюра HD" },
+    { id: "ultra_gloss_3d", label: "2. Ультра-четкий Нео-3D Глянец" },
+    { id: "jewel_enamel_chrome", label: "3. Ювелирная Эмаль и Хром" },
+    { id: "hyper_vector_25d", label: "4. Кристальный Гипер-Вектор 2.5D" },
+    { id: "studio_cel_vivid", label: "5. Нео-Поп Цел-Шейдинг 3D" },
+    { id: "anodized_neon_precision", label: "6. Анодированный Титан и Неон" },
+    { id: "crisp_optical_glass", label: "7. Оптический Кристалл" },
+    { id: "vivid_porcelain_3d", label: "8. Глазурованная 3D-Керамика HD" },
+    { id: "premium_ink_vivid", label: "9. Премиум Иллюстрация (Ink & Vivid)" },
+    { id: "luxe_electro_3d", label: "10. Кибер-Золото и Электро" }
   ];
 
-  // Map ALL app icon keys to canonical 5-pack STORM MONOLITH StormPrismIcons (53 catalog icons, studio_3d default)
+  // Map ALL app icon keys to canonical 10-pack STORM PRISM StormPrismIcons (54 catalog icons, sculpted_toy_hd default)
   const PRISM_KEY_MAP = {
     update: "sync",
     unpack: "archive",
@@ -89,10 +94,11 @@ window.StormIcons = (function () {
     plus: "plus",
     minus: "minus",
     tray: "tray",
+    keyboard: "keyboard",
     audio: "music",
     add_files: "add_file"
   };
-  let _activePack = "studio_3d";
+  let _activePack = "sculpted_toy_hd";
 
   const MAP = {
     // Sidebar Operations (100% unique geometry + 2-3 var(--ico-*) stops per icon)
@@ -267,28 +273,42 @@ window.StormIcons = (function () {
   }
 
   function setPack(packId) {
-    const valid = PACKS.some((p) => p.id === packId) ? packId : "studio_3d";
+    const norm = (window.StormPrismIcons && typeof window.StormPrismIcons.normalizePackId === "function")
+      ? window.StormPrismIcons.normalizePackId(packId)
+      : "sculpted_toy_hd";
+    const valid = PACKS.some((p) => p.id === norm) ? norm : "sculpted_toy_hd";
     _activePack = valid;
     if (document.body) document.body.setAttribute("data-icon-pack", valid);
     return valid;
   }
 
-  // Law 83 canonical globals (StormPlatformIcons & StormLanguageFlags)
-  window.StormPlatformIcons = {
-    switch: MAP.plat_switch,
-    switch2: MAP.plat_switch2,
-    "3ds": MAP.plat_3ds,
-    "Nintendo Switch": MAP.plat_switch,
-    "Nintendo Switch 2": MAP.plat_switch2,
-    "Nintendo 3DS": MAP.plat_3ds,
-    get(key) { return this[key] || MAP["plat_" + String(key || "").toLowerCase()] || MAP.plat_switch; },
-  };
+  // Law 83 canonical globals (preserve SSOT StormPlatformIcons & StormLanguageFlags when loaded)
+  if (!window.StormPlatformIcons) {
+    window.StormPlatformIcons = {
+      switch: MAP.plat_switch,
+      switch2: MAP.plat_switch2,
+      "3ds": MAP.plat_3ds,
+      "Nintendo Switch": MAP.plat_switch,
+      "Nintendo Switch 2": MAP.plat_switch2,
+      "Nintendo 3DS": MAP.plat_3ds,
+      get(key) { return this[key] || MAP["plat_" + String(key || "").toLowerCase()] || MAP.plat_switch; },
+    };
+  }
   const LANG_FLAGS = {};
   Object.keys(MAP).forEach((k) => {
     if (k.startsWith("flag_")) LANG_FLAGS[k.slice(5)] = MAP[k];
   });
   LANG_FLAGS.get = (code) => LANG_FLAGS[code] || MAP.flag_auto;
-  window.StormLanguageFlags = LANG_FLAGS;
+  if (!window.StormLanguageFlags) {
+    window.StormLanguageFlags = LANG_FLAGS;
+  } else if (typeof window.StormLanguageFlags.get !== "function") {
+    window.StormLanguageFlags.get = (code) => {
+      if (typeof window.StormLanguageFlags.renderLanguageFlag === "function") {
+        return window.StormLanguageFlags.renderLanguageFlag(code, 16);
+      }
+      return LANG_FLAGS[code] || MAP.flag_auto;
+    };
+  }
 
   return { get, hydrate, setPack, MAP, LAW61_ALIASES, PACKS };
 })();

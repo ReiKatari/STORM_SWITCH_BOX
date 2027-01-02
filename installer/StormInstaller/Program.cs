@@ -297,7 +297,7 @@ namespace StormSwitchBox.Installer
         protected override void OnFontChanged(EventArgs e)
         {
             base.OnFontChanged(e);
-            if (_inner != null)
+            if (_inner != null && !_inner.IsDisposed)
             {
                 _inner.Font = Font;
                 CenterInnerTextBox();
@@ -1354,9 +1354,9 @@ namespace StormSwitchBox.Installer
         private StormComboBox cmbTheme = null!;
         private StormComboBox cmbAccent = null!;
         private StormComboBox cmbFont = null!;
-        private readonly List<Font> _contentFonts = new();
-        private readonly List<Font> _chromeFonts = new();
+        private readonly Dictionary<(string Key, bool IsEmbedded, float Size, FontStyle Style), Font> _fontPool = new();
         private readonly Dictionary<int, Font> _dropdownFontCache = new();
+        private Icon? _appIcon;
         private int _committedLangIndex = 1;
         private string _committedTheme = "midnight";
         private int _committedAccentIndex = 0;
@@ -2086,29 +2086,48 @@ namespace StormSwitchBox.Installer
             return spec.EmbeddedFamily?.Name ?? spec.SystemName;
         }
 
-        private Font CreateOwnedFont(List<Font> bucket, (FontFamily? EmbeddedFamily, string SystemName) spec, float size, FontStyle style = FontStyle.Regular)
+        private static FontStyle ResolveAvailableStyle(FontFamily ff, FontStyle requested)
         {
-            Font f;
+            if (ff.IsStyleAvailable(requested)) return requested;
+            if (ff.IsStyleAvailable(FontStyle.Regular)) return FontStyle.Regular;
+            if (ff.IsStyleAvailable(FontStyle.Bold)) return FontStyle.Bold;
+            if (ff.IsStyleAvailable(FontStyle.Italic)) return FontStyle.Italic;
+            return FontStyle.Regular;
+        }
+
+        private Font GetOrCreateFont((FontFamily? EmbeddedFamily, string SystemName) spec, float size, FontStyle style = FontStyle.Regular)
+        {
             try
             {
                 if (spec.EmbeddedFamily != null)
                 {
-                    FontStyle actual = spec.EmbeddedFamily.IsStyleAvailable(style) ? style : FontStyle.Regular;
-                    f = new Font(spec.EmbeddedFamily, size, actual);
+                    FontStyle actual = ResolveAvailableStyle(spec.EmbeddedFamily, style);
+                    var key = (spec.EmbeddedFamily.Name, true, size, actual);
+                    if (_fontPool.TryGetValue(key, out var existing)) return existing;
+                    var created = new Font(spec.EmbeddedFamily, size, actual);
+                    _fontPool[key] = created;
+                    return created;
                 }
                 else
                 {
                     using var ff = new FontFamily(spec.SystemName);
-                    FontStyle actual = ff.IsStyleAvailable(style) ? style : FontStyle.Regular;
-                    f = new Font(ff, size, actual);
+                    FontStyle actual = ResolveAvailableStyle(ff, style);
+                    var key = (ff.Name, false, size, actual);
+                    if (_fontPool.TryGetValue(key, out var existing)) return existing;
+                    var created = new Font(ff, size, actual);
+                    _fontPool[key] = created;
+                    return created;
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                f = new Font("Segoe UI", size, FontStyle.Regular);
+                Trace.WriteLine("[StormInstaller] font fallback: " + ex.Message);
+                var fallbackKey = ("Segoe UI", false, size, FontStyle.Regular);
+                if (_fontPool.TryGetValue(fallbackKey, out var existingFallback)) return existingFallback;
+                var createdFallback = new Font("Segoe UI", size, FontStyle.Regular);
+                _fontPool[fallbackKey] = createdFallback;
+                return createdFallback;
             }
-            bucket.Add(f);
-            return f;
         }
 
         protected override void Dispose(bool disposing)
@@ -2121,16 +2140,29 @@ namespace StormSwitchBox.Installer
                     _openFadeTimer.Dispose();
                     _openFadeTimer = null;
                 }
-                foreach (var f in _contentFonts) f.Dispose();
-                _contentFonts.Clear();
-                foreach (var f in _chromeFonts) f.Dispose();
-                _chromeFonts.Clear();
+                _openFadeWatch = null;
+                if (_appIcon != null)
+                {
+                    try { this.Icon = null; }
+                    catch (Exception ex) { Trace.WriteLine("[StormInstaller] icon detach: " + ex.Message); }
+                }
+            }
+            // DEF-048: base.Dispose(disposing) MUST run BEFORE disposing pooled fonts/bitmaps/icons
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                foreach (var f in _fontPool.Values) f.Dispose();
+                _fontPool.Clear();
                 foreach (var f in _dropdownFontCache.Values) f.Dispose();
                 _dropdownFontCache.Clear();
                 _headerLogoBitmap?.Dispose();
                 _headerLogoBitmap = null;
+                if (_appIcon != null)
+                {
+                    _appIcon.Dispose();
+                    _appIcon = null;
+                }
             }
-            base.Dispose(disposing);
         }
 
         internal static string MapCultureToLanguageCode(CultureInfo? ui)
@@ -2304,7 +2336,11 @@ namespace StormSwitchBox.Installer
                     if (name.EndsWith("app.ico", StringComparison.OrdinalIgnoreCase))
                     {
                         using var s = asm.GetManifestResourceStream(name);
-                        if (s != null) this.Icon = new Icon(s);
+                        if (s != null)
+                        {
+                            _appIcon = new Icon(s);
+                            this.Icon = _appIcon;
+                        }
                     }
                     else if (name.EndsWith("app_icon.png", StringComparison.OrdinalIgnoreCase))
                     {
@@ -2499,11 +2535,7 @@ namespace StormSwitchBox.Installer
         }
 
         private Font CreateTrackedContentFont(string family, float size, FontStyle style)
-        {
-            var f = new Font(family, size, style);
-            _contentFonts.Add(f);
-            return f;
-        }
+            => GetOrCreateFont((null, family), size, style);
 
         private void InitializeComponent()
         {
@@ -2521,8 +2553,7 @@ namespace StormSwitchBox.Installer
             this.AllowDrop = false;
             this.BackColor = Color.FromArgb(10, 9, 28);
             this.ForeColor = Color.FromArgb(248, 250, 252);
-            this.Font = new Font("Century Gothic", 9.3f, FontStyle.Regular);
-            _chromeFonts.Add(this.Font);
+            this.Font = GetOrCreateFont((null, "Century Gothic"), 9.3f, FontStyle.Regular);
 
             headerPanel = new BufferedPanel
             {
@@ -2546,7 +2577,7 @@ namespace StormSwitchBox.Installer
                 e.Graphics.DrawLine(p, 0, headerPanel.Height - 1, headerPanel.Width, headerPanel.Height - 1);
             };
 
-            var fTitle = new Font("Century Gothic", 15.0f, FontStyle.Bold); _contentFonts.Add(fTitle);
+            var fTitle = GetOrCreateFont((null, "Century Gothic"), 15.0f, FontStyle.Bold);
             lblTitle = new Label
             {
                 Text = AppDisplayName,
@@ -2559,7 +2590,7 @@ namespace StormSwitchBox.Installer
             };
             headerPanel.Controls.Add(lblTitle);
 
-            var fSubtitle = new Font("Century Gothic", 9.0f, FontStyle.Regular); _contentFonts.Add(fSubtitle);
+            var fSubtitle = GetOrCreateFont((null, "Century Gothic"), 9.0f, FontStyle.Regular);
             lblSubtitle = new Label
             {
                 Text = $"Setup wizard - {AppVersion}",
@@ -2680,7 +2711,7 @@ namespace StormSwitchBox.Installer
                 PaintOpticalDotGrid(e.Graphics, bodyPanel, isDayTheme);
             };
 
-            var fSec = new Font("Century Gothic", 9.5f, FontStyle.Bold); _contentFonts.Add(fSec);
+            var fSec = GetOrCreateFont((null, "Century Gothic"), 9.5f, FontStyle.Bold);
             lblModeTitle = new Label { Font = fSec, Location = new Point(0, 0), UseMnemonic = false, AutoSize = false, Size = new Size(792, 22) };
             bodyPanel.Controls.Add(lblModeTitle);
 
@@ -2746,7 +2777,7 @@ namespace StormSwitchBox.Installer
             };
             bodyPanel.Controls.Add(progressBar);
 
-            var fStatus = new Font("Century Gothic", 9.0f, FontStyle.Bold); _contentFonts.Add(fStatus);
+            var fStatus = GetOrCreateFont((null, "Century Gothic"), 9.0f, FontStyle.Bold);
             lblStatus = new Label { Text = "", Location = new Point(4, 360 + extraH), Size = new Size(708, 24), Font = fStatus, UseMnemonic = false, Visible = false };
             bodyPanel.Controls.Add(lblStatus);
 
@@ -3013,48 +3044,40 @@ namespace StormSwitchBox.Installer
         {
             if (!isPreview) _committedFont = fontLabel;
             var spec = ResolveFontSpec(fontLabel);
-            var nextContent = new List<Font>();
-            lblTitle.Font = CreateOwnedFont(nextContent, spec, 15.0f, FontStyle.Bold);
-            lblSubtitle.Font = CreateOwnedFont(nextContent, spec, 9.0f, FontStyle.Regular);
-            var secFont = CreateOwnedFont(nextContent, spec, 9.5f, FontStyle.Bold);
+            // DEF-048: Form-lifetime deduplicated _fontPool - zero Font disposal inside ApplyFont (no UAF crash!)
+            lblTitle.Font = GetOrCreateFont(spec, 15.0f, FontStyle.Bold);
+            lblSubtitle.Font = GetOrCreateFont(spec, 9.0f, FontStyle.Regular);
+            var secFont = GetOrCreateFont(spec, 9.5f, FontStyle.Bold);
             lblModeTitle.Font = secFont;
             lblPathTitle.Font = secFont;
             lblOptionsTitle.Font = secFont;
-            var optFont = CreateOwnedFont(nextContent, spec, 9.1f, FontStyle.Regular);
+            var optFont = GetOrCreateFont(spec, 9.1f, FontStyle.Regular);
             rbStandard.Font = optFont;
             rbPortable.Font = optFont;
             foreach (var cb in new[] { chkDesktop, chkStartMenu, chkFirewall, chkInstallCert, chkRunAfter })
                 cb.Font = optFont;
-            txtInstallPath.Font = CreateOwnedFont(nextContent, spec, 9.5f, FontStyle.Regular);
+            txtInstallPath.Font = GetOrCreateFont(spec, 9.5f, FontStyle.Regular);
             txtInstallPath.CenterInnerTextBox();
-            btnBrowse.Font = CreateOwnedFont(nextContent, spec, 9.3f, FontStyle.Regular);
-            lblDropHint.Font = CreateOwnedFont(nextContent, spec, 8.4f, FontStyle.Italic);
-            lblStatus.Font = CreateOwnedFont(nextContent, spec, 9.0f, FontStyle.Bold);
+            btnBrowse.Font = GetOrCreateFont(spec, 9.3f, FontStyle.Regular);
+            lblDropHint.Font = GetOrCreateFont(spec, 8.4f, FontStyle.Italic);
+            lblStatus.Font = GetOrCreateFont(spec, 9.0f, FontStyle.Bold);
             lblPercent.Font = lblStatus.Font;
-            btnCancel.Font = CreateOwnedFont(nextContent, spec, 9.5f, FontStyle.Regular);
-            btnInstall.Font = CreateOwnedFont(nextContent, spec, 9.8f, FontStyle.Bold);
-            if (lblPrismFooter != null) lblPrismFooter.Font = CreateOwnedFont(nextContent, spec, 7.8f, FontStyle.Regular);
-            var renderF = CreateOwnedFont(nextContent, spec, 8.5f, FontStyle.Regular);
+            btnCancel.Font = GetOrCreateFont(spec, 9.5f, FontStyle.Regular);
+            btnInstall.Font = GetOrCreateFont(spec, 9.8f, FontStyle.Bold);
+            if (lblPrismFooter != null) lblPrismFooter.Font = GetOrCreateFont(spec, 7.8f, FontStyle.Regular);
+            var renderF = GetOrCreateFont(spec, 8.5f, FontStyle.Regular);
             foreach (var cmb in new[] { cmbLang, cmbTheme, cmbAccent, cmbFont })
                 cmb.RenderFont = renderF;
-
-            foreach (var old in _contentFonts) old.Dispose();
-            _contentFonts.Clear();
-            _contentFonts.AddRange(nextContent);
 
             bool anyDropped = cmbLang.DroppedDown || cmbTheme.DroppedDown || cmbAccent.DroppedDown || cmbFont.DroppedDown;
             if (!isPreview && !anyDropped)
             {
-                var nextChrome = new List<Font>();
-                this.Font = CreateOwnedFont(nextChrome, spec, 9.3f, FontStyle.Regular);
-                var cmbF = CreateOwnedFont(nextChrome, spec, 8.5f, FontStyle.Regular);
+                this.Font = GetOrCreateFont(spec, 9.3f, FontStyle.Regular);
+                var cmbF = GetOrCreateFont(spec, 8.5f, FontStyle.Regular);
                 cmbLang.Font = cmbF;
                 cmbTheme.Font = cmbF;
                 cmbAccent.Font = cmbF;
                 cmbFont.Font = cmbF;
-                foreach (var old in _chromeFonts) old.Dispose();
-                _chromeFonts.Clear();
-                _chromeFonts.AddRange(nextChrome);
             }
 
             foreach (var cmb in new[] { cmbLang, cmbTheme, cmbAccent, cmbFont })
